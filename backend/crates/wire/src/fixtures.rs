@@ -229,6 +229,7 @@ fn hello() -> BoardMessage {
             width: 128,
             height: 64,
         },
+        assets: None,
     })
 }
 
@@ -392,6 +393,7 @@ pub fn all() -> Vec<Fixture> {
     out.extend(report_fixtures());
     out.extend(identity_fixtures());
     out.extend(api_fixtures());
+    out.extend(asset_fixtures());
     out.sort_by(|a, b| a.file.cmp(&b.file));
     out
 }
@@ -946,4 +948,198 @@ fn api_fixtures() -> Vec<Fixture> {
             }),
         ),
     ]
+}
+
+const ASSET_UUID: &str = "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11";
+
+fn asset_name() -> String {
+    format!("{ASSET_UUID}-64x32-cover")
+}
+
+/// The fixtures of spec 349 AC-4 and AC-20.
+#[allow(clippy::too_many_lines)] // one value per fixture, written out
+fn asset_fixtures() -> Vec<Fixture> {
+    use crate::api::{Asset, AssetBudget, AssetList};
+    use crate::emit::{
+        API_ASSET_LIST_SCHEMA, API_ASSET_SCHEMA, IMAGE_ASSET_SCHEMA, IMAGE_FRAMES_SCHEMA,
+    };
+    use crate::{AssetBegin, AssetChunk, AssetDrop, AssetOutcome, AssetResult, Fit, HeldAsset};
+    use crate::{ImageAsset, ImageFrames};
+
+    let sha = base64url(&std::array::from_fn::<u8, 32, _>(|i| {
+        u8::try_from(255 - i).expect("below 256")
+    }));
+    let begin = AssetBegin {
+        name: asset_name(),
+        width: 64,
+        height: 32,
+        frames: 2,
+        bytes: 64 * 32 * 3 * 2,
+        sha256: sha,
+    };
+    let held = |assets: Vec<HeldAsset>| {
+        BoardMessage::Hello(Hello {
+            firmware_version: "0.2.0-dev+g1a2b3c4".into(),
+            panel: Panel {
+                width: 128,
+                height: 64,
+            },
+            assets: Some(assets),
+        })
+    };
+    let mut out = Vec::new();
+    let mut pair = |stem: &str, schema: &'static str, json: Vec<u8>, cbor: Vec<u8>| {
+        out.extend(message_pair(stem, schema, json, cbor));
+    };
+    let hello_entries = held(vec![
+        HeldAsset {
+            name: asset_name(),
+            bytes: 12288,
+        },
+        HeldAsset {
+            name: "0b8e5a2c-1d3f-4a6b-9c7d-8e9f0a1b2c3d-32x32-contain".into(),
+            bytes: 3072,
+        },
+    ]);
+    pair(
+        "hello-assets",
+        BOARD_MESSAGE_SCHEMA,
+        pretty(&hello_entries),
+        encode(&hello_entries),
+    );
+    let hello_empty = held(Vec::new());
+    pair(
+        "hello-assets-empty",
+        BOARD_MESSAGE_SCHEMA,
+        pretty(&hello_empty),
+        encode(&hello_empty),
+    );
+    let result = BoardMessage::AssetResult(AssetResult {
+        name: asset_name(),
+        result: AssetOutcome::NoSpace,
+    });
+    pair(
+        "asset-result",
+        BOARD_MESSAGE_SCHEMA,
+        pretty(&result),
+        encode(&result),
+    );
+    let begin_message = BackendMessage::AssetBegin(begin.clone());
+    pair(
+        "asset-begin",
+        BACKEND_MESSAGE_SCHEMA,
+        pretty(&begin_message),
+        encode(&begin_message),
+    );
+    let chunk = BackendMessage::AssetChunk(AssetChunk {
+        offset: 16384,
+        data: (0..=255u8).cycle().take(300).collect(),
+    });
+    pair(
+        "asset-chunk",
+        BACKEND_MESSAGE_SCHEMA,
+        pretty(&chunk),
+        encode(&chunk),
+    );
+    let drop = BackendMessage::AssetDrop(AssetDrop {
+        names: vec![
+            asset_name(),
+            "0b8e5a2c-1d3f-4a6b-9c7d-8e9f0a1b2c3d-32x32-contain".into(),
+        ],
+    });
+    pair(
+        "asset-drop",
+        BACKEND_MESSAGE_SCHEMA,
+        pretty(&drop),
+        encode(&drop),
+    );
+
+    let bad_begin = BackendMessage::AssetBegin(AssetBegin {
+        bytes: begin.bytes + 1,
+        ..begin
+    });
+    out.push(reject(
+        "asset-begin-bytes-not-the-product.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        encode(&bad_begin),
+    ));
+    let mut text_data = cbor_value(&chunk);
+    set_member(&mut text_data, "data", Some(Cbor::Text("AAEC".into())));
+    out.push(reject(
+        "asset-chunk-data-text.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "shape",
+        cbor_bytes(&text_data),
+    ));
+    out.push(reject(
+        "asset-drop-empty.cbor",
+        BACKEND_MESSAGE_SCHEMA,
+        "limit",
+        encode(&BackendMessage::AssetDrop(AssetDrop { names: Vec::new() })),
+    ));
+    let twice = held(vec![
+        HeldAsset {
+            name: asset_name(),
+            bytes: 12288,
+        },
+        HeldAsset {
+            name: asset_name(),
+            bytes: 12288,
+        },
+    ]);
+    out.push(reject(
+        "hello-assets-name-twice.cbor",
+        BOARD_MESSAGE_SCHEMA,
+        "limit",
+        encode(&twice),
+    ));
+
+    out.push(accept_json(
+        "image-asset.json",
+        IMAGE_ASSET_SCHEMA,
+        pretty(&ImageAsset {
+            asset: ASSET_UUID.into(),
+            fit: Fit::Cover,
+        }),
+    ));
+    out.push(accept_json(
+        "image-frames.json",
+        IMAGE_FRAMES_SCHEMA,
+        pretty(&ImageFrames {
+            name: asset_name(),
+            width: 64,
+            height: 32,
+            frames: 4,
+            delays_ms: vec![100, 200],
+        }),
+    ));
+    let asset = Asset {
+        id: ASSET_UUID.into(),
+        name: "party.gif".into(),
+        width: 120,
+        height: 90,
+        frames: 4,
+        delays_ms: vec![100, 200],
+        created_at: "2026-12-10T09:30:00Z".into(),
+        applied: true,
+    };
+    out.push(accept_json(
+        "api-asset.json",
+        API_ASSET_SCHEMA,
+        pretty(&asset),
+    ));
+    out.push(accept_json(
+        "api-asset-list.json",
+        API_ASSET_LIST_SCHEMA,
+        pretty(&AssetList {
+            assets: vec![asset],
+            budget: AssetBudget {
+                asset_bytes: 3_000_000,
+                board_bytes: 3_500_000,
+                used_bytes: 12288,
+            },
+        }),
+    ));
+    out
 }

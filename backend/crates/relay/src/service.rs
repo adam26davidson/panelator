@@ -6,7 +6,7 @@
 //! The relay reaches the store only through [`BoardStore`], which the server crate implements; it
 //! knows nothing of the database.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,9 +24,9 @@ use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use panelator_wire::{
-    Auth, BackendMessage, BoardMessage, BoardScreen, Challenge, ClaimCode, Claimed, ConfigPush,
-    DecodeError, Hello, Panel, ScreenConfig, Time, base64url, decode_base64url,
-    decode_board_message, encode,
+    ASSET_CHUNK_BYTES, AssetBegin, AssetChunk, AssetDrop, AssetOutcome, Auth, BackendMessage,
+    BoardMessage, BoardScreen, Challenge, ClaimCode, Claimed, ConfigPush, DecodeError, Hello,
+    Panel, ScreenConfig, Time, base64url, decode_base64url, decode_board_message, encode,
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
@@ -34,6 +34,8 @@ use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout};
 
+pub use crate::assets::{Applied, AppliedFrames};
+use crate::assets::{AssetState, Plan};
 use crate::reports::{Record, Screen};
 use crate::sha256::sha256_hex;
 
@@ -142,8 +144,8 @@ pub enum Welcome {
         id: String,
         /// Its name when claimed.
         name: Option<String>,
-        /// Its applied config.
-        applied: Option<ScreenConfig>,
+        /// Its applied config, resolved, with the frames it names.
+        applied: Option<Applied>,
         /// Its timezone and rule (spec 233 AC-9).
         zone: Zone,
     },
@@ -165,11 +167,21 @@ pub trait BoardStore: Send + Sync + 'static {
     /// Reads the board's timezone and rule again, for a `time` after a change (spec 233 AC-10 d).
     fn zone<'a>(&'a self, key: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>>;
 
-    /// Reads the board's applied config again, for a push after an apply (AC-11 e).
+    /// Reads the board's applied config again, resolved, with the frames it names, for a push after
+    /// an apply (AC-11 e).
     fn applied<'a>(
         &'a self,
         key: &'a BoardKey,
-    ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>>;
+    ) -> BoxFuture<'a, Result<Option<Applied>, StoreError>>;
+
+    /// Reads `len` bytes from `start` of the board's applied frames `name` (spec 349 AC-17).
+    fn read_frames<'a>(
+        &'a self,
+        key: &'a BoardKey,
+        name: &'a str,
+        start: u64,
+        len: u64,
+    ) -> BoxFuture<'a, Result<Bytes, StoreError>>;
 }
 
 /// The relay's limits and intervals; a test may shorten the intervals.
@@ -620,9 +632,12 @@ async fn next_frame<T>(
 fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Hello(hello)) => Ok(hello),
-        Ok(BoardMessage::Auth(_) | BoardMessage::WidgetLogs(_) | BoardMessage::WidgetError(_)) => {
-            Err(1008)
-        }
+        Ok(
+            BoardMessage::Auth(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_)
+            | BoardMessage::AssetResult(_),
+        ) => Err(1008),
         Err(e) => {
             tracing::debug!("first frame refused: {}", e.kind());
             Err(1007)
@@ -633,7 +648,12 @@ fn decode_hello(bytes: &[u8]) -> Result<Hello, u16> {
 fn decode_auth(bytes: &[u8]) -> Result<Auth, u16> {
     match decode_board_message(bytes) {
         Ok(BoardMessage::Auth(auth)) => Ok(auth),
-        Ok(BoardMessage::Hello(_) | BoardMessage::WidgetLogs(_) | BoardMessage::WidgetError(_))
+        Ok(
+            BoardMessage::Hello(_)
+            | BoardMessage::WidgetLogs(_)
+            | BoardMessage::WidgetError(_)
+            | BoardMessage::AssetResult(_),
+        )
         | Err(DecodeError::UnknownType(_)) => Err(1008),
         Err(e) => {
             tracing::debug!("auth frame refused: {}", e.kind());
@@ -697,26 +717,359 @@ struct Writer {
     /// Told when the applied screen could not be read for a push: the reader then ends the
     /// connection with 1011, so the board reconnects and is sent the screen after its hello.
     store_failed: Arc<Notify>,
+    /// What the connection knows of the board's assets; `None` when the hello had no `assets` or
+    /// the board is unclaimed, and then no asset message is ever sent (AC-18).
+    assets: Option<Arc<Mutex<AssetState>>>,
+    /// The timezone last read for this connection, from the hello or for a `time` since. The
+    /// hourly `time` carries it, so every place that reads the zone, between two chunks of an
+    /// asset included, writes it here (spec 233 AC-10).
+    zone: Zone,
+}
+
+/// How a delivery of an applied screen ended.
+enum Delivery {
+    Done,
+    /// The connection is closed or a write failed.
+    Gone,
+    /// The store failed; the connection is to end with 1011.
+    StoreFailed,
+}
+
+/// How the sending of one asset ended.
+enum Step {
+    Done,
+    Refused,
+    /// A newer apply was read; the asset's progress is kept for the new plan.
+    Newer(Option<Applied>, u32),
+    Gone,
+    StoreFailed,
+}
+
+fn lock(state: &Mutex<AssetState>) -> std::sync::MutexGuard<'_, AssetState> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Writer {
+    /// The config push frame and its placements' ids, or `None` when there is nothing to send.
+    fn frame_for(&self, config: Option<&ScreenConfig>) -> Option<(Bytes, Vec<String>)> {
+        let frame = push_frame(&self.board, &self.panel, config)?;
+        let placements = config
+            .into_iter()
+            .flat_map(|c| c.placements.iter().map(|p| p.id.clone()))
+            .collect();
+        Some((frame, placements))
+    }
+
+    async fn send_frame(&mut self, frame: Bytes) -> bool {
+        self.sink.send(Message::Binary(frame)).await.is_ok()
+    }
+
     async fn send_push(&mut self, config: Option<&ScreenConfig>) -> bool {
-        match push_frame(&self.board, &self.panel, config) {
-            Some(frame) => {
-                let placements = config
-                    .into_iter()
-                    .flat_map(|c| c.placements.iter().map(|p| p.id.clone()))
-                    .collect();
+        match self.frame_for(config) {
+            Some((frame, placements)) => {
                 self.relay
                     .pushing(&self.key, self.id, &self.push, &frame, placements);
-                self.sink.send(Message::Binary(frame)).await.is_ok()
+                self.send_frame(frame).await
             }
             None => true,
         }
     }
 
-    /// Writes `time` with `zone`, the clock read now, as the frame is encoded for writing.
-    async fn send_time(&mut self, zone: &Zone) -> bool {
+    /// Whether `applied` has asset messages to send on connecting (AC-16 b).
+    fn has_asset_work(&self, applied: Option<&Applied>) -> bool {
+        let (Some(state), Some(applied)) = (&self.assets, applied) else {
+            return false;
+        };
+        if self.frame_for(Some(&applied.config)).is_none() {
+            return false;
+        }
+        let plan = lock(state).plan(&applied.frames, &HashSet::new());
+        !plan.missing.is_empty() || plan.drop_first || !plan.stale.is_empty()
+    }
+
+    async fn send_drop(&mut self, names: &[String]) -> bool {
+        for chunk in names.chunks(panelator_wire::MAX_HELD_ASSETS) {
+            let frame = Bytes::from(encode(&BackendMessage::AssetDrop(AssetDrop {
+                names: chunk.to_vec(),
+            })));
+            if !self.send_frame(frame).await {
+                return false;
+            }
+        }
+        if let Some(state) = &self.assets {
+            let mut st = lock(state);
+            for n in names {
+                st.held.remove(n);
+            }
+        }
+        true
+    }
+
+    /// Sends `applied` to the board: its missing frames, then the config push, then a drop of what
+    /// the screen no longer uses (AC-16), with a newer apply or a refusal handled between chunks
+    /// (AC-17, AC-18).
+    async fn deliver(&mut self, applied: Option<Applied>) -> Delivery {
+        let out = self.deliver_inner(applied).await;
+        if let Some(state) = &self.assets {
+            let mut st = lock(state);
+            st.sending = None;
+            st.refused = false;
+        }
+        out
+    }
+
+    async fn deliver_inner(&mut self, applied: Option<Applied>) -> Delivery {
+        let mut applied = applied;
+        let mut gave_up: HashSet<String> = HashSet::new();
+        let mut resume: Option<(String, u32)> = None;
+        loop {
+            let Some(current) = applied.clone() else {
+                return Delivery::Done;
+            };
+            let Some(state) = self.assets.clone() else {
+                return if self.send_push(Some(&current.config)).await {
+                    Delivery::Done
+                } else {
+                    Delivery::Gone
+                };
+            };
+            if self.frame_for(Some(&current.config)).is_none() {
+                return Delivery::Done;
+            }
+            let Plan {
+                mut missing,
+                stale,
+                drop_first,
+            } = lock(&state).plan(&current.frames, &gave_up);
+            if let Some((name, _)) = &resume {
+                if let Some(at) = missing
+                    .iter()
+                    .position(|i| current.frames[*i].name == *name)
+                {
+                    let first = missing.remove(at);
+                    missing.insert(0, first);
+                } else {
+                    resume = None;
+                }
+            }
+            if resume.is_none() {
+                // An asset left over from before the newer apply is abandoned; its refusal, if
+                // any, already removed the name from `held`.
+                if let Some(state) = &self.assets {
+                    let mut st = lock(state);
+                    st.sending = None;
+                    st.refused = false;
+                }
+            }
+            if drop_first && !self.send_drop(&stale).await {
+                return Delivery::Gone;
+            }
+            let mut replan = false;
+            for index in missing {
+                let frames = &current.frames[index];
+                let start = match &resume {
+                    Some((name, offset)) if *name == frames.name => *offset,
+                    _ => 0,
+                };
+                resume = None;
+                match self.send_asset(frames, start).await {
+                    Step::Done => {}
+                    Step::Refused => {
+                        gave_up.insert(frames.name.clone());
+                    }
+                    Step::Newer(newer, offset) => {
+                        resume = Some((frames.name.clone(), offset));
+                        applied = newer;
+                        replan = true;
+                        break;
+                    }
+                    Step::Gone => return Delivery::Gone,
+                    Step::StoreFailed => return Delivery::StoreFailed,
+                }
+            }
+            if replan {
+                continue;
+            }
+            if !self.send_push(Some(&current.config)).await {
+                return Delivery::Gone;
+            }
+            if !drop_first && !stale.is_empty() && !self.send_drop(&stale).await {
+                return Delivery::Gone;
+            }
+            return Delivery::Done;
+        }
+    }
+
+    /// Sends one asset in full from `start`: a begin (at 0) and its chunks. Between two chunks the
+    /// waiting pings, `time`, `factory_reset` and close are written, a newer apply is looked for,
+    /// and a refusal from the board ends the asset.
+    async fn send_asset(&mut self, frames: &AppliedFrames, start: u32) -> Step {
+        let Some(state) = self.assets.clone() else {
+            return Step::Done;
+        };
+        if start == 0 {
+            let begin = BackendMessage::AssetBegin(AssetBegin {
+                name: frames.name.clone(),
+                width: frames.width,
+                height: frames.height,
+                frames: frames.frames,
+                bytes: frames.bytes,
+                sha256: base64url(&frames.sha256),
+            });
+            {
+                let mut st = lock(&state);
+                st.sent.insert(frames.name.clone());
+                st.sending = Some(frames.name.clone());
+                st.refused = false;
+            }
+            if !self.send_frame(Bytes::from(encode(&begin))).await {
+                return Step::Gone;
+            }
+        } else {
+            lock(&state).sending = Some(frames.name.clone());
+        }
+        let mut offset = start;
+        let mut window: (u32, Bytes) = (0, Bytes::new());
+        while offset < frames.bytes {
+            if let Some(step) = self.between_chunks(frames, offset).await {
+                // A newer apply keeps `sending` and `refused`: a refusal that arrives while the
+                // screen is planned anew still belongs to this asset (AC-18).
+                if !matches!(step, Step::Newer(..)) {
+                    lock(&state).sending = None;
+                }
+                return step;
+            }
+            if lock(&state).refused {
+                lock(&state).sending = None;
+                return Step::Refused;
+            }
+            let end = window.0 + u32::try_from(window.1.len()).unwrap_or(0);
+            if offset < window.0 || offset >= end {
+                let want = (frames.bytes - offset).min(ASSET_WINDOW_BYTES);
+                match self
+                    .relay
+                    .inner
+                    .store
+                    .read_frames(&self.key, &frames.name, u64::from(offset), u64::from(want))
+                    .await
+                {
+                    Ok(bytes) if !bytes.is_empty() => window = (offset, bytes),
+                    other => {
+                        let step = self.read_failed(frames, offset, other.err()).await;
+                        if !matches!(step, Step::Newer(..)) {
+                            lock(&state).sending = None;
+                        }
+                        return step;
+                    }
+                }
+            }
+            let from = (offset - window.0) as usize;
+            let len = (window.1.len() - from).min(ASSET_CHUNK_BYTES);
+            let chunk = BackendMessage::AssetChunk(AssetChunk {
+                offset,
+                data: window.1[from..from + len].to_vec(),
+            });
+            if !self.send_frame(Bytes::from(encode(&chunk))).await {
+                lock(&state).sending = None;
+                return Step::Gone;
+            }
+            offset += u32::try_from(len).unwrap_or(0);
+        }
+        let mut st = lock(&state);
+        st.sending = None;
+        if st.refused {
+            st.refused = false;
+            return Step::Refused;
+        }
+        st.held.insert(frames.name.clone(), frames.bytes);
+        Step::Done
+    }
+
+    /// A failed read of an asset's bytes: when the applied screen no longer names the frames the
+    /// relay goes on as for a newer apply, otherwise it closes with 1011 (AC-17).
+    async fn read_failed(
+        &mut self,
+        frames: &AppliedFrames,
+        offset: u32,
+        error: Option<StoreError>,
+    ) -> Step {
+        tracing::warn!(
+            board = %self.board,
+            asset = %frames.name,
+            "reading an asset from storage failed: {}",
+            error.map_or_else(|| "an empty read".into(), |e| e.to_string())
+        );
+        match self.relay.inner.store.applied(&self.key).await {
+            Ok(applied) => {
+                if applied
+                    .as_ref()
+                    .is_some_and(|a| a.frames.iter().any(|f| f.name == frames.name))
+                {
+                    Step::StoreFailed
+                } else {
+                    Step::Newer(applied, offset)
+                }
+            }
+            Err(_) => Step::StoreFailed,
+        }
+    }
+
+    /// What the connection owes between two chunks: pings, `time`, a message to send, a close, and
+    /// a newer apply. `Some` ends the asset.
+    async fn between_chunks(&mut self, frames: &AppliedFrames, offset: u32) -> Option<Step> {
+        loop {
+            match self.ctl.try_recv() {
+                Ok(Ctl::Ping) => {
+                    if self.sink.send(Message::Ping(Bytes::new())).await.is_err() {
+                        return Some(Step::Gone);
+                    }
+                }
+                Ok(Ctl::Send(frame)) => {
+                    if !self.send_frame(frame).await {
+                        return Some(Step::Gone);
+                    }
+                }
+                Ok(Ctl::Close(code)) => {
+                    let _ = self.sink.send(close_message(code)).await;
+                    return Some(Step::Gone);
+                }
+                Err(mpsc::error::TryRecvError::Disconnected) => return Some(Step::Gone),
+                Err(mpsc::error::TryRecvError::Empty) => break,
+            }
+        }
+        if self.time.wanted.swap(false, Ordering::SeqCst) {
+            match self.relay.inner.store.zone(&self.key).await {
+                Ok(zone) => {
+                    self.zone = zone;
+                    if !self.send_time().await {
+                        return Some(Step::Gone);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(board = %self.board, "reading the timezone failed: {e}");
+                    return Some(Step::StoreFailed);
+                }
+            }
+        }
+        if self.push.wanted.swap(false, Ordering::SeqCst) {
+            return match self.relay.inner.store.applied(&self.key).await {
+                Ok(applied) => {
+                    let _ = frames;
+                    Some(Step::Newer(applied, offset))
+                }
+                Err(e) => {
+                    tracing::warn!(board = %self.board, "reading the applied screen failed: {e}");
+                    Some(Step::StoreFailed)
+                }
+            };
+        }
+        None
+    }
+
+    /// Writes `time` with the zone last read, the clock read now, as the frame is encoded for
+    /// writing.
+    async fn send_time(&mut self) -> bool {
+        let zone = &self.zone;
         let frame = Bytes::from(encode(&BackendMessage::Time(Time {
             unix_ms: (self.relay.inner.clock)(),
             timezone: zone.timezone.clone(),
@@ -726,21 +1079,35 @@ impl Writer {
         self.sink.send(Message::Binary(frame)).await.is_ok()
     }
 
-    async fn run(mut self, first: Bytes, initial: Option<ScreenConfig>, zone: Zone) {
+    async fn run(mut self, first: Bytes, initial: Option<Applied>) {
         if self.sink.send(Message::Binary(first)).await.is_err() {
             return;
         }
-        if !self.send_push(initial.as_ref()).await {
-            return;
-        }
-        let mut last = zone;
-        if !self.send_time(&last).await {
-            return;
+        let mut failed = false;
+        if self.has_asset_work(initial.as_ref()) {
+            // `time` goes before the assets, so that the clock does not wait for images.
+            if !self.send_time().await {
+                return;
+            }
+            match self.deliver(initial).await {
+                Delivery::Done => {}
+                Delivery::Gone => return,
+                Delivery::StoreFailed => {
+                    failed = true;
+                    self.store_failed.notify_one();
+                }
+            }
+        } else {
+            if !self.send_push(initial.as_ref().map(|a| &a.config)).await {
+                return;
+            }
+            if !self.send_time().await {
+                return;
+            }
         }
         let every = self.relay.inner.cfg.time_interval;
         let mut hour = interval_at(Instant::now() + every, every);
         hour.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut failed = false;
         loop {
             tokio::select! {
                 biased;
@@ -762,9 +1129,14 @@ impl Writer {
                         continue;
                     }
                     match self.relay.inner.store.applied(&self.key).await {
-                        Ok(config) => {
-                            if !self.send_push(config.as_ref()).await { return }
-                        }
+                        Ok(applied) => match self.deliver(applied).await {
+                            Delivery::Done => {}
+                            Delivery::Gone => return,
+                            Delivery::StoreFailed => {
+                                failed = true;
+                                self.store_failed.notify_one();
+                            }
+                        },
                         Err(e) => {
                             tracing::warn!(
                                 board = %self.board,
@@ -781,8 +1153,8 @@ impl Writer {
                     }
                     match self.relay.inner.store.zone(&self.key).await {
                         Ok(zone) => {
-                            last = zone;
-                            if !self.send_time(&last).await { return }
+                            self.zone = zone;
+                            if !self.send_time().await { return }
                         }
                         Err(e) => {
                             tracing::warn!(
@@ -795,12 +1167,15 @@ impl Writer {
                     }
                 }
                 _ = hour.tick(), if !failed => {
-                    if !self.send_time(&last).await { return }
+                    if !self.send_time().await { return }
                 }
             }
         }
     }
 }
+
+/// The most of an asset the relay holds for a connection (spec 349 AC-17).
+const ASSET_WINDOW_BYTES: u32 = 262_144;
 
 #[allow(clippy::too_many_lines)] // the connection's steps, in order
 async fn run(relay: Relay, mut socket: WebSocket) {
@@ -869,6 +1244,13 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         } => (id, name, applied, zone),
     };
     let id = relay.fresh_id();
+    let assets = (name.is_some() && hello.assets.is_some()).then(|| {
+        let mut state = AssetState::default();
+        for held in hello.assets.iter().flatten() {
+            state.held.insert(held.name.clone(), held.bytes);
+        }
+        Arc::new(Mutex::new(state))
+    });
     let push = Arc::new(Push::default());
     let time = Arc::new(Push::default());
     let replaced = Arc::new(Notify::new());
@@ -944,8 +1326,10 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             push,
             time,
             store_failed: store_failed.clone(),
+            assets: assets.clone(),
+            zone,
         }
-        .run(first_frame, initial, zone),
+        .run(first_frame, initial),
     );
     let code = read_loop(
         &relay,
@@ -960,6 +1344,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             replaced: &replaced,
             released: &released,
             store_failed: &store_failed,
+            assets: assets.as_ref(),
         },
         &mut stop,
     )
@@ -1003,11 +1388,40 @@ async fn finish(
     }
 }
 
+/// Records a board's result for an asset (spec 349 AC-18): one that is not `stored` means the name
+/// is no longer held, and an asset still being sent is flagged so that its chunks end; a result for
+/// a name this connection did not send is ignored.
+fn note_result(
+    board: &str,
+    state: Option<&Arc<Mutex<AssetState>>>,
+    result: &panelator_wire::AssetResult,
+) {
+    let Some(state) = state else {
+        return;
+    };
+    let mut st = lock(state);
+    if !st.sent.contains(&result.name) || result.result == AssetOutcome::Stored {
+        return;
+    }
+    st.held.remove(&result.name);
+    if st.sending.as_deref() == Some(result.name.as_str()) {
+        st.refused = true;
+    }
+    drop(st);
+    tracing::warn!(
+        board,
+        asset = %result.name,
+        result = result.result.as_str(),
+        "the board did not store an asset"
+    );
+}
+
 /// What ends a connection from outside its reader.
 struct Signals<'a> {
     replaced: &'a Notify,
     released: &'a Notify,
     store_failed: &'a Notify,
+    assets: Option<&'a Arc<Mutex<AssetState>>>,
 }
 
 /// The connection a frame came from.
@@ -1046,6 +1460,9 @@ async fn read_loop(
                                 report @ (BoardMessage::WidgetLogs(_)
                                 | BoardMessage::WidgetError(_)),
                             ) => relay.accept(from.key, from.id, from.board, report),
+                            Ok(BoardMessage::AssetResult(result)) => {
+                                note_result(from.board, signals.assets, &result);
+                            }
                             Err(DecodeError::UnknownType(kind)) => {
                                 relay.inner.unknown_frames.fetch_add(1, Ordering::Relaxed);
                                 tracing::debug!(

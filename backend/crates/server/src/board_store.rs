@@ -1,8 +1,14 @@
 //! The store behind the relay's trait (spec 217 section 4, spec 232 AC-5).
 
-use panelator_relay::service::{BoardKey, BoardStore, BoxFuture, StoreError, Welcome, Zone};
-use panelator_screens::{HelloOutcome, Store};
-use panelator_wire::{Hello, ScreenConfig};
+use std::sync::Arc;
+
+use bytes::Bytes;
+use panelator_assets::{AssetStore, StoreError as FileError};
+use panelator_relay::service::{
+    Applied, AppliedFrames, BoardKey, BoardStore, BoxFuture, StoreError, Welcome, Zone,
+};
+use panelator_screens::{HelloOutcome, ResolvedApplied, Store};
+use panelator_wire::Hello;
 
 use crate::tz;
 
@@ -19,8 +25,26 @@ fn zone_of(timezone: String) -> Zone {
     }
 }
 
-/// The screen store as the relay sees it.
-pub struct RelayStore(pub Store);
+/// The screen store as the relay sees it, with the storage the applied frames are read from.
+pub struct RelayStore(pub Store, pub Option<Arc<dyn AssetStore>>);
+
+fn applied_of(r: ResolvedApplied) -> Applied {
+    Applied {
+        config: r.config,
+        frames: r
+            .frames
+            .into_iter()
+            .map(|f| AppliedFrames {
+                name: f.name,
+                width: f.width,
+                height: f.height,
+                frames: f.frames,
+                bytes: f.bytes,
+                sha256: f.sha256,
+            })
+            .collect(),
+    }
+}
 
 impl BoardStore for RelayStore {
     fn hello<'a>(
@@ -44,7 +68,7 @@ impl BoardStore for RelayStore {
                 } => Welcome::Board {
                     id: id.to_string(),
                     name,
-                    applied,
+                    applied: applied.map(applied_of),
                     zone: zone_of(timezone),
                 },
             })
@@ -73,12 +97,38 @@ impl BoardStore for RelayStore {
     fn applied<'a>(
         &'a self,
         key: &'a BoardKey,
-    ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<Applied>, StoreError>> {
         Box::pin(async move {
             self.0
                 .applied_by_key(key)
                 .await
+                .map(|r| r.map(applied_of))
                 .map_err(|e| StoreError(e.to_string()))
+        })
+    }
+
+    fn read_frames<'a>(
+        &'a self,
+        key: &'a BoardKey,
+        name: &'a str,
+        start: u64,
+        len: u64,
+    ) -> BoxFuture<'a, Result<Bytes, StoreError>> {
+        Box::pin(async move {
+            let files = self
+                .1
+                .as_ref()
+                .ok_or_else(|| StoreError("no asset storage".into()))?;
+            let row = self
+                .0
+                .applied_frames_of_key(key, name)
+                .await
+                .map_err(|e| StoreError(e.to_string()))?
+                .ok_or_else(|| StoreError("the frames are not applied".into()))?;
+            files
+                .read_range(&row.key, start, len)
+                .await
+                .map_err(|e: FileError| StoreError(e.to_string()))
         })
     }
 }

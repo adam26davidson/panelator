@@ -57,6 +57,7 @@ fn config_at(x: u16) -> ScreenConfig {
 
 fn hello(width: u16, height: u16) -> Hello {
     Hello {
+        assets: None,
         firmware_version: "0.4.1".into(),
         panel: Panel { width, height },
     }
@@ -145,7 +146,7 @@ fn auth_frame(key: &[u8], signature: &[u8]) -> Vec<u8> {
 #[derive(Default)]
 struct TestStore {
     hellos: Mutex<Vec<(BoardKey, Hello)>>,
-    applied: Mutex<Option<ScreenConfig>>,
+    applied: Mutex<Option<panelator_relay::Applied>>,
     /// The name every board of this store has; unclaimed when `None`.
     name: Mutex<Option<String>>,
     released: Mutex<HashSet<BoardKey>>,
@@ -167,6 +168,12 @@ struct TestStore {
     zone_gate: Option<Arc<Semaphore>>,
     /// Notified when a read of the zone has reached its gate.
     zone_entered: tokio::sync::Notify,
+    /// The bytes of the applied frames, by name.
+    data: Mutex<std::collections::HashMap<String, Vec<u8>>>,
+    /// When set, each read of frames fails.
+    read_fails: AtomicBool,
+    /// When set, each read of frames waits for a permit.
+    read_gate: Option<Arc<Semaphore>>,
 }
 
 fn berlin() -> Zone {
@@ -185,7 +192,7 @@ fn kolkata() -> Zone {
 
 impl TestStore {
     fn set(&self, config: Option<ScreenConfig>) {
-        *self.applied.lock().unwrap() = config;
+        *self.applied.lock().unwrap() = config.map(panelator_relay::Applied::from);
     }
     fn claim(&self, name: &str) {
         *self.name.lock().unwrap() = Some(name.to_owned());
@@ -252,7 +259,7 @@ impl BoardStore for TestStore {
     fn applied<'a>(
         &'a self,
         _key: &'a BoardKey,
-    ) -> BoxFuture<'a, Result<Option<ScreenConfig>, StoreError>> {
+    ) -> BoxFuture<'a, Result<Option<panelator_relay::Applied>, StoreError>> {
         Box::pin(async move {
             if let Some(gate) = &self.gate {
                 gate.acquire().await.unwrap().forget();
@@ -261,6 +268,30 @@ impl BoardStore for TestStore {
                 return Err(StoreError("the pool timed out".into()));
             }
             Ok(self.applied.lock().unwrap().clone())
+        })
+    }
+
+    fn read_frames<'a>(
+        &'a self,
+        _key: &'a BoardKey,
+        name: &'a str,
+        start: u64,
+        len: u64,
+    ) -> BoxFuture<'a, Result<Bytes, StoreError>> {
+        Box::pin(async move {
+            if let Some(gate) = &self.read_gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            if self.read_fails.load(Ordering::SeqCst) {
+                return Err(StoreError("storage is down".into()));
+            }
+            let data = self.data.lock().unwrap();
+            let file = data
+                .get(name)
+                .ok_or_else(|| StoreError("no such frames".into()))?;
+            let from = usize::try_from(start).unwrap().min(file.len());
+            let to = usize::try_from(start + len).unwrap().min(file.len());
+            Ok(Bytes::copy_from_slice(&file[from..to]))
         })
     }
 }
@@ -1636,4 +1667,550 @@ async fn a_stop_ends_a_follower_at_once() {
     relay.shutdown().await;
     let ended = timeout(Duration::from_secs(5), waiting).await.unwrap();
     assert_eq!(ended.unwrap(), None);
+}
+
+// ---- Assets (spec 349 AC-16 to AC-18) ----
+
+use panelator_relay::{Applied, AppliedFrames};
+use panelator_wire::{AssetOutcome, AssetResult, HeldAsset};
+
+const NAME_A: &str = "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11-8x8-contain";
+const NAME_B: &str = "0b8e5a2c-1d3f-4a6b-9c7d-8e9f0a1b2c3d-8x8-cover";
+
+/// `bytes` bytes of a pattern keyed by `seed`.
+fn pattern(seed: u8, bytes: usize) -> Vec<u8> {
+    (0..bytes)
+        .map(|i| u8::try_from(i % 251).unwrap().wrapping_add(seed))
+        .collect()
+}
+
+fn frames_of(name: &str, data: &[u8]) -> AppliedFrames {
+    let digest = ring::digest::digest(&ring::digest::SHA256, data);
+    AppliedFrames {
+        name: name.into(),
+        width: if data.len().is_multiple_of(12288) {
+            4096
+        } else {
+            u32::try_from(data.len() / 3).unwrap()
+        },
+        height: 1,
+        frames: if data.len().is_multiple_of(12288) {
+            u32::try_from(data.len() / 12288).unwrap()
+        } else {
+            1
+        },
+        bytes: u32::try_from(data.len()).unwrap(),
+        sha256: digest.as_ref().try_into().unwrap(),
+    }
+}
+
+impl TestStore {
+    /// An applied screen naming these frames, each with its bytes.
+    fn set_frames(&self, x: u16, frames: &[(&str, Vec<u8>)]) {
+        let mut data = self.data.lock().unwrap();
+        for (name, bytes) in frames {
+            data.insert((*name).into(), bytes.clone());
+        }
+        *self.applied.lock().unwrap() = Some(Applied {
+            config: config_at(x),
+            frames: frames.iter().map(|(n, d)| frames_of(n, d)).collect(),
+        });
+    }
+}
+
+fn assets_hello(held: &[(&str, u32)]) -> Vec<u8> {
+    encode(&BoardMessage::Hello(Hello {
+        assets: Some(
+            held.iter()
+                .map(|(n, b)| HeldAsset {
+                    name: (*n).into(),
+                    bytes: *b,
+                })
+                .collect(),
+        ),
+        firmware_version: "0.4.1".into(),
+        panel: Panel {
+            width: 64,
+            height: 32,
+        },
+    }))
+}
+
+async fn handshake_with(addr: SocketAddr, client: &Client, hello: Vec<u8>) -> Ws {
+    let mut ws = connect(addr).await;
+    send(&mut ws, hello).await;
+    let nonce = challenge(&mut ws).await;
+    send(&mut ws, client.auth(&nonce)).await;
+    ws
+}
+
+/// What a frame is, for asserting on the order.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    Claimed,
+    Time,
+    Push(u16),
+    Begin(String),
+    Chunk(u32, usize),
+    Drop(Vec<String>),
+}
+
+async fn seen(ws: &mut Ws) -> Seen {
+    match decode_backend_message(&binary(ws).await).unwrap() {
+        BackendMessage::Claimed(_) => Seen::Claimed,
+        BackendMessage::Time(_) => Seen::Time,
+        BackendMessage::ConfigPush(p) => Seen::Push(p.screen.placements[0].x),
+        BackendMessage::AssetBegin(b) => Seen::Begin(b.name),
+        BackendMessage::AssetChunk(c) => Seen::Chunk(c.offset, c.data.len()),
+        BackendMessage::AssetDrop(d) => Seen::Drop(d.names),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+/// Frames until and including the next config push.
+async fn until_push(ws: &mut Ws) -> Vec<Seen> {
+    let mut out = Vec::new();
+    loop {
+        let s = seen(ws).await;
+        let done = matches!(s, Seen::Push(_));
+        out.push(s);
+        if done {
+            return out;
+        }
+    }
+}
+
+fn chunks_of(bytes: usize, from: u32) -> Vec<Seen> {
+    let mut out = Vec::new();
+    let mut offset = from as usize;
+    while offset < bytes {
+        let len = (bytes - offset).min(16384);
+        out.push(Seen::Chunk(u32::try_from(offset).unwrap(), len));
+        offset += len;
+    }
+    out
+}
+
+async fn claimed_store() -> (Arc<TestStore>, Relay, SocketAddr) {
+    let store = Arc::new(TestStore::default());
+    store.claim("kitchen");
+    let (relay, addr) = start(store.clone(), fast()).await;
+    (store, relay, addr)
+}
+
+#[tokio::test]
+async fn missing_frames_come_in_order_before_the_push_and_time_comes_first() {
+    let (store, _relay, addr) = claimed_store().await;
+    let (a, b) = (pattern(1, 24576), pattern(2, 300));
+    store.set_frames(3, &[(NAME_A, a.clone()), (NAME_B, b.clone())]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    let mut want = vec![Seen::Claimed, Seen::Time, Seen::Begin(NAME_A.into())];
+    want.extend(chunks_of(a.len(), 0));
+    want.push(Seen::Begin(NAME_B.into()));
+    want.extend(chunks_of(b.len(), 0));
+    want.push(Seen::Push(3));
+    let mut got = Vec::new();
+    while got.len() < want.len() {
+        got.push(seen(&mut ws).await);
+    }
+    assert_eq!(got, want);
+}
+
+#[tokio::test]
+async fn a_chunk_carries_the_bytes_of_the_asset() {
+    let (store, _relay, addr) = claimed_store().await;
+    let a = pattern(9, 24576);
+    store.set_frames(3, &[(NAME_A, a.clone())]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    let _ = seen(&mut ws).await;
+    let _ = seen(&mut ws).await;
+    let BackendMessage::AssetBegin(begin) = decode_backend_message(&binary(&mut ws).await).unwrap()
+    else {
+        panic!("a begin")
+    };
+    let mut got = Vec::new();
+    while got.len() < a.len() {
+        let BackendMessage::AssetChunk(c) = decode_backend_message(&binary(&mut ws).await).unwrap()
+        else {
+            panic!("a chunk")
+        };
+        assert_eq!(c.offset as usize, got.len());
+        got.extend(c.data);
+    }
+    assert_eq!(got, a);
+    assert_eq!(
+        begin.sha256,
+        base64url(ring::digest::digest(&ring::digest::SHA256, &a).as_ref())
+    );
+    assert_eq!(begin.bytes as usize, a.len());
+}
+
+#[tokio::test]
+async fn held_frames_are_not_sent_again_and_the_order_is_todays() {
+    let (store, _relay, addr) = claimed_store().await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 99))]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[(NAME_A, 99)])).await;
+    assert_eq!(
+        [
+            seen(&mut ws).await,
+            seen(&mut ws).await,
+            seen(&mut ws).await
+        ],
+        [Seen::Claimed, Seen::Push(3), Seen::Time]
+    );
+}
+
+#[tokio::test]
+async fn a_hello_without_assets_gets_no_asset_message() {
+    let (store, _relay, addr) = claimed_store().await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 99))]);
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    assert_eq!(
+        [
+            seen(&mut ws).await,
+            seen(&mut ws).await,
+            seen(&mut ws).await
+        ],
+        [Seen::Claimed, Seen::Push(3), Seen::Time]
+    );
+}
+
+#[tokio::test]
+async fn what_the_screen_does_not_use_is_dropped_after_the_push_or_before_the_first_begin() {
+    let (store, _relay, addr) = claimed_store().await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 999))]);
+    let client = Client::generate();
+    // Within the budget: the push first, then the drop.
+    let mut ws = handshake_with(addr, &client, assets_hello(&[("old-frames", 2000)])).await;
+    let mut got = Vec::new();
+    for _ in 0..6 {
+        got.push(seen(&mut ws).await);
+    }
+    assert_eq!(
+        got,
+        [
+            Seen::Claimed,
+            Seen::Time,
+            Seen::Begin(NAME_A.into()),
+            Seen::Chunk(0, 999),
+            Seen::Push(3),
+            Seen::Drop(vec!["old-frames".into()])
+        ]
+    );
+    // Over the budget: the drop goes before the first begin.
+    store.set_frames(3, &[(NAME_B, pattern(1, 995_328))]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[("old-frames", 3_000_000)])).await;
+    assert_eq!(seen(&mut ws).await, Seen::Claimed);
+    assert_eq!(seen(&mut ws).await, Seen::Time);
+    assert_eq!(seen(&mut ws).await, Seen::Drop(vec!["old-frames".into()]));
+    assert_eq!(seen(&mut ws).await, Seen::Begin(NAME_B.into()));
+}
+
+fn gated() -> (Arc<TestStore>, Arc<Semaphore>) {
+    let gate = Arc::new(Semaphore::new(0));
+    let store = TestStore {
+        read_gate: Some(gate.clone()),
+        ..TestStore::default()
+    };
+    store.claim("kitchen");
+    (Arc::new(store), gate)
+}
+
+#[tokio::test]
+async fn a_newer_apply_between_chunks_keeps_or_abandons_the_asset() {
+    for keeps in [true, false] {
+        let (store, gate) = gated();
+        let (relay, addr) = start(store.clone(), fast()).await;
+        let big = pattern(1, 602_112);
+        store.set_frames(3, &[(NAME_A, big.clone())]);
+        let client = Client::generate();
+        gate.add_permits(1);
+        let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+        assert_eq!(seen(&mut ws).await, Seen::Claimed);
+        assert_eq!(seen(&mut ws).await, Seen::Time);
+        assert_eq!(seen(&mut ws).await, Seen::Begin(NAME_A.into()));
+        // The first window of 262144 bytes is read; its 16 chunks are written.
+        for i in 0..16u32 {
+            assert_eq!(seen(&mut ws).await, Seen::Chunk(i * 16384, 16384));
+        }
+        // The writer waits for the next window; a newer apply lands, then the read goes on.
+        if keeps {
+            store.set_frames(4, &[(NAME_A, big.clone())]);
+        } else {
+            store.set_frames(4, &[(NAME_B, pattern(2, 51))]);
+        }
+        assert!(relay.notify_applied(&client.public));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        gate.add_permits(10);
+        let rest = until_push(&mut ws).await;
+        if keeps {
+            // Finished, not begun again, and the push is the newer one.
+            let mut want = chunks_of(big.len(), 16 * 16384);
+            want.push(Seen::Push(4));
+            assert_eq!(rest, want);
+        } else {
+            // Abandoned: the next asset begins at once.
+            assert_eq!(
+                rest[0],
+                Seen::Chunk(16 * 16384, 16384),
+                "one more chunk may be in flight"
+            );
+            let begin = rest.iter().position(|s| matches!(s, Seen::Begin(_)));
+            assert!(begin.is_some(), "{rest:?}");
+            assert_eq!(rest.last(), Some(&Seen::Push(4)));
+            assert!(rest.len() < 40, "{}", rest.len());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_read_closes_with_1011_unless_the_screen_no_longer_names_the_asset() {
+    let (store, _relay, addr) = claimed_store().await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 36864))]);
+    store.read_fails.store(true, Ordering::SeqCst);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    assert_eq!(seen(&mut ws).await, Seen::Claimed);
+    assert_eq!(seen(&mut ws).await, Seen::Time);
+    assert_eq!(seen(&mut ws).await, Seen::Begin(NAME_A.into()));
+    assert_eq!(close_code(&mut ws).await, 1011);
+}
+
+#[tokio::test]
+async fn a_refusal_is_not_held_and_the_asset_is_sent_again_with_the_next_push() {
+    let (store, relay, addr) = claimed_store().await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 501))]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    let first = until_push(&mut ws).await;
+    assert_eq!(first.last(), Some(&Seen::Push(3)));
+    // A result for a name that was never sent is ignored.
+    let result = |name: &str, result| {
+        encode(&BoardMessage::AssetResult(AssetResult {
+            name: name.into(),
+            result,
+        }))
+    };
+    send(&mut ws, result("never-sent", AssetOutcome::Failed)).await;
+    send(&mut ws, result(NAME_A, AssetOutcome::NoSpace)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    store.set_frames(4, &[(NAME_A, pattern(1, 501))]);
+    assert!(relay.notify_applied(&client.public));
+    let again = until_push(&mut ws).await;
+    assert!(again.contains(&Seen::Begin(NAME_A.into())), "{again:?}");
+    assert_eq!(again.last(), Some(&Seen::Push(4)));
+    // A stored result keeps it held.
+    send(&mut ws, result(NAME_A, AssetOutcome::Stored)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    store.set_frames(5, &[(NAME_A, pattern(1, 501))]);
+    assert!(relay.notify_applied(&client.public));
+    assert_eq!(seen(&mut ws).await, Seen::Push(5));
+}
+
+#[tokio::test]
+async fn a_refusal_in_the_middle_of_an_asset_survives_a_newer_apply() {
+    let (store, gate) = gated();
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let big = pattern(1, 602_112);
+    store.set_frames(3, &[(NAME_A, big.clone())]);
+    let client = Client::generate();
+    gate.add_permits(1);
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    for _ in 0..3 {
+        let _ = seen(&mut ws).await; // claimed, time, begin
+    }
+    for _ in 0..16 {
+        let _ = seen(&mut ws).await;
+    }
+    // The board refuses at the begin; then a newer apply names the same frames.
+    send(
+        &mut ws,
+        encode(&BoardMessage::AssetResult(AssetResult {
+            name: NAME_A.into(),
+            result: AssetOutcome::NoSpace,
+        })),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    store.set_frames(4, &[(NAME_A, big.clone())]);
+    assert!(relay.notify_applied(&client.public));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.add_permits(100);
+    let rest = until_push(&mut ws).await;
+    assert_eq!(rest.last(), Some(&Seen::Push(4)));
+    // The next push that needs the asset sends it again, from its begin.
+    store.set_frames(5, &[(NAME_A, big)]);
+    assert!(relay.notify_applied(&client.public));
+    let again = until_push(&mut ws).await;
+    assert!(again.contains(&Seen::Begin(NAME_A.into())), "{again:?}");
+}
+
+#[tokio::test]
+async fn held_names_the_screen_does_not_use_are_dropped_on_connecting_when_nothing_is_missing() {
+    let (store, _relay, addr) = claimed_store().await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 99))]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[(NAME_A, 99), (NAME_B, 51)])).await;
+    assert_eq!(
+        [
+            seen(&mut ws).await,
+            seen(&mut ws).await,
+            seen(&mut ws).await,
+            seen(&mut ws).await
+        ],
+        [
+            Seen::Claimed,
+            Seen::Time,
+            Seen::Push(3),
+            Seen::Drop(vec![NAME_B.into()])
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refusal_survives_a_newer_apply_that_drops_first() {
+    let (store, gate) = gated();
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let big = pattern(1, 602_112);
+    let small = pattern(2, 98_304);
+    store.set_frames(3, &[(NAME_A, big.clone())]);
+    let client = Client::generate();
+    gate.add_permits(1);
+    // 2.8 MB held: with A alone the drop comes after the push.
+    let mut ws = handshake_with(addr, &client, assets_hello(&[("old-frames", 2_800_000)])).await;
+    for _ in 0..3 {
+        let _ = seen(&mut ws).await; // claimed, time, begin
+    }
+    for _ in 0..16 {
+        let _ = seen(&mut ws).await;
+    }
+    send(
+        &mut ws,
+        encode(&BoardMessage::AssetResult(AssetResult {
+            name: NAME_A.into(),
+            result: AssetOutcome::NoSpace,
+        })),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // A and B together no longer fit beside the old frames: the drop goes first.
+    store.set_frames(4, &[(NAME_A, big.clone()), (NAME_B, small.clone())]);
+    assert!(relay.notify_applied(&client.public));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.add_permits(100);
+    let rest = until_push(&mut ws).await;
+    let mut want = vec![
+        Seen::Chunk(16 * 16384, 16384),
+        Seen::Drop(vec!["old-frames".into()]),
+        Seen::Begin(NAME_B.into()),
+    ];
+    want.extend(chunks_of(small.len(), 0));
+    want.push(Seen::Push(4));
+    assert_eq!(rest, want);
+    // The next push that needs A sends it again from its begin.
+    store.set_frames(5, &[(NAME_A, big), (NAME_B, small)]);
+    assert!(relay.notify_applied(&client.public));
+    let again = until_push(&mut ws).await;
+    assert!(again.contains(&Seen::Begin(NAME_A.into())), "{again:?}");
+}
+
+#[tokio::test]
+async fn time_and_a_release_are_written_between_two_chunks() {
+    for release in [false, true] {
+        let (store, gate) = gated();
+        let (relay, addr) = start(store.clone(), fast()).await;
+        store.set_frames(3, &[(NAME_A, pattern(1, 602_112))]);
+        let client = Client::generate();
+        gate.add_permits(1);
+        let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+        for _ in 0..3 {
+            let _ = seen(&mut ws).await;
+        }
+        for _ in 0..16 {
+            let _ = seen(&mut ws).await;
+        }
+        // The writer waits for its next window.
+        if release {
+            assert!(relay.release(&client.public));
+        } else {
+            store.set_zone(kolkata());
+            assert!(relay.notify_timezone(&client.public));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        gate.add_permits(100);
+        assert_eq!(seen(&mut ws).await, Seen::Chunk(16 * 16384, 16384));
+        if release {
+            assert_eq!(
+                decode_backend_message(&binary(&mut ws).await),
+                Ok(BackendMessage::FactoryReset)
+            );
+            assert_eq!(close_code(&mut ws).await, 1000);
+        } else {
+            assert_eq!(seen(&mut ws).await, Seen::Time);
+            assert_eq!(seen(&mut ws).await, Seen::Chunk(17 * 16384, 16384));
+        }
+    }
+}
+
+/// Spec 233 AC-10 with spec 349 AC-17: a timezone read between two chunks is the connection's
+/// zone from then on, so the hourly `time` after the asset does not go back to the hello's.
+#[tokio::test]
+async fn a_timezone_set_in_the_middle_of_an_asset_is_the_one_the_hourly_time_carries() {
+    let (store, gate) = gated();
+    let cfg = RelayConfig {
+        time_interval: Duration::from_millis(1000),
+        ..fast()
+    };
+    let (relay, addr) = start(store.clone(), cfg).await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 602_112))]);
+    let client = Client::generate();
+    gate.add_permits(1);
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    assert_eq!(seen(&mut ws).await, Seen::Claimed);
+    assert_eq!(time_of(&mut ws).await.timezone, "Europe/Berlin");
+    assert_eq!(seen(&mut ws).await, Seen::Begin(NAME_A.into()));
+    for _ in 0..16 {
+        let _ = seen(&mut ws).await;
+    }
+    // The writer waits for its next window; the zone changes meanwhile.
+    store.set_zone(kolkata());
+    assert!(relay.notify_timezone(&client.public));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    gate.add_permits(100);
+    assert_eq!(seen(&mut ws).await, Seen::Chunk(16 * 16384, 16384));
+    assert_eq!(time_of(&mut ws).await.timezone, "Asia/Kolkata");
+    assert_eq!(until_push(&mut ws).await.last(), Some(&Seen::Push(3)));
+    // The interval's tick comes with no further read of the zone: it carries the one last read.
+    let hourly = time_of(&mut ws).await;
+    assert_eq!(hourly.timezone, "Asia/Kolkata");
+    assert_eq!(hourly.rule, kolkata().rule);
+}
+
+#[tokio::test]
+async fn a_failed_read_goes_on_when_the_screen_no_longer_names_the_asset() {
+    let (store, gate) = gated();
+    let (relay, addr) = start(store.clone(), fast()).await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 36864))]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    assert_eq!(seen(&mut ws).await, Seen::Claimed);
+    assert_eq!(seen(&mut ws).await, Seen::Time);
+    assert_eq!(seen(&mut ws).await, Seen::Begin(NAME_A.into()));
+    // The read of A fails after a newer apply replaced the screen.
+    let small = pattern(2, 51);
+    store.set_frames(4, &[(NAME_B, small.clone())]);
+    store.read_fails.store(true, Ordering::SeqCst);
+    gate.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    store.read_fails.store(false, Ordering::SeqCst);
+    gate.add_permits(100);
+    let _ = relay;
+    let rest = until_push(&mut ws).await;
+    assert_eq!(rest[0], Seen::Begin(NAME_B.into()), "{rest:?}");
+    assert_eq!(rest.last(), Some(&Seen::Push(4)));
 }

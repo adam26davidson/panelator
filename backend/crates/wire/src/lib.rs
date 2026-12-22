@@ -8,6 +8,7 @@
 //! schema cannot state, so a value that passes `validate` validates against its schema.
 
 pub mod api;
+mod assets;
 mod canonical;
 mod config_depth;
 pub mod emit;
@@ -19,11 +20,17 @@ mod report;
 mod screen;
 mod version;
 
+pub use assets::{
+    ASSET_CHUNK_BYTES, ASSET_NAME_PATTERN, BOARD_ASSET_BYTES, Fit, ImageAsset, ImageFrames,
+    MAX_ASSET_BYTES, MAX_ASSET_FRAMES, MAX_DELAY_MS, MAX_HELD_ASSETS, MAX_SCREEN_ASSETS,
+    MIN_DELAY_MS, frames_name, is_asset_name, is_uuid, shortest_delays,
+};
 pub use canonical::canonical_json;
 pub use manifest::{EventDeclaration, FeedDeclaration, Size, SizeConstraints, WidgetManifest};
 pub use message::{
-    Auth, BackendMessage, BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed,
-    ConfigPush, DecodeError, Hello, MAX_TIMEZONE_BYTES, MAX_TZ_RULE_BYTES, MAX_UNIX_MS,
+    AssetBegin, AssetChunk, AssetDrop, AssetOutcome, AssetResult, Auth, BackendMessage,
+    BoardMessage, BoardPlacement, BoardScreen, Challenge, ClaimCode, Claimed, ConfigPush,
+    DecodeError, HeldAsset, Hello, MAX_TIMEZONE_BYTES, MAX_TZ_RULE_BYTES, MAX_UNIX_MS,
     RelayMessage, Time, base64url, board_name_problems, decode_backend_message, decode_base64url,
     decode_board_message, encode, is_zone_name, timezone_problems,
 };

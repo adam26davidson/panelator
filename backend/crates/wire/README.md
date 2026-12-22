@@ -43,3 +43,13 @@ fails when the TypeScript differs from what the schemas generate or a fixture do
 - `tests/committed.rs`: the committed output is what Rust emits.
 - `tests/rules.rs`, `tests/messages.rs`, `tests/reports.rs` and the unit tests in `src/`: the rules, the CBOR form and the
   RFC 8785 form.
+
+## Assets (spec 349)
+
+`src/assets.rs` holds the limits (3 000 000 bytes a file, 3 500 000 held by a board, 512 frames, 32
+assets a screen, 64 held, 16 KiB chunks), the `ImageAsset` property value (`fit` defaults to
+`contain` and null is refused), `frames_name` (`<asset>-<width>x<height>-<fit>`) and
+`shortest_delays`. `Hello.assets`, `asset_result` (board to backend) and `asset_begin`,
+`asset_chunk`, `asset_drop` (backend to board) are in `src/message.rs`; the contract is documented
+on `AssetBegin`. The `asset-*` and `hello-assets*` fixtures are read by
+`firmware/scripts/gen_fixture_tables.py`.

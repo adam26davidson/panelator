@@ -79,3 +79,15 @@ that cannot cascade adds its own deletion to `delete_account`'s transaction and 
 
 `Store::sweep` (hourly, and at start) deletes sessions past `expires_at`, login links made over an
 hour ago and attempts past `expires_at` (AC-15).
+
+## Assets (spec 349)
+
+`assets` holds a board's uploads, `applied_frames` the frames its applied screen names (by name, in
+the screen's order, with size, frame count, hash and storage key), `boards.applied_resolved` the
+applied config with each image reference replaced by its frames, and `asset_trash` the storage
+keys to delete, each with the time it may be deleted. A key is listed an hour ahead before its file
+is written and taken off in the transaction that records it. An `AFTER DELETE` trigger on `assets`
+and on `applied_frames` lists a deleted row's key, due at once, so a release, a delete-account, the
+sweep's delete of boards and any later statement are covered. The crate records keys; the server
+deletes the files. Every transaction that writes a board's applied screen (an apply, a release, the
+delete of a screen) takes the board's row before any screen's row.

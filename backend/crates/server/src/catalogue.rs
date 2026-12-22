@@ -98,6 +98,36 @@ impl Catalogue {
         self.entries.values().map(|e| e.manifest.clone()).collect()
     }
 
+    /// The image properties of a widget's config (spec 349 AC-14): those at the top level of the
+    /// manifest's `config_schema` whose schema has `"x-picker": "image-asset"`. A picker named
+    /// deeper is not one.
+    #[must_use]
+    pub fn image_properties(&self, widget: &panelator_wire::WidgetRef) -> Vec<String> {
+        let key = (
+            widget.namespace.clone(),
+            widget.name.clone(),
+            widget.version.clone(),
+        );
+        let Some(entry) = self.entries.get(&key) else {
+            return Vec::new();
+        };
+        entry
+            .manifest
+            .config_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .map(|props| {
+                props
+                    .iter()
+                    .filter(|(_, schema)| {
+                        schema.get("x-picker") == Some(&Value::from("image-asset"))
+                    })
+                    .map(|(name, _)| name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Every problem of a screen write (AC-16): the name, `ScreenConfig::validate`, the panel
     /// against the board's, each placement's widget in the catalogue, its size against the
     /// manifest and its config against the manifest's `config_schema`.
@@ -152,6 +182,22 @@ impl Catalogue {
                         .into_iter()
                         .map(|p| Problem::new(format!("{at}{}", p.pointer), p.message)),
                 );
+            }
+            for property in self.image_properties(&placement.widget) {
+                match placement.config.get(&property) {
+                    None | Some(Value::Null) => {}
+                    Some(value) => {
+                        let ok =
+                            serde_json::from_value::<panelator_wire::ImageAsset>(value.clone())
+                                .is_ok_and(|a| a.validate().is_ok());
+                        if !ok {
+                            problems.push(Problem::new(
+                                format!("{at}/config/{property}"),
+                                "must be an image asset: {\"asset\": <upload id>, \"fit\": \"contain\", \"cover\" or \"stretch\" (optional)}",
+                            ));
+                        }
+                    }
+                }
             }
             let value = Value::Object(placement.config.clone());
             for error in entry.config.iter_errors(&value) {

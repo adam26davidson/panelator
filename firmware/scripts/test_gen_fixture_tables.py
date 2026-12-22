@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_fixture_tables import BOARD, CaseError, c_text, generate, rows  # noqa: E402
+from gen_fixture_tables import BACKEND, BOARD, CaseError, c_text, generate, rows  # noqa: E402
 
 REAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "schemas", "product", "fixtures")
 
@@ -132,6 +132,23 @@ class Reports(unittest.TestCase):
         out = generate(REAL)
         self.assertIn("fx_hello_count = 1;", out)
         self.assertNotIn("bytes_widget", out)
+
+
+class Assets(unittest.TestCase):
+    def test_asset_fixtures_give_no_row_and_plain_ones_still_do(self):
+        entries = [
+            {"file": "asset-begin.cbor", "schema": BACKEND, "expect": "accept"},
+            {"file": "asset-drop-empty.cbor", "schema": BACKEND, "expect": "reject"},
+            {"file": "asset-result.cbor", "schema": BOARD, "expect": "accept"},
+            {"file": "hello-assets.cbor", "schema": BOARD, "expect": "accept"},
+            {"file": "hello-assets-name-twice.cbor", "schema": BOARD, "expect": "reject"},
+            {"file": "hello.cbor", "schema": BOARD, "expect": "accept"},
+            {"file": "config-push-one-placement.cbor", "schema": BACKEND, "expect": "accept"},
+        ]
+        self.assertEqual(
+            [e["file"] for e in rows({"entries": entries})],
+            ["config-push-one-placement.cbor", "hello.cbor"],
+        )
 
 
 if __name__ == "__main__":

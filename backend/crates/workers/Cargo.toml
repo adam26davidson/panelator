@@ -1,0 +1,20 @@
+[package]
+name = "panelator-workers"
+description = "Decoding and transcoding of uploaded images and gifs (spec 349): no database, HTTP or relay."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+crc32fast = { workspace = true }
+gif = { workspace = true }
+image = { workspace = true }
+panelator-wire = { workspace = true }
+tokio = { workspace = true }
+zune-core = { workspace = true }
+zune-jpeg = { workspace = true }

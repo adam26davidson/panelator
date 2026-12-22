@@ -11,6 +11,7 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
+use panelator_assets::AssetStore;
 use panelator_auth::{Auth, AuthConfig, MailError, Mailer, Providers};
 use panelator_backend::RelayStore;
 use panelator_backend::accounts::ServerStore;
@@ -23,6 +24,7 @@ use panelator_wire::{
     Auth as WireAuth, BackendMessage, BoardMessage, Hello, Panel, base64url,
     decode_backend_message, decode_base64url, encode,
 };
+use panelator_workers::{Pool, PoolLimits};
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::Value;
@@ -105,6 +107,8 @@ pub struct Backend {
     pub store: Store,
     pub clock: TestClock,
     pub mailer: CaptureMailer,
+    /// The asset storage, when the backend has one.
+    pub assets: Option<Arc<dyn AssetStore>>,
     /// The default session cookie, `panelator_session=<token>`.
     pub cookie: String,
     stop: Option<oneshot::Sender<()>>,
@@ -168,18 +172,40 @@ pub async fn start_gated(
     cfg: RelayConfig,
     opening: Option<Arc<Barrier>>,
 ) -> Backend {
+    start_all(
+        pool,
+        catalogue,
+        allowed,
+        cfg,
+        opening,
+        None,
+        PoolLimits::default(),
+    )
+    .await
+}
+
+/// Every option: the asset storage and the workers' limits too (spec 349).
+pub async fn start_all(
+    pool: PgPool,
+    catalogue: Option<&Path>,
+    allowed: &[&str],
+    cfg: RelayConfig,
+    opening: Option<Arc<Barrier>>,
+    assets: Option<Arc<dyn AssetStore>>,
+    limits: PoolLimits,
+) -> Backend {
     let store = Store::from_pool(pool);
     let clock = TestClock(Arc::new(Mutex::new(OffsetDateTime::now_utc())));
     let mailer = CaptureMailer::default();
     let relay = Relay::new(
-        Arc::new(RelayStore(store.clone())),
+        Arc::new(RelayStore(store.clone(), assets.clone())),
         RelayConfig {
             close_grace: Duration::from_millis(300),
             ..cfg
         },
     );
     let auth = Auth::new(
-        ServerStore(store.clone(), relay.clone()),
+        ServerStore(store.clone(), relay.clone(), assets.clone()),
         mailer.clone(),
         AuthConfig {
             public_url: "http://backend.test".into(),
@@ -207,6 +233,8 @@ pub async fn start_gated(
             Arc::new(move || *c.0.lock().unwrap())
         },
         claim_misses: Arc::default(),
+        assets: assets.clone(),
+        workers: Pool::new(limits),
         opening,
     };
     let server = Server::bind("127.0.0.1:0".parse().unwrap(), None, router(state, &auth))
@@ -232,6 +260,7 @@ pub async fn start_gated(
         store,
         clock,
         mailer,
+        assets,
         cookie: String::new(),
         stop: Some(tx),
         done: Some(done),
@@ -322,6 +351,16 @@ pub async fn request_as(
     }
 }
 
+/// The default session cookie of the backend at `addr`.
+pub fn cookie_of(addr: SocketAddr) -> String {
+    COOKIES
+        .lock()
+        .unwrap()
+        .get(&addr)
+        .cloned()
+        .unwrap_or_default()
+}
+
 pub async fn get(addr: SocketAddr, path: &str) -> Answer {
     request(addr, "GET", path, &[], None).await
 }
@@ -403,6 +442,38 @@ pub async fn connect_as(addr: SocketAddr, player: &Player, width: u16, height: u
         .expect("connect")
         .0;
     let hello = BoardMessage::Hello(Hello {
+        assets: None,
+        firmware_version: "0.4.1".into(),
+        panel: Panel { width, height },
+    });
+    ws.send(Message::Binary(encode(&hello).into()))
+        .await
+        .unwrap();
+    let Some(BackendMessage::Challenge(c)) = next_message(&mut ws, Duration::from_secs(3)).await
+    else {
+        panic!("no challenge");
+    };
+    let nonce = decode_base64url(&c.nonce, 32).unwrap();
+    ws.send(Message::Binary(player.auth(&nonce).into()))
+        .await
+        .unwrap();
+    ws
+}
+
+/// [`connect_as`] with a hello that lists `held` (spec 349 AC-3).
+pub async fn connect_holding(
+    addr: SocketAddr,
+    player: &Player,
+    width: u16,
+    height: u16,
+    held: Vec<panelator_wire::HeldAsset>,
+) -> Ws {
+    let mut ws = connect_async(format!("ws://{addr}/relay"))
+        .await
+        .expect("connect")
+        .0;
+    let hello = BoardMessage::Hello(Hello {
+        assets: Some(held),
         firmware_version: "0.4.1".into(),
         panel: Panel { width, height },
     });

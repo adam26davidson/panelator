@@ -14,6 +14,8 @@ relay is `crates/relay/`.
 
 | Crate | What it is |
 |---|---|
+| `crates/assets/` | The storage of spec 349: the `AssetStore` interface, a filesystem store, an S3 store and an in-memory store for tests. See its [README](crates/assets/README.md). |
+| `crates/workers/` | The decoding, checking and transcoding of an upload into raw frames (spec 349), run in a bounded pool. See its [README](crates/workers/README.md). |
 | `crates/auth/` | Accounts and login of spec 231: the email link, Google and GitHub flows, the session cookie and its check, the mailers and the routes under `/api/v0/auth/`; it reaches the store through a trait the server implements. Sensitive path. See its [README](crates/auth/README.md). |
 | `crates/relay/` | The relay service of spec 217 (the endpoint a board dials, its hello and config push) and the WebSocket relay stub of spec 111, the HIL rig's traffic generator. See its [README](crates/relay/README.md). |
 | `crates/screens/` | The screen store of spec 217: boards, their screens and each board's applied screen in Postgres, its migrations and every SQL statement. See its [README](crates/screens/README.md). |
@@ -99,6 +101,18 @@ variables of Google and GitHub, all empty by default. With no SMTP URL the sign-
 the backend's log: read it with `docker compose -f backend/compose.yaml logs backend`. Boards belong
 to no account yet, so every account sees every board: keep the backend on a loopback address or a
 network you trust (see `crates/server/README.md`).
+
+**Uploaded images and gifs (spec 349).** The backend keeps the files of an upload and the frames it
+transcodes for a panel in storage you choose: a directory (`PANELATOR_ASSET_DIR`, by default the named
+volume `asset-data`, which the container's user can write) or an S3 bucket (`PANELATOR_ASSET_S3_BUCKET`
+with `PANELATOR_ASSET_S3_REGION`, and `PANELATOR_ASSET_S3_ENDPOINT` for a compatible service; set
+`PANELATOR_ASSET_DIR` empty to use a bucket). Naming both, a bucket without a region, or a directory
+that cannot be written is a start failure (exit 2). With neither, the backend starts, logs a warning,
+and the asset routes answer `unavailable` (503). S3 credentials are read from AWS's standard
+environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) or the instance's role, never
+from an option, and are never logged. The files and the database go together: back the volume (or
+the bucket) up when you back up Postgres, because a restored database that names files the storage
+no longer holds has frames it cannot send.
 
 **A certificate.** A board connects only over TLS. To serve TLS from the container, mount a
 directory holding the PEM certificate (with its chain) and key, and name the files as the container

@@ -352,13 +352,58 @@ pub enum BoardLiveEvent {
     },
 }
 
+/// An upload as the API lists it (spec 349 AC-20).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Asset {
+    /// The upload's id, a UUID.
+    pub id: String,
+    /// The name the owner gave it: 1 to 64 characters, no control character.
+    pub name: String,
+    /// The picture's width in pixels, after any EXIF orientation.
+    pub width: u32,
+    /// The picture's height in pixels.
+    pub height: u32,
+    /// The number of frames; 1 for a still image.
+    pub frames: u32,
+    /// The frames' delays, as in `ImageFrames`: empty for one frame.
+    pub delays_ms: Vec<u32>,
+    /// When it was uploaded, RFC 3339 in UTC.
+    pub created_at: String,
+    /// Whether the board's applied screen names it.
+    pub applied: bool,
+}
+
+/// A board's asset budget (spec 349 AC-10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetBudget {
+    /// The cap of one asset's frames, in bytes.
+    pub asset_bytes: u32,
+    /// The budget of a board's applied frames together, in bytes.
+    pub board_bytes: u32,
+    /// What the applied frames use now, in bytes.
+    pub used_bytes: u32,
+}
+
+/// `GET /api/v0/boards/{board}/assets`: the board's uploads and its budget.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetList {
+    /// The assets by name, then by creation.
+    pub assets: Vec<Asset>,
+    /// The board's budget.
+    pub budget: AssetBudget,
+}
+
 /// The body of every failure.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApiError {
     /// The code: `bad_request`, `forbidden_origin`, `not_found`, `method_not_allowed`, `stale`,
     /// `name_taken`, `too_many`, `payload_too_large`, `unsupported_media_type`, `invalid`,
-    /// `unavailable`, `unauthenticated`, `invalid_token` or `too_many_requests`.
+    /// `unavailable`, `unauthenticated`, `invalid_token`, `too_many_requests`, `library_full`,
+    /// `in_use` or `busy`.
     pub error: String,
     /// What went wrong, for a person.
     pub message: String,

@@ -17,6 +17,7 @@ const SCREEN: &str = r#"{"panel":{"width":64,"height":32},"placements":[{"id":"a
 
 fn hello() -> Vec<u8> {
     encode(&BoardMessage::Hello(Hello {
+        assets: None,
         firmware_version: "0.4.1".into(),
         panel: Panel {
             width: 64,

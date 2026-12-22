@@ -57,6 +57,10 @@ fn backend() -> Command {
         "PANELATOR_GOOGLE_CLIENT_SECRET",
         "PANELATOR_GITHUB_CLIENT_ID",
         "PANELATOR_GITHUB_CLIENT_SECRET",
+        "PANELATOR_ASSET_DIR",
+        "PANELATOR_ASSET_S3_BUCKET",
+        "PANELATOR_ASSET_S3_REGION",
+        "PANELATOR_ASSET_S3_ENDPOINT",
     ] {
         c.env_remove(var);
     }
@@ -162,6 +166,7 @@ async fn listens_and_stops_on_a_signal() {
         .await
         .unwrap();
     let hello = BoardMessage::Hello(Hello {
+        assets: None,
         firmware_version: "0.1.0".into(),
         panel: Panel {
             width: 8,
@@ -231,6 +236,38 @@ fn start_failures_exit_2() {
         (
             "a certificate without a key",
             vec!["--tls-cert".into(), "/nonexistent.pem".into()],
+            true,
+        ),
+        (
+            "both a directory and a bucket",
+            vec![
+                "--asset-dir".into(),
+                "/tmp".into(),
+                "--asset-s3-bucket".into(),
+                "b".into(),
+                "--asset-s3-region".into(),
+                "r".into(),
+            ],
+            true,
+        ),
+        (
+            "a bucket without a region",
+            vec!["--asset-s3-bucket".into(), "b".into()],
+            true,
+        ),
+        (
+            "a region without a bucket",
+            vec!["--asset-s3-region".into(), "r".into()],
+            true,
+        ),
+        (
+            "an endpoint without a bucket",
+            vec!["--asset-s3-endpoint".into(), "http://127.0.0.1:1".into()],
+            true,
+        ),
+        (
+            "an asset directory that is not there",
+            vec!["--asset-dir".into(), "/nonexistent/assets".into()],
             true,
         ),
         (

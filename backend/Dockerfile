@@ -33,6 +33,9 @@ COPY --from=build /out/panelator-backend /usr/local/bin/panelator-backend
 COPY --from=build /out/manifests /usr/share/panelator/manifests
 ENV PANELATOR_MANIFESTS=/usr/share/panelator/manifests \
     PANELATOR_LISTEN=0.0.0.0:8080
+# The asset files (spec 349); the compose file mounts a volume here. A named volume copies this
+# directory's owner, so the backend's user can write to it.
+RUN mkdir -p /var/lib/panelator/assets && chown 10001 /var/lib/panelator/assets
 USER 10001
 EXPOSE 8080
 ENTRYPOINT ["panelator-backend"]
