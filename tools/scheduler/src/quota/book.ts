@@ -10,6 +10,7 @@ import { listAgentStates } from "../standing/state.ts";
 import { record } from "../events/store.ts";
 import { listClaims } from "../state/claims.ts";
 import type { StatePaths } from "../state/paths.ts";
+import type { Notifier } from "../notify/types.ts";
 import type { UsageRecord } from "../state/runs.ts";
 import { ASTRA, STRONG_OPENAI_FALLBACK, type Harness, type Tier } from "../types.ts";
 import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
@@ -465,4 +466,32 @@ export async function quotaSummary(paths: StatePaths, now: Date): Promise<QuotaS
   const limits = Object.values(book.limits).filter((l) => Date.parse(l.resets_at) > now.getTime()).map(({ key, scope, resets_at, source }) => ({ key, scope, resets_at, source }));
   const waiting = await quotaWaiting(paths, now);
   return limits.length || waiting.length ? { limits, waiting } : null;
+}
+
+const pct = (x: number): string => `${Math.round(x * 100)}%`;
+
+/**
+ * Spec 373 AC-6: log and tell the maintainer, once, of a window whose spend a drift corrected. `reported` is set after
+ * the notifier answers, whatever its channel; an error of the notifier or the book propagates with it left false.
+ */
+export async function reportQuotaDrift(paths: StatePaths, d: { notifier: Notifier; log: Log }): Promise<void> {
+  const w = (await readBook(paths)).window;
+  const drift = w?.drift;
+  if (!w || !drift || drift.reported) return;
+  const behind = (w.runs ?? []).filter((r) => Date.parse(r.ended_at) <= Date.parse(drift.report_at)).map((r) => ({ run_id: r.run_id, cost_usd: r.cost_usd }));
+  d.log({
+    kind: "quota-drift", window_start: w.start, window_end: w.end, booked_usd: drift.booked_usd, capacity_usd: drift.capacity_usd,
+    utilization: drift.utilization, corrected_usd: drift.corrected_usd, run_id: drift.run_id, runs: behind,
+  });
+  const top = [...behind].sort((a, b) => b.cost_usd - a.cost_usd).slice(0, 5).map((r) => `${r.run_id} ${r.cost_usd.toFixed(2)} USD`).join(", ");
+  const text = [
+    `The quota book's window ending ${w.end} held ${drift.booked_usd.toFixed(2)} USD of spend against a capacity of ${drift.capacity_usd.toFixed(2)} USD (${pct(drift.booked_usd / drift.capacity_usd)}), but the account reported ${pct(drift.utilization)} used.`,
+    `The window's spend was corrected to ${drift.corrected_usd.toFixed(2)} USD from the report, and the window teaches the capacity nothing.`,
+    `${behind.length} runs make up the booked spend; the five highest: ${top || "none"}.`,
+  ].join(" ");
+  await d.notifier.notify({ issue: 0, gate: "infra", label: "quota-drift", text });
+  await update(paths, null, (book) => {
+    const cur = book.window;
+    if (cur?.drift && cur.start === w.start && cur.drift.detected_at === drift.detected_at) cur.drift.reported = true;
+  });
 }

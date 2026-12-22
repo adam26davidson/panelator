@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
+import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, reportQuotaDrift, waitAfterLimit } from "../src/quota/book.ts";
 import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -1019,7 +1019,7 @@ describe("the reported utilisation (spec 373 AC-3 to AC-5)", () => {
   });
   const run = (id: string, cost: number, started: string, ended: string, rate_limits?: ReturnType<typeof rl>, over: Partial<UsageRecord> = {}) =>
     usage({ run_id: id, cost_usd: cost, started_at: T(started), ended_at: T(ended), ...(rate_limits ? { rate_limits } : {}), ...over });
-  const obs = (paths: ReturnType<typeof setup>, u: UsageRecord, j = ok, opts = {}) => observeRun(paths, u, j, new Date(u.ended_at), undefined, opts);
+  const obs = (paths: ReturnType<typeof setup>, u: UsageRecord, j: typeof ok | ReturnType<typeof limited> = ok, opts = {}) => observeRun(paths, u, j, new Date(u.ended_at), undefined, opts);
 
   describe("AC-3 the reported reset ends the window", () => {
     it("moves the end to the earlier reset, and the next run after it opens a new window", async () => {
@@ -1156,11 +1156,69 @@ describe("the reported utilisation (spec 373 AC-3 to AC-5)", () => {
       expect(l).toMatchObject({ key: "claude", scope: "session", resets_at: "2026-12-22T18:30:00.000Z" });
       const b = await readBook(bad);
       expect(b.capacity.map((o) => o.kind)).toEqual(["hit"]);
-      expect(b.capacity[0].run_id).toBe("fixture-hit");
+      expect((b.capacity[0] as { run_id: string }).run_id).toBe("fixture-hit");
       expect(b.window).toMatchObject({ sampled: true, end: "2026-12-22T18:30:00.000Z" });
       const good = await book({ spent: 14 });
       await obs(good, run("n", 1, "17:00", "17:10"), MSG);
       expect((await readBook(good)).capacity.map((o) => o.kind).sort()).toEqual(["hit", "hit"]);
     });
+  });
+});
+
+describe("reportQuotaDrift (spec 373 AC-6)", () => {
+  const FM = "claude-fable-5-2";
+  const drift = { detected_at: "2026-12-22T17:20:00.000Z", run_id: "d", report_at: "2026-12-22T17:15:00.000Z", booked_usd: 43, capacity_usd: 50, utilization: 0.24, resets_at: "2026-12-22T18:00:00.000Z", corrected_usd: 12, reported: false };
+  const entries = [1, 2, 3, 4, 5, 6, 7].map((i) => ({ run_id: `r${i}`, cost_usd: i === 7 ? 1 : i * 3, ended_at: `2026-12-22T16:${10 + i}:00.000Z` }));
+  async function drifted(extra: Record<string, unknown> = { drift }) {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({
+      capacity: [], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, costs: {}, in_flight: {},
+      window: { start: "2026-12-22T15:48:00.000Z", end: "2026-12-22T18:00:00.000Z", spent_usd: 14, sampled: false, model_spend_usd: { [FM]: 14 }, runs: [...entries, { run_id: "late", cost_usd: 9, ended_at: "2026-12-22T17:30:00.000Z" }], ...extra },
+    }));
+    return paths;
+  }
+  const sinks = (answer: () => Promise<{ channel: string } | void> = async () => ({ channel: "telegram" })) => {
+    const sent: unknown[] = [], logged: Record<string, unknown>[] = [];
+    return { sent, logged, d: { notifier: { notify: async (n: unknown) => { sent.push(n); return answer() as never; } }, log: (r: Record<string, unknown>) => { logged.push(r); } } };
+  };
+
+  it("logs and sends once, naming the numbers and the five dearest runs, then nothing", async () => {
+    const paths = await drifted(); const k = sinks();
+    await reportQuotaDrift(paths, k.d);
+    expect(k.logged).toEqual([{ kind: "quota-drift", window_start: "2026-12-22T15:48:00.000Z", window_end: "2026-12-22T18:00:00.000Z", booked_usd: 43, capacity_usd: 50, utilization: 0.24, corrected_usd: 12, run_id: "d", runs: entries.map(({ run_id, cost_usd }) => ({ run_id, cost_usd })) }]);
+    expect(k.sent).toHaveLength(1);
+    const n = k.sent[0] as { issue: number; gate: string; label: string; text: string };
+    expect(n).toMatchObject({ issue: 0, gate: "infra", label: "quota-drift" });
+    for (const s of ["2026-12-22T18:00:00.000Z", "43.00", "50.00", "86%", "24%", "12.00", "7 runs", "r6 18.00", "r5 15.00", "r4 12.00", "r3 9.00", "r2 6.00"]) expect(n.text).toContain(s);
+    expect(n.text).not.toContain("r1 3.00");
+    expect(n.text).not.toContain("late");
+    expect(n.text).not.toContain("@");
+    expect((await readBook(paths)).window!.drift!.reported).toBe(true);
+    await reportQuotaDrift(paths, k.d);
+    expect(k.sent).toHaveLength(1); expect(k.logged).toHaveLength(1);
+  });
+  it("sets reported when the rate limiter suppresses the notice", async () => {
+    const paths = await drifted(); const k = sinks(async () => ({ channel: "suppressed" }));
+    await reportQuotaDrift(paths, k.d);
+    expect((await readBook(paths)).window!.drift!.reported).toBe(true);
+  });
+  it("leaves reported false when the notifier throws, and tries again", async () => {
+    const paths = await drifted(); let fail = true;
+    const k = sinks(async () => { if (fail) { fail = false; throw new Error("chat down"); } return { channel: "telegram" }; });
+    await expect(reportQuotaDrift(paths, k.d)).rejects.toThrow("chat down");
+    expect((await readBook(paths)).window!.drift!.reported).toBe(false);
+    await reportQuotaDrift(paths, k.d);
+    expect((await readBook(paths)).window!.drift!.reported).toBe(true);
+    expect(k.sent).toHaveLength(2);
+  });
+  it("does nothing without a drift or with one reported", async () => {
+    for (const extra of [{}, { drift: { ...drift, reported: true } }]) {
+      const k = sinks();
+      await reportQuotaDrift(await drifted(extra), k.d);
+      expect(k.sent).toEqual([]); expect(k.logged).toEqual([]);
+    }
+    const k = sinks();
+    await reportQuotaDrift(setup(), k.d);
+    expect(k.sent).toEqual([]);
   });
 });
