@@ -110,7 +110,8 @@ function trailOf(db: DatabaseSync | null, issue: number): Transition[] {
     });
     const start = all.findLast((t) => t.from === "claimed");
     if (!start) return [];
-    return all.filter((t) => Date.parse(t.at) >= Date.parse(start.at));
+    // The chain's start leads the trail, whatever its place among the kept transitions.
+    return [start, ...all.filter((t) => t !== start && Date.parse(t.at) >= Date.parse(start.at))];
   } catch { return []; }
 }
 
@@ -136,33 +137,34 @@ async function current(ctx: ConsoleStateContext, now: Date, usage: UsageRecord[]
   for (const c of claims) {
     const s = c.state;
     if (!WORKING.has(s.stage)) continue;
-    const mine = usage.filter((u) => u.issue === c.issue && u.started_at >= c.started_at).sort((a, b) => a.started_at.localeCompare(b.started_at));
+    const trail = trailOf(db, c.issue);
+    // Spec 368: the summary start is the chain's start, else the claim's own start when history is unavailable.
+    const summaryStart = trail[0]?.at ?? c.started_at;
+    const mine = usage.filter((u) => u.issue === c.issue && Date.parse(u.started_at) >= Date.parse(summaryStart))
+      .sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at));
     const track = s.track === "issue" ? null : s.track;
     let stages: { name: string; status: Status }[];
     if (track) stages = [{ name: track, status: "running" }];
     else {
       const asking = s.stage === "question-check" ? (s.askingStage ?? s.conversation?.asking ?? s.resumeStage ?? null) : null;
       const at = s.stage === "claimed" ? 0 : STAGES.indexOf(asking ?? s.stage);
-      const trail = trailOf(db, c.issue);
-      const start = trail[0]?.at;
-      const runs = start === undefined ? mine
-        : usage.filter((u) => u.issue === c.issue && Date.parse(u.started_at) >= Date.parse(start)).sort((a, b) => a.started_at.localeCompare(b.started_at));
       stages = STAGES.map((name, i) => {
         if (i === at) return { name, status: "running" as const };
         if (i > at) return { name, status: "pending" as const };
-        if (trail.length) return { name, status: pastStatus(name, trail, runs) };
+        if (trail.length) return { name, status: pastStatus(name, trail, mine) };
         const last = mine.filter((u) => u.stage === name).at(-1);
         return { name, status: last && last.outcome !== "ok" ? ("failed" as const) : ("done" as const) };
       });
     }
     out.push({
       issue: c.issue, title: titles.get(c.issue)?.title ?? "", stage: track ?? s.stage, stages, model: mine.at(-1)?.model ?? "",
-      started_at: c.started_at, elapsed_s: Math.max(0, Math.round((now.getTime() - Date.parse(c.started_at)) / 1000)),
+      started_at: summaryStart, elapsed_s: Math.max(0, Math.round((now.getTime() - Date.parse(summaryStart)) / 1000)),
       cost_usd: mine.reduce((n, u) => n + (u.cost_usd ?? 0), 0),
       ...(s.pr ? { pr: s.pr.number } : {}),
     });
   }
-  return out;
+  return out.map((o, i) => ({ o, i, t: Date.parse(o.started_at) }))
+    .sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.o);
 }
 
 function tile(report: MetricReport | null, name: string): number | null {
@@ -247,8 +249,9 @@ async function buildFullState(ctx: ConsoleStateContext) {
 
 async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync | null) {
   const report = metricsReport(ctx, now, db);
-  const records = await usageSince(ctx, new Date(now.getTime() - 30 * DAY));
-  const cur = await current(ctx, now, records, db).catch(() => []);
+  const loaded = await loadUsage(ctx);
+  const records = loaded.filter((l) => l.mtimeMs >= now.getTime() - 30 * DAY).map((l) => l.record);
+  const cur = await current(ctx, now, loaded.map((l) => l.record), db).catch(() => []);
   const cost = await readCost(ctx.paths).catch(() => null);
   const cap = await ctx.parameters.read("aws_cap_usd").then((v) => (typeof v.value === "number" ? v.value : null)).catch(() => null);
   const titles = ctx.issues?.() ?? new Map();
@@ -292,16 +295,16 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
   };
 }
 
-/** The usage records written since `since` (a record's file is written when its run ends). */
-async function usageSince(ctx: ConsoleStateContext, since: Date): Promise<UsageRecord[]> {
+/** Every readable usage record with its file's modification time; the caller applies any window (the standing agents' 30 days, spec 368 AC-5). */
+async function loadUsage(ctx: ConsoleStateContext): Promise<{ record: UsageRecord; mtimeMs: number }[]> {
   let names: string[];
   try { names = (await readdir(ctx.paths.usage)).filter((n) => n.endsWith(".json")); } catch { return []; }
-  const out: UsageRecord[] = [];
+  const out: { record: UsageRecord; mtimeMs: number }[] = [];
   for (const n of names) {
     try {
-      if ((await stat(join(ctx.paths.usage, n))).mtimeMs < since.getTime()) continue;
-      const u = await readUsageRecord(ctx.paths, n.slice(0, -5));
-      if (u) out.push(u);
+      const mtimeMs = (await stat(join(ctx.paths.usage, n))).mtimeMs;
+      const record = await readUsageRecord(ctx.paths, n.slice(0, -5));
+      if (record) out.push({ record, mtimeMs });
     } catch { /* an unreadable record is skipped */ }
   }
   return out;
