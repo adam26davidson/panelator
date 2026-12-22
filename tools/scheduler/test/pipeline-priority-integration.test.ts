@@ -16,6 +16,7 @@ import { issue, routes, setup, settled, waitFor, type Drive } from "./helpers/lo
 const STOP = "stops-pipeline";
 /** One step of the real driver per claim: the plan run and its transition. */
 const acks: string[] = [];
+let steps = 1;
 const oneStep: Drive = async (d, claim, isStopping) => {
   let n = 0;
   // Record each successful-spawn acknowledgement in memory, in order, on its way to the coordinator.
@@ -28,13 +29,14 @@ const oneStep: Drive = async (d, claim, isStopping) => {
       return { started: () => { acks.push(`${claim.issue}:${claim.state.stage}`); g.started(); }, notStarted: () => g.notStarted() };
     },
   };
-  return driveChain({ ...d, ...(priority ? { priority: priority as never } : {}) }, claim, (c) => (n++ === 0 ? isStopping(c) : true));
+  return driveChain({ ...d, ...(priority ? { priority: priority as never } : {}) }, claim, (c) => (n++ < steps ? isStopping(c) : true));
 };
 
 async function world(labels: Record<number, string[]>, preparationDelayMs: Record<number, number>) {
   const list = [8, 7].map((n) => issue(n, labels[n]));
   const h = await setup(routes(list, { 7: labels[7], 8: labels[8] }), 2, oneStep);
   acks.length = 0;
+  steps = 1;
   h.deps.adapterFor = () => scriptedAdapter({ plan: [plan, plan] });
   // The preparation of a claim's launch (the host-space read) is asynchronous and slower for some issues.
   h.deps.freeSpace = async (path: string) => {
@@ -334,4 +336,47 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
     expect(w.rec.indexOf("ordinary:plan")).toBeGreaterThan(w.rec.indexOf("stopper:review"));
     expect(w.rec.indexOf("ordinary:plan")).toBeLessThan(w.rec.indexOf("stopper:review:security"));
   }, 180_000);
+});
+
+// Spec 370 AC-2, AC-8: the production Scheduler ticks over a stopper whose launch is still preparing and an ordinary paused
+// issue whose answer has arrived. The observation is the successful-spawn acknowledgement the runner forwards.
+describe("an answered ordinary continuation does not spawn before a preparing stopper (spec 370 AC-2, AC-8; Scheduler-wired)", () => {
+  const run = async (stopper: boolean) => {
+    const { writePaused: wp } = await import("../src/state/paused.ts");
+    const { ME, BOT_LOGIN, comment, pausedState, record } = await import("./helpers/loop-harness.ts");
+    const labels8 = ["validated", "in-progress", "class:product", ...(stopper ? [STOP] : [])];
+    const comments = { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Use the file store.")] };
+    const list = [issue(7, ["validated", "in-progress", "class:product", "needs-decision"]), issue(8, labels8)];
+    const h = await setup(routes(list, { 7: ["validated", "in-progress", "class:product", "needs-decision"], 8: labels8 }, comments), 2, oneStep);
+    acks.length = 0;
+    steps = 2; // the first step applies the answered event; the second launches the plan run
+    h.deps.adapterFor = () => scriptedAdapter({ plan: [plan, plan, plan] });
+    h.deps.freeSpace = async (path: string) => {
+      if (/issue-8/.test(path)) await new Promise((r) => setTimeout(r, 400));
+      return { bytes: 20 * 2 ** 30, inodes: 1e6 };
+    };
+    const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, 8);
+    await writeClaim(h.paths, { issue: 8, state: { ...initialChainState(8), stage: "plan" }, worktree: wt.path, started_at: "2026-10-12T10:00:00Z", last_activity_at: h.deps.now().toISOString(), run_id: null });
+    await wp(h.paths, record({ issue: 7, state: { ...pausedState(), ...initialChainState(7), stage: "paused", askingStage: "plan", question: { ...record().question, kind: "capability" } } as never, question: { ...record().question, kind: "capability" }, nonce: "nonce-7" }));
+    h.allowErrors(/.*/);
+    await h.s.tick();
+    await waitFor({ "a child spawned": () => acks.length >= 1 });
+    await waitFor({ "the first child spawned": () => acks.length >= 1 });
+    await settled(h.s);
+    // the episode ends (the label goes) and a later tick serves whatever was held
+    (list[1] as { labels: unknown[] }).labels = list[1].labels.filter((l: { name: string }) => l.name !== STOP);
+    await h.s.tick();
+    await waitFor({ "the answered resume spawned": () => acks.some((a) => a.startsWith("7:")) });
+    const order = [...acks];
+    await settled(h.s);
+    return order;
+  };
+
+  it("serves the labelled stopper's child first; unlabelled, both spawn (control)", async () => {
+    const held = await run(true);
+    // the answered claim's drive acknowledges under its pre-event stage ("paused")
+    expect(held.map((a) => a.split(":")[0])).toEqual(["8", "7"]);
+    // control: with no label both children spawn (the resume is not left unlaunched)
+    expect((await run(false)).map((a) => a.split(":")[0]).sort()).toEqual(["7", "8"]);
+  }, 60_000);
 });
