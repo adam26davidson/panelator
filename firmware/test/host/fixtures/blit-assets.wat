@@ -1,0 +1,13 @@
+(module
+  (import "panelator" "draw_fill" (func $fill (param i32)))
+  (import "panelator" "draw_image" (func $image (param i32 i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1 4)
+  (data (i32.const 0) "pic")
+  (func (export "pn_abi_version") (result i32) i32.const 1)
+  (func (export "pn_update_hz") (result i32) i32.const 1)
+  (func (export "pn_width") (result i32) i32.const 4)
+  (func (export "pn_height") (result i32) i32.const 4)
+  (func (export "pn_init"))
+  (func (export "pn_update") (param i64)
+    (call $fill (i32.const 0))
+    (drop (call $image (i32.const 0) (i32.const 3) (i32.wrap_i64 (i64.and (local.get 0) (i64.const 1))) (i32.const 0) (i32.const 0)))))

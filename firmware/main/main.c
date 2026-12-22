@@ -28,8 +28,8 @@
 #if CONFIG_PANELATOR_PORTAL_DIAG
 #include "net.h"
 #endif
-#include "provisioning/wipe.h"
 #include "pn_assets.h"
+#include "provisioning/wipe.h"
 #include "relay.h"
 #include "render.h"
 #include "storage.h"
