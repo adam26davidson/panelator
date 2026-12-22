@@ -57,6 +57,16 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
   runs read the console and the frame hashes; nobody sees a panel, and the
   dev-log says so.
 - **Raising the budget, or a second budget** (AC-14).
+- **Any design decision.** The domain is firmware, so the spec has no UI
+  design section and gets no design stage. The board draws the three scenes
+  of 0.2 exactly as the design of
+  [spec 347](../347-abi-fonts-and-host-animations/spec.md) on `main`
+  (`specs/347-abi-fonts-and-host-animations/design/`, screens `conf-fonts`,
+  `conf-scroll` and `conf-fade`) and that spec's golden frames show them;
+  AC-10 holds the board to those hashes. The two scenes of AC-12 are
+  measurement loads made of test modules, run on a rig with no panel; no
+  product widget, no page of the web app and no frame a user's board draws
+  changes.
 
 ## 3. Acceptance criteria
 
@@ -392,18 +402,6 @@ spec does not change.
   widgets/, web/ or backend/; and that the only change to the document is
   AC-15's sentence.
 
-## 6. UI design
-
-Screens: none
-
-The board draws the three scenes of 0.2 exactly as the design of
-[spec 347](../347-abi-fonts-and-host-animations/spec.md) on `main`
-(`specs/347-abi-fonts-and-host-animations/design/`, screens `conf-fonts`,
-`conf-scroll` and `conf-fade`) and that spec's golden frames show them; AC-10
-holds the board to those hashes. The two scenes of AC-12 are measurement
-loads made of test modules, run on a rig with no panel; no product widget, no
-page of the web app and no frame a user's board draws changes.
-
-## 7. Open decisions
+## 6. Open decisions
 
 None.
