@@ -51,6 +51,10 @@ pub struct AppState {
     pub clock: Clock,
     /// When each account's claims were answered `not_found`, in memory (spec 232 AC-8).
     pub claim_misses: Arc<Mutex<HashMap<Uuid, VecDeque<OffsetDateTime>>>>,
+    /// The asset storage, `None` when `serve` was given none (spec 349 AC-6).
+    pub assets: Option<Arc<dyn panelator_assets::AssetStore>>,
+    /// The one entry of every decode and transcode (spec 349 AC-13).
+    pub workers: panelator_workers::Pool,
     /// Only a test sets it: a `live` stream, its follower registered and nothing of it yet sent,
     /// waits on it twice, so the test can act between the two.
     pub opening: Option<Arc<Barrier>>,
@@ -64,16 +68,16 @@ const CLAIM_MISSES_PER_HOUR: usize = 10;
 pub struct Failure(StatusCode, ApiError);
 
 impl Failure {
-    fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Self {
         Self(status, ApiError::new(code, message))
     }
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
     }
-    fn not_found(message: impl Into<String>) -> Self {
+    pub(crate) fn not_found(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", message)
     }
-    fn invalid(problems: Vec<Problem>) -> Self {
+    pub(crate) fn invalid(problems: Vec<Problem>) -> Self {
         let n = problems.len();
         let mut e = ApiError::new(
             "invalid",
@@ -118,6 +122,25 @@ impl From<StoreError> for Failure {
                     panelator_screens::MAX_SCREENS
                 ),
             ),
+            StoreError::LibraryFull => Self::new(
+                StatusCode::CONFLICT,
+                "library_full",
+                "the board holds as many assets, or as many bytes of them, as it may",
+            ),
+            StoreError::InUse => Self::new(
+                StatusCode::CONFLICT,
+                "in_use",
+                "the applied screen names the asset; apply another screen first",
+            ),
+            StoreError::AssetGone(_) => Self::invalid(vec![Problem::new(
+                "/config/placements",
+                "an asset the screen names was deleted meanwhile",
+            )]),
+            StoreError::FramesChanged => Self::new(
+                StatusCode::CONFLICT,
+                "stale",
+                "the applied frames changed meanwhile; try again",
+            ),
             StoreError::PanelChanged => Self::invalid(vec![Problem::new(
                 "/config/panel",
                 "the board's panel changed since the screen was checked",
@@ -142,9 +165,9 @@ impl From<StoreError> for Failure {
     }
 }
 
-type ApiResult<T> = Result<T, Failure>;
+pub(crate) type ApiResult<T> = Result<T, Failure>;
 
-fn json<T: Serialize>(status: StatusCode, value: &T) -> Response {
+pub(crate) fn json<T: Serialize>(status: StatusCode, value: &T) -> Response {
     (status, axum::Json(value)).into_response()
 }
 
@@ -156,7 +179,7 @@ pub(crate) fn stamp(t: OffsetDateTime) -> String {
 
 /// The path parameters, with axum's rejection (a segment whose percent-decoding is not UTF-8, for
 /// one) answered as `bad_request` in the API's error body (AC-13).
-struct Path<T>(T);
+pub(crate) struct Path<T>(pub T);
 
 impl<T, S> FromRequestParts<S> for Path<T>
 where
@@ -173,11 +196,11 @@ where
     }
 }
 
-fn id(text: &str) -> ApiResult<Uuid> {
+pub(crate) fn id(text: &str) -> ApiResult<Uuid> {
     Uuid::parse_str(text).map_err(|_| Failure::bad_request(format!("{text:?} is not a UUID")))
 }
 
-fn body<T: DeserializeOwned>(bytes: &Bytes) -> ApiResult<T> {
+pub(crate) fn body<T: DeserializeOwned>(bytes: &Bytes) -> ApiResult<T> {
     serde_json::from_slice(bytes).map_err(|e| Failure::bad_request(e.to_string()))
 }
 
@@ -338,12 +361,11 @@ async fn apply(
     if !problems.is_empty() {
         return Err(Failure::invalid(problems));
     }
-    let at = st
-        .store
-        .apply(board, screen, request.revision, &row.panel)
-        .await?;
+    let (at, due) =
+        crate::assets::apply(&st, account, &row, &current, request.revision).await?;
     let pushed = st.relay.notify_applied(&row.public_key);
     tracing::info!(board = %row.id, %screen, revision = request.revision, pushed, "screen applied");
+    crate::assets::delete_files(&st, due).await;
     Ok(json(
         StatusCode::OK,
         &ApplyResult {
@@ -443,11 +465,13 @@ async fn factory_reset(
     Path(board): Path<String>,
 ) -> ApiResult<Response> {
     let board = id(&board)?;
-    let key = st.store.release(account, board).await?;
+    let (key, files) = st.store.release_with_keys(account, board).await?;
     let sent = st.relay.release(&key);
     if sent && let Err(e) = st.store.reset_sent(&key).await {
         tracing::warn!(%board, "recording a reset failed: {e}");
     }
+    // After the relay was told: the board's files, within the request's bound (spec 349 AC-19).
+    crate::assets::delete_files(&st, files).await;
     tracing::info!(%board, sent, "board released");
     Ok(json(StatusCode::OK, &FactoryResetResult { sent }))
 }
@@ -641,6 +665,18 @@ fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"))
 }
 
+/// Whether the request is `POST /api/v0/boards/{board}/assets` (spec 349 AC-8): its body is the
+/// file itself, read by the handler after the session and the board's owner are checked.
+fn is_upload(req: &Request) -> bool {
+    req.method() == Method::POST
+        && req
+            .uri()
+            .path()
+            .strip_prefix("/api/v0/boards/")
+            .and_then(|rest| rest.strip_suffix("/assets"))
+            .is_some_and(|board| !board.is_empty() && !board.contains('/'))
+}
+
 /// Whether the listener serves TLS, for the default port of a `Host` without one.
 #[derive(Clone, Copy)]
 pub struct Tls(pub bool);
@@ -691,7 +727,8 @@ async fn guard(State(st): State<AppState>, req: Request, next: Next) -> Response
         return response;
     }
     let cors_origin = origin.as_ref().filter(|_| allowed_cors);
-    let req = if !relay && has_body(req.headers()) {
+    let upload = is_upload(&req);
+    let req = if !relay && !upload && has_body(req.headers()) {
         if !is_json(req.headers()) {
             return with_cors(
                 Failure::new(
@@ -752,6 +789,18 @@ where
             axum::routing::post(apply),
         )
         .route("/api/v0/boards/{board}/applied", get(applied))
+        .route(
+            "/api/v0/boards/{board}/assets",
+            get(crate::assets::list).post(crate::assets::upload),
+        )
+        .route(
+            "/api/v0/boards/{board}/assets/{asset}",
+            axum::routing::delete(crate::assets::delete),
+        )
+        .route(
+            "/api/v0/boards/{board}/assets/{asset}/frames",
+            get(crate::assets::frames),
+        )
         .route("/api/v0/boards/{board}/reports", get(reports))
         .route("/api/v0/boards/{board}/live", get(follow))
         .route(
