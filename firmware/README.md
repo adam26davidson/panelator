@@ -416,8 +416,8 @@ The diagnostics create no task and no timer and allocate nothing from the heap. 
 ## Image assets (spec 376)
 
 **Files under `/storage`.** `screen.cbor` is the stored screen. Each asset is one file `assets/<name>` (no extension; the
-name is 1 to 64 bytes of `[a-z0-9-]`, so LittleFS's 64-byte file names hold it). The file is a 16-byte header (width,
-height, frame count, as little-endian 32-bit values) and then the raw RGB888 frames. A file is written under
+name is 1 to 64 bytes of `[a-z0-9-]`, so LittleFS's 64-byte file names hold it). The file is a 16-byte header (the magic `PNA1`, then width,
+height and frame count as little-endian 32-bit values) and then the raw RGB888 frames. A file is written under
 `assets/../asset.tmp`, flushed, closed and renamed, so a failure at any step leaves no file of that name. Everything is
 at most one directory deep, so the factory reset's wipe removes it with the rest.
 

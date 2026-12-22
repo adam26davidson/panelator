@@ -17,6 +17,10 @@ pub struct Cli {
 
 /// The subcommands.
 #[derive(Debug, Subcommand)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "parsed once at start; boxing would change every pattern on it"
+)]
 pub enum Command {
     /// Serve the WebSocket endpoint over TLS until SIGTERM or SIGINT.
     Serve(ServeArgs),

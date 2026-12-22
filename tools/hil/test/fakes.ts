@@ -6,6 +6,7 @@ import { loadConfig } from "../src/config.ts";
 import type { Frame } from "../src/frame.ts";
 import type { PortalRequests, RequestTarget, Run } from "../src/portal.ts";
 import { dumpLines } from "./dump-lines.ts";
+import { frameOfA, NAME_A, NAME_B, NAME_C } from "../src/suite/assets.ts";
 import type { ExtraImage, Flasher, ToolResult } from "../src/flasher.ts";
 import type { NvsGenerator } from "../src/net-config.ts";
 import type { RelayRig, Stub, StubEvent, StubOptions, StubSignal } from "../src/relay-stub.ts";
@@ -133,6 +134,14 @@ const screenSample = (sha: string, up: number, calls: number, o: NetStatus = {})
 const screenPlacement = "panelator placement scene=screen i=0 module=clock x=0 y=0 w=64 h=32 z=0 opacity=255 hz=1 state=running detail=ok";
 const appliedLine = (source = "push") => `panelator screen source=${source} state=applied placements=1 bytes=${SCREEN_BYTES} sha256=${SCREEN_SHA} stored=1`;
 
+export const A_BYTES = 128 * 64 * 3;
+export const B_BYTES = 1000 * 600 * 3;
+/** The column shift a healthy board's frame has: asset A rotated left by this many columns. */
+export const A_SHIFT = 17;
+export const rotatedA = (shift = A_SHIFT): Frame => ({ width: 128, height: 64, data: frameOfA(128, 64, shift) });
+const assetLine = (name: string, result: string, bytes: number) => `panelator asset name=${name} result=${result} bytes=${bytes}`;
+const unchangedLine = `panelator screen source=push state=unchanged sha256=${SCREEN_SHA} stored=1`;
+
 /** What a healthy board prints during the five screen tests, and then after the reset of the last (spec 224 AC-19). */
 export const screens = (sha: string) => ({
   hello: [`panelator hello bytes=${HELLO_BYTES} version=0.0.0-dev+g${sha} w=128 h=64`],
@@ -144,6 +153,17 @@ export const screens = (sha: string) => ({
     screenPlacement, appliedLine("boot"), "panelator relay state=retry attempt=1 error=connect in_ms=1000",
     ...screenSample(sha, 19, 0), ...screenSample(sha, 20, 1), ...screenSample(sha, 21, 2), ...screenSample(sha, 22, 3),
   ],
+});
+
+/** What a healthy board prints during the four asset tests (spec 376 AC-18); the second starts with a reset. */
+export const assets = (sha: string) => ({
+  assetStore: [assetLine(NAME_A, "stored", A_BYTES), appliedLine(), unchangedLine],
+  assetOffline: [
+    "reboot", "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines().slice(0, -2),
+    `panelator assets source=boot count=1 bytes=${A_BYTES} removed=0`, screenPlacement, appliedLine("boot"), "panelator relay state=retry attempt=1 error=connect in_ms=1000",
+  ],
+  assetNoSpace: [gap(5000), assetLine(NAME_B, "stored", B_BYTES), assetLine(NAME_C, "no_space", 0), appliedLine()],
+  assetDrop: [gap(5000), "panelator asset-drop names=2 removed=2"],
 });
 
 export const KEY = "0123456789abcdef";
@@ -201,6 +221,7 @@ export const network = (sha: string) => {
   silent: [closed("timeout", 0), connected],
   spike: spikeWindow(sha),
   ...screens(sha),
+  ...assets(sha),
   ...provisioningLines,
   ...timeBoard(sha),
   portal,
@@ -229,7 +250,7 @@ export class FakeSerial implements Serial {
   }
   /** The lines written to the board, and the frame its dump request is answered with (spec 280 AC-4 a). */
   written: string[] = [];
-  frame?: Frame;
+  frame?: Frame = rotatedA();
   frameSetup = "portal";
   /** The lengths of the BOOT holds asked of the reader, in milliseconds. */
   holds: number[] = [];
@@ -345,6 +366,14 @@ export class FakeRelay implements RelayRig {
   /** Whether the stub started right after one whose clock is past the certificate's dates sees no hello (the board refuses it). */
   refusesExpired = true;
   private pastSeen = false;
+  /** The assets the board holds, as the stubs' hellos list them and their pushes and drops change them (spec 376). */
+  held: { name: string; bytes: number }[] = [];
+  /** A result the board gives an asset in place of the one its budget decides. */
+  assetResults: Record<string, string> = {};
+  /** What a hello lists in place of the held assets; null leaves `assets` out. */
+  inventory?: (held: { name: string; bytes: number }[]) => { name: string; bytes: number }[] | null;
+  /** Hellos of a second connection a stub sees. */
+  reconnects = 0;
   /** What genCert writes as ca.pem. */
   ca = "-----BEGIN X-----\nfake\n-----END X-----\n";
   async genCert(dir: string) {
@@ -359,7 +388,9 @@ export class FakeRelay implements RelayRig {
       ? [{ event: "handshake_failed", peer: "192.168.7.31:5000" }]
       : [
           { event: "listening", addr: `${options.host}:${options.port}` }, { event: "connected", conn: 1 },
-          { event: "hello", conn: 1, firmware_version: this.version, panel: { width: 128, height: 64 }, bytes: HELLO_BYTES },
+          { event: "hello", conn: 1, firmware_version: this.version, panel: { width: 128, height: 64 }, bytes: HELLO_BYTES, ...this.helloAssets() },
+          ...Array.from({ length: this.reconnects }, (_, k) => ({ event: "hello", conn: k + 2, firmware_version: this.version, panel: { width: 128, height: 64 }, bytes: HELLO_BYTES })),
+          ...this.assetEvents(options),
           ...(options.challenge
             ? [
                 { event: "auth", conn: 1, key_sha256: `${this.key}${"0".repeat(48)}`, valid: this.authValid },
@@ -379,6 +410,30 @@ export class FakeRelay implements RelayRig {
     if (this.onSignal) stub.onSignal = this.onSignal;
     this.stubs.push(stub);
     return stub;
+  }
+  private helloAssets(): { assets?: { name: string; bytes: number }[] } {
+    const listed = this.inventory ? this.inventory(this.held) : this.held.map((h) => ({ ...h }));
+    return listed === null ? {} : { assets: listed };
+  }
+  /** The drop and the assets a stub with these options sends to a hello, and what the board answers. */
+  private assetEvents(options: StubOptions): StubEvent[] {
+    const events: StubEvent[] = [];
+    const names = (options.dropAssets ?? []).filter((n) => this.held.some((h) => h.name === n));
+    if (names.length > 0) {
+      events.push({ event: "drop", conn: 1, names });
+      this.held = this.held.filter((h) => !names.includes(h.name));
+    }
+    for (const a of options.pushAssets ?? []) {
+      if (this.held.some((h) => h.name === a.name)) continue;
+      const bytes = a.width * a.height * 3 * a.frames;
+      const result = this.assetResults[a.name] ?? (this.held.reduce((n, h) => n + h.bytes, 0) + bytes <= 3_500_000 ? "stored" : "no_space");
+      if (result === "stored") {
+        this.held.push({ name: a.name, bytes });
+        events.push({ event: "asset", conn: 1, name: a.name, bytes });
+      }
+      events.push({ event: "asset_result", conn: 1, name: a.name, result });
+    }
+    return events;
   }
   async stopAll() {
     this.stoppedAll++;

@@ -7,8 +7,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use panelator_wire::{
     ASSET_CHUNK_BYTES, AssetBegin, AssetChunk, AssetDrop, BackendMessage, BoardScreen, ConfigPush,
-    HeldAsset, MAX_ASSET_BYTES, MAX_ASSET_FRAMES, MAX_HELD_ASSETS, MAX_SCREEN_ASSETS, MAX_UNIX_MS,
-    ScreenConfig, Time, base64url, encode, is_asset_name,
+    HeldAsset, MAX_ASSET_BYTES, MAX_HELD_ASSETS, MAX_SCREEN_ASSETS, MAX_UNIX_MS, ScreenConfig,
+    Time, base64url, encode, is_asset_name,
 };
 use std::sync::Arc;
 
@@ -84,28 +84,41 @@ impl AssetConfig {
     /// # Errors
     /// The problem, naming the option, when a name or size is outside spec 376 AC-2, a length is not the product, or
     /// a name is given twice.
-    pub fn new(push: Vec<(String, u32, u32, u32, Vec<u8>)>, drop: Vec<String>) -> Result<Self, String> {
+    pub fn new(
+        push: Vec<(String, u32, u32, u32, Vec<u8>)>,
+        drop: Vec<String>,
+    ) -> Result<Self, String> {
         if push.len() > MAX_SCREEN_ASSETS {
-            return Err(format!("--push-asset is given more than {MAX_SCREEN_ASSETS} times"));
+            return Err(format!(
+                "--push-asset is given more than {MAX_SCREEN_ASSETS} times"
+            ));
         }
         if drop.len() > MAX_HELD_ASSETS {
-            return Err(format!("--drop-asset is given more than {MAX_HELD_ASSETS} times"));
+            return Err(format!(
+                "--drop-asset is given more than {MAX_HELD_ASSETS} times"
+            ));
         }
         let mut pushed = Vec::new();
         for (i, (name, width, height, frames, data)) in push.into_iter().enumerate() {
             let option = "--push-asset";
             if !is_asset_name(&name) {
-                return Err(format!("{option}: the name {name:?} does not match ^[a-z0-9][a-z0-9-]{{0,63}}$"));
+                return Err(format!(
+                    "{option}: the name {name:?} does not match ^[a-z0-9][a-z0-9-]{{0,63}}$"
+                ));
             }
             if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
-                return Err(format!("{option} {name}: the width and height must be 1 to 4096"));
+                return Err(format!(
+                    "{option} {name}: the width and height must be 1 to 4096"
+                ));
             }
-            if !(1..=MAX_ASSET_FRAMES as u32).contains(&frames) {
-                return Err(format!("{option} {name}: the frames must be 1 to {MAX_ASSET_FRAMES}"));
+            if !(1..=512).contains(&frames) {
+                return Err(format!("{option} {name}: the frames must be 1 to 512"));
             }
             let product = u64::from(width) * u64::from(height) * 3 * u64::from(frames);
             if product > MAX_ASSET_BYTES as u64 {
-                return Err(format!("{option} {name}: {product} bytes is above {MAX_ASSET_BYTES}"));
+                return Err(format!(
+                    "{option} {name}: {product} bytes is above {MAX_ASSET_BYTES}"
+                ));
             }
             if data.len() as u64 != product {
                 return Err(format!(
@@ -114,7 +127,10 @@ impl AssetConfig {
                 ));
             }
             if pushed.iter().any(|p: &PushedAsset| p.begin.name == name) {
-                return Err(format!("{option}: the name {name} is given twice (argument {})", i + 1));
+                return Err(format!(
+                    "{option}: the name {name} is given twice (argument {})",
+                    i + 1
+                ));
             }
             let sha = crate::sha256::sha256_hex(&data);
             let digest: Vec<u8> = (0..32)
@@ -134,7 +150,9 @@ impl AssetConfig {
         }
         for (i, name) in drop.iter().enumerate() {
             if !is_asset_name(name) {
-                return Err(format!("--drop-asset: the name {name:?} does not match ^[a-z0-9][a-z0-9-]{{0,63}}$"));
+                return Err(format!(
+                    "--drop-asset: the name {name:?} does not match ^[a-z0-9][a-z0-9-]{{0,63}}$"
+                ));
             }
             if drop[..i].contains(name) {
                 return Err(format!("--drop-asset: the name {name} is given twice"));
@@ -154,7 +172,11 @@ impl AssetConfig {
         let mut push = Vec::new();
         for a in &args.push_asset {
             let data = std::fs::read(&a.file).map_err(|e| {
-                format!("--push-asset {}: cannot read {}: {e}", a.name, a.file.display())
+                format!(
+                    "--push-asset {}: cannot read {}: {e}",
+                    a.name,
+                    a.file.display()
+                )
             })?;
             push.push((a.name.clone(), a.width, a.height, a.frames, data));
         }

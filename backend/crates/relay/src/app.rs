@@ -68,6 +68,10 @@ fn config_error(e: &ConfigError) -> ExitCode {
 
 fn serve(args: &ServeArgs) -> ExitCode {
     init_logging(args.log_level);
+    let assets = match AssetConfig::from_args(args) {
+        Ok(a) => a,
+        Err(e) => return config_error(&ConfigError(e)),
+    };
     let tls = match load_config(&args.tls_cert, &args.tls_key) {
         Ok(t) => t,
         Err(e) => return config_error(&e),
@@ -85,10 +89,6 @@ fn serve(args: &ServeArgs) -> ExitCode {
     };
     let time = match TimeConfig::from_args(args) {
         Ok(t) => t,
-        Err(e) => return config_error(&ConfigError(e)),
-    };
-    let assets = match AssetConfig::from_args(args) {
-        Ok(a) => a,
         Err(e) => return config_error(&ConfigError(e)),
     };
     let cfg = Config {

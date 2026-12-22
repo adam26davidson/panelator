@@ -95,7 +95,7 @@ async function expectLine(board: Board, pattern: RegExp, from: number, seconds: 
 }
 
 /** The index of the first screen line from `from` on with that source and state. */
-async function expectScreen(board: Board, from: number, seconds: number, source: ScreenLine["source"], state: ScreenLine["state"]): Promise<{ at: number; line: ScreenLine }> {
+export async function expectScreen(board: Board, from: number, seconds: number, source: ScreenLine["source"], state: ScreenLine["state"]): Promise<{ at: number; line: ScreenLine }> {
   const deadline = board.now() + seconds * 1000;
   for (let start = from; ; ) {
     const at = await lineIndex(board, SCREEN_PATTERN, start, deadline);
