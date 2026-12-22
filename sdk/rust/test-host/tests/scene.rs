@@ -101,7 +101,7 @@ fn scene_parsing_accepts_a_good_scene_and_rejects_each_fault_by_name() {
             .contains("seed")
     );
     assert!(
-        parse(&good.replace("\"0.1\"", "\"0.3\""))
+        parse(&good.replace("\"0.1\"", "\"0.4\""))
             .unwrap_err()
             .contains("abi")
     );
@@ -636,4 +636,48 @@ fn asset_row_14_length_inside_limit_at_maximum_sides() {
 #[test]
 fn asset_row_15_length_inside_limit_at_minimum_sides() {
     assert_asset_length_error(["1", "1", "715827882"], "2147483646");
+}
+
+fn store_scene(abi: &str, store: Option<&str>) -> String {
+    let store = store.map_or(String::new(), |s| format!(", \"store\": {s}"));
+    format!(
+        r#"{{"abi": "{abi}", "panel": {{"width": 8, "height": 8}}, "start_unix_ms": 1, "utc_offset_s": 0, "ticks": [0], "assets": [], "placements": [{{"module": "m", "x": 0, "y": 0, "width": 4, "height": 4, "z": 0, "opacity": 255, "config": {{}}, "seed": 1{store}}}]}}"#
+    )
+}
+
+#[test]
+fn a_store_belongs_to_a_scene_of_abi_0_3_and_only_there() {
+    let e = parse(&store_scene("0.2", Some("{}"))).unwrap_err();
+    assert!(e.contains("placements[0].store") && e.contains("unknown field"), "{e}");
+    let e = parse(&store_scene("0.3", None)).unwrap_err();
+    assert!(e.contains("placements[0].store") && e.contains("missing"), "{e}");
+    assert!(parse(&store_scene("0.2", None)).is_ok());
+    let s = parse(&store_scene("0.3", Some(r#"{"kept": "from the prior run"}"#))).unwrap();
+    assert_eq!(s.placements[0].initial_store[b"kept".as_slice()].len(), 18);
+}
+
+#[test]
+fn a_store_over_a_cap_or_with_a_member_that_is_not_a_string_is_refused_naming_the_placement() {
+    let big = |n: usize| "x".repeat(n);
+    let many = (0..65)
+        .map(|i| format!(r#""k{i:02}": """#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let bytes = (0..5)
+        .map(|i| format!(r#""k{i}": "{}""#, big(1000)))
+        .collect::<Vec<_>>()
+        .join(",");
+    for (store, what) in [
+        (format!("{{\"k\": \"{}\"}}", big(1025)), "1025"),
+        (format!("{{{many}}}"), "65 entries"),
+        (format!("{{{bytes}}}"), "5010 bytes"),
+        (format!("{{\"{}\": \"x\"}}", big(33)), "not valid"),
+        (r#"{"a b": "x"}"#.to_string(), "not valid"),
+        (r#"{"": "x"}"#.to_string(), "not valid"),
+        (r#"{"k": 1}"#.to_string(), "not a string"),
+    ] {
+        let e = parse(&store_scene("0.3", Some(&store))).unwrap_err();
+        assert!(e.contains("placements[0].store"), "{what}: {e}");
+    }
+    assert!(parse(&store_scene("0.3", Some(&format!("{{\"k\": \"{}\"}}", big(1024))))).is_ok());
 }

@@ -1,6 +1,6 @@
 [package]
 name = "panelator-test-host"
-description = "The reference host of widget ABI 0.2: runs modules as a scene and writes frames"
+description = "The reference host of widget ABI 0.3: runs modules as a scene and writes frames"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

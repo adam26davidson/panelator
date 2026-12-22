@@ -69,6 +69,64 @@ pub struct Setup {
     pub assets: Rc<Assets>,
     /// The fuel each call may use.
     pub fuel: u64,
+    /// What the placement's store holds when `pn_init` is called.
+    pub store: KvStore,
+}
+
+/// A placement's key-value store: key bytes to value bytes.
+pub type KvStore = std::collections::BTreeMap<Vec<u8>, Vec<u8>>;
+
+/// One line of the log a placement wrote, as the host took it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogLine {
+    /// The tick of the call; 0 for `pn_init`.
+    pub tick: u64,
+    /// The level, 0 to 3.
+    pub level: i32,
+    /// The text, control bytes already turned into spaces.
+    pub text: String,
+}
+
+/// The name of a log level.
+#[must_use]
+pub fn level_name(level: i32) -> &'static str {
+    match level {
+        0 => "debug",
+        1 => "info",
+        2 => "warn",
+        _ => "error",
+    }
+}
+
+/// The size of a store as AC-2 counts it: the keys' and the values' bytes.
+#[must_use]
+pub fn store_bytes(store: &KvStore) -> usize {
+    store.iter().map(|(k, v)| k.len() + v.len()).sum()
+}
+
+/// Whether `key` is valid (AC-2).
+#[must_use]
+pub fn key_valid(key: &[u8]) -> bool {
+    (1..=abi::KV_MAX_KEY).contains(&key.len()) && key.iter().all(|b| (0x21..=0x7E).contains(b))
+}
+
+/// `kv_set` on a store: 0, -2 (key), -3 (value too long) or -4 (full).
+fn store_set(store: &mut KvStore, key: &[u8], value: &[u8]) -> i32 {
+    if !key_valid(key) {
+        return -2;
+    }
+    if value.len() > abi::KV_MAX_VALUE {
+        return -3;
+    }
+    let (entries, bytes) = match store.get(key) {
+        Some(old) => (store.len(), store_bytes(store) - key.len() - old.len()),
+        None => (store.len() + 1, store_bytes(store)),
+    };
+    if entries > abi::KV_MAX_ENTRIES || bytes + key.len() + value.len() > abi::KV_MAX_BYTES {
+        return -4;
+    }
+    store.insert(key.to_vec(), value.to_vec());
+    0
 }
 
 impl Setup {
@@ -82,6 +140,7 @@ impl Setup {
             seed: 1,
             assets: Rc::new(Assets::new()),
             fuel: DEFAULT_FUEL,
+            store: KvStore::new(),
         }
     }
 }
@@ -108,6 +167,9 @@ pub struct State {
     offset_s: i32,
     rng: u32,
     limits: StoreLimits,
+    kv: KvStore,
+    allowance: u32,
+    lines: Vec<LogLine>,
 }
 
 /// What `inspect` reports of a module.
@@ -187,7 +249,7 @@ fn compile(wasm: &[u8]) -> Result<(Engine, Module), LoadError> {
         if text.to_lowercase().contains("simd") || text.contains("v128") {
             return Err(bad(
                 "feature simd",
-                format!("the module uses SIMD, which ABI 0.2 never allows: {text}"),
+                format!("the module uses SIMD, which ABI 0.3 never allows: {text}"),
             ));
         }
         return Err(bad(
@@ -203,7 +265,7 @@ fn compile(wasm: &[u8]) -> Result<(Engine, Module), LoadError> {
             } else {
                 bad(
                     &format!("feature {name}"),
-                    format!("the module uses {name}, which ABI 0.2 never allows"),
+                    format!("the module uses {name}, which ABI 0.3 never allows"),
                 )
             });
         }
@@ -265,7 +327,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
         let wasmi::ExternType::Func(ft) = imp.ty() else {
             return Err(bad(
                 "imports",
-                format!("{id} is not a function; a module imports only functions of ABI 0.2"),
+                format!("{id} is not a function; a module imports only functions of ABI 0.3"),
             ));
         };
         if imp.module() != "panelator" {
@@ -275,7 +337,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
             ));
         }
         let Some(def) = IMPORTS.iter().find(|d| d.name == imp.name()) else {
-            return Err(bad("imports", format!("{id} is not an import of ABI 0.2")));
+            return Err(bad("imports", format!("{id} is not an import of ABI 0.3")));
         };
         let got = sig_of(ft.params(), ft.results());
         if got != abi::signature(def) {
@@ -301,7 +363,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
                 let Some(def) = EXPORTS.iter().find(|d| d.name == name) else {
                     return Err(bad(
                         "exports",
-                        format!("{name} is not an export of ABI 0.2"),
+                        format!("{name} is not an export of ABI 0.3"),
                     ));
                 };
                 let got = sig_of(ft.params(), ft.results());
@@ -319,7 +381,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
             _ => {
                 return Err(bad(
                     "exports",
-                    format!("{name} is not an export of ABI 0.2"),
+                    format!("{name} is not an export of ABI 0.3"),
                 ));
             }
         }
@@ -398,7 +460,7 @@ fn range(mem: &[u8], ptr: i32, len: i32, what: &str) -> Result<std::ops::Range<u
     }
 }
 
-/// Registers the 19 imports; returns the names registered.
+/// Registers the 23 imports; returns the names registered.
 ///
 /// # Errors
 /// If the linker refuses a definition.
@@ -572,6 +634,81 @@ pub fn register(linker: &mut Linker<State>) -> Result<Vec<&'static str>, Error> 
         let tick = st.tick;
         st.motion.fade(level, ticks, tick);
     });
+    reg!("kv_get", |mut c: Caller<'_, State>,
+                    key_ptr: i32,
+                    key_len: i32,
+                    ptr: i32,
+                    cap: i32|
+     -> Result<i32, Error> {
+        let (mem, st) = memory(&mut c)?;
+        let k = range(mem, key_ptr, key_len, "kv_get key")?;
+        let buf = range(mem, ptr, cap, "kv_get buffer")?;
+        let key = mem[k].to_vec();
+        if !key_valid(&key) {
+            return Ok(-2);
+        }
+        let Some(value) = st.kv.get(&key) else {
+            return Ok(-1);
+        };
+        let n = value.len().min(buf.len());
+        mem[buf.start..buf.start + n].copy_from_slice(&value[..n]);
+        Ok(i32::try_from(value.len()).unwrap_or(i32::MAX))
+    });
+    reg!("kv_set", |mut c: Caller<'_, State>,
+                    key_ptr: i32,
+                    key_len: i32,
+                    ptr: i32,
+                    len: i32|
+     -> Result<i32, Error> {
+        let (mem, st) = memory(&mut c)?;
+        let k = range(mem, key_ptr, key_len, "kv_set key")?;
+        let v = range(mem, ptr, len, "kv_set value")?;
+        Ok(store_set(&mut st.kv, &mem[k], &mem[v]))
+    });
+    reg!("kv_delete", |mut c: Caller<'_, State>,
+                       key_ptr: i32,
+                       key_len: i32|
+     -> Result<i32, Error> {
+        let (mem, st) = memory(&mut c)?;
+        let k = range(mem, key_ptr, key_len, "kv_delete key")?;
+        let key = &mem[k];
+        if !key_valid(key) {
+            return Ok(-2);
+        }
+        Ok(if st.kv.remove(key).is_some() { 0 } else { -1 })
+    });
+    reg!("log", |mut c: Caller<'_, State>,
+                 level: i32,
+                 ptr: i32,
+                 len: i32|
+     -> Result<i32, Error> {
+        let (mem, st) = memory(&mut c)?;
+        let r = range(mem, ptr, len, "log")?;
+        if !(0..=3).contains(&level) {
+            return Ok(-2);
+        }
+        let text = &mem[r];
+        if text.len() > abi::LOG_MAX_LINE {
+            return Ok(-3);
+        }
+        let Ok(text) = std::str::from_utf8(text) else {
+            return Ok(-3);
+        };
+        if st.allowance == 0 {
+            return Ok(-1);
+        }
+        st.allowance -= 1;
+        let text = text
+            .chars()
+            .map(|ch| if ch < ' ' || ch == '\u{7f}' { ' ' } else { ch })
+            .collect();
+        st.lines.push(LogLine {
+            tick: st.tick,
+            level,
+            text,
+        });
+        Ok(0)
+    });
     Ok(names)
 }
 
@@ -658,6 +795,9 @@ impl Instance {
             time_ms: 0,
             offset_s: 0,
             rng: setup.seed,
+            kv: setup.store,
+            allowance: abi::LOG_ALLOWANCE,
+            lines: vec![],
             limits: StoreLimitsBuilder::new()
                 .memory_size(usize::try_from(MAX_PAGES * 65536).unwrap_or(0))
                 .build(),
@@ -741,6 +881,26 @@ impl Instance {
             motion::window(&st.layer, st.layer_w, st.layer_h, at),
             st.motion.level(tick),
         )
+    }
+
+    /// The start of `tick`, before its updates: an allowance below 16 gains 1 at each multiple
+    /// of 60 after tick 0 (AC-8 of spec 374). Call it for every placement at every tick.
+    pub fn begin_tick(&mut self, tick: u64) {
+        let st = self.store.data_mut();
+        if tick > 0 && tick % 60 == 0 && st.allowance < abi::LOG_ALLOWANCE {
+            st.allowance += 1;
+        }
+    }
+
+    /// The lines taken since the last call of this method.
+    pub fn take_log(&mut self) -> Vec<LogLine> {
+        std::mem::take(&mut self.store.data_mut().lines)
+    }
+
+    /// The placement's store as it is now.
+    #[must_use]
+    pub fn store(&self) -> &KvStore {
+        &self.store.data().kv
     }
 
     /// What the last call of an export used: fuel, glyphs drawn and their cell pixels.

@@ -12,7 +12,8 @@ use serde::de::{Deserializer, Error as _, SeqAccess, Visitor};
 use crate::abi::update_due;
 use crate::config;
 use crate::frame::Frame;
-use crate::host::{Asset, Assets, Instance, Setup};
+use crate::abi;
+use crate::host::{Asset, Assets, Instance, LogLine, Setup, KvStore};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,6 +81,50 @@ pub struct Placement {
     pub config: serde_json::Map<String, serde_json::Value>,
     /// The xorshift32 seed.
     pub seed: u32,
+    /// The `store` member as written: required in a scene of `abi` `"0.3"`, unknown before.
+    store: Option<serde_json::Value>,
+    /// What the placement's store holds when `pn_init` is called (empty before 0.3).
+    #[serde(skip)]
+    pub initial_store: KvStore,
+}
+
+/// The store a scene's `store` member gives, or the message that names what is wrong with it.
+fn parse_store(v: &serde_json::Value) -> Result<KvStore, String> {
+    let serde_json::Value::Object(map) = v else {
+        return Err("store: must be an object".into());
+    };
+    let mut store = KvStore::new();
+    for (k, v) in map {
+        let Some(text) = v.as_str() else {
+            return Err(format!("store: the member {k:?} is not a string"));
+        };
+        if !crate::host::key_valid(k.as_bytes()) {
+            return Err(format!("store: the key {k:?} is not valid (AC-2)"));
+        }
+        if text.len() > abi::KV_MAX_VALUE {
+            return Err(format!(
+                "store: the value of {k:?} is {} bytes, the cap is {}",
+                text.len(),
+                abi::KV_MAX_VALUE
+            ));
+        }
+        store.insert(k.as_bytes().to_vec(), text.as_bytes().to_vec());
+    }
+    if store.len() > abi::KV_MAX_ENTRIES {
+        return Err(format!(
+            "store: {} entries, the cap is {}",
+            store.len(),
+            abi::KV_MAX_ENTRIES
+        ));
+    }
+    let bytes = crate::host::store_bytes(&store);
+    if bytes > abi::KV_MAX_BYTES {
+        return Err(format!(
+            "store: {bytes} bytes, the cap is {}",
+            abi::KV_MAX_BYTES
+        ));
+    }
+    Ok(store)
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,7 +185,7 @@ fn placement_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Placement>, D::
 /// A parsed scene with its assets read.
 #[derive(Debug)]
 pub struct Scene {
-    /// The lowest ABI version a host needs to run the scene, `0.1` or `0.2`.
+    /// The lowest ABI version a host needs to run the scene, `0.1`, `0.2` or `0.3`.
     pub abi: String,
     /// The scene's name (its file name without `.json`).
     pub name: String,
@@ -183,10 +228,10 @@ impl Scene {
     /// # Errors
     /// A message naming the field at fault.
     pub fn from_json(name: &str, text: &str, assets_dir: &Path) -> Result<Scene, String> {
-        let s: SceneFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if s.abi != "0.1" && s.abi != "0.2" {
+        let mut s: SceneFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if !["0.1", "0.2", "0.3"].contains(&s.abi.as_str()) {
             return Err(format!(
-                "abi: the scene is for ABI {}, this host runs 0.2",
+                "abi: the scene is for ABI {}, this host runs 0.3",
                 s.abi
             ));
         }
@@ -196,7 +241,21 @@ impl Scene {
         if s.ticks.is_empty() || s.ticks.windows(2).any(|w| w[0] >= w[1]) {
             return Err("ticks: a non-empty ascending list".into());
         }
-        for (i, p) in s.placements.iter().enumerate() {
+        for (i, p) in s.placements.iter_mut().enumerate() {
+            match (&p.store, s.abi == "0.3") {
+                (Some(_), false) => {
+                    return Err(format!("placements[{i}].store: unknown field `store`"));
+                }
+                (None, true) => {
+                    return Err(format!(
+                        "placements[{i}].store: missing field `store`, a scene of abi 0.3 has one"
+                    ));
+                }
+                (Some(v), true) => {
+                    p.initial_store = parse_store(v).map_err(|e| format!("placements[{i}].{e}"))?;
+                }
+                (None, false) => {}
+            }
             if p.opacity > 255 {
                 return Err(format!(
                     "placements[{i}].opacity: {} is not 0 to 255",
@@ -295,6 +354,10 @@ pub struct Run {
     pub error: Option<RunError>,
     /// Every call of `pn_init` and `pn_update`, in the order made.
     pub calls: Vec<CallRecord>,
+    /// Each placement's store when the run ended (empty when the run ended in an error).
+    pub stores: Vec<KvStore>,
+    /// The log: the lines the host took, in order, with the placement's index.
+    pub log: Vec<(usize, LogLine)>,
 }
 
 /// The clock of the conformance profile at `tick`.
@@ -345,11 +408,25 @@ pub fn compose(
 /// Runs a scene: loads each module with `load`, initialises, steps through the ticks and captures
 /// the frames. `fuel` is the limit of one call to an export.
 pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>, fuel: u64) -> Run {
+    run_from(scene, load, fuel, None)
+}
+
+/// Like [`run`], starting each placement from `stores[i]` when given (the suite's restart: the
+/// stores an earlier run handed back), else from the scene's `store`.
+pub fn run_from(
+    scene: &Scene,
+    load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+    fuel: u64,
+    stores: Option<Vec<KvStore>>,
+) -> Run {
     let mut run = Run {
         frames: vec![],
         error: None,
         calls: vec![],
+        stores: vec![],
+        log: vec![],
     };
+    let mut stores = stores.map(Vec::into_iter);
     let err = |placement: usize, export: &str, tick: u64, message: String| RunError {
         placement,
         module: scene.placements[placement].module.clone(),
@@ -378,6 +455,10 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
             seed: p.seed,
             assets: Rc::clone(&scene.assets),
             fuel,
+            store: stores
+                .as_mut()
+                .and_then(Iterator::next)
+                .unwrap_or_else(|| p.initial_store.clone()),
         };
         let loaded = load(&p.module)
             .and_then(|bytes| Instance::new(&bytes, setup).map_err(|e| e.to_string()));
@@ -398,6 +479,8 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
             tick: None,
             cost: inst.last_call(),
         });
+        run.log
+            .extend(inst.take_log().into_iter().map(|l| (i, l)));
         if let Err(m) = result {
             run.error = Some(err(i, "pn_init", 0, m));
             return run;
@@ -405,6 +488,9 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
     }
     let last = scene.ticks.last().copied().unwrap_or(0);
     for tick in 0..=last {
+        for inst in &mut instances {
+            inst.begin_tick(tick);
+        }
         for &i in &order {
             if update_due(instances[i].info.update_hz, tick) {
                 let result = instances[i].update(
@@ -417,6 +503,8 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
                     tick: Some(tick),
                     cost: instances[i].last_call(),
                 });
+                run.log
+                    .extend(instances[i].take_log().into_iter().map(|l| (i, l)));
                 if let Err(m) = result {
                     run.error = Some(err(i, "pn_update", tick, m));
                     return run;
@@ -438,7 +526,49 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
                 .push((tick, compose(scene.width, scene.height, &layers)));
         }
     }
+    run.stores = instances.iter().map(|i| i.store().clone()).collect();
     run
+}
+
+/// `log.json`: the lines a scene of `abi` `"0.3"` logged.
+#[derive(Debug, serde::Serialize, Deserialize, PartialEq, Eq)]
+pub struct LogJson {
+    /// The scene's name.
+    pub scene: String,
+    /// The lines, in the order the host took them.
+    pub lines: Vec<LogEntry>,
+}
+
+/// One entry of `log.json`.
+#[derive(Debug, serde::Serialize, Deserialize, PartialEq, Eq)]
+pub struct LogEntry {
+    /// The tick; 0 for `pn_init`.
+    pub tick: u64,
+    /// The placement's index in the scene.
+    pub placement: usize,
+    /// `debug`, `info`, `warn` or `error`.
+    pub level: String,
+    /// The text.
+    pub text: String,
+}
+
+impl LogJson {
+    /// The `log.json` of a run.
+    #[must_use]
+    pub fn of(scene: &Scene, log: &[(usize, LogLine)]) -> LogJson {
+        LogJson {
+            scene: scene.name.clone(),
+            lines: log
+                .iter()
+                .map(|(p, l)| LogEntry {
+                    tick: l.tick,
+                    placement: *p,
+                    level: crate::host::level_name(l.level).to_string(),
+                    text: l.text.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// `frames.json`: the scene's name, the panel size and the hash of each captured frame.
