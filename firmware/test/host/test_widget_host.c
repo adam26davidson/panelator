@@ -114,6 +114,50 @@ static void each_rule_refuses_with_its_token(void) {
   wh_scene_destroy(scene);
 }
 
+static void abi_02_isolation_and_transactional_content(void) {
+  wh_placement_def_t placement = placement_of("old-new-font");
+  wh_scene_t* scene = scene_of(&placement, 1);
+  TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+  const uint8_t zero[64] = {0};
+  TEST_ASSERT_EQUAL_MEMORY(zero, wh_scene_layer(scene, 0), sizeof zero);
+  wh_scene_destroy(scene);
+  placement = placement_of("version-minor");
+  scene = scene_of(&placement, 1);
+  TEST_ASSERT_EQUAL_INT(WH_ERR_VERSION, wh_scene_state(scene, 0).error);
+  wh_scene_destroy(scene);
+  placement = placement_of("old-new-import");
+  scene = scene_of(&placement, 1);
+  TEST_ASSERT_EQUAL_INT(WH_ERR_IMPORT, wh_scene_state(scene, 0).error);
+  TEST_ASSERT_EQUAL_STRING("layer_scroll", wh_scene_state(scene, 0).import_name);
+  wh_scene_table_t table = {.name = "old", .def = {.placements = &placement, .count = 1}};
+  s_count = 0;
+  wh_print_placement(&table, scene, 0, -1, collect, NULL);
+  TEST_ASSERT_EQUAL_UINT(2, s_count);
+  TEST_ASSERT_EQUAL_STRING("panelator import scene=old i=0 function=layer_scroll states=0.1 since=0.2", s_lines[0]);
+  wh_scene_destroy(scene);
+  for (size_t i = 0; i < 3; i++) {
+    placement = placement_of("motion-state");
+    placement.config = i == 0 ? "R" : i == 1 ? "O" : "A";
+    placement.config_len = 1;
+    scene = scene_of(&placement, 1);
+    TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+    uint8_t before[64];
+    memcpy(before, wh_scene_layer(scene, 0), sizeof before);
+    host_refuse_alloc_size = i == 2 ? 8 * 4 * 4 : 0;
+    wh_scene_step(scene, 0);
+    host_refuse_alloc_size = 0;
+    TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+    TEST_ASSERT_EQUAL_UINT32(i == 1 ? 1 : 0, wh_scene_state(scene, 0).overruns);
+    if (i == 0) {
+      const uint8_t green[] = {0, 255, 0, 255};
+      TEST_ASSERT_EQUAL_MEMORY(green, wh_scene_layer(scene, 0) + (size_t)(16 * 4 - 1) * 4U, sizeof green);
+    } else {
+      TEST_ASSERT_EQUAL_MEMORY(before, wh_scene_layer(scene, 0), sizeof before);
+    }
+    wh_scene_destroy(scene);
+  }
+}
+
 static void a_huge_initial_memory_is_refused_by_its_rule(void) {
   const wh_placement_def_t placement = placement_of("memory-huge");
   wh_scene_t* scene = scene_of(&placement, 1);
@@ -455,6 +499,7 @@ int main(void) {
   RUN_TEST(the_depth_scan_counts_containers_within_its_length);
   RUN_TEST(a_refused_scene_is_reported_by_the_conformance_run);
   RUN_TEST(the_range_rule);
+  RUN_TEST(abi_02_isolation_and_transactional_content);
   RUN_TEST(each_rule_refuses_with_its_token);
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
   RUN_TEST(a_memory_without_a_maximum_or_with_one_over_four_pages_is_refused);

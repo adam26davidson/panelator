@@ -28,6 +28,9 @@ void wh_print_placement(const wh_scene_table_t* table, const wh_scene_t* scene, 
                                       .detail = wh_error_token(state.error),
                                       .tick = tick};
   char line[LINE_BYTES];
+  if (state.import_name != NULL && pc_format_import(line, sizeof line, table->name, (uint32_t)index, state.import_name) > 0) {
+    print(ctx, line);
+  }
   if (pc_format_placement(line, sizeof line, &fields) > 0) {
     print(ctx, line);
   }
