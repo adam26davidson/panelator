@@ -180,8 +180,10 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
   covers pixels and motion; a `pn_init` that sets its content and its scroll
   gets what it asks for either way, and one that asks for the speed already
   in force does not make the line jump)*. A call that returns in time has all
-  its changes applied together at its tick. A placement in error keeps its
-  layer composed by AC-8. A new scene (a pushed screen, spec 224) starts
+  its changes applied together at its tick. A placement whose instance an
+  overrun replaced is not in error and keeps its layer composed by AC-8; a
+  placement in error stays as spec 128 AC-7 has it, its layer no longer
+  composed. A new scene (a pushed screen, spec 224) starts
   every layer in the document's first state.
 
 **Conformance on the board**
@@ -328,10 +330,11 @@ full-panel layer, under `spike-load`'s conditions)
 - `tools/hil/test/` (sensitive). Existing assertions that change:
   `tools/hil/test/firmware-wasm.test.ts` (sixteen imports at `Since` 0.1
   become nineteen at 0.2, AC-1; `3M` and the test's title become 5 MB,
-  AC-5) and `tools/hil/test/fakes.ts` (the fake conformance line says
-  `scenes=11 frames=62`, AC-10). New: the static test of AC-12,
-  `tools/hil/test/host-scenes.test.ts`. The scene list inside the
-  runtime-suite test is that test's own configuration and need not change.
+  AC-5), `tools/hil/test/runtime-suite.test.ts` (its `toEqual` on
+  `config.expected.runtime`, read from `tools/hil/board.json`, lists the
+  eleven scenes of AC-10 in place of the eight) and `tools/hil/test/fakes.ts`
+  (the fake conformance line says `scenes=11 frames=62`, AC-10). New: the static test of AC-12,
+  `tools/hil/test/host-scenes.test.ts`.
 - `tools/hil/src/` (sensitive): only if `spike-load`'s message or a line
   parser needs a change to carry AC-13's numbers; none is expected, since the
   message already gives them and the import line is read by no test.
@@ -344,7 +347,7 @@ sdk/rust/, widgets/, web/ or backend/.
 
 The searches for the tests that pin the amended criteria (spec 128, 224 and
 347 by number, the file names above, and the literals `3M`, `scenes=8`,
-`toHaveLength(16)` and the scene list) found the two files named under
+`toHaveLength(16)` and the scene list) found the three files named under
 `tools/hil/test/`, the generator tests `firmware/scripts/test_gen_tables.py`
 and `firmware/scripts/test_check_generator_targets.py` (it names the
 generated font file, and changes only if that file's name does) and the host
@@ -367,7 +370,8 @@ spec does not change.
   `abi` values.
 - **`pnpm test`** (CI's required `test` check) runs
   `tools/hil/test/firmware-wasm.test.ts` (nineteen imports, AC-1; `5M`,
-  AC-5), the harness tests with the fake line of AC-10, and the static test
+  AC-5), `tools/hil/test/runtime-suite.test.ts` (the eleven scenes, AC-10),
+  the harness tests with the fake line of AC-10, and the static test
   of AC-12.
 - **The build** (the `build` job of the `hil` workflow, both modes when
   dispatched): AC-4's address check and AC-5's fit; ESP-IDF's own size check
