@@ -274,19 +274,7 @@ changed through the backend's API.
 - `specs/312-panel-line-reports-the-real-clock/spec.md` (issue #660; a correction to the panel line and clock options of spec 123: the line reports the clock and refresh rate the panel really runs at, no new part of this design)
 - `specs/326-firmware-build-fresh-sdkconfig/spec.md` (issue #706; a build-correctness fix to the firmware entry point: both modes discard generated sdkconfig before reconfiguration so local builds use the current defaults and run overrides, without clearing unrelated caches)
 - `specs/347-abi-fonts-and-host-animations/spec.md` (issue #905)
-- planned: abi-widget-storage-and-logs
-  title: Widget ABI: the per-placement key-value store and the log import
-  brief: Milestone 4 (product spec 3.3). Add to the ABI document, the Rust SDK, the test host and the
-    conformance scenes a small capped key-value store per placement (get, set, delete; the caps on key,
-    value and total size are part of the ABI; values survive a reboot and are removed with the placement)
-    and a log import (one UTF-8 line with a level, capped in length and rate; the levels and the length are
-    ones the relay's `widget_logs` carries, spec 348 AC-1: `debug`, `info`, `warn`, `error`, at most 256
-    bytes). The manifest's storage-use
-    field of product spec 10 is checked against the store's cap. Scenes cover a full store, an oversized
-    value and a log flood. The hosts are `firmware-widget-storage-logs-and-overruns` and
-    `simulator-fonts-animations-storage-and-logs`.
-  after: specs/347-abi-fonts-and-host-animations/spec.md
-  class: class:product
+- `specs/374-abi-widget-storage-and-logs/spec.md` (issue #906)
 - planned: firmware-fonts-and-host-animations
   title: Firmware: the three host fonts and the compositor's scroll and fade
   brief: Milestone 4 (product spec 3.2, 3.3). The device runtime implements what
@@ -309,7 +297,7 @@ changed through the backend's API.
     so the web app can show it; an apply enables it again. Traps and failed loads are reported the same way.
     Host-side tests and HIL tests cover a reboot keeping the store and a looping widget being disabled while
     the others hold 60 Hz.
-  after: abi-widget-storage-and-logs, specs/348-backend-widget-reports/spec.md, firmware-fonts-and-host-animations
+  after: specs/374-abi-widget-storage-and-logs/spec.md, specs/348-backend-widget-reports/spec.md, firmware-fonts-and-host-animations
   class: class:product
 - planned: simulator-fonts-animations-storage-and-logs
   title: Simulator: the browser engine implements the fonts, host animations, key-value store and logs
@@ -320,7 +308,7 @@ changed through the backend's API.
     budget rule as a count it can evaluate deterministically, or states that the browser does not emulate
     overruns; the spec picks one and the editor says which. Showing the lines is
     `web-widget-logs-and-errors`.
-  after: abi-widget-storage-and-logs
+  after: specs/374-abi-widget-storage-and-logs/spec.md
   class: class:product
 - planned: web-widget-logs-and-errors
   title: Web app: a placement's logs and a visible error when the board disabled a widget
