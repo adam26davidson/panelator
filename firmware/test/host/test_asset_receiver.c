@@ -176,6 +176,8 @@ static void test_no_space_all_reasons_and_drop_room(void) {
   TEST_ASSERT_EQUAL_INT(PC_ASSET_STORED, chunk(0, 9).result);
 }
 
+/* The injectable callback must use fopen's path/mode signature. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static FILE* fail_open(const char* path, const char* mode) {
   TEST_ASSERT_NOT_NULL(path);
   TEST_ASSERT_EQUAL_STRING("wb", mode);

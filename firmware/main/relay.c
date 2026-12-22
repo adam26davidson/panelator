@@ -552,6 +552,13 @@ static bool on_message(const link_t* link, size_t length) {
     case PC_BACKEND_TIME:
       board_time_take(&s_msg, s_line, sizeof s_line);
       break;
+    case PC_BACKEND_ASSET_BEGIN:
+    case PC_BACKEND_ASSET_CHUNK:
+    case PC_BACKEND_ASSET_DROP:
+      /* Do not advertise assets until the receiver and render handover are connected. Keep these out of
+       * config_push's path: the decoder now recognizes them, but they do not carry a screen. */
+      count(&s_counters.rx_unknown);
+      break;
     case PC_BACKEND_FACTORY_RESET:
       (void)wipe_all(PC_RESET_RELAY);
       esp_restart();
