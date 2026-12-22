@@ -36,6 +36,7 @@ async function run(lines: string[], o: Options = {}) {
   const relay = o.relay ?? new FakeRelay();
   const clock = new FakeClock();
   const serial = new FakeSerial(clock, [lines]);
+  serial.assetDumps = 2;
   let current = await serial.open("p", { reset: true });
   const session: SerialSession = { nextLine: (ms) => current.nextLine(ms), close: () => current.close() };
   const reopen = async (): Promise<void> => {
@@ -48,6 +49,7 @@ async function run(lines: string[], o: Options = {}) {
     await reopen();
   };
   const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", reopen, {
+    writeLine: (l: string) => current.write!(l),
     ...(o.noHold ? {} : { holdBoot: (ms: number) => current.holdBoot!(ms) }),
     writeNetwork,
   });
@@ -79,7 +81,7 @@ const STATUS_SETUP = /^panelator status .* setup=code/;
 
 describe("the six provisioning tests (spec 235 AC-20)", () => {
   it("run after the screen tests, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-13, -6)).toEqual(["screen-offline", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-13, -6)).toEqual(["asset-drop", ...NAMES]);
     const { outcomes, relay, serial, writes } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(6).fill("pass"));
     // The stubs: challenge always, then the code, the reset, the name, the name with the pushed screen.
@@ -163,7 +165,7 @@ describe("the six provisioning tests (spec 235 AC-20)", () => {
     expect((await run(edit(/claim state=claimed/, null, 1))).outcomes["claim-claimed"]).toMatchObject(failing("no second claim state=claimed"));
     expect((await run(edit(/setup screen=claimed/, null))).outcomes["claim-claimed"]).toMatchObject(failing("no setup screen=claimed"));
     expect((await run(boot().filter((l) => !/setup=claimed/.test(l)))).outcomes["claim-claimed"]).toMatchObject(failing("no status line says setup=claimed"));
-    expect((await run(edit(/source=push state=applied/, null, 1))).outcomes["claim-claimed"]).toMatchObject(failing("no screen source=push state=applied"));
+    expect((await run(edit(/source=push state=applied/, null, 3))).outcomes["claim-claimed"]).toMatchObject(failing("no screen source=push state=applied"));
     expect((await run(edit(/setup screen=none/, null, 1))).outcomes["claim-claimed"]).toMatchObject(failing("no setup screen=none line after the screen was pushed"));
     const lines = boot().map((l) => (/setup=none/.test(l) ? l.replace("screen=config", "screen=live") : l));
     expect((await run(lines)).outcomes["claim-claimed"]).toMatchObject(failing("no status line says setup=none screen=config"));

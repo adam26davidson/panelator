@@ -18,6 +18,7 @@ function setup(scripts: string[][], env: Record<string, string> = {}) {
   const flasher = new FakeFlasher();
   const serial = new FakeSerial(clock, scripts);
   serial.frame = portalFrame();
+  serial.assetDumps = 2;
   const reqs: Req[] = [];
   const out: string[] = [];
   const sleeps: number[] = [];

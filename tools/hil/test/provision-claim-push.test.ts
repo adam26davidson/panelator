@@ -401,6 +401,7 @@ describe("the whole run with the three artifacts (spec 309 AC-5, AC-11)", () => 
     // The third boot into the portal (spec 309 AC-6), after the one portal-join reads.
     const serial = new FakeSerial(clock, [[...bootLines(SHA), ...provisioning(SHA).portal]]);
     serial.frame = portalFrame();
+    serial.assetDumps = 2;
     const out: string[] = [];
     const bodies: string[] = [];
     let artifacts: unknown;

@@ -250,7 +250,11 @@ export class FakeSerial implements Serial {
   }
   /** The lines written to the board, and the frame its dump request is answered with (spec 280 AC-4 a). */
   written: string[] = [];
-  frame?: Frame = rotatedA();
+  frame?: Frame;
+  /** The first dump requests, which the asset tests make (spec 376 AC-18), are answered with this frame; 0 for a run without them. */
+  assetDumps = 0;
+  assetFrame: Frame | undefined = rotatedA();
+  private dumps = 0;
   frameSetup = "portal";
   /** The lengths of the BOOT holds asked of the reader, in milliseconds. */
   holds: number[] = [];
@@ -286,7 +290,11 @@ export class FakeSerial implements Serial {
       },
       write: async (line) => {
         this.written.push(line);
-        if (line === "panelator dump-frame" && this.frame) lines.unshift(...dumpLines(this.frame, { setup: this.frameSetup, id: this.written.length }));
+        if (line === "panelator dump-frame") {
+          const forAssets = ++this.dumps <= this.assetDumps;
+          const frame = forAssets ? this.assetFrame : this.frame;
+          if (frame) lines.unshift(...dumpLines(frame, { setup: forAssets ? "none" : this.frameSetup, id: this.written.length }));
+        }
       },
       close: async () => {},
     };
@@ -500,6 +508,7 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
   const flasher = new FakeFlasher();
   const serial = new FakeSerial(clock, scripts);
   serial.frame = portalFrame();
+  serial.assetDumps = 2;
   const cache = mkdtempSync(join(tmpdir(), "hil-cache-"));
   if (opts.lastGood) storeLastGood(cache, makeBuild(), opts.lastGood);
   const written: HilResult[] = [];
