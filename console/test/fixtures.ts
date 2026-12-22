@@ -340,6 +340,22 @@ export const noRunningStage = withStages(
   null,
 );
 
+/** Spec 369 AC-3: implement failed (the longest name with a bold mark) before a running fix. */
+export const implementFailed = withStages("fix", ["done", "failed", "pending", "pending", "running", "pending"]);
+/** Spec 369 AC-3: implement still pending (the longest name unmarked) behind a running plan. */
+export const implementPending = withStages("plan", ["running", "pending", "pending", "pending", "pending", "pending"]);
+/** Spec 369 AC-3: a one-stage spec claim with no PR yet. */
+export const oneStage: ConsoleState = {
+  ...snapshot,
+  current: [
+    {
+      ...(({ pr: _pr, ...c }) => c)(snapshot.current[1]),
+      stage: "spec",
+      stages: [{ name: "spec", status: "running" }],
+    },
+  ],
+};
+
 const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
 
 /** Spec 314 AC-6: a path of 120 characters without a space. */
