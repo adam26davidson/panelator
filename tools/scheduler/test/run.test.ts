@@ -532,6 +532,7 @@ describe("runStage under pipeline priority (spec 370 AC-2, AC-6, AC-8)", () => {
       beginLaunch: () => { log.push("begin"); return { started: () => log.push("started"), notStarted: () => log.push("notStarted") }; },
       childExited: () => log.push("exited"),
       stoppersFor: () => [],
+      markReady: () => {}, markNotReady: () => {}, settleNotStarted: () => {},
     };
     return { a, log };
   }

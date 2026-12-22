@@ -3060,3 +3060,115 @@ describe("driver: a PR a mismatched spec or design result names on another branc
     expect(logs.filter((l) => String(l.kind).startsWith("stray-pr"))).toEqual([]);
   }, 60_000);
 });
+
+describe("driver: pipeline priority holds (spec 370 AC-2, AC-5, AC-6)", () => {
+  const stopper = (issue: number) => ({ issue, started_at: "2026-10-01T00:00:00Z", state: { stage: "implement" } }) as never;
+  async function held(labelled: number[], claims: number[]) {
+    const { PipelinePriority } = await import("../src/service/pipeline-priority.ts");
+    const p = new PipelinePriority();
+    p.observe({ ok: true, labelled: new Set(labelled) }, claims.map(stopper));
+    return p;
+  }
+
+  it("holds a stage behind an unserved stopper: no run, no directory, no usage, no flight, no attempt spent, stage unchanged", async () => {
+    const t = await setup(() => ({ plan: [plan] }));
+    t.deps.priority = await held([3], [3]);
+    t.claim.state = { ...t.claim.state, stage: "plan" };
+    const before = t.claim.last_activity_at;
+    const r = await step(t.deps, t.claim);
+    expect(r.status).toBe("waiting");
+    expect(t.adapter.ran).toEqual([]);
+    expect(readdirSync(t.paths.runs)).toEqual([]);
+    expect(readdirSync(t.paths.usage)).toEqual([]);
+    expect(r.claim.state.stage).toBe("plan");
+    expect(r.claim.state.attempt).toBe(t.claim.state.attempt);
+    expect(r.claim.last_activity_at).toBe(before);
+    expect(r.claim.priority_hold).toMatchObject({ reason: "launch-order" });
+    expect(existsSync(t.paths.quota) ? Object.keys(JSON.parse(readFileSync(t.paths.quota, "utf8")).in_flight ?? {}) : []).toEqual([]);
+    const saved = await readClaim(t.paths, 7);
+    expect(saved?.priority_hold?.held_since).not.toBeNull();
+  });
+
+  it("runs the same stage when the stopper is the claim itself or no stopper exists (ordinary control), and clears the hold on activity", async () => {
+    const t = await setup(() => ({ plan: [plan] }));
+    t.claim.state = { ...t.claim.state, stage: "plan" };
+    t.deps.priority = await held([7], [7]);
+    const r = await step(t.deps, t.claim);
+    expect(t.adapter.ran).toHaveLength(1);
+    expect(r.claim.priority_hold).toBeUndefined();
+    const u = await setup(() => ({ plan: [plan] }));
+    u.claim.state = { ...u.claim.state, stage: "plan" };
+    await step(u.deps, u.claim);
+    expect(u.adapter.ran).toHaveLength(1);
+  });
+
+  it("starts the held stage once the stopper is served, with its attempt and transition budget unchanged", async () => {
+    const t = await setup(() => ({ plan: [plan] }));
+    const p = await held([3], [3]);
+    t.deps.priority = p;
+    t.claim.state = { ...t.claim.state, stage: "plan" };
+    const r1 = await step(t.deps, t.claim);
+    expect(r1.status).toBe("waiting");
+    p.beginLaunch(3).started();
+    const r2 = await step(t.deps, r1.claim);
+    expect(t.adapter.ran).toHaveLength(1);
+    expect(r2.claim.priority_hold).toBeUndefined();
+    expect(r2.claim.state.stage).toBe("implement");
+  });
+
+  it("is a stale continuation: a pending invocation whose attempt no longer matches is cleared", async () => {
+    const t = await setup(() => ({ plan: [plan] }));
+    t.claim.state = { ...t.claim.state, stage: "plan" };
+    t.claim.pending_invocation = { stage: "plan", attempt: 9, head: "", run_id: "r", model: "m", harness: "fake", kind: "fallback", reason: "x" };
+    const r = await step(t.deps, t.claim);
+    expect(t.adapter.ran).toHaveLength(1);
+    expect(r.claim.pending_invocation).toBeUndefined();
+  });
+});
+
+describe("driver: a held in-stage fallback starts once (spec 370 AC-6)", () => {
+  const SESSION = "You've hit your session limit · resets 8:10am (Europe/Berlin)";
+  it("keeps the owed fallback in the claim and starts it, not the primary, after the hold ends", async () => {
+    const t = await setup(() => ({}));
+    const fallback = t.deps.stages.plan.fallback!;
+    const ran: string[] = [];
+    const answers: Record<string, unknown[]> = { "claude-fable-5-2": [SESSION], [fallback]: [plan] };
+    let last: unknown;
+    t.deps.adapterFor = () => ({
+      harness: "fake", quotaHarness: "claude",
+      buildCommand: (run) => {
+        ran.push(run.model);
+        last = answers[run.model]?.shift();
+        const argv = [process.execPath, script, events, run.resultPath, typeof last === "string" ? "2" : "0", "0"];
+        if (typeof last !== "string" && last !== undefined) argv.push(JSON.stringify(last));
+        return { argv, env: {} };
+      },
+      judge: (_e, exit) => exit === 2 ? { outcome: "failed", reason: String(last), apiErrorStatus: 429, finalText: null } : { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" },
+      usage: () => ({ cost_usd: 0.5, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
+    });
+    t.deps.now = () => new Date("2026-10-29T02:58:53Z");
+    t.claim.state = { ...t.claim.state, stage: "plan" };
+    let calls = 0;
+    // The first launch decision passes; the next invocation of the stage (the fallback) is held.
+    let holding = true;
+    t.deps.priority = {
+      mustHold: () => (++calls >= 4 && holding ? "launch-order" : null), beginLaunch: () => ({ started() {}, notStarted() {} }), childExited() {}, stoppersFor: () => [],
+      markReady() {}, markNotReady() {}, settleNotStarted() {},
+    };
+    const r1 = await step(t.deps, t.claim);
+    expect(r1.status).toBe("waiting");
+    expect(ran).toEqual(["claude-fable-5-2"]);
+    expect(r1.claim.state.stage).toBe("plan");
+    expect(r1.claim.pending_invocation).toMatchObject({ kind: "fallback", model: fallback, stage: "plan" });
+    expect(r1.claim.priority_hold).toBeDefined();
+    // Across a restart: the claim on disk carries the continuation.
+    const disk = (await readClaim(t.paths, 7))!;
+    expect(disk.pending_invocation?.kind).toBe("fallback");
+    holding = false;
+    const r2 = await step(t.deps, disk);
+    expect(ran).toEqual(["claude-fable-5-2", fallback]);
+    expect(r2.claim.state.stage).toBe("implement");
+    expect(r2.claim.pending_invocation).toBeUndefined();
+    expect(r2.claim.priority_hold).toBeUndefined();
+  }, 60_000);
+});

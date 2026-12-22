@@ -24,8 +24,9 @@ import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../p
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import { BUILD_DEFER_S, isBuildDefer, isBuildStage, type BuildSpace } from "../runner/build-space.ts";
-import { blocking, modelLimitFallback, planLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
-import { OUTSIDE_CONVERSATION, runStage, type StageOutcome } from "../runner/run.ts";
+import { admitPinnedRun, blocking, modelLimitFallback, planLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
+import { OUTSIDE_CONVERSATION, PriorityHold, freshRequest, runStage, type FreshContinuation, type StageOutcome, type StageRequest } from "../runner/run.ts";
+import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority.ts";
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
 import {
@@ -37,7 +38,7 @@ import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./c
 import { parseChildEntries, parseSpec } from "../spec/parse.ts";
 import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
-import { listClaims, removeClaim, writeClaim, type Claim } from "../state/claims.ts";
+import { beginHold, listClaims, owedInvocation, removeClaim, writeClaim, type Claim, type PendingInvocation } from "../state/claims.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -102,6 +103,8 @@ export function entriesFor(catalogue: Record<string, CredentialEntry> | undefine
   return (names ?? []).flatMap((n) => (catalogue?.[n] ? [catalogue[n]!] : []));
 }
 export interface DriverDeps {
+  /** Spec 370: pipeline-priority admission; without it no launch is ever held. */
+  priority?: PriorityAdmission;
   /** Spec 013: the quota parameters; defaults when absent. */
   parameters?: ParameterStore;
   telegram?: import('../telegram/channel.ts').TelegramChannel|null;
@@ -1153,10 +1156,13 @@ async function reserveNumbers(deps: DriverDeps, claim: Claim, stage: AgentStageN
  * keeps it when a started run confirmed it (the run's own end removes it).
  */
 async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null> {
-  const decided: { what: string | null } = { what: null };
+  const decided: { what: string | null; childStarted?: boolean; held?: boolean } = { what: null };
   try {
+    deps.priority?.markReady(claim.issue);
     return await runAgentStageBody(deps, claim, stage, decided);
   } finally {
+    // Spec 370: a stage that launched no child and was not held established that it cannot start now.
+    if (!decided.childStarted && !decided.held) deps.priority?.settleNotStarted(claim.issue);
     deps.buildSpace?.release(claim.issue);
     if (decided.what !== null) {
       await releaseInFlight(deps.paths, { what: decided.what, stage }).catch((e: Error) => deps.log({ kind: "quota-release-failed", issue: claim.issue, stage, error: e.message }));
@@ -1196,7 +1202,7 @@ async function checkConflictGone(
   return { event };
 }
 
-async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentStageName, decided: { what: string | null }): Promise<ChainEvent | null> {
+async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentStageName, decided: { what: string | null; childStarted?: boolean; held?: boolean }): Promise<ChainEvent | null> {
   let state = claim.state;
   // I2: never start a second run while the last one's scope is still alive.
   if (claim.run_id && deps.systemdScope && (await deps.unitActive(stageUnit(claim.run_id)))) {
@@ -1229,6 +1235,34 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // and on which model. A resumed session or conversation keeps its model and meets a limit as a 429.
   const quota = await quotaParams(deps.parameters);
   const what = `issue:${claim.issue}`;
+  // Spec 370 AC-2, AC-6: a launch the coordinator holds yields the drive before anything is reserved or touched.
+  const prio = deps.priority;
+  const undoRef = { fn: async (): Promise<void> => {} };
+  const headOf = (): string => claim.state.pr?.head_sha ?? "";
+  const holdNow = async (reason: HoldReason, pending?: PendingInvocation | null): Promise<null> => {
+    await undoRef.fn();
+    decided.held = true;
+    const hr = reason === "launch-order" || reason === "reserved-headroom" || reason === "unknown-priority-state" ? reason : "launch-order";
+    const held = beginHold(claim, hr, deps.now());
+    if (claim.priority_hold?.held_since == null || claim.priority_hold.reason !== hr) deps.log({ kind: "priority-hold", issue: claim.issue, stage, reason: hr, stoppers: prio?.stoppersFor(claim.issue) ?? [] });
+    claim.priority_hold = held.priority_hold;
+    if (pending) claim.pending_invocation = pending;
+    claim.run_id = null;
+    // Not `touchClaim` and no new `last_activity_at`: a scheduler-imposed hold is no activity.
+    await writeClaim(deps.paths, claim);
+    return null;
+  };
+  const pendingFor = (kind: PendingInvocation["kind"], model: string, harness: Harness, reason: string, cont?: FreshContinuation): PendingInvocation => ({
+    stage, attempt: claim.state.attempt, head: headOf(), run_id: cont?.runId ?? `${newRunId(claim.issue, stage, claim.state.attempt, deps.now())}-${kind}`, model, harness, kind, reason,
+    ...(cont ? { resumed_session_id: cont.resumedSessionId, fresh_prompt: true } : {}),
+  });
+  const owedNow = owedInvocation(claim, stage, state.attempt, headOf());
+  if (owedNow.stale) delete claim.pending_invocation;
+  const owed = owedNow.owed;
+  if (prio) {
+    const early = prio.mustHold(claim.issue);
+    if (early) return holdNow(early);
+  }
   // Spec 260 AC-6: a session a usage limit cut is resumed after the reset, unless the book still blocks its model.
   if (state.resumeSession?.cut_run_id && !state.conversation) {
     const cut = state.resumeSession;
@@ -1254,15 +1288,28 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   let firstRun: { model: string; harness: Harness } | null = null;
   /** Spec 306: the window plan moved the first run to its session route. */
   let planMoved = false;
-  if (!state.conversation && !state.resumeSession) {
+  /** Spec 370 AC-5: the stoppers ahead of this chain whose remaining work the window plan protects. */
+  const priorityCtx = prio && prio.stoppersFor(claim.issue).length ? { stoppers: prio.stoppersFor(claim.issue), stages: deps.stages, rescueModel: deps.cfg.rescue_model } : undefined;
+  const logHeadroom = (d: Extract<Awaited<ReturnType<typeof admitPinnedRun>>, { kind: "hold" }>): void => deps.log({ kind: "priority-reserved-headroom", issue: claim.issue, stage, ...d.detail });
+  if (owed && (owed.kind === "fallback" || owed.kind === "rescue-fallback")) {
+    // Spec 370 AC-6: the fallback a hold interrupted starts once, without rerunning or rejudging the primary.
+    firstRun = { model: owed.model, harness: owed.harness as Harness };
+  } else if ((state.conversation || state.resumeSession) && priorityCtx) {
+    const model = state.resumeSession?.model ?? def.model;
+    const gate = await admitPinnedRun(deps.paths, { what, stage, tier, harness: state.resumeSession?.harness ?? def.harness, model, priority: priorityCtx }, model, quota, deps.now(), deps.log);
+    if (gate.kind === "hold") { logHeadroom(gate); return holdNow("reserved-headroom"); }
+    decided.what = what;
+  } else if (!state.conversation && !state.resumeSession) {
     // A rescue is "one more attempt on the strongest available model" (design section 4; ADR 0003 amendment
     // 2026-11-17): it takes the model-limit fallback, never the stage's own fallback.
-    const launch = await planLaunch(deps.paths, {
+    const launchReq = {
       what, stage, tier, harness: primaryHarness, model: primaryModel,
       fallback: state.rescueRun ? undefined : def.fallback, independent: state.rescueRun ? false : def.independent,
       // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
       noSessionRoute: state.fallbackWrongKind,
-    }, quota, deps.now(), deps.log);
+    };
+    const launch = priorityCtx ? await planLaunch(deps.paths, { ...launchReq, priority: priorityCtx }, quota, deps.now(), deps.log) : await planLaunch(deps.paths, launchReq, quota, deps.now(), deps.log);
+    if (launch.kind === "hold") { logHeadroom(launch); return holdNow("reserved-headroom"); }
     if (launch.kind === "run") decided.what = what;
     if (launch.kind === "wait") {
       deps.log({ kind: launch.defer ? "quota-defer" : "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer });
@@ -1369,6 +1416,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     await gitOut(claim.worktree, "reset", "-q", "--hard", beforeRebase);
     deps.log({ kind: "rebase-undone", issue: claim.issue, stage, from: start, to: beforeRebase });
   };
+  undoRef.fn = undoRebase;
   const issue = await fetchIssue(deps, claim.issue);
   const specPath = specPathFromIssueBody(issue.body);
   const specText = specOnMain(deps.repoDir, specPath);
@@ -1444,25 +1492,40 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const beforeIndex=state.conversation?await gitOut(claim.worktree,'diff','--cached','--binary'):'';
   const attempt = state.attempt;
   const resumeBefore = state.resumeSession;
+  /** The runner's view of the coordinator: a launch's successful spawn is noted so the stage's own exit does not settle it as not started. */
+  const runnerPriority: PriorityAdmission | undefined = prio ? {
+    mustHold: (i) => prio.mustHold(i),
+    beginLaunch: (i) => { const g = prio.beginLaunch(i); return { started: () => { decided.childStarted = true; g.started(); }, notStarted: () => g.notStarted() }; },
+    childExited: (i) => prio.childExited(i),
+    stoppersFor: (i) => prio.stoppersFor(i),
+    markReady: (i) => prio.markReady(i), markNotReady: (i) => prio.markNotReady(i), settleNotStarted: (i) => prio.settleNotStarted(i),
+  } : undefined;
   /** `fresh`: a run that never resumes the asking session, although the claim still carries it (spec 124 AC-3). */
-  const exec = async (model?: string, harness?: Harness, tag?: string, fresh = false): Promise<StageOutcome> => {
+  const exec = async (model?: string, harness?: Harness, tag?: string, fresh = false, cont?: FreshContinuation): Promise<StageOutcome> => {
+    // Spec 370 AC-2: every invocation of the stage passes the coordinator before a run id or a directory exists.
+    const gate = prio?.mustHold(claim.issue) ?? null;
+    if (gate) throw new PriorityHold(gate);
+    // A launch that goes ahead is real activity: the hold record and the owed invocation are consumed.
+    delete claim.priority_hold;
+    delete claim.pending_invocation;
     const h = harness ?? def.harness;
     // I2: the real run id, persisted before the run, so a restart can find the run's scope unit. A rescue or a
     // fallback, or a run in the same second as an earlier one, gets its own id so no run record is overwritten.
     const base = newRunId(claim.issue, stage, attempt, deps.now()) + (tag ? `-${tag}` : "");
-    let runId = base;
-    for (let n = 2; existsSync(runDir(deps.paths, runId)); n++) runId = `${base}-${n}`;
+    let runId = cont ? cont.runId : base;
+    if (!cont) for (let n = 2; existsSync(runDir(deps.paths, runId)); n++) runId = `${base}-${n}`;
     claim.run_id = runId;
     await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
     try {
+      const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
+          conversation:!!state.conversation,
+          resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined };
       const out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
-          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs,
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, ...(runnerPriority ? { priority: runnerPriority } : {}),
         },
-        { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
-          conversation:!!state.conversation,
-          resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined }, 
+        cont ? freshRequest(request, cont) : request,
       );
       // I2: a killed run can leave processes behind in its scope; stop the unit (best-effort).
       if ((out.outcome === "timeout" || out.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(runId)).catch(() => {});
@@ -1539,8 +1602,16 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     state.resumeSession = { harness: r.usage.harness, model: r.usage.model, session_id: r.sessionId, worktree: claim.worktree, cut_run_id: r.runId };
     deps.log({ kind: "quota-cut-kept", issue: claim.issue, stage, run_id: r.runId, session_id: r.sessionId });
   };
-  let out = firstRun ? await exec(firstRun.model, firstRun.harness, state.rescueRun ? "rescue-fallback" : "fallback")
-    : state.rescueRun ? await exec(deps.cfg.rescue_model, harnessForModel(deps.cfg.rescue_model), "rescue") : await exec(resumedModel ?? undefined);
+  const owedFresh: FreshContinuation | undefined = owed?.kind === "fresh-after-resume" && owed.resumed_session_id ? { runId: owed.run_id, resumeFallback: owed.reason, resumedSessionId: owed.resumed_session_id } : undefined;
+  let out: StageOutcome;
+  try {
+    out = firstRun ? await exec(firstRun.model, firstRun.harness, state.rescueRun ? "rescue-fallback" : "fallback", !!owed)
+      : state.rescueRun ? await exec(deps.cfg.rescue_model, harnessForModel(deps.cfg.rescue_model), "rescue") : await exec(resumedModel ?? undefined, undefined, undefined, false, owedFresh);
+  } catch (e) {
+    // Spec 370 AC-6: held before its directory; a failed resume's fresh run is carried back, an owed invocation is kept.
+    if (e instanceof PriorityHold) return holdNow(e.reason, e.continuation ? pendingFor("fresh-after-resume", resumedModel ?? def.model, def.harness, e.continuation.resumeFallback, e.continuation) : owed);
+    throw e;
+  }
   deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, ...(firstRun ? { fallback: firstRun.model } : {}) });
   await rejectHostRefused(out);
   if (!state.conversation) {
@@ -1617,7 +1688,12 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       }
       if (retry.kind === "fallback") {
         if (retry.model === toModel) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: toModel, key: out.limit?.key });
-        out = await exec(retry.model, retry.harness, state.rescueRun ? "rescue-fallback" : "fallback", true);
+        try {
+          out = await exec(retry.model, retry.harness, state.rescueRun ? "rescue-fallback" : "fallback", true);
+        } catch (e) {
+          if (e instanceof PriorityHold) return holdNow(e.reason, pendingFor(state.rescueRun ? "rescue-fallback" : "fallback", retry.model, retry.harness, out.reason ?? out.outcome));
+          throw e;
+        }
         onFallback = true;
         deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: out.outcome, reason: out.reason, run_id: out.runId, rescue: state.rescueRun || undefined, fallback: retry.model });
         await rejectHostRefused(out);
@@ -2547,6 +2623,8 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
     claim = rest;
   } else {
     const stage = claim.state.stage;
+    // Spec 370: a step that launches no agent is no priority opportunity.
+    if (!AGENT_STAGES.includes(stage as AgentStageName)) deps.priority?.markNotReady(claim.issue);
     if (ENDED.includes(stage)) return { claim, status: "ended" };
     if (stage === "claimed") event = { type: "start" };
     else if (stage === "waiting") {
@@ -2574,7 +2652,7 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   const state = quotaWait || next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
   const actions = next.actions;
   // Spec 015 AC-10: the recorded run is the event's now.
-  const { stageRun: _applied, ...rest } = claim;
+  const { stageRun: _applied, priority_hold: _hold, pending_invocation: _owed, ...rest } = claim;
   claim = { ...rest, state, last_activity_at: deps.now().toISOString() };
   // AC-7: the ledger is written whenever a counter or the history changes, before any action.
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
