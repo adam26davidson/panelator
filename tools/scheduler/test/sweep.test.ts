@@ -392,9 +392,9 @@ describe("sweepVolumes", () => {
     const logs: Record<string, unknown>[] = [], notes: { gate: string; label: string; text: string }[] = [], events: { event: string; payload: Record<string, unknown> }[] = [];
     let now = NOW;
     const memory = newSweepMemory();
-    const hook: { notify?: (n: unknown) => Promise<void>; emit?: () => Promise<void> } = {};
+    const hook: { notify?: (n: unknown) => Promise<void>; emit?: () => Promise<void>; buildSpace?: SweepDeps["buildSpace"] } = {};
     const deps = (): SweepDeps => ({
-      memory,
+      memory, buildSpace: hook.buildSpace,
       paths: w.paths, repoDir: w.pair.repo, agentsDir: "agents", now: () => now, gh: { rerunWorkflowRun: async () => {}, cancelWorkflowRun: async () => {} },
       freeSpace: async (p) => { const s = space()[p]; if (!s) throw new Error("no such volume"); return s; },
       log: (r) => logs.push(r), notifier: { notify: async (n) => { await hook.notify?.(n); notes.push(n); } }, emitEvent: async (event, payload) => { await hook.emit?.(); events.push({ event, payload: payload as Record<string, unknown> }); },
@@ -402,6 +402,41 @@ describe("sweepVolumes", () => {
     return { ...w, logs, notes, events, hook, step: () => sweepVolumes(deps()), advance: (ms: number) => { now = new Date(now.getTime() + ms); } };
   }
   const ample = (w: { tmp: string; paths: StatePaths }): Space => ({ [w.tmp]: { bytes: 20 * 2 ** 30, inodes: 1_000_000 }, [w.paths.root]: { bytes: 20 * 2 ** 30, inodes: 1_000_000 } });
+
+  it("sweeps urgently once for a waiting build above the sweep floors, and not again without a new request (spec 362 AC-5)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    let asked = true;
+    w.hook.buildSpace = { takeSweepRequest: () => { const r = asked; asked = false; return r; }, blocked: () => null };
+    const urgent = async (): Promise<number> => (await readJsonLines<{ kind?: string; args?: { age?: string } }>(w.paths.actionsLog)).filter((r) => r.kind === "sweep_volume" && r.args?.age === "urgent").length;
+    await w.step();
+    const lines = w.logs.filter((l) => l.kind === "disk-sweep-urgent");
+    expect(lines).toEqual([{ kind: "disk-sweep-urgent", path: w.paths.root, free_bytes: 20 * 2 ** 30, free_inodes: 1_000_000, reason: "build-waiting" }]);
+    expect(await urgent()).toBe(1);
+    expect((await readDiskSweep(w.paths))?.volumes.find((v) => v.path === w.paths.root)?.low_since).toBeUndefined();
+    w.logs.length = 0;
+    await w.step();
+    expect(w.logs.filter((l) => l.kind === "disk-sweep-urgent")).toEqual([]);
+    expect(await urgent()).toBe(1);
+  });
+
+  it("alarms once for a blocked build above the launch floors, and recovers when it is no longer blocked (spec 362 AC-6)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space); space = ample(w);
+    let blocked: { issue: number; stage: string; required_bytes: number; at: string } | null = { issue: 9, stage: "implement", required_bytes: 10 * 2 ** 30, at: "2026-12-21T12:00:00Z" };
+    w.hook.buildSpace = { takeSweepRequest: () => false, blocked: () => blocked };
+    await w.step();
+    await w.step();
+    const clause = ", with issue #9's implement stage waiting for 10240 MiB";
+    expect(w.notes).toHaveLength(1);
+    expect(w.notes[0].text).toContain(`20480 MiB and 1000000 free inodes${clause}`);
+    expect(w.logs.filter((l) => l.kind === "disk-sweep-alarm")).toHaveLength(1);
+    expect(w.events.filter((e) => e.event === "infra_alarm")).toHaveLength(1);
+    expect(readFileSync(w.paths.findingsQueue, "utf8")).toContain(clause);
+    blocked = null;
+    await w.step();
+    expect(w.logs.filter((l) => l.kind === "disk-sweep-recovered")).toHaveLength(1);
+  });
 
   it("sweeps stale leftovers once an hour and logs nothing when there are none", async () => {
     let space: Space = {};

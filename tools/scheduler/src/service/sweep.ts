@@ -13,6 +13,7 @@ import { readClaim } from "../state/claims.ts";
 import { appendFindings } from "../state/findings.ts";
 import { readJsonFile, StateFileError } from "../state/json-file.ts";
 import type { StatePaths } from "../state/paths.ts";
+import type { BuildSpace } from "../runner/build-space.ts";
 
 /**
  * Spec 064: the scheduler's own sweep of the temp and state volumes. Under these floors a volume has room for one more
@@ -462,6 +463,8 @@ export interface SweepDeps extends MeasureDeps {
   emitEvent?: (event: string, payload: unknown) => Promise<void>;
   /** Spec 114 AC-4: kept by the caller for the life of the process, so an episode is held when `disk-sweep.json` cannot be written. */
   memory?: SweepMemory;
+  /** Spec 362 AC-5, AC-6: a waiting build asks for an urgent sweep of the state volume and, when blocked, raises the alarm. */
+  buildSpace?: Pick<BuildSpace, "takeSweepRequest" | "blocked">;
 }
 
 type AlarmPart = "notify" | "log" | "finding" | "alarm";
@@ -572,9 +575,16 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
     }
     let result: SweepResult | null = null;
     let swept = false;
-    if (underSweepFloor(free)) {
-      d.log({ kind: "disk-sweep-urgent", path, free_bytes: free.bytes, free_inodes: free.inodes });
-      const r = await request(path, "urgent", `volume ${path} has ${mib(free.bytes)} MiB and ${free.inodes ?? "unknown"} inodes free, under the sweep floors`).catch((e) => ({ result: null, error: String(e) }));
+    const state = path === d.paths.root;
+    // Spec 362 AC-5: a build waiting for space asks for one urgent sweep of the state volume, whatever its free space.
+    const waiting = state && d.buildSpace ? d.buildSpace.takeSweepRequest() : false;
+    const blocked = state ? d.buildSpace?.blocked() ?? null : null;
+    if (underSweepFloor(free) || waiting) {
+      d.log({ kind: "disk-sweep-urgent", path, free_bytes: free.bytes, free_inodes: free.inodes, ...(waiting ? { reason: "build-waiting" } : {}) });
+      const why = underSweepFloor(free)
+        ? `volume ${path} has ${mib(free.bytes)} MiB and ${free.inodes ?? "unknown"} inodes free, under the sweep floors`
+        : `a build is waiting for space on ${path}, which has ${mib(free.bytes)} MiB free`;
+      const r = await request(path, "urgent", waiting && underSweepFloor(free) ? `${why}; a build is waiting for space` : why).catch((e) => ({ result: null, error: String(e) }));
       result = r.result;
       if (r.error) errors.push(r.error);
       swept = urgent = true;
@@ -606,7 +616,7 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
     const known = memory.get(path) ?? {};
     memory.set(path, known);
     if (!report.episode && known.episode) report.episode = { since: known.episode.since, alarmed: true };
-    const over = underLaunchFloor(free);
+    const over = underLaunchFloor(free) || blocked !== null;
     const raise = over && !report.episode?.alarmed;
     // What this process knows wins over a report it could not rewrite; a restarted process takes the report's.
     const recorded = known.low === undefined ? prev?.low_since ?? null : known.low;
@@ -622,7 +632,7 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
       const since = now.toISOString();
       report.episode = { since, alarmed: true };
       changed = true;
-      const numbers = `${mib(free.bytes)} MiB and ${free.inodes ?? "unknown"} free inodes`;
+      const numbers = `${mib(free.bytes)} MiB and ${free.inodes ?? "unknown"} free inodes${blocked ? `, with issue #${blocked.issue}'s ${blocked.stage} stage waiting for ${mib(blocked.required_bytes)} MiB` : ""}`;
       known.episode = { since, done: new Set(), path, free_bytes: free.bytes, free_inodes: free.inodes, removed: report.removed, freed: report.freed_inodes, numbers, breakdown: breakdownText(kept), measured: kept };
       await runAlarm(known.episode, d);
     } else if (!over && report.episode) {
