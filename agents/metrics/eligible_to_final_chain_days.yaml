@@ -1,0 +1,35 @@
+name: eligible_to_final_chain_days
+goal: speed
+description: Median days from an issue's first eligibility to the claim that starts its final chain
+unit: days
+direction: lower
+introduced: 2026-12-22
+replaces: eligible_to_claimed_days
+rationale: >-
+  issue_to_merge_days mixes the time an issue waits in the queue with the time its chain takes. A
+  claim that ends abandoned returns the issue to the queue, so its wait goes on until the claim that
+  starts the chain that is not abandoned. eligible_to_claimed_days stopped at the first claim, so an
+  issue abandoned within seconds and claimed again weeks later read as a wait of days, and the rest
+  of its wait was counted as chain time. This measures, for each issue, the days from its first
+  issue.eligible event to the first claim after its last abandonment (before its final merge when
+  it has merged), or to its first claim when it was never abandoned, in the week of that claim. An
+  issue abandoned and not yet claimed again is still waiting and is left out. A median is used so
+  that one issue held back for weeks does not hide a healthy week. It drives the slot count and the
+  shortlist's ranking: a high value with a low final_chain_hours says issues wait for a slot, not for work.
+query: |-
+  WITH b AS (
+      SELECT i.issue,
+             coalesce((SELECT max(e.at) FROM events e WHERE e.kind = 'merge' AND json_extract(e.payload, '$.pr_type') IS NULL AND e.issue = i.issue AND e.at < :to), :to) AS bound
+      FROM (SELECT DISTINCT issue FROM events WHERE kind = 'issue.claimed' AND issue IS NOT NULL) i),
+    c AS (
+      SELECT b.issue,
+             (SELECT min(k.at) FROM events k WHERE k.kind = 'issue.claimed' AND k.issue = b.issue AND k.at <= b.bound
+                AND k.at > coalesce((SELECT max(r.at) FROM events r WHERE r.kind = 'issue.released' AND r.issue = b.issue AND json_extract(r.payload, '$.reason') = 'abandoned' AND r.at < b.bound), '')) AS claimed_at
+      FROM b),
+    d AS (
+      SELECT date(c.claimed_at, 'weekday 0', '-6 days') AS bucket,
+             julianday(c.claimed_at) - julianday((SELECT min(e.at) FROM events e WHERE e.kind = 'issue.eligible' AND e.issue = c.issue AND e.at <= c.claimed_at)) AS v
+      FROM c WHERE c.claimed_at >= :from AND c.claimed_at < :to),
+    x AS (
+      SELECT bucket, v, row_number() OVER (PARTITION BY bucket ORDER BY v) AS rn, count(*) OVER (PARTITION BY bucket) AS c FROM d WHERE v IS NOT NULL)
+    SELECT bucket, avg(v) AS value, c AS n FROM x WHERE rn IN ((c + 1) / 2, (c + 2) / 2) GROUP BY bucket
