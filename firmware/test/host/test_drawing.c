@@ -521,6 +521,59 @@ static void the_composition_formula(void) {
   }
 }
 
+static void content_windows_wrap_clip_and_blend(void) {
+  uint8_t rgba[8 * 4 * 4];
+  for (size_t i = 0; i < sizeof rgba; i++) {
+    rgba[i] = (uint8_t)(i * 13U + 7U);
+  }
+  uint8_t actual[5 * 5 * 3];
+  uint8_t expected[sizeof actual];
+  pc_fb_t fb = {.width = 5, .height = 5, .pixels = actual};
+  for (int32_t y = -2; y <= 5; y++) {
+    for (int32_t x = -2; x <= 5; x++) {
+      for (uint32_t py = 0; py < 4; py++) {
+        for (uint32_t px = 0; px < 8; px++) {
+          for (int lazy = 0; lazy <= 1; lazy++) {
+            memset(actual, 0x33, sizeof actual);
+            memset(expected, 0x33, sizeof expected);
+            const pc_compose_layer_t layer = {.rgba = rgba,
+                                              .width = 4,
+                                              .height = 3,
+                                              .x = x,
+                                              .y = y,
+                                              .content_width = 8,
+                                              .content_height = 4,
+                                              .px = px,
+                                              .py = py,
+                                              .opacity = 101,
+                                              .lazy = lazy != 0,
+                                              .lazy_color = 0x12345678,
+                                              .lazy_y0 = 1,
+                                              .lazy_y1 = 3};
+            pc_compose_layer(&fb, &layer);
+            for (int j = 0; j < 5; j++) {
+              for (int i = 0; i < 5; i++) {
+                if (i < x || i >= x + 4 || j < y || j >= y + 3) {
+                  continue;
+                }
+                const uint32_t sx = ((uint32_t)(i - x) + 8U - px) % 8U;
+                const uint32_t sy = ((uint32_t)(j - y) + 4U - py) % 4U;
+                const uint8_t solid[] = {0x12, 0x34, 0x56, 0x78};
+                const uint8_t* source = lazy != 0 && (sy < 1U || sy >= 3U) ? solid : rgba + ((size_t)sy * 8U + sx) * 4U;
+                const uint32_t alpha = ((uint32_t)source[3] * 101U + 127U) / 255U;
+                for (size_t c = 0; c < 3; c++) {
+                  expected[((size_t)j * 5U + (size_t)i) * 3U + c] = (uint8_t)((source[c] * alpha + 0x33U * (255U - alpha) + 127U) / 255U);
+                }
+              }
+            }
+            TEST_ASSERT_EQUAL_MEMORY(expected, actual, sizeof actual);
+          }
+        }
+      }
+    }
+  }
+}
+
 static void z_order_and_clipping(void) {
   const int32_t z[] = {2, 1, 2, -5};
   size_t order[4];
@@ -592,6 +645,7 @@ int main(void) {
   RUN_TEST(image_areas_and_the_copy_outside);
   RUN_TEST(the_division_by_255);
   RUN_TEST(the_composition_formula);
+  RUN_TEST(content_windows_wrap_clip_and_blend);
   RUN_TEST(z_order_and_clipping);
   RUN_TEST(the_due_rule);
   RUN_TEST(sha256_vectors);
