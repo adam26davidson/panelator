@@ -31,7 +31,8 @@ pub struct Content {
 pub fn cell(font: Font) -> (i32, i32) {
     match font {
         Font::Spleen5x8 => (5, 8),
-        Font::Spleen8x16 => (8, 16),
+        Font::Spleen8x16 | Font::Unifont => (8, 16),
+        Font::Unscii8 => (8, 8),
     }
 }
 

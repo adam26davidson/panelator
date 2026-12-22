@@ -1,13 +1,13 @@
 # Conformance suite
 
-The material every host of [widget ABI 0.1](../../docs/widget-abi.md) is tested against: the
+The material every host of [widget ABI 0.2](../../docs/widget-abi.md) is tested against: the
 device runtime, the browser engine and the Rust test host (`sdk/rust/test-host`, the reference).
 Same module, same scene, same frames, in every host (product spec 13).
 
 | Path | What it is |
 |---|---|
 | `scenes/*.json` | A scene: a panel size, a start time and timezone, assets, placements (module, position, size, z, opacity, config, seed) and the ticks to capture. Format: the document's "The conformance profile". |
-| `fonts/` | `spleen-5x8.bdf` (font 1) and `spleen-8x16.bdf` (font 2), unmodified from Spleen release **2.3.0** (<https://github.com/fcambus/spleen>), with its licence, `LICENSE-spleen` (BSD 2-Clause). |
+| `fonts/` | `spleen-5x8.bdf` (font 1) and `spleen-8x16.bdf` (font 2), unmodified from Spleen release **2.3.0** (<https://github.com/fcambus/spleen>), with its licence, `LICENSE-spleen` (BSD 2-Clause). `unifont-18.0.02.bdf.gz` (font 3), the BDF file of GNU Unifont release **18.0.02** (<https://unifoundry.com/unifont/>) as the release distributes it, with the release's `OFL-1.1.txt` as `LICENSE-unifont`: the font is dual-licensed and panelator uses it under the SIL Open Font License 1.1. `unscii-8.hex` (font 4), `fontfiles/unscii-8.hex` of Unscii **2.1** by Viznut (<https://github.com/viznut/unscii>, commit `257b4dfeb50651510fe8b9cf4f151a148a4490e4`), unmodified, with that commit's `README.md` as `LICENSE-unscii`: its statement makes the font public domain or CC-0, except for files derived from Unifont that this font does not use (it is read in its hex form and not converted with `hex2bdf.pl`). Unscii-8 stands in the place of truffle-shuffle, whose licence forbids redistributing it as a font. The SHA-256 of each file is checked by `sdk/rust/test-host/tests/fonts.rs`. |
 | `assets/spike-image.rgb` | 24,576 bytes: 128 by 64 raw RGB, one frame. Pixel `(x, y)`: `R = x * 255 / 127`, `G = y * 255 / 63`, `B = 255` when `x / 8 + y / 8` is even, else 0. |
 | `config/vectors.json` | The config vectors: `cases` (a config's text as a scene file could hold it, and its canonical form's bytes as text) and `rejected` (texts that are not a config). A host parses `config` with the parser it reads scenes with. The entries named `depth-*` pin the nesting bound of the document's "Config": a config's depth counts the objects and arrays on a path from its root object (depth 1), at most 64. Each shape has an accepted entry at 64 and a rejected one at 65. |
 | `screen-scene/vectors.json` | The screen-to-scene vectors (spec 242): `cases`, each a screen (a stem of `schemas/product/fixtures/`), a module table, the panel, the scene placements expected (module, position, size, z, opacity, config text) and the ids of placements with no row. Read by the web unit test `web/src/entities/screen/model/scene.test.ts` (the editor's `screenScene`) and the firmware host test `test_screen_scene` (the board's `wh_screen_build`). |
@@ -18,9 +18,15 @@ The scenes are `spike-clock`, `spike-scroll` and `spike-image` (one widget each)
 three together: overlap, z-order, a transparent layer over an image, layer opacity below 255), and
 the four clock scenes of spec 216: `clock-default` (the default size and config, across midnight),
 `clock-minimum` (the minimum size), `clock-formats` (the formats at several sizes) and
-`clock-zones` (the timezones, across New York's change to daylight saving time). A placement's
-`module` is any module's name: the modules these scenes name are the three spike widgets and the
-built-in `clock` in `widgets/`, built by `sdk/rust/build-widgets.sh` into `target/widgets/`. Modules are not committed: any build of the
+`clock-zones` (the timezones, across New York's change to daylight saving time), and the three scenes
+of ABI 0.2 (spec 347), `abi` `"0.2"`: `conf-fonts` (rows of text in fonts 3, 4 and 2), `conf-scroll`
+(the host's scroll of a line, a tall content and a layer-sized content) and `conf-fade` (fades over
+`spike-image`): eleven scenes in all. A host of 0.1 is not given a scene whose `abi` is `"0.2"`; the
+board and the browser engine name their scenes in lists of their own until their children (issues
+#907 and #910) add these. A placement's
+`module` is any module's name: the modules these scenes name are the three spike widgets, the
+built-in `clock` and the two conformance modules `conf-text` and `conf-motion` (no product widgets,
+no manifest) in `widgets/`, built by `sdk/rust/build-widgets.sh` into `target/widgets/`. Modules are not committed: any build of the
 same sources that conforms must produce the same frames.
 
 ## Using it from another host
@@ -43,9 +49,15 @@ A host refuses a module whose memory declares no maximum or one over 4 pages, as
 ```
 panelator-test-host run   <scene> --modules <dir> --out <dir>
 panelator-test-host check <scene> --modules <dir> --golden <dir> [--actual <dir>]
+panelator-test-host cost <scene> --modules <dir>
 panelator-test-host inspect <module>
 panelator-test-host manifest <manifest.json> <module.wasm>
 ```
+
+`cost` runs a scene and prints, for each placement, its calls of `pn_update` and the largest fuel,
+number of glyphs and number of glyph cell pixels (each glyph's width times height, summed) of one
+call of `pn_init` or `pn_update`, and the glyphs drawn by `pn_init` and after it. The host counts
+glyph data and fuel, not microseconds (spec 347 section 4 turns them into an estimate).
 
 `manifest` exits 0 when the manifest's `abi`, `update_hz` and `size.default` are the module's
 declarations, else 1 after naming each field that differs with both values (the document's "The
@@ -65,7 +77,7 @@ sdk/rust/build-widgets.sh
 PANELATOR_BLESS=1 cargo nextest run -p panelator-test-host golden_
 ```
 
-writes `golden/<scene>/` for the eight scenes, the four spike scenes and the four clock scenes, and
+writes `golden/<scene>/` for the eleven scenes, the four spike scenes, the four clock scenes and the three of ABI 0.2, and
 nothing else. `assets/spike-image.rgb` is
 committed; were it ever missing, it is written first (the scenes cannot load without it, and the
 `golden_` filter does not select the test that writes it) by

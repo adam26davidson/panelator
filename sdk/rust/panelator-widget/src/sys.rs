@@ -19,4 +19,7 @@ unsafe extern "C" {
     pub fn time_unix_ms() -> i64;
     pub fn time_utc_offset_s() -> i32;
     pub fn random_u32() -> i32;
+    pub fn layer_content(width: i32, height: i32) -> i32;
+    pub fn layer_scroll(vx: i32, vy: i32);
+    pub fn layer_fade(level: i32, ticks: i32);
 }

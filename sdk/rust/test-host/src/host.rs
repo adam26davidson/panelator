@@ -12,6 +12,7 @@ use wasmi::{
 
 use crate::abi::{self, EXPORTS, IMPORTS, MAX_PAGES};
 use crate::font::{self, Fonts};
+use crate::motion::{self, Motion};
 use crate::raster::Layer;
 
 /// A load failed: the rule that was broken and what broke it.
@@ -90,8 +91,16 @@ pub const DEFAULT_FUEL: u64 = 10_000_000;
 
 /// The host state a module's imports work on.
 pub struct State {
-    /// The placement's layer.
+    /// The layer's content: what the draw calls write. As large as the layer until
+    /// `layer_content` gives it another size.
     pub layer: Layer,
+    layer_w: usize,
+    layer_h: usize,
+    motion: Motion,
+    tick: u64,
+    minor: u32,
+    glyphs: u64,
+    cells: u64,
     config: Vec<u8>,
     assets: Rc<Assets>,
     fonts: Rc<Fonts>,
@@ -128,6 +137,18 @@ pub struct Instance {
     /// The module's declarations and imports.
     pub info: Info,
     fuel: u64,
+    cost: CallCost,
+}
+
+/// What one call of `pn_init` or `pn_update` used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallCost {
+    /// Fuel consumed.
+    pub fuel: u64,
+    /// Glyphs drawn by `draw_text` (code points that have a glyph).
+    pub glyphs: u64,
+    /// The sum of the drawn glyphs' width times height.
+    pub cells: u64,
 }
 
 fn engine_config(strict: bool, without: Option<&str>) -> Config {
@@ -166,7 +187,7 @@ fn compile(wasm: &[u8]) -> Result<(Engine, Module), LoadError> {
         if text.to_lowercase().contains("simd") || text.contains("v128") {
             return Err(bad(
                 "feature simd",
-                format!("the module uses SIMD, which ABI 0.1 never allows: {text}"),
+                format!("the module uses SIMD, which ABI 0.2 never allows: {text}"),
             ));
         }
         return Err(bad(
@@ -182,7 +203,7 @@ fn compile(wasm: &[u8]) -> Result<(Engine, Module), LoadError> {
             } else {
                 bad(
                     &format!("feature {name}"),
-                    format!("the module uses {name}, which ABI 0.1 never allows"),
+                    format!("the module uses {name}, which ABI 0.2 never allows"),
                 )
             });
         }
@@ -244,7 +265,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
         let wasmi::ExternType::Func(ft) = imp.ty() else {
             return Err(bad(
                 "imports",
-                format!("{id} is not a function; a module imports only functions of ABI 0.1"),
+                format!("{id} is not a function; a module imports only functions of ABI 0.2"),
             ));
         };
         if imp.module() != "panelator" {
@@ -254,7 +275,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
             ));
         }
         let Some(def) = IMPORTS.iter().find(|d| d.name == imp.name()) else {
-            return Err(bad("imports", format!("{id} is not an import of ABI 0.1")));
+            return Err(bad("imports", format!("{id} is not an import of ABI 0.2")));
         };
         let got = sig_of(ft.params(), ft.results());
         if got != abi::signature(def) {
@@ -280,7 +301,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
                 let Some(def) = EXPORTS.iter().find(|d| d.name == name) else {
                     return Err(bad(
                         "exports",
-                        format!("{name} is not an export of ABI 0.1"),
+                        format!("{name} is not an export of ABI 0.2"),
                     ));
                 };
                 let got = sig_of(ft.params(), ft.results());
@@ -298,7 +319,7 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
             _ => {
                 return Err(bad(
                     "exports",
-                    format!("{name} is not an export of ABI 0.1"),
+                    format!("{name} is not an export of ABI 0.2"),
                 ));
             }
         }
@@ -320,6 +341,46 @@ fn check_shape(module: &Module) -> Result<Shape, LoadError> {
     Ok((limits, imports))
 }
 
+/// Refuses a module that states a minor below the `Since` of a function it imports.
+fn check_since(module: &Module, minor: u32, version: u32) -> Result<(), LoadError> {
+    for imp in module.imports() {
+        if let Some(def) = IMPORTS.iter().find(|d| d.name == imp.name())
+            && def.since > minor
+        {
+            return Err(bad(
+                "imports",
+                format!(
+                    "{}.{} is since ABI {}.{}, the module states ABI {}.{}",
+                    imp.module(),
+                    imp.name(),
+                    abi::MAJOR,
+                    def.since,
+                    version >> 16,
+                    version & 0xFFFF
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Calls the declaration `name`, which takes no host state and calls no import.
+fn declare(
+    instance: wasmi::Instance,
+    store: &mut Store<State>,
+    fuel: u64,
+    name: &str,
+) -> Result<i32, LoadError> {
+    let f = instance
+        .get_typed_func::<(), i32>(&*store, name)
+        .map_err(|e| bad("exports", format!("{name}: {e}")))?;
+    store
+        .set_fuel(fuel)
+        .map_err(|e| bad("instantiate", e.to_string()))?;
+    f.call(&mut *store, ())
+        .map_err(|e| bad("declaration", format!("{name} failed: {e}")))
+}
+
 fn trap(msg: impl Into<String>) -> Error {
     Error::new(msg.into())
 }
@@ -337,7 +398,7 @@ fn range(mem: &[u8], ptr: i32, len: i32, what: &str) -> Result<std::ops::Range<u
     }
 }
 
-/// Registers the 16 imports; returns the names registered.
+/// Registers the 19 imports; returns the names registered.
 ///
 /// # Errors
 /// If the linker refuses a definition.
@@ -354,11 +415,11 @@ pub fn register(linker: &mut Linker<State>) -> Result<Vec<&'static str>, Error> 
         }};
     }
     reg!("layer_width", |c: Caller<'_, State>| i32::try_from(
-        c.data().layer.width
+        c.data().layer_w
     )
     .unwrap_or(i32::MAX));
     reg!("layer_height", |c: Caller<'_, State>| i32::try_from(
-        c.data().layer.height
+        c.data().layer_h
     )
     .unwrap_or(i32::MAX));
     reg!("draw_fill", |mut c: Caller<'_, State>, color: i32| c
@@ -414,9 +475,12 @@ pub fn register(linker: &mut Linker<State>) -> Result<Vec<&'static str>, Error> 
         let (mem, st) = memory(&mut c)?;
         let r = range(mem, ptr, len, "draw_text")?;
         let fonts = Rc::clone(&st.fonts);
-        let Some(font) = fonts.get(font_id) else {
+        let Some(font) = st.font(&fonts, font_id) else {
             return Ok(-1);
         };
+        let (n, cells) = font::glyph_cost(font, &mem[r.clone()]);
+        st.glyphs += n;
+        st.cells += cells;
         let color = color.cast_unsigned();
         Ok(font::draw_text(font, x, y, &mem[r], |px, py| {
             st.layer.set(px, py, color);
@@ -430,15 +494,13 @@ pub fn register(linker: &mut Linker<State>) -> Result<Vec<&'static str>, Error> 
         let (mem, st) = memory(&mut c)?;
         let r = range(mem, ptr, len, "text_width")?;
         Ok(st
-            .fonts
-            .get(font_id)
+            .font(&st.fonts, font_id)
             .map_or(-1, |font| font::text_width(font, &mem[r])))
     });
-    reg!("font_height", |c: Caller<'_, State>, font_id: i32| c
-        .data()
-        .fonts
-        .get(font_id)
-        .map_or(-1, |f| f.height));
+    reg!("font_height", |c: Caller<'_, State>, font_id: i32| {
+        let st = c.data();
+        st.font(&st.fonts, font_id).map_or(-1, |f| f.height)
+    });
     reg!("draw_image", |mut c: Caller<'_, State>,
                         ptr: i32,
                         len: i32,
@@ -490,7 +552,53 @@ pub fn register(linker: &mut Linker<State>) -> Result<Vec<&'static str>, Error> 
         st.rng = abi::xorshift32(st.rng);
         st.rng.cast_signed()
     });
+    reg!("layer_content", |mut c: Caller<'_, State>,
+                           width: i32,
+                           height: i32|
+     -> i32 {
+        c.data_mut().set_content(width, height)
+    });
+    reg!("layer_scroll", |mut c: Caller<'_, State>,
+                          vx: i32,
+                          vy: i32| {
+        let st = c.data_mut();
+        let (cw, ch, tick) = (st.layer.width, st.layer.height, st.tick);
+        st.motion.scroll(vx, vy, cw, ch, tick);
+    });
+    reg!("layer_fade", |mut c: Caller<'_, State>,
+                        level: i32,
+                        ticks: i32| {
+        let st = c.data_mut();
+        let tick = st.tick;
+        st.motion.fade(level, ticks, tick);
+    });
     Ok(names)
+}
+
+impl State {
+    /// A font by id as this module may use it: fonts 3 and 4 are unknown to a module that states
+    /// 0.1, and are not read from their files for it.
+    fn font<'a>(&self, fonts: &'a Fonts, id: i32) -> Option<&'a font::Font> {
+        if id > 2 && self.minor < 2 {
+            return None;
+        }
+        fonts.get(id)
+    }
+
+    /// `layer_content`: 0 and a cleared content, or -1 and no change.
+    fn set_content(&mut self, width: i32, height: i32) -> i32 {
+        let side =
+            |v: i32, min: usize| usize::try_from(v).ok().filter(|v| (min..=4096).contains(v));
+        let (Some(w), Some(h)) = (side(width, self.layer_w), side(height, self.layer_h)) else {
+            return -1;
+        };
+        if w * h > 32768.max(self.layer_w * self.layer_h) {
+            return -1;
+        }
+        self.layer = Layer::new(w, h);
+        self.motion.reset_scroll(self.tick);
+        0
+    }
 }
 
 fn memory<'a>(c: &'a mut Caller<'_, State>) -> Result<(&'a mut [u8], &'a mut State), Error> {
@@ -537,6 +645,13 @@ impl Instance {
         register(&mut linker).map_err(|e| bad("imports", e.to_string()))?;
         let state = State {
             layer: Layer::new(setup.width, setup.height),
+            layer_w: setup.width,
+            layer_h: setup.height,
+            motion: Motion::default(),
+            tick: 0,
+            minor: 0,
+            glyphs: 0,
+            cells: 0,
             config: setup.config,
             assets: setup.assets,
             fonts,
@@ -555,17 +670,7 @@ impl Instance {
         let instance = linker
             .instantiate_and_start(&mut store, &module)
             .map_err(|e| bad("instantiate", e.to_string()))?;
-        let mut declare = |name: &str| -> Result<i32, LoadError> {
-            let f = instance
-                .get_typed_func::<(), i32>(&store, name)
-                .map_err(|e| bad("exports", format!("{name}: {e}")))?;
-            store
-                .set_fuel(setup.fuel)
-                .map_err(|e| bad("instantiate", e.to_string()))?;
-            f.call(&mut store, ())
-                .map_err(|e| bad("declaration", format!("{name} failed: {e}")))
-        };
-        let version = declare("pn_abi_version")?.cast_unsigned();
+        let version = declare(instance, &mut store, setup.fuel, "pn_abi_version")?.cast_unsigned();
         let (major, minor) = (version >> 16, version & 0xFFFF);
         if major != abi::MAJOR || minor > abi::MINOR {
             return Err(bad(
@@ -577,15 +682,17 @@ impl Instance {
                 ),
             ));
         }
-        let hz = declare("pn_update_hz")?;
+        check_since(&module, minor, version)?;
+        store.data_mut().minor = minor;
+        let hz = declare(instance, &mut store, setup.fuel, "pn_update_hz")?;
         if !(0..=60).contains(&hz) {
             return Err(bad(
                 "declaration",
                 format!("pn_update_hz returned {hz}, expected 0 to 60"),
             ));
         }
-        let width = declare("pn_width")?;
-        let height = declare("pn_height")?;
+        let width = declare(instance, &mut store, setup.fuel, "pn_width")?;
+        let height = declare(instance, &mut store, setup.fuel, "pn_height")?;
         for (name, v) in [("pn_width", width), ("pn_height", height)] {
             if !(1..=4096).contains(&v) {
                 return Err(bad(
@@ -614,13 +721,32 @@ impl Instance {
                 memory_max_pages,
             },
             fuel: setup.fuel,
+            cost: CallCost::default(),
         })
     }
 
-    /// The placement's layer.
+    /// The layer's content, which is the layer in a module that never calls `layer_content`.
     #[must_use]
     pub fn layer(&self) -> &Layer {
         &self.store.data().layer
+    }
+
+    /// What the compositor shows of the layer at `tick`: its window onto the content at the
+    /// scrolled position, and its level, 0 to 255.
+    #[must_use]
+    pub fn view(&self, tick: u64) -> (Layer, u32) {
+        let st = self.store.data();
+        let at = st.motion.position(st.layer.width, st.layer.height, tick);
+        (
+            motion::window(&st.layer, st.layer_w, st.layer_h, at),
+            st.motion.level(tick),
+        )
+    }
+
+    /// What the last call of an export used: fuel, glyphs drawn and their cell pixels.
+    #[must_use]
+    pub fn last_call(&self) -> CallCost {
+        self.cost
     }
 
     fn call<P: wasmi::WasmParams>(
@@ -629,12 +755,24 @@ impl Instance {
         p: P,
         time_ms: i64,
         offset_s: i32,
+        tick: u64,
     ) -> Result<(), String> {
         let st = self.store.data_mut();
         st.time_ms = time_ms;
         st.offset_s = offset_s;
+        st.tick = tick;
+        st.glyphs = 0;
+        st.cells = 0;
         self.store.set_fuel(self.fuel).map_err(|e| e.to_string())?;
-        f.call(&mut self.store, p).map_err(|e| e.to_string())
+        let result = f.call(&mut self.store, p).map_err(|e| e.to_string());
+        let left = self.store.get_fuel().unwrap_or(0);
+        let st = self.store.data();
+        self.cost = CallCost {
+            fuel: self.fuel.saturating_sub(left),
+            glyphs: st.glyphs,
+            cells: st.cells,
+        };
+        result
     }
 
     /// Calls `pn_init` with the clock fixed at `time_ms`.
@@ -643,7 +781,7 @@ impl Instance {
     /// The trap or fuel overrun, as text.
     pub fn init(&mut self, time_ms: i64, offset_s: i32) -> Result<(), String> {
         let f = self.init;
-        self.call(f, (), time_ms, offset_s)
+        self.call(f, (), time_ms, offset_s, 0)
     }
 
     /// Calls `pn_update(tick)` with the clock fixed at `time_ms`.
@@ -652,6 +790,6 @@ impl Instance {
     /// The trap or fuel overrun, as text.
     pub fn update(&mut self, tick: u64, time_ms: i64, offset_s: i32) -> Result<(), String> {
         let f = self.update;
-        self.call(f, tick.cast_signed(), time_ms, offset_s)
+        self.call(f, tick.cast_signed(), time_ms, offset_s, tick)
     }
 }

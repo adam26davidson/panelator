@@ -1,4 +1,4 @@
-//! `panelator-test-host run|check|inspect|manifest`; see `sdk/conformance/README.md`.
+//! `panelator-test-host run|check|cost|inspect|manifest`; see `sdk/conformance/README.md`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,6 +9,7 @@ use panelator_test_host::tool;
 const USAGE: &str = "usage:
   panelator-test-host run <scene> --modules <dir> --out <dir> [--fuel <n>]
   panelator-test-host check <scene> --modules <dir> --golden <dir> [--actual <dir>] [--fuel <n>]
+  panelator-test-host cost <scene> --modules <dir> [--fuel <n>]
   panelator-test-host inspect <module>
   panelator-test-host manifest <manifest.json> <module.wasm>";
 
@@ -87,6 +88,12 @@ fn real_main(args: &[String]) -> Result<bool, String> {
                 eprintln!("{}", c.report);
             }
             Ok(c.ok)
+        }
+        "cost" => {
+            for c in tool::cost(&target, &a.path("modules")?, a.fuel()?)? {
+                println!("{c}");
+            }
+            Ok(true)
         }
         "inspect" => {
             let bytes = read(&target)?;

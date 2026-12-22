@@ -1,4 +1,7 @@
-//! The Rust SDK for panelator widgets, on widget ABI 0.1 (`docs/widget-abi.md`).
+//! The Rust SDK for panelator widgets, on widget ABI 0.2 (`docs/widget-abi.md`).
+//!
+//! A widget states the ABI version it is built for with [`Widget::ABI`], by default 0.1; what 0.2
+//! adds (fonts 3 and 4, the layer's content, scroll and fade) needs [`Abi::V0_2`].
 //!
 //! A widget implements [`Widget`] and names its type to [`widget!`], which emits the exports the
 //! ABI requires and the panic handler. This crate is the only one in the repository that contains
@@ -22,8 +25,33 @@ use sys_host as sys;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
-/// The ABI version this SDK is built for, as `pn_abi_version` returns it: `(major << 16) | minor`.
+/// The ABI version a widget states unless it chooses another, as `pn_abi_version` returns it:
+/// `(major << 16) | minor`. This is 0.1; see [`Abi`].
 pub const ABI_VERSION: i32 = 1;
+
+/// The ABI version a widget states through [`Widget::ABI`].
+///
+/// A host serves a module the version it states: a module that states 0.1 and uses a function of
+/// 0.2 (or font 3 or 4) fails to load or finds the font unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Abi {
+    /// ABI 0.1, `0x00000001`.
+    V0_1,
+    /// ABI 0.2, `0x00000002`: adds fonts 3 and 4, [`layer::set_content_size`], [`layer::scroll`]
+    /// and [`layer::fade`].
+    V0_2,
+}
+
+impl Abi {
+    /// The value `pn_abi_version` returns: `(major << 16) | minor`.
+    #[must_use]
+    pub const fn version(self) -> i32 {
+        match self {
+            Abi::V0_1 => 1,
+            Abi::V0_2 => 2,
+        }
+    }
+}
 
 /// A pointer as the `i32` the imports take (WebAssembly pointers are 32 bits).
 #[allow(
@@ -72,16 +100,34 @@ impl Color {
     }
 }
 
-/// One of the host's fonts (ABI 0.1 has two, both Spleen).
+/// One of the host's fonts (ABI 0.1 has two, both Spleen; 0.2 adds Unifont and Unscii-8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Font {
     /// Spleen 5x8, font id 1.
     Spleen5x8 = 1,
     /// Spleen 8x16, font id 2.
     Spleen8x16 = 2,
+    /// GNU Unifont, font id 3. Needs [`Abi::V0_2`]: to a module that states 0.1 it is unknown.
+    Unifont = 3,
+    /// Unscii-8, font id 4, a bold 8 by 8 font without kana or Han. Needs [`Abi::V0_2`]: to a
+    /// module that states 0.1 it is unknown.
+    Unscii8 = 4,
 }
 
 impl Font {
+    /// The font with the ABI id `id`, or `None` for an id that is no font. Fonts 3 and 4 are
+    /// returned whatever version the widget states; the host is what refuses them in 0.1.
+    #[must_use]
+    pub const fn from_id(id: i32) -> Option<Font> {
+        match id {
+            1 => Some(Font::Spleen5x8),
+            2 => Some(Font::Spleen8x16),
+            3 => Some(Font::Unifont),
+            4 => Some(Font::Unscii8),
+            _ => None,
+        }
+    }
+
     /// The font's cell height in pixels.
     #[must_use]
     pub fn height(self) -> i32 {
@@ -98,10 +144,70 @@ pub mod layer {
         // SAFETY: both imports take no arguments and only return a number.
         unsafe { (crate::sys::layer_width(), crate::sys::layer_height()) }
     }
+
+    /// Why a content size was refused.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct ContentRefused;
+
+    /// Gives the layer a content of `w` by `h` pixels, every pixel transparent, at position (0, 0)
+    /// with speed (0, 0). Draw calls then write the content and clip to it, and the layer shows a
+    /// window onto it. Each side is at least the layer's and at most 4096, and the product at most
+    /// the larger of 32768 and the layer's own pixel count.
+    ///
+    /// Needs [`Abi::V0_2`](crate::Abi::V0_2).
+    ///
+    /// # Errors
+    /// [`ContentRefused`]: the size is out of bounds and nothing changed.
+    pub fn set_content_size(w: i32, h: i32) -> Result<(), ContentRefused> {
+        // SAFETY: the import takes numbers only.
+        match unsafe { crate::sys::layer_content(w, h) } {
+            0 => Ok(()),
+            _ => Err(ContentRefused),
+        }
+    }
+
+    /// Scrolls the content by `vx`, `vy` pixels a second (positive is right and down, each
+    /// clamped to -4096 to 4096); the host moves it in every frame and the widget is not called. A
+    /// content wraps at its edges, so a line drawn once on a content wider than the layer runs on
+    /// by itself. `(0, 0)` stops it where it is.
+    ///
+    /// Needs [`Abi::V0_2`](crate::Abi::V0_2).
+    pub fn scroll(vx: i32, vy: i32) {
+        // SAFETY: the import takes numbers only.
+        unsafe { crate::sys::layer_scroll(vx, vy) }
+    }
+
+    /// Fades the layer from its current level to `level` (0 transparent, 255 as drawn) over
+    /// `ticks` ticks of 1/60 s, in a straight line; 0 ticks is at once. The host does it in every
+    /// frame.
+    ///
+    /// Needs [`Abi::V0_2`](crate::Abi::V0_2).
+    pub fn fade(level: u8, ticks: u32) {
+        // SAFETY: the import takes numbers only.
+        unsafe { crate::sys::layer_fade(i32::from(level), fade_ticks(ticks)) }
+    }
+
+    /// A duration as the ABI's signed argument: a duration too long to be one is the longest.
+    pub(crate) fn fade_ticks(ticks: u32) -> i32 {
+        i32::try_from(ticks).unwrap_or(i32::MAX)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::fade_ticks;
+
+        #[test]
+        fn a_duration_does_not_wrap_to_negative() {
+            assert_eq!(fade_ticks(0), 0);
+            assert_eq!(fade_ticks(45), 45);
+            assert_eq!(fade_ticks(u32::MAX), i32::MAX);
+        }
+    }
 }
 
-/// Drawing on the layer. A call sets the pixels it covers (nothing is blended) and clips to the
-/// layer; any coordinate or size is legal.
+/// Drawing on the layer's content, which is as large as the layer unless
+/// [`layer::set_content_size`] changed it. A call sets the pixels it covers (nothing is blended),
+/// takes content coordinates and clips to the content; any coordinate or size is legal.
 pub mod draw {
     use crate::{Color, Font, len_arg, ptr_arg, sys};
 
@@ -190,7 +296,7 @@ pub mod image {
         NoSuchFrame,
     }
 
-    /// Sets the layer's pixels from frame `frame` of the asset `name`, top-left at `(x, y)`, opaque.
+    /// Sets the content's pixels from frame `frame` of the asset `name`, top-left at `(x, y)`, opaque.
     ///
     /// # Errors
     /// [`Error::NoSuchAsset`] or [`Error::NoSuchFrame`]; nothing is drawn.
@@ -219,6 +325,8 @@ pub mod random {
 
 /// A widget: its declarations and its two entry points.
 pub trait Widget: Sized {
+    /// The ABI version the widget states. 0.1 unless it uses what 0.2 adds.
+    const ABI: Abi = Abi::V0_1;
     /// The declared update rate: 0 for on data change only, 1 to 60 updates a second.
     const UPDATE_HZ: u8;
     /// The declared size in LEDs, width and height, each 1 to 4096.
@@ -306,7 +414,7 @@ impl<T> Default for Slot<T> {
     }
 }
 
-/// Emits every export of widget ABI 0.1 for a type implementing [`Widget`], and the panic handler
+/// Emits every export of widget ABI 0.2 for a type implementing [`Widget`], and the panic handler
 /// (a panic is a trap). Use it once in a widget crate:
 ///
 /// ```ignore
@@ -321,7 +429,7 @@ macro_rules! widget {
         #[doc(hidden)]
         #[unsafe(no_mangle)]
         pub extern "C" fn pn_abi_version() -> i32 {
-            $crate::ABI_VERSION
+            <$ty as $crate::Widget>::ABI.version()
         }
         #[doc(hidden)]
         #[unsafe(no_mangle)]
@@ -385,5 +493,48 @@ mod slot_tests {
         let mut seen = 0;
         s.with(|v| seen = *v);
         assert_eq!(seen, 1);
+    }
+}
+
+#[cfg(test)]
+mod abi_tests {
+    use super::{Abi, Font, Widget};
+
+    #[test]
+    fn the_versions_are_those_of_the_document() {
+        assert_eq!(Abi::V0_1.version(), 1);
+        assert_eq!(Abi::V0_2.version(), 2);
+        assert_eq!(super::ABI_VERSION, Abi::V0_1.version());
+    }
+
+    struct Old;
+    impl Widget for Old {
+        const UPDATE_HZ: u8 = 1;
+        const SIZE: (u16, u16) = (1, 1);
+        fn init() -> Self {
+            Old
+        }
+        fn update(&mut self, _: u64) {}
+    }
+
+    #[test]
+    fn a_widget_states_0_1_unless_it_says_otherwise() {
+        assert_eq!(<Old as Widget>::ABI, Abi::V0_1);
+    }
+
+    #[test]
+    fn fonts_by_id() {
+        for (id, f) in [
+            (1, Font::Spleen5x8),
+            (2, Font::Spleen8x16),
+            (3, Font::Unifont),
+            (4, Font::Unscii8),
+        ] {
+            assert_eq!(Font::from_id(id), Some(f));
+            assert_eq!(f as i32, id);
+        }
+        for id in [0, 5, -1, i32::MAX] {
+            assert_eq!(Font::from_id(id), None);
+        }
     }
 }

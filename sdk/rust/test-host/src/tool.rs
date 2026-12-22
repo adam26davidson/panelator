@@ -1,4 +1,5 @@
-//! The commands of `panelator-test-host` as library functions: `run`, `check` and `inspect`.
+//! The commands of `panelator-test-host` as library functions: `run`, `check`, `cost` and
+//! `inspect`.
 
 use std::path::Path;
 
@@ -42,7 +43,7 @@ pub fn write_frames(dir: &Path, scene: &Scene, frames: &[(u64, Frame)]) -> Resul
 /// The scene, I/O or run error as text.
 pub fn run_to_dir(scene_path: &Path, modules: &Path, out: &Path, fuel: u64) -> Result<(), String> {
     let scene = Scene::load(scene_path)?;
-    let Run { frames, error } = run(&scene, &mut dir_loader(modules), fuel);
+    let Run { frames, error, .. } = run(&scene, &mut dir_loader(modules), fuel);
     write_frames(out, &scene, &frames)?;
     error.map_or(Ok(()), |e| Err(e.to_string()))
 }
@@ -112,7 +113,7 @@ pub fn check(
     fuel: u64,
 ) -> Result<Check, String> {
     let scene = Scene::load(scene_path)?;
-    let Run { frames, error } = run(&scene, &mut dir_loader(modules), fuel);
+    let Run { frames, error, .. } = run(&scene, &mut dir_loader(modules), fuel);
     if let Some(dir) = actual {
         write_frames(dir, &scene, &frames)?;
     }
@@ -123,6 +124,92 @@ pub fn check(
         });
     }
     Ok(compare(&frames, golden))
+}
+
+/// The cost of a placement over a run, from `cost`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacementCost {
+    /// The placement's index in the scene.
+    pub placement: usize,
+    /// The module's name.
+    pub module: String,
+    /// Calls of `pn_update`.
+    pub updates: u64,
+    /// The largest fuel of one call of `pn_init` or `pn_update`.
+    pub max_fuel: u64,
+    /// The largest number of glyphs drawn by one call.
+    pub max_glyphs: u64,
+    /// The largest number of glyph cell pixels drawn by one call.
+    pub max_cells: u64,
+    /// The glyphs drawn by `pn_init`.
+    pub init_glyphs: u64,
+    /// The glyphs drawn by all calls of `pn_update`.
+    pub update_glyphs: u64,
+}
+
+impl std::fmt::Display for PlacementCost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "placement {} ({}): pn_update calls {}, max fuel {}, max glyphs {}, max cell pixels {}, \
+             glyphs in pn_init {}, glyphs after pn_init {}",
+            self.placement,
+            self.module,
+            self.updates,
+            self.max_fuel,
+            self.max_glyphs,
+            self.max_cells,
+            self.init_glyphs,
+            self.update_glyphs
+        )
+    }
+}
+
+/// The cost of each placement of a run, in scene order.
+#[must_use]
+pub fn placement_costs(scene: &Scene, run: &Run) -> Vec<PlacementCost> {
+    let mut out: Vec<PlacementCost> = scene
+        .placements
+        .iter()
+        .enumerate()
+        .map(|(placement, p)| PlacementCost {
+            placement,
+            module: p.module.clone(),
+            updates: 0,
+            max_fuel: 0,
+            max_glyphs: 0,
+            max_cells: 0,
+            init_glyphs: 0,
+            update_glyphs: 0,
+        })
+        .collect();
+    for c in &run.calls {
+        let o = &mut out[c.placement];
+        o.max_fuel = o.max_fuel.max(c.cost.fuel);
+        o.max_glyphs = o.max_glyphs.max(c.cost.glyphs);
+        o.max_cells = o.max_cells.max(c.cost.cells);
+        if c.tick.is_some() {
+            o.updates += 1;
+            o.update_glyphs += c.cost.glyphs;
+        } else {
+            o.init_glyphs += c.cost.glyphs;
+        }
+    }
+    out
+}
+
+/// `cost`: runs the scene and reports, for each placement, its calls of `pn_update` and the largest
+/// fuel, glyphs and glyph cell pixels of one call.
+///
+/// # Errors
+/// The scene or run error as text.
+pub fn cost(scene_path: &Path, modules: &Path, fuel: u64) -> Result<Vec<PlacementCost>, String> {
+    let scene = Scene::load(scene_path)?;
+    let r = run(&scene, &mut dir_loader(modules), fuel);
+    if let Some(e) = &r.error {
+        return Err(e.to_string());
+    }
+    Ok(placement_costs(&scene, &r))
 }
 
 /// `inspect`: a module's declarations, imports and memory limits, or the load error.

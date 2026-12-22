@@ -1,0 +1,14 @@
+{
+  "abi": "0.2",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0],
+  "assets": [],
+  "placements": [
+    { "module": "conf-text", "x": 0, "y": 0, "width": 128, "height": 16, "z": 0, "opacity": 255, "config": {"font":3,"text":"Grüße かな 東京"}, "seed": 1 },
+    { "module": "conf-text", "x": 0, "y": 16, "width": 128, "height": 16, "z": 0, "opacity": 255, "config": {"font":3,"text":"[\t] [\u0301] [\ud83d\ude00]"}, "seed": 2 },
+    { "module": "conf-text", "x": 0, "y": 32, "width": 128, "height": 16, "z": 0, "opacity": 255, "config": {"font":4,"text":"Abc 123 → ╔═╗"}, "seed": 3 },
+    { "module": "conf-text", "x": 0, "y": 48, "width": 128, "height": 16, "z": 0, "opacity": 255, "config": {"font":2,"text":"Grüße かな 東京"}, "seed": 4 }
+  ]
+}

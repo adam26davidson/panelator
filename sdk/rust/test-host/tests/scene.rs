@@ -101,7 +101,7 @@ fn scene_parsing_accepts_a_good_scene_and_rejects_each_fault_by_name() {
             .contains("seed")
     );
     assert!(
-        parse(&good.replace("\"0.1\"", "\"0.2\""))
+        parse(&good.replace("\"0.1\"", "\"0.3\""))
             .unwrap_err()
             .contains("abi")
     );

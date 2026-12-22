@@ -3,7 +3,7 @@
 /// The host's ABI version, major.
 pub const MAJOR: u32 = 0;
 /// The host's ABI version, minor.
-pub const MINOR: u32 = 1;
+pub const MINOR: u32 = 2;
 /// The largest maximum a module's memory may declare, in 64 KiB pages.
 pub const MAX_PAGES: u64 = 4;
 
@@ -36,6 +36,8 @@ pub struct Func {
     pub params: &'static [Ty],
     /// The result type, if any.
     pub result: Option<Ty>,
+    /// The minor version that added the function (the document's `Since`).
+    pub since: u32,
 }
 
 use Ty::{I32, I64};
@@ -45,6 +47,16 @@ const fn f(name: &'static str, params: &'static [Ty], result: Option<Ty>) -> Fun
         name,
         params,
         result,
+        since: 1,
+    }
+}
+
+const fn g(name: &'static str, params: &'static [Ty], result: Option<Ty>) -> Func {
+    Func {
+        name,
+        params,
+        result,
+        since: 2,
     }
 }
 
@@ -58,7 +70,7 @@ pub const EXPORTS: &[Func] = &[
     f("pn_update", &[I64], None),
 ];
 
-/// The imports, all from the module `panelator`.
+/// The imports, all from the module `panelator`, with the minor that added each.
 pub const IMPORTS: &[Func] = &[
     f("layer_width", &[], Some(I32)),
     f("layer_height", &[], Some(I32)),
@@ -76,6 +88,9 @@ pub const IMPORTS: &[Func] = &[
     f("time_unix_ms", &[], Some(I64)),
     f("time_utc_offset_s", &[], Some(I32)),
     f("random_u32", &[], Some(I32)),
+    g("layer_content", &[I32, I32], Some(I32)),
+    g("layer_scroll", &[I32, I32], None),
+    g("layer_fade", &[I32, I32], None),
 ];
 
 /// The signature of `f` as one string, `(i32,i32)->i32`, the form the tests compare.

@@ -39,7 +39,7 @@ fn bless() -> bool {
     std::env::var("PANELATOR_BLESS").is_ok_and(|v| v == "1")
 }
 
-const SCENES: [&str; 8] = [
+const SCENES: [&str; 11] = [
     "spike-clock",
     "spike-scroll",
     "spike-image",
@@ -48,8 +48,20 @@ const SCENES: [&str; 8] = [
     "clock-minimum",
     "clock-formats",
     "clock-zones",
+    "conf-fonts",
+    "conf-scroll",
+    "conf-fade",
 ];
-const MODULES: [&str; 4] = ["spike-clock", "spike-scroll", "spike-image", "clock"];
+const MODULES: [&str; 6] = [
+    "spike-clock",
+    "spike-scroll",
+    "spike-image",
+    "clock",
+    "conf-text",
+    "conf-motion",
+];
+/// The ABI minor each module states.
+const MINORS: [u32; 6] = [1, 1, 1, 1, 2, 2];
 
 fn run_scene(name: &str) -> (Scene, Run) {
     for m in MODULES {
@@ -121,6 +133,21 @@ fn golden_clock_formats() {
 #[test]
 fn golden_clock_zones() {
     per_scene_test("clock-zones");
+}
+
+#[test]
+fn golden_conf_fonts() {
+    per_scene_test("conf-fonts");
+}
+
+#[test]
+fn golden_conf_scroll() {
+    per_scene_test("conf-scroll");
+}
+
+#[test]
+fn golden_conf_fade() {
+    per_scene_test("conf-fade");
 }
 
 /// The text by which the regeneration command of sdk/conformance/README.md selects its tests.
@@ -287,7 +314,8 @@ fn the_spike_image_scene_shows_the_asset_at_tick_0_and_wraps_at_tick_256() {
     assert_ne!(tick(2), tick(0), "the image has moved after two ticks");
 }
 
-fn doc_import_signatures() -> Vec<(String, String)> {
+/// The document's import rows: name, signature and `Since` minor.
+fn doc_import_signatures() -> Vec<(String, String, u32)> {
     let doc = std::fs::read_to_string(root().join("docs/widget-abi.md")).unwrap();
     let mut out = vec![];
     for line in doc.lines().filter(|l| l.starts_with("| `panelator` |")) {
@@ -300,6 +328,10 @@ fn doc_import_signatures() -> Vec<(String, String)> {
             .filter(|p| !p.is_empty())
             .collect();
         let result = cells[3].trim_matches('`');
+        let since = cells[5]
+            .strip_prefix("0.")
+            .and_then(|m| m.parse().ok())
+            .unwrap_or_else(|| panic!("{name}: Since is {:?}", cells[5]));
         out.push((
             name,
             format!(
@@ -307,6 +339,7 @@ fn doc_import_signatures() -> Vec<(String, String)> {
                 params.join(","),
                 if result.is_empty() { "()" } else { result }
             ),
+            since,
         ));
     }
     out
@@ -339,13 +372,29 @@ fn the_document_the_host_and_the_sdk_name_the_same_imports_with_the_same_signatu
         .iter()
         .map(|f| (f.name.to_string(), signature(f)))
         .collect();
-    let (mut doc, mut sdk) = (doc_import_signatures(), sdk_import_signatures());
-    assert_eq!(doc.len(), 16);
+    let mut since: Vec<(String, u32)> = IMPORTS
+        .iter()
+        .map(|f| (f.name.to_string(), f.since))
+        .collect();
+    let doc_rows = doc_import_signatures();
+    assert_eq!(doc_rows.len(), 19);
+    assert_eq!(doc_rows.iter().filter(|r| r.2 == 1).count(), 16);
+    let mut doc_since: Vec<(String, u32)> = doc_rows.iter().map(|r| (r.0.clone(), r.2)).collect();
+    let (mut doc, mut sdk): (Vec<(String, String)>, _) = (
+        doc_rows.into_iter().map(|r| (r.0, r.1)).collect(),
+        sdk_import_signatures(),
+    );
     host.sort();
     doc.sort();
     sdk.sort();
+    since.sort();
+    doc_since.sort();
     assert_eq!(doc, host, "document against host");
     assert_eq!(sdk, host, "SDK against host");
+    assert_eq!(
+        doc_since, since,
+        "the Since column against the host's table"
+    );
     // The functions the host registers are exactly that list.
     let engine = wasmi::Engine::default();
     let mut linker = wasmi::Linker::<panelator_test_host::host::State>::new(&engine);
@@ -364,7 +413,7 @@ fn the_document_the_host_and_the_sdk_name_the_same_imports_with_the_same_signatu
 #[test]
 fn the_modules_load_are_small_and_import_exactly_the_abi_between_them() {
     let mut union = BTreeSet::new();
-    for m in MODULES {
+    for (m, minor) in MODULES.into_iter().zip(MINORS) {
         let path = modules().join(format!("{m}.wasm"));
         let bytes = std::fs::read(&path).unwrap_or_else(|e| {
             panic!(
@@ -374,7 +423,7 @@ fn the_modules_load_are_small_and_import_exactly_the_abi_between_them() {
         });
         assert!(bytes.len() <= 64 * 1024, "{m} is {} bytes", bytes.len());
         let i = Instance::new(&bytes, Setup::minimal()).unwrap_or_else(|e| panic!("{m}: {e}"));
-        assert_eq!(i.info.abi_version, 1);
+        assert_eq!(i.info.abi_version, minor, "{m}");
         union.extend(i.info.imports);
     }
     let all: BTreeSet<String> = IMPORTS
@@ -402,4 +451,57 @@ fn the_declarations_of_the_modules_are_those_of_the_specs() {
             "{m}"
         );
     }
+}
+
+#[test]
+fn a_scenes_abi_is_the_highest_version_its_modules_state() {
+    for name in SCENES {
+        let scene = Scene::load(&conformance().join(format!("scenes/{name}.json"))).unwrap();
+        let highest = scene
+            .placements
+            .iter()
+            .map(|p| {
+                let at = MODULES.iter().position(|m| *m == p.module).unwrap();
+                MINORS[at]
+            })
+            .max()
+            .unwrap();
+        assert_eq!(scene.abi, format!("0.{highest}"), "{name}");
+    }
+}
+
+#[test]
+fn the_new_modules_declare_what_the_spec_says() {
+    for (m, hz) in [("conf-text", 0), ("conf-motion", 1)] {
+        let bytes = std::fs::read(modules().join(format!("{m}.wasm")))
+            .expect("the widget modules are not built (sdk/rust/build-widgets.sh)");
+        let i = Instance::new(&bytes, Setup::minimal()).unwrap();
+        assert_eq!(i.info.update_hz, hz, "{m}");
+        assert_eq!(i.info.memory_max_pages, 4, "{m}");
+        assert!(
+            root().join(format!("widgets/{m}/src/lib.rs")).exists()
+                && !root().join(format!("widgets/{m}/manifest.json")).exists(),
+            "{m} has a source and no manifest"
+        );
+    }
+}
+
+#[test]
+fn the_cost_of_the_scroll_scene_and_the_cell_counts_of_the_spec() {
+    let costs = tool::cost(
+        &conformance().join("scenes/conf-scroll.json"),
+        &modules(),
+        10_000_000,
+    )
+    .unwrap();
+    assert_eq!(costs.len(), 3);
+    let line = &costs[0];
+    // `Grüße, 東京 12:34` in Unifont: 15 glyphs, 2,176 cell pixels, all in pn_init.
+    assert_eq!((line.init_glyphs, line.max_cells), (15, 2176), "{line}");
+    assert_eq!(line.update_glyphs, 0, "no call after pn_init draws a glyph");
+    assert_eq!(line.updates, 11, "1 Hz over 600 ticks, and tick 0");
+    assert!(line.max_fuel > 0);
+    // 上り 7: 上 and り are 16 wide, the space and 7 are 8: (16 + 16 + 8 + 8) * 16
+    assert_eq!(costs[1].max_cells, 48 * 16);
+    assert_eq!(costs[1].update_glyphs, 0);
 }

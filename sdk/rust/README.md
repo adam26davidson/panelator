@@ -1,11 +1,11 @@
 # Rust SDK, test host and checks
 
-- `panelator-widget/`: the Rust SDK on [widget ABI 0.1](../../docs/widget-abi.md).
+- `panelator-widget/`: the Rust SDK on [widget ABI 0.2](../../docs/widget-abi.md).
 - `test-host/`: `panelator-test-host`, the reference host. It runs modules as a scene against the
-  retained-layer model and writes or checks frames (`run`, `check`, `inspect`), and checks a module
+  retained-layer model and writes or checks frames (`run`, `check`, `cost`, `inspect`), and checks a module
   against its manifest (`manifest`). The conformance
   suite it is tested with is `sdk/conformance/`.
-- `build-widgets.sh`: builds the three spike widgets and the built-in clock (`widgets/`) to
+- `build-widgets.sh`: builds the three spike widgets, the built-in clock and the two conformance modules `conf-text` and `conf-motion` (`widgets/`) to
   `target/widgets/*.wasm`, each at most 64 KiB.
 - `check.sh`: the Rust checks of product spec 13: `cargo fmt --check`, clippy with
   `clippy::pedantic` as errors (host and SDK on the build machine's target; SDK and widgets on
