@@ -68,7 +68,7 @@ static void solid_row(const solid_t* solid, uint8_t* under, size_t count) {
   }
 }
 
-void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
+static void compose_still(pc_fb_t* fb, const pc_compose_layer_t* layer) {
   /* The layer's columns and rows that lie on the panel. */
   const int64_t first_i = layer->x < 0 ? -(int64_t)layer->x : 0;
   const int64_t first_j = layer->y < 0 ? -(int64_t)layer->y : 0;
@@ -110,6 +110,63 @@ void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
         under[1] = mix(source[1], under[1], alpha);
         under[2] = mix(source[2], under[2], alpha);
       }
+    }
+  }
+}
+
+void pc_compose_layer(pc_fb_t* fb, const pc_compose_layer_t* layer) {
+  const uint32_t cw = layer->content_width == 0U ? layer->width : layer->content_width;
+  const uint32_t ch = layer->content_height == 0U ? layer->height : layer->content_height;
+  if (cw == layer->width && ch == layer->height && layer->px == 0U && layer->py == 0U) {
+    compose_still(fb, layer);
+    return;
+  }
+  const int64_t first_i = layer->x < 0 ? -(int64_t)layer->x : 0;
+  const int64_t first_j = layer->y < 0 ? -(int64_t)layer->y : 0;
+  const int64_t room_i = (int64_t)fb->width - layer->x;
+  const int64_t room_j = (int64_t)fb->height - layer->y;
+  const int64_t end_i = room_i < layer->width ? room_i : layer->width;
+  const int64_t end_j = room_j < layer->height ? room_j : layer->height;
+  if (first_i >= end_i || first_j >= end_j || cw == 0U || ch == 0U) {
+    return;
+  }
+  uint8_t scaled[256];
+  for (uint32_t a = 0; a < 256U; a++) {
+    scaled[a] = (uint8_t)div255(a * layer->opacity + 127U);
+  }
+  static solid_t s_solid; /* off the render task's stack, as in the stationary path */
+  if (layer->lazy) {
+    solid_make(&s_solid, layer->lazy_color, scaled);
+  }
+  const uint32_t first_sx = (uint32_t)(((uint64_t)first_i + cw - layer->px) % cw);
+  uint32_t sy = (uint32_t)(((uint64_t)first_j + ch - layer->py) % ch);
+  for (int64_t j = first_j; j < end_j; j++) {
+    uint8_t* under = fb->pixels + ((size_t)(layer->y + j) * fb->width + (size_t)(layer->x + first_i)) * PC_FB_BYTES_PER_LED;
+    if (layer->lazy && (sy < layer->lazy_y0 || sy >= layer->lazy_y1)) {
+      solid_row(&s_solid, under, (size_t)(end_i - first_i));
+    } else {
+      size_t remaining = (size_t)(end_i - first_i);
+      uint32_t sx = first_sx;
+      while (remaining > 0U) {
+        const size_t span = remaining < cw - sx ? remaining : cw - sx;
+        const uint8_t* source = layer->rgba + ((size_t)sy * cw + sx) * 4U;
+        for (size_t i = 0; i < span; i++, source += 4, under += PC_FB_BYTES_PER_LED) {
+          const uint32_t alpha = scaled[source[3]];
+          if (alpha == 255U) {
+            memcpy(under, source, PC_FB_BYTES_PER_LED);
+          } else if (alpha != 0U) {
+            under[0] = mix(source[0], under[0], alpha);
+            under[1] = mix(source[1], under[1], alpha);
+            under[2] = mix(source[2], under[2], alpha);
+          }
+        }
+        remaining -= span;
+        sx = 0;
+      }
+    }
+    sy++;
+    if (sy == ch) {
+      sy = 0;
     }
   }
 }

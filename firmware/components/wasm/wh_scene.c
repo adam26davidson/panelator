@@ -499,16 +499,21 @@ void wh_scene_compose(wh_scene_t* scene, pc_fb_t* fb) {
     if (placement->error != WH_OK) {
       continue;
     }
-    const pc_compose_layer_t layer = {.rgba = placement->committed,
-                                      .width = placement->def->width,
-                                      .height = placement->def->height,
-                                      .x = placement->def->x,
-                                      .y = placement->def->y,
-                                      .opacity = placement->def->opacity,
-                                      .lazy = placement->lazy,
-                                      .lazy_color = placement->lazy_color,
-                                      .lazy_y0 = placement->lazy_y0,
-                                      .lazy_y1 = placement->lazy_y1};
+    const pc_compose_layer_t layer = {
+        .rgba = placement->committed,
+        .width = placement->def->width,
+        .height = placement->def->height,
+        .x = placement->def->x,
+        .y = placement->def->y,
+        .opacity = (uint8_t)pc_div255((uint32_t)placement->def->opacity * pc_motion_level(&placement->motion, scene->tick) + 127U),
+        .content_width = placement->content_width,
+        .content_height = placement->content_height,
+        .px = pc_scroll_position(&placement->motion.x, placement->content_width, scene->tick),
+        .py = pc_scroll_position(&placement->motion.y, placement->content_height, scene->tick),
+        .lazy = placement->lazy,
+        .lazy_color = placement->lazy_color,
+        .lazy_y0 = placement->lazy_y0,
+        .lazy_y1 = placement->lazy_y1};
 #if WH_PROFILE
     /* The profile's time per layer (spec 191 AC-16): two clock reads a layer, in profiling builds only. */
     const uint64_t started = s_platform->monotonic_us(s_platform->ctx);
