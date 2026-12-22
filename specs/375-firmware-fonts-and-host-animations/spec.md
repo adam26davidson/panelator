@@ -331,10 +331,10 @@ full-panel layer, under `spike-load`'s conditions)
   `tools/hil/test/firmware-wasm.test.ts` (sixteen imports at `Since` 0.1
   become nineteen at 0.2, AC-1; `3M` and the test's title become 5 MB,
   AC-5), `tools/hil/test/runtime-suite.test.ts` (its `toEqual` on
-  `config.expected.runtime`, read from `tools/hil/board.json`, lists the
+  the config's expected runtime, read from `tools/hil/board.json`, lists the
   eleven scenes of AC-10 in place of the eight; its
   `expect(frameLines()).toHaveLength(40)` becomes 62, since `frameLines()`
-  reads every `frames.json` of the listed scenes, AC-10) and `tools/hil/test/fakes.ts`
+  reads every frames.json of the listed scenes, AC-10) and `tools/hil/test/fakes.ts`
   (the fake conformance line says `scenes=11 frames=62`, AC-10). New: the static test of AC-12,
   `tools/hil/test/host-scenes.test.ts`.
 - `tools/hil/src/` (sensitive): only if `spike-load`'s message or a line
