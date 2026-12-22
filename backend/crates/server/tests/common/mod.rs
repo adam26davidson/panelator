@@ -11,10 +11,9 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper_util::rt::TokioIo;
-use panelator_auth::{Auth, AuthConfig, MailError, Mailer, Providers};
 use panelator_assets::AssetStore;
+use panelator_auth::{Auth, AuthConfig, MailError, Mailer, Providers};
 use panelator_backend::RelayStore;
-use panelator_workers::{Pool, PoolLimits};
 use panelator_backend::accounts::ServerStore;
 use panelator_backend::api::{AppState, router};
 use panelator_backend::catalogue::Catalogue;
@@ -25,6 +24,7 @@ use panelator_wire::{
     Auth as WireAuth, BackendMessage, BoardMessage, Hello, Panel, base64url,
     decode_backend_message, decode_base64url, encode,
 };
+use panelator_workers::{Pool, PoolLimits};
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::Value;
@@ -353,7 +353,12 @@ pub async fn request_as(
 
 /// The default session cookie of the backend at `addr`.
 pub fn cookie_of(addr: SocketAddr) -> String {
-    COOKIES.lock().unwrap().get(&addr).cloned().unwrap_or_default()
+    COOKIES
+        .lock()
+        .unwrap()
+        .get(&addr)
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub async fn get(addr: SocketAddr, path: &str) -> Answer {

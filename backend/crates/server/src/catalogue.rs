@@ -119,7 +119,9 @@ impl Catalogue {
             .map(|props| {
                 props
                     .iter()
-                    .filter(|(_, schema)| schema.get("x-picker") == Some(&Value::from("image-asset")))
+                    .filter(|(_, schema)| {
+                        schema.get("x-picker") == Some(&Value::from("image-asset"))
+                    })
                     .map(|(name, _)| name.clone())
                     .collect()
             })
@@ -185,8 +187,9 @@ impl Catalogue {
                 match placement.config.get(&property) {
                     None | Some(Value::Null) => {}
                     Some(value) => {
-                        let ok = serde_json::from_value::<panelator_wire::ImageAsset>(value.clone())
-                            .is_ok_and(|a| a.validate().is_ok());
+                        let ok =
+                            serde_json::from_value::<panelator_wire::ImageAsset>(value.clone())
+                                .is_ok_and(|a| a.validate().is_ok());
                         if !ok {
                             problems.push(Problem::new(
                                 format!("{at}/config/{property}"),

@@ -116,7 +116,10 @@ pub(crate) async fn delete_listed(
         }
         delete_keys(&store, &files, keys).await;
     };
-    if tokio::time::timeout(REQUEST_DELETE_BUDGET, work).await.is_err() {
+    if tokio::time::timeout(REQUEST_DELETE_BUDGET, work)
+        .await
+        .is_err()
+    {
         tracing::warn!("deleting files took over the request's bound; the rest stays listed");
     }
 }
@@ -169,7 +172,13 @@ fn asset_body(a: &AssetRow, applied: bool) -> Asset {
 
 fn media_type(req: &Request) -> Option<&'static str> {
     let value = req.headers().get(header::CONTENT_TYPE)?.to_str().ok()?;
-    match value.split(';').next()?.trim().to_ascii_lowercase().as_str() {
+    match value
+        .split(';')
+        .next()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "image/png" => Some("image/png"),
         "image/jpeg" => Some("image/jpeg"),
         "image/gif" => Some("image/gif"),
@@ -231,7 +240,9 @@ pub(crate) async fn upload(
     let info = {
         let bytes = bytes.clone();
         st.workers
-            .run(&account.to_string(), move || panelator_workers::inspect(&bytes))
+            .run(&account.to_string(), move || {
+                panelator_workers::inspect(&bytes)
+            })
             .await
             .map_err(work_failure)?
     };
@@ -274,7 +285,11 @@ pub(crate) async fn list(
     Ok(json(
         StatusCode::OK,
         &AssetList {
-            assets: rows.assets.iter().map(|(a, applied)| asset_body(a, *applied)).collect(),
+            assets: rows
+                .assets
+                .iter()
+                .map(|(a, applied)| asset_body(a, *applied))
+                .collect(),
             budget: AssetBudget {
                 asset_bytes: to_u32(MAX_ASSET_BYTES),
                 board_bytes: to_u32(BOARD_ASSET_BYTES),
@@ -296,12 +311,11 @@ pub(crate) async fn delete(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-fn parse_side(
-    params: &[(String, String)],
-    name: &str,
-    problems: &mut Vec<Problem>,
-) -> u32 {
-    let value = params.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str());
+fn parse_side(params: &[(String, String)], name: &str, problems: &mut Vec<Problem>) -> u32 {
+    let value = params
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.as_str());
     match value.and_then(|v| v.parse::<u32>().ok()) {
         Some(n) if (1..=4096).contains(&n) => n,
         _ => {
@@ -341,7 +355,11 @@ pub(crate) async fn frames(
     let mut problems = Vec::new();
     let width = parse_side(&params, "width", &mut problems);
     let height = parse_side(&params, "height", &mut problems);
-    let fit = match params.iter().find(|(k, _)| k == "fit").map(|(_, v)| v.as_str()) {
+    let fit = match params
+        .iter()
+        .find(|(k, _)| k == "fit")
+        .map(|(_, v)| v.as_str())
+    {
         None | Some("contain") => Fit::Contain,
         Some("cover") => Fit::Cover,
         Some("stretch") => Fit::Stretch,
@@ -406,7 +424,14 @@ pub(crate) async fn frames(
     let made = st
         .workers
         .run(&account.to_string(), move || {
-            panelator_workers::transcode(&original, width, height, fit, still, MAX_ASSET_BYTES as u64)
+            panelator_workers::transcode(
+                &original,
+                width,
+                height,
+                fit,
+                still,
+                MAX_ASSET_BYTES as u64,
+            )
         })
         .await
         .map_err(work_failure)?;
@@ -466,7 +491,14 @@ pub(crate) async fn apply(
     if refs.is_empty() {
         let (at, due) = st
             .store
-            .apply_resolved(board.id, screen.id, revision, &board.panel, &screen.config, &[])
+            .apply_resolved(
+                board.id,
+                screen.id,
+                revision,
+                &board.panel,
+                &screen.config,
+                &[],
+            )
             .await?;
         return Ok((at, due));
     }
@@ -537,22 +569,22 @@ pub(crate) async fn apply(
             frames: n.upload.frames,
             delays_ms: n.upload.delays_ms.clone(),
         };
-        if let Some(slot) = resolved_json
-            .pointer_mut(&format!("/placements/{}/config/{}", r.placement, r.property))
-        {
+        if let Some(slot) = resolved_json.pointer_mut(&format!(
+            "/placements/{}/config/{}",
+            r.placement, r.property
+        )) {
             *slot = serde_json::to_value(&frames).unwrap_or(Value::Null);
         }
     }
-    let resolved: Option<panelator_wire::ScreenConfig> =
-        serde_json::from_value(resolved_json).ok();
-    if let Some(resolved) = &resolved {
-        if let Err(found) = resolved.validate() {
-            problems.extend(
-                found
-                    .into_iter()
-                    .map(|p| Problem::new(format!("/config{}", p.pointer), p.message)),
-            );
-        }
+    let resolved: Option<panelator_wire::ScreenConfig> = serde_json::from_value(resolved_json).ok();
+    if let Some(resolved) = &resolved
+        && let Err(found) = resolved.validate()
+    {
+        problems.extend(
+            found
+                .into_iter()
+                .map(|p| Problem::new(format!("/config{}", p.pointer), p.message)),
+        );
     }
     if !problems.is_empty() {
         return Err(Failure::invalid(problems));
@@ -582,7 +614,11 @@ pub(crate) async fn apply(
             .map_or(Fit::Contain, |(r, _)| r.asset.fit);
         let (width, height) = (*w, *h);
         let original = match files
-            .read_range(&n.upload.key, 0, u64::try_from(n.upload.file_bytes).unwrap_or(0))
+            .read_range(
+                &n.upload.key,
+                0,
+                u64::try_from(n.upload.file_bytes).unwrap_or(0),
+            )
             .await
         {
             Ok(b) => b,
@@ -638,7 +674,14 @@ pub(crate) async fn apply(
     }
     let mut recorded = st
         .store
-        .apply_resolved(board.id, screen.id, revision, &board.panel, &resolved, &writes)
+        .apply_resolved(
+            board.id,
+            screen.id,
+            revision,
+            &board.panel,
+            &resolved,
+            &writes,
+        )
         .await;
     if matches!(recorded, Err(StoreError::FramesChanged)) {
         // Frames meant to be kept were replaced by a concurrent apply; nothing was changed.
@@ -652,4 +695,3 @@ pub(crate) async fn apply(
         }
     }
 }
-
