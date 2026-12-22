@@ -15,6 +15,31 @@ extern "C" {
 #define PC_LAYER_BYTES_PER_LED 4U
 #define PC_LAYER_MAX_SIDE 4096U
 
+/* Drawing dimensions belong to the content; immutable window dimensions belong to the placement. */
+bool pc_content_size(uint32_t layer_width, uint32_t layer_height, int32_t width, int32_t height);
+
+typedef struct {
+  int32_t speed;
+  uint32_t position;
+  uint64_t tick;
+} pc_scroll_t;
+
+typedef struct {
+  pc_scroll_t x;
+  pc_scroll_t y;
+  uint8_t fade_from;
+  uint8_t fade_target;
+  int32_t fade_ticks;
+  uint64_t fade_tick;
+} pc_motion_t;
+
+void pc_motion_init(pc_motion_t* motion);
+void pc_motion_reset_scroll(pc_motion_t* motion);
+uint32_t pc_scroll_position(const pc_scroll_t* axis, uint32_t side, uint64_t tick);
+void pc_motion_scroll(pc_motion_t* motion, int32_t vx, int32_t vy, uint32_t width, uint32_t height, uint64_t tick);
+uint8_t pc_motion_level(const pc_motion_t* motion, uint64_t tick);
+void pc_motion_fade(pc_motion_t* motion, int32_t level, int32_t ticks, uint64_t tick);
+
 typedef struct {
   uint32_t width;  /* 1 to PC_LAYER_MAX_SIDE */
   uint32_t height; /* 1 to PC_LAYER_MAX_SIDE */
