@@ -8,6 +8,7 @@
 #include "pc_compose.h"
 #include "pc_config_depth.h"
 #include "pc_lines.h"
+#include "pc_text.h"
 #include "pn_tables.h"
 #include "unity.h"
 #include "wh_range.h"
@@ -32,14 +33,15 @@ static void the_suite_gives_the_golden_frames(void) {
   s_count = 0;
   wh_conformance_run(pn_conformance_scenes, pn_conformance_count, collect, NULL);
   const size_t golden = sizeof k_golden_lines / sizeof k_golden_lines[0];
-  TEST_ASSERT_EQUAL_UINT(40, golden);
+  TEST_ASSERT_EQUAL_UINT(62, golden);
   TEST_ASSERT_EQUAL_UINT(golden + 1U, s_count);
   for (size_t i = 0; i < golden; i++) {
     printf("%s\n", s_lines[i]);
     TEST_ASSERT_EQUAL_STRING(k_golden_lines[i], s_lines[i]);
   }
   printf("%s\n", s_lines[golden]);
-  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[golden], "panelator conformance scenes=8 frames=40 errors=0 ms=", 53));
+  const char prefix[] = "panelator conformance scenes=11 frames=62 errors=0 ms=";
+  TEST_ASSERT_EQUAL_INT(0, strncmp(s_lines[golden], prefix, sizeof prefix - 1U));
 }
 
 static void the_range_rule(void) {
@@ -222,6 +224,32 @@ static void replacement_init_keeps_the_motion_anchors(void) {
   }
   TEST_ASSERT_EQUAL_UINT32(4, wh_scene_state(scene, 0).overruns);
   wh_scene_destroy(scene);
+}
+
+static void text_cost_draws_the_six_measurement_configs(void) {
+  const int32_t fonts[] = {1, 1, 2, 3, 4, 3};
+  const char* const texts[] = {"", "panelator 60 Hz", "panelator 60 Hz", "panelator 60 Hz", "panelator 60 Hz", "Grüße, 東京 12:34"};
+  uint8_t expected[128 * 16 * 4];
+  for (size_t i = 0; i < 6; i++) {
+    char config[128];
+    const int size = snprintf(config, sizeof config, "{\"font\":%d,\"text\":\"%s\"}", fonts[i], texts[i]);
+    TEST_ASSERT_TRUE(size > 0 && (size_t)size < sizeof config);
+    wh_placement_def_t placement = placement_of("text-cost");
+    placement.width = 128;
+    placement.height = 16;
+    placement.config = config;
+    placement.config_len = (size_t)size;
+    wh_scene_t* scene = scene_of(&placement, 1);
+    wh_scene_step(scene, 0);
+    TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+    TEST_ASSERT_EQUAL_UINT32(1, wh_scene_state(scene, 0).hz);
+    pc_layer_t layer = {.width = 128, .height = 16, .pixels = expected};
+    pc_layer_fill(&layer, 0);
+    (void)pc_text(&layer, fonts[i], 0, 0, (const uint8_t*)texts[i], strlen(texts[i]), 0xFFFFFFFF);
+    pc_layer_materialize(&layer);
+    TEST_ASSERT_EQUAL_MEMORY(expected, wh_scene_layer(scene, 0), sizeof expected);
+    wh_scene_destroy(scene);
+  }
 }
 
 static void a_huge_initial_memory_is_refused_by_its_rule(void) {
@@ -568,6 +596,7 @@ int main(void) {
   RUN_TEST(abi_02_isolation_and_transactional_content);
   RUN_TEST(motion_uses_the_true_frame_tick_without_a_widget_call);
   RUN_TEST(replacement_init_keeps_the_motion_anchors);
+  RUN_TEST(text_cost_draws_the_six_measurement_configs);
   RUN_TEST(each_rule_refuses_with_its_token);
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
   RUN_TEST(a_memory_without_a_maximum_or_with_one_over_four_pages_is_refused);

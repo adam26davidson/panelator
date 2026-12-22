@@ -89,7 +89,7 @@ target_compile_options(widget_host PRIVATE ${OURS})
 target_compile_definitions(widget_host PRIVATE WH_PROFILE=1)
 
 # The tables of the scenes, with the widgets and the fixtures as modules.
-set(MODULES spike-clock spike-scroll spike-image clock)
+set(MODULES spike-clock spike-scroll spike-image clock conf-text conf-motion)
 set(MODULE_ARGS "")
 set(MODULE_FILES "")
 foreach(m ${MODULES})
