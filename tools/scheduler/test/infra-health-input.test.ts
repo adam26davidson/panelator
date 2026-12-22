@@ -571,3 +571,15 @@ it("main_checks is null for no file, a file that is not JSON, or one without $sh
     expect(validate("infra-health-input", input)).toEqual({ ok: true });
   }
 });
+
+it("the prompt tells infra health about the workflow run id and failed requests (spec 366 AC-3)", () => {
+  const text = readFileSync(join(agentsDir, "standing", "infra-health.md"), "utf8").replace(/\s+/g, " ");
+  for (const phrase of [
+    "request `rerun_workflow` with the event's `run_id`, which is the workflow run's id",
+    "An event whose `run_id` is null names no workflow run",
+    "re-ran nothing, and is not that once",
+    "the scheduler refuses a third",
+    "When `run_id` is null, say in the finding that the event named no run.",
+    "`main_checks`",
+  ]) expect(text).toContain(phrase);
+});

@@ -27,6 +27,8 @@ held a line it skipped or recovered (`file`, `skipped`, `recovered`, `offsets`, 
 whole file was read), and `unreadable_files`: one entry (`file`, `error`) per JSON state file this build
 could not read; its part of the input is empty (`disk_sweep` or `aws.cost` null, no
 `aws.reservations`, no entry in the agents' state), which says nothing about the disk or the account.
+It also holds `main_checks`, the watcher's last reading of the checks on `main`'s head: `sha` and
+`checks` (each watched check `failed`, `passing` or `pending`), or null when there is none.
 It also holds `tick_gaps` and `idle_windows` for the last 24 hours:
 {{events}}
 Parameters: {{parameters}}
@@ -59,12 +61,22 @@ whole field that is null could not be computed. Neither a gap nor an idle window
 
 Limits. Every action needs a `why` of at least 20 characters naming the evidence.
 - A failed `main` workflow (event `ci_failure_main`, any check but `yanked`): request `rerun_workflow`
-  once per run id, never twice for the same run id. A `main` failure a re-run did not clear is a
+  with the event's `run_id`, which is the workflow run's id, once per run id, never twice for the same
+  run id. The `why` names the check, the run id and the sha. An event whose `run_id` is null names no
+  workflow run: request nothing for it and file one finding naming the check and the sha. A second
+  event for a run id that `actions` shows you re-ran is a `main` failure a re-run did not clear: a
   finding, not an action.
+- A `rerun_workflow` request of yours that `actions` shows as `failed` re-ran nothing, and is not that
+  once. Request it once more only when all of these hold: the entry is less than a day old; it is the
+  only `rerun_workflow` entry for its run id in `actions`; and `main_checks` shows the check its `why`
+  names as `failed` on the sha it names. When `main_checks` is null, names another sha or shows the
+  check `passing` or `pending`, request nothing: `main` has moved on. When the second request failed
+  too (an entry newer than {{since}}), file one finding quoting both reasons; the scheduler refuses a
+  third.
 - A failed `yanked` check (event `ci_failure_main` whose `check` is `yanked`): do not request
   `rerun_workflow`, since a re-run cannot clear a yank. File one finding per event: a crate version
   pinned in `Cargo.lock` or `backend/Cargo.lock` was yanked upstream, or the yank check could not run;
-  the log of the run (`run_id`) says which, and names the workspace and the crate. `where` is
+  the log of the run (`run_id`) says which, and names the workspace and the crate. When `run_id` is null, say in the finding that the event named no run. `where` is
   `.github/workflows/yanked.yml`. The fix for a yank is a lockfile update on `main` (`cargo update -p
   <crate>` in that workspace), a correction of spec 220 AC-1. It is not `stops_pipeline`: no pull
   request's required check fails for it.
