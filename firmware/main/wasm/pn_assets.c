@@ -6,6 +6,7 @@
 #include "console.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
+#include "panelator_core.h"
 #include "sdkconfig.h"
 #include "storage.h"
 
