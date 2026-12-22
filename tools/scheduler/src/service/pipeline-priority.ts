@@ -25,6 +25,12 @@ export interface PriorityAdmission {
   childExited(issue: number): void;
   /** The ordered stopper issue numbers ahead of (or, for an ordinary candidate, all of) the candidate. */
   stoppersFor(issue: number | null): number[];
+  /** A ready next launch of this claim (an agent stage was reached). */
+  markReady(issue: number): void;
+  /** Not an opportunity now: a quota or outage wait, a slot-free stage, a pending CI check. */
+  markNotReady(issue: number): void;
+  /** The ordinary launch decision established that nothing started: serves an unserved opportunity as not startable now. */
+  settleNotStarted(issue: number): void;
 }
 
 export interface HeldRecord { candidate: string; reason: HoldReason }
@@ -105,12 +111,21 @@ export class PipelinePriority implements PriorityAdmission {
   beginLaunch(issue: number | null): LaunchGrant {
     if (issue === null || !this.#state.has(issue)) return { started() {}, notStarted() {} };
     let done = false;
-    const settle = (next: Opportunity) => { if (!done) { done = true; if (this.#state.has(issue)) this.#state.set(issue, next); } };
+    const settle = (next: Opportunity) => {
+      if (done) return;
+      done = true;
+      // A grant that never started only serves an opportunity that is still unserved.
+      if (this.#state.has(issue) && (next === "child-running" || this.#state.get(issue) === "unserved")) this.#state.set(issue, next);
+    };
     return {
       started: () => settle("child-running"),
       // The ordinary launch decision established it cannot start now (wait, defer, failure): not an opportunity until ready again.
       notStarted: () => settle("not-ready"),
     };
+  }
+
+  settleNotStarted(issue: number): void {
+    if (this.#state.get(issue) === "unserved") this.#state.set(issue, "not-ready");
   }
 
   childExited(issue: number): void {
