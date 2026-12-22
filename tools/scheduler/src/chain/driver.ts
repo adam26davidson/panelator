@@ -37,7 +37,7 @@ import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./c
 import { parseChildEntries, parseSpec } from "../spec/parse.ts";
 import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
-import { listClaims, removeClaim, writeClaim, type Claim } from "../state/claims.ts";
+import { listClaims, readClaim, removeClaim, writeClaim, type Claim } from "../state/claims.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -125,6 +125,11 @@ export interface DriverDeps {
   adapterFor: (harness: Harness) => Adapter;
   /** Spec 370 AC-2: the priority gate each harness invocation passes in the runner. */
   launchGate?: import("../runner/run.ts").LaunchGate;
+  /**
+   * Spec 370 AC-2, AC-6: asked before an agent stage reserves quota or build space; true when launch order holds the
+   * issue. The drive then yields with nothing reserved and its claim as it was. Only a drive supplies it.
+   */
+  yieldForPriority?: (issue: number) => boolean;
   systemdScope: boolean;
   /** Test seam: a stand-in for systemd-run; production leaves it unset. */
   systemdRunBin?: string;
@@ -1230,6 +1235,8 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 013 AC-6, AC-8, AC-9: the quota book decides, before the worktree is touched, whether the stage starts now
   // and on which model. A resumed session or conversation keeps its model and meets a limit as a 429.
   const quota = await quotaParams(deps.parameters);
+  // Spec 370 AC-6: a launch held by launch order yields here, before a quota flight or build space is reserved for it.
+  if (deps.yieldForPriority?.(claim.issue)) throw new PriorityYield();
   const what = `issue:${claim.issue}`;
   // Spec 260 AC-6: a session a usage limit cut is resumed after the reset, unless the book still blocks its model.
   if (state.resumeSession?.cut_run_id && !state.conversation) {
@@ -2595,11 +2602,23 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   return { claim, status };
 }
 
+/** Spec 370 AC-6: an agent stage found its launch held by launch order before reserving anything; `driveChain` ends the drive on it. */
+export class PriorityYield extends Error {
+  constructor() { super("held by pipeline priority"); }
+}
+
 /** `isStopping` is asked before each step, with the claim that step would take, already saved (spec 345 AC-4). */
 export async function driveChain(deps: DriverDeps, claim: Claim, isStopping: (current: Claim) => boolean): Promise<Claim> {
   let current = claim;
   while (!isStopping(current)) {
-    const r = await step(deps, current);
+    let r;
+    try {
+      r = await step(deps, current);
+    } catch (e) {
+      // The claim on disk is as the step found it: no transition, attempt or wait was written.
+      if (e instanceof PriorityYield) return (await readClaim(deps.paths, current.issue)) ?? current;
+      throw e;
+    }
     current = r.claim;
     if (r.status !== "continue") break;
   }

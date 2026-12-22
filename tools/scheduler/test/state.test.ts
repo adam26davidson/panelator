@@ -7,7 +7,7 @@ import { openIndex } from "../src/events/index.ts";
 import { savePatch } from "../src/state/patches.ts";
 import { initialChainState, ledgerOf } from "../src/chain/machine.ts";
 import { readLedger, writeLedger } from "../src/state/ledger.ts";
-import { listClaims, readClaim, removeClaim, touchClaim, writeClaim } from "../src/state/claims.ts";
+import { listClaims, priorityHeldMs, readClaim, removeClaim, touchClaim, writeClaim } from "../src/state/claims.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { newRunId, pruneUsage, runDir, writeUsageRecord, type UsageRecord } from "../src/state/runs.ts";
 import { readToken, writeToken } from "../src/state/token.ts";
@@ -37,6 +37,27 @@ describe("statePaths", () => {
 });
 
 describe("claims", () => {
+  it("keeps a priority hold, reads an older claim as never held, and rejects a hold of the wrong type (spec 370 AC-6)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const c = { issue: 7, state: initialChainState(7), worktree: "/w/7", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    await writeClaim(p, c);
+    expect((await readClaim(p, 7))!.priority_hold).toBeUndefined();
+    const held = { ...c, priority_hold: { since: "2026-10-12T01:00:00Z" } };
+    await writeClaim(p, held);
+    expect(await readClaim(p, 7)).toEqual(held);
+    const closed = { ...c, priority_hold: { since: "2026-10-12T01:00:00Z", until: "2026-10-12T02:00:00Z" } };
+    await writeClaim(p, closed);
+    expect(await readClaim(p, 7)).toEqual(closed);
+    await expect(writeClaim(p, { ...c, priority_hold: { since: 5 } } as never)).rejects.toThrow();
+    await expect(writeClaim(p, { ...c, priority_hold: { since: "2026-10-12T01:00:00Z", reason: "x" } } as never)).rejects.toThrow();
+    const ms = (s: string) => Date.parse(s);
+    // Only the part of the hold inside the judged interval counts; an open hold runs to its end.
+    expect(priorityHeldMs(undefined, 0, 1)).toBeNull();
+    expect(priorityHeldMs(closed.priority_hold, ms("2026-10-12T01:30:00Z"), ms("2026-10-12T05:00:00Z"))).toEqual({ from: ms("2026-10-12T01:30:00Z"), to: ms("2026-10-12T02:00:00Z") });
+    expect(priorityHeldMs(held.priority_hold, ms("2026-10-12T00:00:00Z"), ms("2026-10-12T05:00:00Z"))).toEqual({ from: ms("2026-10-12T01:00:00Z"), to: ms("2026-10-12T05:00:00Z") });
+    expect(priorityHeldMs(closed.priority_hold, ms("2026-10-12T03:00:00Z"), ms("2026-10-12T05:00:00Z"))).toBeNull();
+  });
   it("writes, reads, lists, touches and removes", async () => {
     const p = fresh();
     await ensureStateDirs(p);

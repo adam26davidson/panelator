@@ -35,6 +35,25 @@ const lastEvent = () => vi.mocked(transition).mock.lastCall![1];
 const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
 
 describe("driveChain", () => {
+  it("yields before a held stage reserves anything, and the next drive runs that stage once with its budgets unchanged (spec 370 AC-2, AC-6)", async () => {
+    const { deps, claim, adapter, paths } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
+    // Held from the second stage on: plan runs, implement is held before its quota flight and run directory.
+    let asked = 0;
+    const held = await driveChain({ ...deps, yieldForPriority: () => asked++ > 0 }, claim, () => false);
+    expect(adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+    expect(held.state.stage).toBe("implement");
+    expect(held.state.attempt).toBe(1);
+    expect(held.state.stage).not.toBe("waiting");
+    expect(held.run_id).toBeNull();
+    expect(readdirSync(paths.runs).filter((d) => d.startsWith("7-implement-"))).toEqual([]);
+    const book = existsSync(paths.quota) ? JSON.parse(readFileSync(paths.quota, "utf8")) as { in_flight?: Record<string, unknown> } : {};
+    expect(Object.keys(book.in_flight ?? {}).filter((k) => k.includes("implement"))).toEqual([]);
+    expect((await listClaims(paths)).map((c) => c.state.stage)).toEqual(["implement"]);
+    // Control: without the hold the same claim goes on, and implement ran exactly once.
+    const final = await driveChain(deps, held, () => false);
+    expect(final.state.stage).toBe("done");
+    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
+  }, 60_000);
   it("runs a full chain to done, applying labels and recording a merge (AC-1, AC-3, AC-14)", async () => {
     const { deps, claim, gh, adapter, paths, sha } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
     const final = await driveChain(deps, claim, () => false);

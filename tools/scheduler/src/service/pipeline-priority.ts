@@ -19,15 +19,16 @@ export class PipelinePriority {
   #deciding = new Map<number, { done: Promise<void>; settle: () => void }>();
   /** Stoppers with a ready launch that no running slot could take this tick (AC-2). */
   #ready = new Set<number>();
+  /** Issues whose drive is running: a stopper among them is deciding its next launch whenever none of its runs is live (AC-2). */
+  #driving = new Set<number>();
   #held: { what: string; reason: string }[] = [];
   readonly label: string;
   constructor(label: string) { this.label = label; }
 
   /** A successful complete listing replaces the snapshot; a failed one (null) keeps the previous. */
   observe(issues: { number: number; labels: string[] }[] | null): void {
+    // The ready stoppers are kept: a stopper stays ready until it is served or the tick's end finds it no longer ready (AC-2).
     if (issues) this.#labels = new Map(issues.map((i) => [i.number, i.labels]));
-    // The tick that reads the labels recomputes the ready stoppers before it ends.
-    this.#ready.clear();
   }
 
   get known(): boolean { return this.#labels !== null; }
@@ -56,6 +57,18 @@ export class PipelinePriority {
     this.#deciding.set(issue, { done, settle });
   }
 
+  /** AC-2: a drive of `issue` began. A stopper's launch decision is reserved from here, and again after each of its runs ends, until `driveEnded`. */
+  driveStarted(issue: number): void {
+    this.#driving.add(issue);
+    if (this.labelled(issue)) this.reserve(issue);
+  }
+
+  /** AC-2: the drive is over: nothing of it starts now. */
+  driveEnded(issue: number): void {
+    this.#driving.delete(issue);
+    this.served(issue);
+  }
+
   /** AC-2: the stopper's child spawned, or its drive established that nothing starts now. Idempotent. */
   served(issue: number): void {
     const d = this.#deciding.get(issue);
@@ -81,8 +94,16 @@ export class PipelinePriority {
       waited = true;
       await Promise.all(ahead.map((n) => this.#deciding.get(n)?.done));
     }
-    const done = () => this.served(inv.issue);
-    return { started: done, release: done };
+    // The spawn serves the launch. A stopper's run that ends, or never starts, inside a drive leaves that drive deciding
+    // its next launch (the security review after the normal one, the fresh run after a failed resume), so the
+    // reservation is taken again until the next spawn or the drive's end.
+    return {
+      started: () => this.served(inv.issue),
+      release: () => {
+        if (!inv.standing && this.#driving.has(inv.issue) && this.labelled(inv.issue)) this.reserve(inv.issue);
+        else this.served(inv.issue);
+      },
+    };
   }
 
   /** The ready stoppers no slot could take; an ordinary drive yields for them at its next stage boundary (AC-2). */
@@ -90,10 +111,19 @@ export class PipelinePriority {
 
   /** AC-2: whether the drive of `issue` yields before its next stage, for a ready stopper ahead of it that has no slot. */
   mustYield(issue: number): boolean {
+    const held = this.holds(issue);
+    if (held) this.#held.push({ what: `issue ${issue}`, reason: "launch-order" });
+    return held;
+  }
+
+  /**
+   * AC-2, AC-6: whether a launch of `issue` is held by launch order now: a stopper ahead of it is ready without a slot,
+   * or is deciding its launch. A drive asked before it reserves quota or build space yields instead of waiting.
+   */
+  holds(issue: number): boolean {
     const own = this.#order.indexOf(issue);
-    const ahead = [...this.#ready].filter((n) => n !== issue && this.#order.includes(n) && (own < 0 || (this.#order.indexOf(n) >= 0 && this.#order.indexOf(n) < own)));
-    if (ahead.length) this.#held.push({ what: `issue ${issue}`, reason: "launch-order" });
-    return ahead.length > 0;
+    const before = (n: number) => n !== issue && this.#order.includes(n) && (own < 0 || this.#order.indexOf(n) < own);
+    return [...this.#ready].some(before) || this.#ahead(issue).length > 0;
   }
 
   /** The launch-order holds recorded since the last call, for the tick's summary (AC-8). */

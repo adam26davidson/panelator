@@ -970,6 +970,16 @@
         }
       }
     },
+    "priority_hold": {
+      "description": "Spec 370 AC-6: the latest interval a launch of this claim was held behind a pipeline-stopping chain; open without `until`.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["since"],
+      "properties": {
+        "since": { "type": "string", "format": "date-time" },
+        "until": { "type": "string", "format": "date-time" }
+      }
+    },
     "outage": {
       "description": "Spec 015 AC-5: the claim's consecutive transient failures.",
       "type": "object",

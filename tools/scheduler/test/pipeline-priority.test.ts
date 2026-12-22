@@ -102,18 +102,55 @@ describe("launch decisions in progress (spec 370 AC-2)", () => {
     p.served(5);
     expect(await settled(later)).toBe(true);
   });
-  it("an ordinary drive yields at a boundary for a ready stopper without a slot, until the next label read", () => {
+  it("an ordinary drive yields at a boundary for a ready stopper without a slot, across label reads, until it is served", () => {
     const p = world();
     expect(p.mustYield(3)).toBe(false);
     p.setReady([6]);
     expect(p.mustYield(3)).toBe(true);
     expect(p.mustYield(5)).toBe(false); // an earlier stopper does not yield to a later one
     expect(p.mustYield(6)).toBe(false);
-    p.reserve(6); // started: no longer waiting for a slot
-    expect(p.mustYield(3)).toBe(false);
-    p.setReady([5]);
+    // The next tick's label read, successful or failed, does not forget the unserved stopper.
     p.observe(null);
+    expect(p.mustYield(3)).toBe(true);
+    p.observe([{ number: 5, labels: ["stops-pipeline"] }, { number: 6, labels: ["stops-pipeline"] }, { number: 3, labels: [] }]);
+    expect(p.mustYield(3)).toBe(true);
+    p.driveStarted(6); // started: deciding its launch, so ordinary work still yields
+    expect(p.holds(3)).toBe(true);
+    p.served(6); // its child spawned
     expect(p.mustYield(3)).toBe(false);
+    // A ready stopper that lost its label or its claim holds nothing.
+    p.setReady([5]);
+    p.state([{ issue: 3, started_at: "2026-12-01T00:00:00Z" }]);
+    expect(p.mustYield(3)).toBe(false);
+    p.driveEnded(6);
+  });
+  it("a stopper's drive reserves each of its launches: the run after one that ended, and the fresh run after a failed resume", async () => {
+    const p = world();
+    p.driveStarted(5);
+    const review = await p.admit(inv(5));
+    review.started();
+    expect(await settled(p.admit(inv(3)))).toBe(true); // the stopper's review is running: nothing is reserved
+    review.release(); // the review ended; the drive prepares the security review
+    expect(p.holds(3)).toBe(true);
+    const ordinary = p.admit(inv(3));
+    expect(await settled(ordinary)).toBe(false);
+    const security = await p.admit(inv(5));
+    expect(await settled(ordinary)).toBe(false);
+    security.started();
+    expect(await settled(ordinary)).toBe(true);
+    // A failed resume releases its grant; the fresh run is admitted against the same drive's reservation.
+    security.release();
+    const behind = p.admit(inv(3));
+    const fresh = await p.admit(inv(5));
+    fresh.release(); // the fresh run could not start: still the drive's decision
+    expect(await settled(behind)).toBe(false);
+    p.driveEnded(5);
+    expect(await settled(behind)).toBe(true);
+    // Control: an ordinary drive's grants reserve nothing.
+    p.driveStarted(3);
+    (await p.admit(inv(3))).release();
+    expect(p.holds(6)).toBe(false);
+    expect(await settled(p.admit(inv(6)))).toBe(true);
   });
   it("control: with no reservation every invocation is admitted at once", async () => {
     const p = world();

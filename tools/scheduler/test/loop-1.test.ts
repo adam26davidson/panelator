@@ -8,7 +8,7 @@ import { agentsDir } from "../src/config.ts";
 import { driveChain } from "../src/chain/driver.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { MAX_CHAIN_FAILURES, Scheduler } from "../src/service/loop.ts";
-import { listClaims, writeClaim } from "../src/state/claims.ts";
+import { listClaims, readClaim, writeClaim } from "../src/state/claims.ts";
 import { writeToken } from "../src/state/token.ts";
 import { HISTORY_ENTRY_MAX, initialChainState, ledgerOf } from "../src/chain/machine.ts";
 import { writeLedger } from "../src/state/ledger.ts";
@@ -211,9 +211,31 @@ describe("Scheduler.tick", () => {
     await waitFor({ yielded: () => seen.length === 2 });
     expect(seen[1]).toBe("boundary yields true");
     await waitFor({ idle: () => s.active === 0 });
+    // Spec 370 AC-6: the hold's start is kept in the claim, and is no activity.
+    const held = (await readClaim(paths, 1))!;
+    expect(held.priority_hold).toEqual({ since: expect.any(String) });
+    expect(held.last_activity_at).toBe("2026-10-12T10:00:00Z");
     await s.tick();
     expect(seen[2]).toBe("drive 2");
   }, 30_000);
+
+  it("does not expire a claim for the time its launch was held behind a stopper; a hold that ended long ago still expires (spec 370 AC-6)", async () => {
+    for (const [hold, released] of [[{ since: "2026-10-12T09:10:00Z" }, []], [{ since: "2026-10-12T09:10:00Z", until: "2026-10-12T09:20:00Z" }, [7]], [undefined, [7]]] as const) {
+      const drive: Drive = async (_d, claim) => claim;
+      const { s, paths, pair, setNow } = await setup(routes([]), 1, drive);
+      const wt = join(pair.worktrees, "issue-7");
+      git(pair.repo, "worktree", "add", "-q", "-B", "issue-7", wt, "origin/main");
+      await writeClaim(paths, { issue: 7, state: { ...initialChainState(7), stage: "implement" }, worktree: wt, started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T09:00:00Z", run_id: null, ...(hold ? { priority_hold: { ...hold } } : {}) });
+      // 30 minutes of host downtime inside the held interval is counted once.
+      writeFileSync(paths.host, JSON.stringify({ paused: null, last_seen_at: "2026-10-12T12:30:00Z", downtime: [{ from: "2026-10-12T10:00:00Z", to: "2026-10-12T10:30:00Z", reason: "host" }] }));
+      setNow(new Date("2026-10-12T12:30:00Z"));
+      const t = await s.tick();
+      expect(t.released).toEqual(released);
+      // The restarted process finds no stopper holding the claim: the open hold is closed, and the claim is started.
+      if (!released.length) expect((await readClaim(paths, 7))!.priority_hold).toEqual({ since: "2026-10-12T09:10:00Z", until: "2026-10-12T12:30:00.000Z" });
+      await waitFor({ idle: () => s.active === 0 });
+    }
+  }, 60_000);
 
   it("starts an answered stopper's claim before a lower-numbered ordinary answered claim with one slot (spec 370 AC-2)", async () => {
     const { s, started, pair, paths } = await setup(routes([issue(1, ["in-progress"]), issue(2, ["in-progress", "stops-pipeline"])]), 1);

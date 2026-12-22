@@ -34,7 +34,7 @@ import { rankIssues, rankLabels, classifyWork, classOf } from "../shortlist/rank
 import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
 import { preGate, selectEligible, type SelectContext } from "../shortlist/select.ts";
-import { listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
+import { listClaims, priorityHeldMs, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
 import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, HARNESS_AUTH, HARNESS_START, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
 import { readLedger, writeLedger } from "../state/ledger.ts";
 import { listBlocked, removeBlocked, writeBlocked, type BlockedRecord } from "../state/blocked.ts";
@@ -391,6 +391,9 @@ export class Scheduler {
     // before the first step, so only a later refusal is a hand-off (spec 170 AC-3).
     let checks = 0;
     let handoff: string | null = null;
+    // Spec 370 AC-6: whether launch order ended this drive, and when it first passed the gate.
+    let yielded = false;
+    let proceededAt: string | null = null;
     const isStopping = (current: Claim) => {
       // The step before this boundary is over.
       this.#writers.delete(claim.issue);
@@ -398,7 +401,8 @@ export class Scheduler {
       const first = checks++ === 0;
       if (this.#stopping) return true;
       // Spec 370 AC-2: an ordinary drive yields at a stage boundary while a ready stopper has no running slot.
-      if (this.#priority.mustYield(claim.issue)) return true;
+      if (this.#priority.mustYield(claim.issue)) { yielded = true; return true; }
+      proceededAt ??= d.now().toISOString();
       if (!this.#restart.admits(current)) {
         if (!first) handoff = this.#restart.phase;
         return true;
@@ -409,10 +413,20 @@ export class Scheduler {
     // In the active set before the drive asks for its first step.
     this.#active.set(claim.issue, Promise.resolve());
     // Spec 370 AC-2: a stopper's launch decision is reserved until its child spawns or its drive ends without one.
-    if (this.#priority.labelled(claim.issue)) this.#priority.reserve(claim.issue);
-    const run = this.#drive({ ...d, launchGate: d.launchGate ?? this.#priority }, claim, isStopping)
-      .finally(() => this.#priority.served(claim.issue))
-      .then((returned) => {
+    this.#priority.driveStarted(claim.issue);
+    const yieldForPriority = (n: number) => { if (!this.#priority.mustYield(n)) return false; yielded = true; return true; };
+    const run = this.#drive({ ...d, launchGate: d.launchGate ?? this.#priority, yieldForPriority }, claim, isStopping)
+      .finally(() => this.#priority.driveEnded(claim.issue))
+      .then(async (returned) => {
+        // Spec 370 AC-6: the hold's timing is kept in the claim, so liveness leaves it out, also after a restart. A
+        // drive that passed the gate closes an open hold at that moment.
+        const now = d.now().toISOString();
+        // Written without touching `last_activity_at`: a hold is not activity.
+        try {
+          const at = await readClaim(d.paths, claim.issue);
+          if (at && yielded && (!at.priority_hold || at.priority_hold.until)) await writeClaim(d.paths, { ...at, priority_hold: { since: now } });
+          else if (at?.priority_hold && !at.priority_hold.until && !yielded) await writeClaim(d.paths, { ...at, priority_hold: { since: at.priority_hold.since, until: proceededAt ?? now } });
+        } catch (e) { d.log({ kind: "error", issue: claim.issue, error: `priority hold: ${(e as Error).message}` }); }
         if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage, phase: handoff });
       });
     const p = this.#settle(claim, run)
@@ -640,7 +654,16 @@ export class Scheduler {
     const last = ghActivity > claim.last_activity_at ? ghActivity : claim.last_activity_at;
     // Spec 336: a suspend since the last check is recorded first, and the claim is judged as of that reading.
     const now = new Date(await this.#checkWake("tick", "liveness"));
-    const downtimeMs = d.host!.downtimeMs(last, now.getTime());
+    // Spec 370 AC-6: time a launch was held behind a stopper is not idle time. An open hold that no longer applies is
+    // closed first; host downtime inside the held interval is counted once.
+    let hold = claim.priority_hold;
+    if (hold && !hold.until && this.#priority.known && !this.#priority.holds(claim.issue)) {
+      hold = { since: hold.since, until: now.toISOString() };
+      await writeClaim(d.paths, { ...claim, priority_hold: hold });
+    }
+    const heldSpan = priorityHeldMs(hold, Date.parse(last), now.getTime());
+    const heldMs = heldSpan ? heldSpan.to - heldSpan.from - d.host!.downtimeMs(heldSpan.from, heldSpan.to) : 0;
+    const downtimeMs = d.host!.downtimeMs(last, now.getTime()) + heldMs;
     const g = livenessGate(last, claim.run_id !== null, now, d.cfg.liveness_hours, downtimeMs);
     // Spec 023: a waiting claim is not stalled, before or after its reset: each tick starts it or it is queued for a slot, and starting it leaves `waiting`.
     if (g.ok || !expirable(claim) || claim.state.stage === "waiting" || this.#restart.restricted) return false;

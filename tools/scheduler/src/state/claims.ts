@@ -30,6 +30,21 @@ export interface Claim {
   review_record?: ReviewRecord;
   /** Spec 015 AC-5: the claim's consecutive transient failures; the chain is not started again before `retry_at`. */
   outage?: Outage;
+  /**
+   * Spec 370 AC-6: the latest interval a launch of this claim was held behind a pipeline-stopping chain. Liveness leaves
+   * it out of the claim's idle time; an interval without `until` is still open. Older claims have none: never held.
+   */
+  priority_hold?: PriorityHold;
+}
+
+export interface PriorityHold { since: string; until?: string }
+
+/** Spec 370 AC-6: the held time inside [from, to], in ms. */
+export function priorityHeldMs(hold: PriorityHold | undefined, from: number, to: number): { from: number; to: number } | null {
+  if (!hold) return null;
+  const a = Math.max(Date.parse(hold.since), from);
+  const b = Math.min(hold.until ? Date.parse(hold.until) : to, to);
+  return b > a ? { from: a, to: b } : null;
 }
 
 export interface ReviewRecord {
