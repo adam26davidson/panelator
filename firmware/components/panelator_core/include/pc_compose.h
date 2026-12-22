@@ -1,4 +1,4 @@
-/* Stepping and composition of widget ABI 0.1: the due rule, the z order and the compositor. Portable. */
+/* Stepping and composition of widget ABI 0.2: the due rule, the z order and the compositor. Portable. */
 #ifndef PANELATOR_PC_COMPOSE_H
 #define PANELATOR_PC_COMPOSE_H
 
@@ -18,7 +18,11 @@ typedef struct {
   uint32_t height;
   int32_t x;
   int32_t y;
-  uint8_t opacity;
+  uint8_t opacity;         /* already scaled by the frame's level */
+  uint32_t content_width;  /* zero means width, for callers with no host animation */
+  uint32_t content_height; /* zero means height */
+  uint32_t px;             /* nonnegative wrapped content position */
+  uint32_t py;
   /* As pc_layer_t's (spec 191 AC-16): when lazy, the rows outside lazy_y0 to lazy_y1 (the end excluded) are
    * lazy_color throughout and rgba is not read there. */
   bool lazy;

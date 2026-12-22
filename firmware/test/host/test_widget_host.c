@@ -5,6 +5,7 @@
 
 #include "golden_generated.h"
 #include "host_platform.h"
+#include "pc_compose.h"
 #include "pc_config_depth.h"
 #include "pc_lines.h"
 #include "pn_tables.h"
@@ -156,6 +157,71 @@ static void abi_02_isolation_and_transactional_content(void) {
     }
     wh_scene_destroy(scene);
   }
+}
+
+static void motion_uses_the_true_frame_tick_without_a_widget_call(void) {
+  for (int overrun = 0; overrun <= 1; overrun++) {
+    wh_placement_def_t placement = placement_of("motion-state");
+    placement.config = overrun != 0 ? "O" : "S";
+    placement.config_len = 1;
+    wh_scene_t* scene = scene_of(&placement, 1);
+    uint8_t before[64];
+    memcpy(before, wh_scene_layer(scene, 0), sizeof before);
+    uint8_t pixels[48];
+    uint8_t expected[48];
+    pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+    pc_fb_t reference = {.width = 4, .height = 4, .pixels = expected};
+    for (uint64_t t = 0; t < 600; t++) {
+      wh_scene_step(scene, t);
+      wh_scene_compose(scene, &fb);
+      const pc_compose_layer_t layer = {.rgba = before,
+                                        .width = 4,
+                                        .height = 4,
+                                        .opacity = t >= 45U ? 0 : (uint8_t)(255 - 255 * t / 45),
+                                        .px = (uint32_t)(30 * t / 60 % 4),
+                                        .py = (uint32_t)(7 * t / 60 % 4)};
+      pc_compose(&reference, &layer, 1);
+      TEST_ASSERT_EQUAL_MEMORY(expected, pixels, sizeof pixels);
+    }
+    TEST_ASSERT_EQUAL_UINT32(overrun != 0 ? 0 : 1, wh_scene_state(scene, 0).calls);
+    TEST_ASSERT_EQUAL_UINT32(overrun != 0 ? 1 : 0, wh_scene_state(scene, 0).overruns);
+    wh_scene_destroy(scene);
+    scene = scene_of(&placement, 1);
+    wh_scene_compose(scene, &fb);
+    TEST_ASSERT_EQUAL_MEMORY(before, wh_scene_layer(scene, 0), sizeof before);
+    TEST_ASSERT_EQUAL_UINT8(255, pixels[2]); /* new scene: no fade carried from the previous one */
+    wh_scene_step(scene, 22);                /* skipped ticks do not slow motion or fade */
+    wh_scene_compose(scene, &fb);
+    TEST_ASSERT_EQUAL_UINT8(131, pixels[0]);
+    wh_scene_destroy(scene);
+  }
+}
+
+static void replacement_init_keeps_the_motion_anchors(void) {
+  const wh_placement_def_t placement = placement_of("motion-restart");
+  wh_scene_t* scene = scene_of(&placement, 1);
+  uint8_t before[64];
+  memcpy(before, wh_scene_layer(scene, 0), sizeof before);
+  uint8_t pixels[48];
+  uint8_t expected[48];
+  pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+  pc_fb_t reference = {.width = 4, .height = 4, .pixels = expected};
+  const uint64_t ticks[] = {0, 10, 18, 22};
+  for (size_t i = 0; i < 4; i++) {
+    const uint64_t t = ticks[i];
+    wh_scene_step(scene, t);
+    wh_scene_compose(scene, &fb);
+    const pc_compose_layer_t layer = {.rgba = before,
+                                      .width = 4,
+                                      .height = 4,
+                                      .opacity = (uint8_t)(255 - 255 * t / 45),
+                                      .px = (uint32_t)(30 * t / 60 % 4),
+                                      .py = (uint32_t)(7 * t / 60 % 4)};
+    pc_compose(&reference, &layer, 1);
+    TEST_ASSERT_EQUAL_MEMORY(expected, pixels, sizeof pixels);
+  }
+  TEST_ASSERT_EQUAL_UINT32(4, wh_scene_state(scene, 0).overruns);
+  wh_scene_destroy(scene);
 }
 
 static void a_huge_initial_memory_is_refused_by_its_rule(void) {
@@ -500,6 +566,8 @@ int main(void) {
   RUN_TEST(a_refused_scene_is_reported_by_the_conformance_run);
   RUN_TEST(the_range_rule);
   RUN_TEST(abi_02_isolation_and_transactional_content);
+  RUN_TEST(motion_uses_the_true_frame_tick_without_a_widget_call);
+  RUN_TEST(replacement_init_keeps_the_motion_anchors);
   RUN_TEST(each_rule_refuses_with_its_token);
   RUN_TEST(a_huge_initial_memory_is_refused_by_its_rule);
   RUN_TEST(a_memory_without_a_maximum_or_with_one_over_four_pages_is_refused);

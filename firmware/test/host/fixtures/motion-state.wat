@@ -20,7 +20,10 @@
     i32.const 0 i32.const 45 call $fade
     ;; I changes nothing in init after replacement (and preserves both anchors).
     i32.const 0 i32.load8_u i32.const 73 i32.ne
-    if i32.const 0xff0000ff call $fill end)
+    if
+      i32.const 0xff0000ff call $fill
+      i32.const 0 i32.const 0 i32.const 0x0000ffff call $pixel
+    end)
   (func (export "pn_update") (param i64) (local $result i32)
     i32.const 0 i32.load8_u i32.const 83 i32.eq if return end
     i32.const 8 i32.const 4 call $content local.set $result
