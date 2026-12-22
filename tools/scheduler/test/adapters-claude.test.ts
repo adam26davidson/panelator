@@ -176,6 +176,38 @@ describe("claudeAdapter.usage (AC-24)", () => {
       cost_usd: 0.0246593, input_tokens: 20, output_tokens: 12, cache_read_tokens: 500, cache_write_tokens: 100, turns: 2, tool_calls: 1,
     });
   });
+  describe("the last utilisation report (spec 373 AC-1)", () => {
+    const ev = (windows: unknown, written_at?: unknown) => ({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: windows }, ...(written_at === undefined ? {} : { written_at }) });
+    const win = (utilization: unknown, resetsAt: unknown) => ({ utilization, resetsAt, status: "allowed" });
+    const on = async (extra: unknown[]) => claudeAdapter.usage([...(await fx("claude-success.jsonl")), ...extra]);
+    it("reads the worked event, the last of several", async () => {
+      expect(claudeAdapter.usage(await fx("claude-rate-limits.jsonl")).rate_limits).toEqual({
+        at: "2026-12-22T17:01:22.577Z",
+        five_hour: { utilization: 0.31, resets_at: "2026-12-22T18:00:00.000Z" },
+        seven_day: { utilization: 0.09, resets_at: "2026-12-24T10:00:00.000Z" },
+      });
+    });
+    it("makes a missing or malformed window null", async () => {
+      const u = await on([ev({ five_hour: win(0.5, 1797962400), seven_day: win(-1, 1798106400) }, "2026-12-22T17:00:00Z")]);
+      expect(u.rate_limits).toEqual({ at: "2026-12-22T17:00:00.000Z", five_hour: { utilization: 0.5, resets_at: "2026-12-22T18:00:00.000Z" }, seven_day: null });
+      expect((await on([ev({ seven_day: win(0.1, 0) , five_hour: win("x", 5) })])).rate_limits).toBeUndefined();
+      expect((await on([ev({ five_hour: win(0.1, 1e300) })])).rate_limits).toBeUndefined();
+    });
+    it("has no key without unifiedWindows or with both windows null", async () => {
+      expect(await on([])).not.toHaveProperty("rate_limits");
+      expect(await on([ev(undefined)])).not.toHaveProperty("rate_limits");
+      expect(await on([ev({})])).not.toHaveProperty("rate_limits");
+    });
+    it("skips a later event without unifiedWindows", async () => {
+      const u = await on([ev({ five_hour: win(0.2, 1797962400) }), { type: "rate_limit_event", rate_limit_info: { status: "allowed" } }]);
+      expect(u.rate_limits?.five_hour?.utilization).toBe(0.2);
+    });
+    it("makes at null for a missing or unparsable written_at", async () => {
+      expect((await on([ev({ five_hour: win(0.2, 1797962400) })])).rate_limits?.at).toBeNull();
+      expect((await on([ev({ five_hour: win(0.2, 1797962400) }, "soon")])).rate_limits?.at).toBeNull();
+      expect((await on([ev({ five_hour: win(0.2, 1797962400) }, 5)])).rate_limits?.at).toBeNull();
+    });
+  });
   describe("a resumed session's cost is this run's, not the session's (issue #1033)", () => {
     const init = { type: "system", subtype: "init", session_id: "27cf9d20", model: "claude-fable-5-2" };
     const zero = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };

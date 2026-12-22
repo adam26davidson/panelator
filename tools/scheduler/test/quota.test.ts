@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
+import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, reportQuotaDrift, waitAfterLimit } from "../src/quota/book.ts";
 import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -992,5 +992,233 @@ describe("spec 363 evidence policy", () => {
     for (let day = 14; day <= 20; day++) xs = recordObservation(xs, obs("hit", day, day));
     expect(xs.filter((o) => o.kind === "hit").map((o) => o.spent_usd)).toEqual([16, 17, 18, 19, 20]);
     expect(xs.filter((o) => o.kind === "closed")).toHaveLength(5);
+  });
+});
+
+// Spec 373: the book checks its window against the utilisation each Claude run reports.
+describe("the reported utilisation (spec 373 AC-3 to AC-5)", () => {
+  const FM = "claude-fable-5-2";
+  const day = "2026-12-22";
+  const T = (hhmm: string) => `${day}T${hhmm}:00.000Z`;
+  const events = (paths: ReturnType<typeof setup>) =>
+    readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; run_id?: string; issue?: number; agent?: string; payload: Record<string, unknown> }));
+  const hit = (spent_usd: number): CapacityObservation => ({
+    kind: "hit", window_start: "2026-12-20T00:00:00Z", window_end: "2026-12-20T05:00:00Z", observed_at: "2026-12-20T04:00:00Z", spent_usd, model_spend_usd: { [FM]: spent_usd }, run_id: "fixture-hit",
+  });
+  type Entry = { run_id: string; cost_usd: number; ended_at: string };
+  async function book(o: { spent: number; runs?: Entry[] | null; capacity?: number | null; mix?: Record<string, number> | null; extra?: Record<string, unknown>; end?: string } ) {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({
+      capacity: o.capacity === null ? [] : [hit(o.capacity ?? 50)], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, costs: {}, in_flight: {},
+      window: { start: T("15:48"), end: o.end ?? T("20:48"), spent_usd: o.spent, sampled: false, model_spend_usd: o.mix === undefined ? { [FM]: o.spent } : o.mix, ...(o.runs === null ? {} : { runs: o.runs ?? [{ run_id: "a", cost_usd: 20, ended_at: T("16:10") }, { run_id: "b", cost_usd: o.spent - 20, ended_at: T("16:30") }] }), ...o.extra },
+    }));
+    return paths;
+  }
+  const rl = (utilization: number, resets: string, atTime: string | null, seven = false) => ({
+    at: atTime, five_hour: { utilization, resets_at: resets }, seven_day: seven ? { utilization: 0.1, resets_at: T("23:59") } : null,
+  });
+  const run = (id: string, cost: number, started: string, ended: string, rate_limits?: ReturnType<typeof rl>, over: Partial<UsageRecord> = {}) =>
+    usage({ run_id: id, cost_usd: cost, started_at: T(started), ended_at: T(ended), ...(rate_limits ? { rate_limits } : {}), ...over });
+  const obs = (paths: ReturnType<typeof setup>, u: UsageRecord, j: typeof ok | ReturnType<typeof limited> = ok, opts = {}) => observeRun(paths, u, j, new Date(u.ended_at), undefined, opts);
+
+  describe("AC-3 the reported reset ends the window", () => {
+    it("moves the end to the earlier reset, and the next run after it opens a new window", async () => {
+      const paths = await book({ spent: 40 });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))));
+      expect((await readBook(paths)).window).toMatchObject({ end: T("18:00") });
+      await obs(paths, run("d", 1, "18:00", "18:10"));
+      expect((await readBook(paths)).window).toMatchObject({ start: T("18:00"), spent_usd: 1 });
+    });
+    it("changes nothing for a reset later than the window's end, or a report after it started", async () => {
+      const paths = await book({ spent: 40 });
+      await obs(paths, run("c", 3, "17:50", "18:20", rl(0.22, T("23:00"), T("18:10"))));
+      const w = (await readBook(paths)).window!;
+      expect(w.end).toBe(T("20:48"));
+      expect(w.over_reports).toBeUndefined();
+    });
+    it("takes the run's start as the time of a report written outside the run", async () => {
+      const paths = await book({ spent: 40 });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("12:00"))));
+      expect((await readBook(paths)).window).toMatchObject({ end: T("18:00"), over_reports: 1 });
+      const p2 = await book({ spent: 40 });
+      await obs(p2, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), null)));
+      expect((await readBook(p2)).window).toMatchObject({ end: T("18:00") });
+    });
+    it("ignores a reset at or before the report, and a report on a pi run", async () => {
+      const paths = await book({ spent: 40 });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("17:01"), T("17:01"))));
+      await obs(paths, run("d", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01")), { harness: "pi", model: "openai/gpt-6.1-sol" }));
+      expect((await readBook(paths)).window).toMatchObject({ end: T("20:48"), spent_usd: 43 });
+    });
+    it("applies a stated reset of a session limit in the same run after the report", async () => {
+      const paths = await book({ spent: 40 });
+      const u = run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01")), { outcome: "failed" });
+      await obs(paths, u, limited("You've hit your session limit · resets 6:30pm (UTC)"));
+      const b = await readBook(paths);
+      expect(b.window).toMatchObject({ end: "2026-12-22T18:30:00.000Z", sampled: true });
+    });
+  });
+
+  describe("AC-4 a book far above the account is corrected", () => {
+    it("counts the first over report and corrects the second, with the event", async () => {
+      const paths = await book({ spent: 40 });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))), ok, { what: "issue:7" });
+      expect((await readBook(paths)).window).toMatchObject({ spent_usd: 43, over_reports: 1 });
+      expect((await readBook(paths)).window!.drift).toBeUndefined();
+      expect(existsSync(paths.events) ? events(paths) : []).toEqual([]);
+      await obs(paths, run("d", 2, "17:10", "17:20", rl(0.24, T("18:00"), T("17:15"))), ok, { what: "issue:7" });
+      const w = (await readBook(paths)).window!;
+      expect(w.spent_usd).toBe(14);
+      expect(w.model_spend_usd).toEqual({ [FM]: 14 });
+      expect(w.runs!.map((r) => r.cost_usd)).toEqual([20, 20, 3, 2]);
+      expect(w.drift).toEqual({ detected_at: T("17:20"), run_id: "d", report_at: T("17:15"), booked_usd: 43, capacity_usd: 50, utilization: 0.24, resets_at: T("18:00"), corrected_usd: 12, reported: false });
+      const ev = events(paths).filter((e) => e.kind === "quota.drift");
+      expect(ev).toHaveLength(1);
+      expect(ev[0]).toMatchObject({ run_id: "d", issue: 1, payload: { booked_usd: 43, capacity_usd: 50, window_start: T("15:48"), window_end: T("18:00") } });
+      expect(ev[0].payload).not.toHaveProperty("reported");
+      expect((ev[0].payload.runs as Entry[]).reduce((a, r) => a + r.cost_usd, 0)).toBe(43);
+    });
+    it("names the agent in the envelope of a standing run", async () => {
+      const paths = await book({ spent: 40, extra: { over_reports: 1 } });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))), ok, { what: "agent:filer" });
+      expect(events(paths).find((e) => e.kind === "quota.drift")).toMatchObject({ run_id: "c", agent: "filer" });
+    });
+    it("resets the count on a report inside the margin", async () => {
+      const paths = await book({ spent: 40 });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))));
+      await obs(paths, run("d", 2, "17:10", "17:20", rl(0.70, T("18:00"), T("17:15"))));
+      const w = (await readBook(paths)).window!;
+      expect(w).toMatchObject({ spent_usd: 45, over_reports: 0 });
+      expect(w.drift).toBeUndefined();
+    });
+    it("holds a difference of exactly 0.25 as not over", async () => {
+      const paths = await book({ spent: 25, runs: [{ run_id: "a", cost_usd: 25, ended_at: T("16:10") }] });
+      await obs(paths, run("c", 1, "16:50", "17:05", rl(0.25, T("18:00"), T("17:01"))));
+      expect((await readBook(paths)).window).toMatchObject({ over_reports: 0 });
+    });
+    it("does nothing more without a capacity, leaving the count", async () => {
+      const paths = await book({ spent: 40, capacity: null, extra: { over_reports: 1 } });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))));
+      expect((await readBook(paths)).window).toMatchObject({ end: T("18:00"), spent_usd: 43, over_reports: 1 });
+    });
+    it("leaves a completion after the report out of the spend, and adds it back after the correction", async () => {
+      const paths = await book({ spent: 45, extra: { over_reports: 1 }, runs: [{ run_id: "a", cost_usd: 20, ended_at: T("16:10") }, { run_id: "b", cost_usd: 20, ended_at: T("16:30") }, { run_id: "x", cost_usd: 5, ended_at: T("17:30") }] });
+      await obs(paths, run("c", 3, "16:50", "17:40", rl(0.22, T("18:00"), T("17:01"))));
+      const w = (await readBook(paths)).window!;
+      // at 17:01 the book held 40 (a, b); x (17:30) and c (17:40) ended later.
+      expect(w.drift).toMatchObject({ booked_usd: 40, corrected_usd: 11 });
+      expect(w.spent_usd).toBe(11 + 5 + 3);
+    });
+    it("scales the mix and keeps a null mix, and a second correction records no second event", async () => {
+      const paths = await book({ spent: 40, extra: { over_reports: 1 }, mix: { [FM]: 30, "claude-opus-5-5": 10 } });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))));
+      const w = (await readBook(paths)).window!;
+      expect(w.spent_usd).toBe(11 + 3);
+      expect(w.model_spend_usd![FM] + w.model_spend_usd!["claude-opus-5-5"]).toBeCloseTo(w.spent_usd + 0, 5);
+      await obs(paths, run("d", 1, "17:10", "17:20", rl(0, T("18:00"), T("17:15"))));
+      expect((await readBook(paths)).window!.spent_usd).toBe(1);
+      expect(events(paths).filter((e) => e.kind === "quota.drift")).toHaveLength(1);
+      const p2 = await book({ spent: 40, extra: { over_reports: 1 }, mix: null });
+      await obs(p2, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))));
+      expect((await readBook(p2)).window).toMatchObject({ model_spend_usd: null });
+    });
+    it("applies AC-3 but does not compare a window without runs", async () => {
+      const paths = await book({ spent: 40, runs: null });
+      await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))));
+      const w = (await readBook(paths)).window!;
+      expect(w).toMatchObject({ end: T("18:00"), spent_usd: 43 });
+      expect(w.runs).toBeUndefined();
+      expect(w.over_reports).toBeUndefined();
+    });
+    it("still returns the limit and keeps the update when the event store fails", async () => {
+      const paths = await book({ spent: 40, extra: { over_reports: 1 } });
+      rmSync(paths.events, { recursive: true }); writeFileSync(paths.events, "not a directory");
+      const l = await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01")), { outcome: "failed" }), limited("You've hit your session limit · resets 6:30pm (UTC)"));
+      expect(l).toMatchObject({ key: "claude", scope: "session" });
+      expect((await readBook(paths)).window!.drift).toBeDefined();
+    });
+  });
+
+  describe("AC-5 a corrected window teaches the capacity nothing", () => {
+    const drift = { detected_at: T("17:20"), run_id: "d", report_at: T("17:15"), booked_usd: 43, capacity_usd: 50, utilization: 0.24, resets_at: T("18:00"), corrected_usd: 12, reported: false };
+    it("records no closed observation for a corrected window, and one for an uncorrected window", async () => {
+      const bad = await book({ spent: 14, extra: { drift } });
+      await obs(bad, run("n", 1, "21:00", "21:10"));
+      expect((await readBook(bad)).capacity.map((o) => o.kind)).toEqual(["hit"]);
+      const good = await book({ spent: 14 });
+      await obs(good, run("n", 1, "21:00", "21:10"));
+      expect((await readBook(good)).capacity.map((o) => o.kind)).toEqual(["hit", "closed"]);
+    });
+    it("records no hit for a corrected window but still returns the limit and takes the reset", async () => {
+      const MSG = limited("You've hit your session limit · resets 6:30pm (UTC)");
+      const bad = await book({ spent: 14, extra: { drift } });
+      const l = await obs(bad, run("n", 1, "17:00", "17:10"), MSG);
+      expect(l).toMatchObject({ key: "claude", scope: "session", resets_at: "2026-12-22T18:30:00.000Z" });
+      const b = await readBook(bad);
+      expect(b.capacity.map((o) => o.kind)).toEqual(["hit"]);
+      expect((b.capacity[0] as { run_id: string }).run_id).toBe("fixture-hit");
+      expect(b.window).toMatchObject({ sampled: true, end: "2026-12-22T18:30:00.000Z" });
+      const good = await book({ spent: 14 });
+      await obs(good, run("n", 1, "17:00", "17:10"), MSG);
+      expect((await readBook(good)).capacity.map((o) => o.kind).sort()).toEqual(["hit", "hit"]);
+    });
+  });
+});
+
+describe("reportQuotaDrift (spec 373 AC-6)", () => {
+  const FM = "claude-fable-5-2";
+  const drift = { detected_at: "2026-12-22T17:20:00.000Z", run_id: "d", report_at: "2026-12-22T17:15:00.000Z", booked_usd: 43, capacity_usd: 50, utilization: 0.24, resets_at: "2026-12-22T18:00:00.000Z", corrected_usd: 12, reported: false };
+  const entries = [1, 2, 3, 4, 5, 6, 7].map((i) => ({ run_id: `r${i}`, cost_usd: i === 7 ? 1 : i * 3, ended_at: `2026-12-22T16:${10 + i}:00.000Z` }));
+  async function drifted(extra: Record<string, unknown> = { drift }) {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({
+      capacity: [], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, costs: {}, in_flight: {},
+      window: { start: "2026-12-22T15:48:00.000Z", end: "2026-12-22T18:00:00.000Z", spent_usd: 14, sampled: false, model_spend_usd: { [FM]: 14 }, runs: [...entries, { run_id: "late", cost_usd: 9, ended_at: "2026-12-22T17:30:00.000Z" }], ...extra },
+    }));
+    return paths;
+  }
+  const sinks = (answer: () => Promise<{ channel: string } | void> = async () => ({ channel: "telegram" })) => {
+    const sent: unknown[] = [], logged: Record<string, unknown>[] = [];
+    return { sent, logged, d: { notifier: { notify: async (n: unknown) => { sent.push(n); return answer() as never; } }, log: (r: Record<string, unknown>) => { logged.push(r); } } };
+  };
+
+  it("logs and sends once, naming the numbers and the five dearest runs, then nothing", async () => {
+    const paths = await drifted(); const k = sinks();
+    await reportQuotaDrift(paths, k.d);
+    expect(k.logged).toEqual([{ kind: "quota-drift", window_start: "2026-12-22T15:48:00.000Z", window_end: "2026-12-22T18:00:00.000Z", booked_usd: 43, capacity_usd: 50, utilization: 0.24, corrected_usd: 12, run_id: "d", runs: entries.map(({ run_id, cost_usd }) => ({ run_id, cost_usd })) }]);
+    expect(k.sent).toHaveLength(1);
+    const n = k.sent[0] as { issue: number; gate: string; label: string; text: string };
+    expect(n).toMatchObject({ issue: 0, gate: "infra", label: "quota-drift" });
+    for (const s of ["2026-12-22T18:00:00.000Z", "43.00", "50.00", "86%", "24%", "12.00", "7 runs", "r6 18.00", "r5 15.00", "r4 12.00", "r3 9.00", "r2 6.00"]) expect(n.text).toContain(s);
+    expect(n.text).not.toContain("r1 3.00");
+    expect(n.text).not.toContain("late");
+    expect(n.text).not.toContain("@");
+    expect((await readBook(paths)).window!.drift!.reported).toBe(true);
+    await reportQuotaDrift(paths, k.d);
+    expect(k.sent).toHaveLength(1); expect(k.logged).toHaveLength(1);
+  });
+  it("sets reported when the rate limiter suppresses the notice", async () => {
+    const paths = await drifted(); const k = sinks(async () => ({ channel: "suppressed" }));
+    await reportQuotaDrift(paths, k.d);
+    expect((await readBook(paths)).window!.drift!.reported).toBe(true);
+  });
+  it("leaves reported false when the notifier throws, and tries again", async () => {
+    const paths = await drifted(); let fail = true;
+    const k = sinks(async () => { if (fail) { fail = false; throw new Error("chat down"); } return { channel: "telegram" }; });
+    await expect(reportQuotaDrift(paths, k.d)).rejects.toThrow("chat down");
+    expect((await readBook(paths)).window!.drift!.reported).toBe(false);
+    await reportQuotaDrift(paths, k.d);
+    expect((await readBook(paths)).window!.drift!.reported).toBe(true);
+    expect(k.sent).toHaveLength(2);
+  });
+  it("does nothing without a drift or with one reported", async () => {
+    for (const extra of [{}, { drift: { ...drift, reported: true } }]) {
+      const k = sinks();
+      await reportQuotaDrift(await drifted(extra), k.d);
+      expect(k.sent).toEqual([]); expect(k.logged).toEqual([]);
+    }
+    const k = sinks();
+    await reportQuotaDrift(setup(), k.d);
+    expect(k.sent).toEqual([]);
   });
 });

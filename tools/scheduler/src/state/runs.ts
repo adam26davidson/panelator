@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { validate } from "../schema/validate.ts";
 import { record } from "../events/store.ts";
 import type { AgentStageName, Harness } from "../types.ts";
+import type { RateLimits } from "../adapters/types.ts";
 import type { StatePaths } from "./paths.ts";
 
 export type RunOutcome = "ok" | "failed" | "timeout" | "bounds";
@@ -21,6 +22,7 @@ export interface TimeoutRecord {
 
 export interface UsageRecord {
   cost_estimated?: true;
+  rate_limits?: RateLimits;
   timeout?: TimeoutRecord;
   resumed_session_id?:string;
   resume_fallback?:string;

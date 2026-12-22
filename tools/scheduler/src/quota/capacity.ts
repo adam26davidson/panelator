@@ -68,6 +68,18 @@ export function selectCapacity(observations: CapacityObservation[], now: Date, e
   return guards.length ? Math.min(...guards) : null;
 }
 
+export interface WindowDrift {
+  detected_at: string;
+  run_id: string;
+  report_at: string;
+  booked_usd: number;
+  capacity_usd: number;
+  utilization: number;
+  resets_at: string;
+  corrected_usd: number;
+  reported: boolean;
+}
+
 export interface EvidenceWindow {
   start: string;
   end: string;
@@ -75,23 +87,31 @@ export interface EvidenceWindow {
   model_spend_usd?: ModelSpend;
   sampled: boolean;
   deferred?: string[];
+  /** Spec 373 AC-4: the completions added to this window since it opened; absent on a window of an older book. */
+  runs?: { run_id: string; cost_usd: number; ended_at: string }[];
+  /** Spec 373 AC-4: consecutive reports with the book far above the account. */
+  over_reports?: number;
+  /** Spec 373 AC-4: set by the first correction of the window's spend from the reported utilisation. */
+  drift?: WindowDrift;
   /** Preserved on migration only; new observations are identified by window. */
   sample_usd?: number;
 }
 export interface EvidenceBook { window: EvidenceWindow | null; capacity: CapacityObservation[] }
 
 /** Completion-order attribution, deliberately matching the existing live book. */
-export function accumulateCompletion(book: EvidenceBook, run: { started_at: string; model: string; cost_usd?: number | null }, sessionWindowMs: number): void {
+export function accumulateCompletion(book: EvidenceBook, run: { started_at: string; model: string; cost_usd?: number | null }, sessionWindowMs: number, tracked?: { run_id: string; ended_at: string }): void {
   const start = Date.parse(run.started_at);
   if (!book.window || start >= Date.parse(book.window.end)) {
     const w = book.window;
-    if (w && !w.sampled && w.spent_usd > 0) book.capacity = recordObservation(book.capacity, {
+    // Spec 373 AC-5: a window whose spend was corrected from the account's report teaches the capacity nothing.
+    if (w && !w.sampled && !w.drift && w.spent_usd > 0) book.capacity = recordObservation(book.capacity, {
       kind: "closed", window_start: w.start, window_end: w.end, observed_at: w.end,
       spent_usd: w.spent_usd, model_spend_usd: w.model_spend_usd ?? null,
     });
-    book.window = { start: new Date(start).toISOString(), end: new Date(start + sessionWindowMs).toISOString(), spent_usd: 0, sampled: false, model_spend_usd: {} };
+    book.window = { start: new Date(start).toISOString(), end: new Date(start + sessionWindowMs).toISOString(), spent_usd: 0, sampled: false, model_spend_usd: {}, ...(tracked ? { runs: [] } : {}) };
   }
   const cost = run.cost_usd ?? 0;
+  if (tracked && book.window.runs) book.window.runs.push({ run_id: tracked.run_id, cost_usd: cost, ended_at: tracked.ended_at });
   book.window.spent_usd = Math.round((book.window.spent_usd + cost) * 1e6) / 1e6;
   book.window.model_spend_usd = addModelSpend(book.window.model_spend_usd ?? null, run.model, cost);
 }
@@ -102,7 +122,7 @@ export function recordSessionHit(book: EvidenceBook, runId: string, now: Date, s
   if (statedReset) w.end = statedReset;
   // Even an empty hit must not later become a supposedly unhit close.
   w.sampled = true;
-  if (w.spent_usd <= 0) return;
+  if (w.spent_usd <= 0 || w.drift) return;
   book.capacity = recordObservation(book.capacity, {
     kind: "hit", window_start: w.start, window_end: w.end, observed_at: now.toISOString(),
     spent_usd: w.spent_usd, model_spend_usd: w.model_spend_usd ?? null, run_id: runId,
