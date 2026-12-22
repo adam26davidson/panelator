@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
-import { quotaSummary } from "../quota/book.ts";
+import { headroomHeldNow, quotaParams, quotaSummary } from "../quota/book.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
@@ -493,8 +493,13 @@ export class Scheduler {
       let status: string | null = null;
       await this.#settle(claim, step(d, claim).then((r) => { status = r.status; }));
       const after = await readClaim(d.paths, claim.issue);
-      if (!after) removed.add(claim.issue);
-      else if (status !== null && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) {
+      // Spec 370 AC-2: the result is published before any further await, so a drive reaching its runner gate sees the opportunity.
+      if (!after) { removed.add(claim.issue); this.#priority.reconcile(await listClaims(d.paths)); }
+      else if (this.#priority.isStopper(after.issue)) {
+        if (!ENDED.includes(after.state.stage) && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) this.#priority.markReady(after.issue);
+        else if (ENDED.includes(after.state.stage)) this.#priority.reconcile(await listClaims(d.paths));
+      }
+      if (after && status !== null && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) {
         // Spec 345 AC-8: a drain that fences the chain's next step hands it off, as at a drive's stage boundary.
         this.#advanceRestart();
         if (status === "continue" && !this.#stopping && !this.#restart.admits(after)) d.serviceLog.write({ kind: "restart-handoff", issue: after.issue, stage: after.state.stage, phase: this.#restart.phase });
@@ -633,6 +638,25 @@ export class Scheduler {
     await step(d, pending);
   }
 
+  /** Whether priority still keeps this claim's next launch from starting: its ordering or its headroom reservation. */
+  async #stillHeld(claim: Claim, now: Date): Promise<boolean> {
+    const d = this.#deps;
+    const h = claim.priority_hold;
+    if (!h) return false;
+    if (h.reason !== "reserved-headroom") return this.#priority.mustHold(claim.issue) !== null;
+    const stoppers = this.#priority.stoppersFor(claim.issue);
+    if (!this.#priority.known() || !stoppers.length) return false;
+    const stage = claim.state.stage === "waiting" && claim.state.resumeStage ? claim.state.resumeStage : claim.state.stage;
+    const def = (d.stages as Partial<Record<string, { tier: "strong" | "standard"; harness: "claude" | "pi" | "fake"; model: string }>>)[stage];
+    if (!def) return false;
+    try {
+      const model = claim.state.resumeSession?.model ?? def.model;
+      return await headroomHeldNow(d.paths, { what: `issue:${claim.issue}`, stage, tier: def.tier, harness: def.harness, model, priority: { stoppers, stages: d.stages, rescueModel: d.cfg.rescue_model } }, model, await quotaParams(d.parameters), now);
+    } catch {
+      return true;
+    }
+  }
+
   async #liveness(claim: Claim, errors: string[]): Promise<boolean> {
     const d = this.#deps;
     const labels = await d.gh.issueLabels(claim.issue).catch((e) => { errors.push(`labels ${claim.issue}: ${(e as Error).message}`); return null; });
@@ -652,12 +676,15 @@ export class Scheduler {
     const last = ghActivity > claim.last_activity_at ? ghActivity : claim.last_activity_at;
     // Spec 336: a suspend since the last check is recorded first, and the claim is judged as of that reading.
     const now = new Date(await this.#checkWake("tick", "liveness"));
-    // Spec 370 AC-6: time held by the scheduler's own priority policy is no idleness, across a restart too.
-    if (claim.priority_hold?.held_since != null && this.#priority.known() && this.#priority.stoppersFor(claim.issue).length === 0) {
-      claim = endHold(claim, now);
+    // Spec 370 AC-6: time held by the scheduler's own priority policy is no idleness, across a restart too. A hold that
+    // protection no longer causes ends now; downtime inside a hold is excluded once (the union of both).
+    const lastDate = new Date(last);
+    if (claim.priority_hold?.held_since != null && !(await this.#stillHeld(claim, now))) {
+      const since = new Date(claim.priority_hold.held_since);
+      claim = endHold(claim, now, d.host!.downtimeMs(since.getTime() > lastDate.getTime() ? since.toISOString() : last, now.getTime()));
       await writeClaim(d.paths, claim);
     }
-    const downtimeMs = d.host!.downtimeMs(last, now.getTime()) + heldMs(claim, new Date(last), now);
+    const downtimeMs = d.host!.downtimeMs(last, now.getTime()) + heldMs(claim, lastDate, now, (from, to) => d.host!.downtimeMs(from.toISOString(), to.getTime()));
     const g = livenessGate(last, claim.run_id !== null, now, d.cfg.liveness_hours, downtimeMs);
     // Spec 023: a waiting claim is not stalled, before or after its reset: each tick starts it or it is queued for a slot, and starting it leaves `waiting`.
     if (g.ok || !expirable(claim) || claim.state.stage === "waiting" || this.#restart.restricted) return false;
@@ -828,6 +855,8 @@ export class Scheduler {
       await d.emitEvent?.('maintainer_reply',{issue:rec.issue,question_id:questionId});
       await writeClaim(d.paths, claim);
     }
+    // Spec 370 AC-1: a restored labelled claim activates priority as soon as it is on disk, before any step that can fail.
+    this.#priority.claimWritten(claim, this.#priority.isLabelled(rec.issue));
     await d.gh.addLabels(rec.issue, [CLAIM_LABEL]);
     await d.gh.removeLabel(rec.issue, NEEDS_DECISION_LABEL);
     await this.telegramAnswers.archive(rec);
@@ -835,8 +864,6 @@ export class Scheduler {
     await record(d.paths, "pause.ended", d.now(), { stage: rec.asking_stage, question_comment_id: questionId, reason: "answered" }, { issue: rec.issue });
     await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
     info.claimed.push(rec.issue);
-    // Spec 370 AC-1: a restored labelled claim activates priority at once, as a new claim does.
-    this.#priority.claimWritten(claim, this.#priority.isLabelled(rec.issue));
     this.#start(claim);
   }
 
@@ -890,11 +917,11 @@ export class Scheduler {
           pendingEvent: { type: "unblocked", main_sha: head, ...(by ? { by } : {}) },
         };
         await writeClaim(d.paths, claim);
+        this.#priority.claimWritten(claim, this.#priority.isLabelled(rec.issue));
         await removeBlocked(d.paths, rec.issue);
         d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ended_at: cur.ended?.at ?? null, ...(by ? { by } : {}) });
         await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
         info.claimed.push(rec.issue);
-        this.#priority.claimWritten(claim, this.#priority.isLabelled(rec.issue));
         this.#start(claim);
       } catch (e) {
         info.errors.push(`blocked ${rec.issue}: ${(e as Error).message}`);

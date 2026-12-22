@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { transientCause } from "../src/chain/transient.ts";
 import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
-import { writeLedger } from "../src/state/ledger.ts";
+import { readLedger, writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
 import { writeBlocked } from "../src/state/blocked.ts";
 import { writePaused } from "../src/state/paused.ts";
@@ -2309,6 +2309,7 @@ describe("driveChain: a next invocation held on priority inside a drive (spec 37
     // the matched no-hold fixture, stopped at the same pre-invocation boundary after the plan's transition
     const stoppedControl = await driveChain(control.deps, control.claim, () => control.adapter.ran.length >= 1);
     expect(stoppedControl.state.stage).toBe("implement");
+    const controlBoundaryLedger = await readLedger(control.paths, 7);
     // every counter and flag of the chain state (not its shas or ids): attempt, fixes, failure/retry/rescue/replan/revision budgets
     const budget = (st: object) => Object.fromEntries(Object.entries(st).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || v === null).sort(([a], [b]) => a.localeCompare(b)));
     const controlFinal = await driveChain(control.deps, (await readClaim(control.paths, 7))!, () => false);
@@ -2326,6 +2327,9 @@ describe("driveChain: a next invocation held on priority inside a drive (spec 37
     expect(yielded.priority_hold).toMatchObject({ reason: "launch-order" });
     expect(budget(yielded.state)).toEqual(budget(stoppedControl.state));
     expect(yielded.state.chainFailures ?? null).toBeNull();
+    // the saved claim and the saved ledger equal the matched no-hold boundary's: the hold wrote no retry/rescue/revision budget
+    expect(budget((await readClaim(t.paths, 7))!.state)).toEqual(budget(stoppedControl.state));
+    expect(await readLedger(t.paths, 7)).toEqual(controlBoundaryLedger);
     // only the plan run exists: the held implement run has no directory and no usage record
     expect(readdirSync(t.paths.runs).filter((d) => d.startsWith("7-implement-"))).toEqual([]);
     expect(readdirSync(t.paths.usage).filter((d) => d.includes("implement"))).toEqual([]);
@@ -2336,5 +2340,6 @@ describe("driveChain: a next invocation held on priority inside a drive (spec 37
     expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
     expect(budget(final.state)).toEqual(budget(controlFinal.state));
     expect(final.priority_hold).toBeUndefined();
+    expect(await readLedger(t.paths, 7)).toEqual(await readLedger(control.paths, 7));
   }, 60_000);
 });

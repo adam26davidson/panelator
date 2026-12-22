@@ -978,7 +978,8 @@
       "properties": {
         "held_since": { "type": ["string", "null"], "format": "date-time" },
         "reason": { "enum": ["launch-order", "reserved-headroom", "unknown-priority-state"] },
-        "accumulated_ms": { "type": "integer", "minimum": 0 }
+        "accumulated_ms": { "type": "integer", "minimum": 0 },
+        "closed_at": { "type": ["string", "null"], "format": "date-time" }
       }
     },
     "completed_run": {

@@ -13,6 +13,7 @@ import type {ParameterStore} from '../parameters/store.ts';
 import {runStage,type StageOutcome} from '../runner/run.ts';
 import {retryDecision,afterFallback,promptTooLong,costBoundReached} from '../runner/retry.ts';
 import {PriorityHold} from '../runner/run.ts';
+import type {PriorityAdmission} from '../service/pipeline-priority.ts';
 import type {PipelinePriority} from '../service/pipeline-priority.ts';
 import {modelLimitFallback,planLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
@@ -116,7 +117,13 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   const logLimit=(r:StageOutcome)=>{if(r.limit)d.log({kind:'quota-limit',agent:def.name,run_id:r.runId,key:r.limit.key,scope:r.limit.scope,resets_at:r.limit.resets_at,source:r.limit.source});};
   let ran={harness:moved?.harness??def.harness,model:moved?.model??def.model};
   // Spec 370 AC-2: only the first invocation passes the coordinator; a retry, fallback or repair of a started run finishes under today's rules.
-  const gated=pp&&!infra?{priority:pp}:{};
+  // The check repeats the early one: an event subscriber is held for the whole episode, infra health only waits for a known unserved stopper (unknown labels do not hold it).
+  const gate:PriorityAdmission|undefined=pp&&{
+   mustHold:(i)=>pp.standingHeld(def)?'event-agent':infra?(pp.known()?pp.mustHold(i):null):pp.mustHold(i),
+   beginLaunch:(i)=>pp.beginLaunch(i),childExited:(i)=>pp.childExited(i),stoppersFor:(i)=>pp.stoppersFor(i),
+   markReady:(i)=>pp.markReady(i),markNotReady:(i)=>pp.markNotReady(i),settleNotStarted:(i)=>pp.settleNotStarted(i),
+  };
+  const gated=gate?{priority:gate}:{};
   let result=moved?await runStage({...context,...gated,adapter:d.adapterFor(moved.harness)},{...req,model:moved.model,harness:moved.harness,runId:runId+'-fallback'}):await runStage({...context,...gated},req);
   logLimit(result);
   // Spec 118 AC-3: a run whose login failed is classified before the retry rules: no fallback run and no repair turn follows it.

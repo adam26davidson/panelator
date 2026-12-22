@@ -403,8 +403,11 @@ async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest
     if (!c) continue;
     const inv = remainingInvocations({
       state: c.state, running: c.run_id !== null, stages: ctx.stages, rescueModel: ctx.rescueModel,
+      pending: c.pending_invocation ?? null,
+      // The complete ordinary limit route (a standard-tier stage's own fallback included), without the window plan.
       route: (r) => {
-        const to = modelLimitFallback(book, r, params, now);
+        // Only a model a limit blocks is routed; an unlimited one launches as defined.
+        const to = blocking(book, r.harness, r.model, now) ? limitRoute(book, { what: `issue:${issue}`, ...r }, params, now) : null;
         return to ? { model: to, harness: harnessOf(to) } : { model: r.model, harness: r.harness };
       },
     });
@@ -433,6 +436,12 @@ async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest
   const capacity = selectCapacity(book.capacity, now, estimate, mix);
   if (capacity === null || !exceedsCapacity(w.spent_usd, inFlight + total.total, estimate, capacity)) return null;
   return { window_end: w.end, spent: w.spent_usd, in_flight: inFlight, estimate, capacity, reserved: total.total, known: total.known, unknown: total.unknown, stoppers: ctx.stoppers };
+}
+
+/** Spec 370 AC-6: whether the reservation would hold this launch now; reads the book and changes nothing. */
+export async function headroomHeldNow(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, model: string, params: QuotaParams, now: Date): Promise<boolean> {
+  if (harnessOf(model) !== "claude") return false;
+  return (await reservationHold(paths, await readBook(paths), req, model, params, now)) !== null;
 }
 
 /**

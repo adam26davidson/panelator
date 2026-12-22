@@ -1291,8 +1291,17 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   /** Spec 370 AC-5: the stoppers ahead of this chain whose remaining work the window plan protects. */
   const priorityCtx = prio && prio.stoppersFor(claim.issue).length ? { stoppers: prio.stoppersFor(claim.issue), stages: deps.stages, rescueModel: deps.cfg.rescue_model } : undefined;
   const logHeadroom = (d: Extract<Awaited<ReturnType<typeof admitPinnedRun>>, { kind: "hold" }>): void => deps.log({ kind: "priority-reserved-headroom", issue: claim.issue, stage, ...d.detail });
+  /** Spec 370 AC-5: a fallback decided on strong Claude passes the extra headroom gate like an initial launch; routing is unchanged. */
+  const fallbackHeld = async (model: string, harness: string): Promise<boolean> => {
+    if (!priorityCtx || harness !== "claude" || tier !== "strong") return false;
+    const gate = await admitPinnedRun(deps.paths, { what, stage, tier, harness: "claude", model, priority: priorityCtx }, model, quota, deps.now(), deps.log);
+    if (gate.kind === "hold") { logHeadroom(gate); return true; }
+    decided.what = what;
+    return false;
+  };
   if (owed && (owed.kind === "fallback" || owed.kind === "rescue-fallback")) {
     // Spec 370 AC-6: the fallback a hold interrupted starts once, without rerunning or rejudging the primary.
+    if (await fallbackHeld(owed.model, owed.harness)) return holdNow("reserved-headroom");
     firstRun = { model: owed.model, harness: owed.harness as Harness };
   } else if ((state.conversation || state.resumeSession) && priorityCtx) {
     const model = state.resumeSession?.model ?? def.model;
@@ -1691,6 +1700,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       }
       if (retry.kind === "fallback") {
         if (retry.model === toModel) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: toModel, key: out.limit?.key });
+        if (await fallbackHeld(retry.model, retry.harness)) return holdNow("reserved-headroom", pendingFor(state.rescueRun ? "rescue-fallback" : "fallback", retry.model, retry.harness, out.reason ?? out.outcome));
         try {
           out = await exec(retry.model, retry.harness, state.rescueRun ? "rescue-fallback" : "fallback", true);
         } catch (e) {

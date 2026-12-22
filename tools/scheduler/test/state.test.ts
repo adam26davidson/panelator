@@ -314,7 +314,11 @@ describe("claim priority hold and pending invocation (spec 370 AC-6, AC-7)", () 
     expect(heldMs(held, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(3 * 3600_000);
     expect(heldMs(held, t("2026-10-12T02:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(2 * 3600_000);
     const ended = endHold(held, t("2026-10-12T02:00:00Z"));
-    expect(ended.priority_hold).toEqual({ held_since: null, reason: "reserved-headroom", accumulated_ms: 3600_000 });
+    expect(ended.priority_hold).toEqual({ held_since: null, reason: "reserved-headroom", accumulated_ms: 3600_000, closed_at: "2026-10-12T02:00:00.000Z" });
+    // A completed hold before a later liveness anchor is not counted; downtime inside a hold is not excluded twice.
+    expect(heldMs(ended, t("2026-10-12T03:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(0);
+    expect(heldMs(held, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"), () => 2 * 3600_000)).toBe(3600_000);
+    expect(endHold(held, t("2026-10-12T04:00:00Z"), 2 * 3600_000).priority_hold?.accumulated_ms).toBe(3600_000);
     const again = beginHold(ended, "launch-order", t("2026-10-12T03:00:00Z"));
     expect(heldMs(again, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(2 * 3600_000);
     expect(clearHold(again).priority_hold).toBeUndefined();

@@ -36,11 +36,12 @@ describe("remainingInvocations (spec 370 AC-4)", () => {
     const pr = { number: 5, head_sha: "h" };
     expect(list(st({ stage: "review", track: "spec", pr, sensitive: false }))).toEqual(["review:normal", "plan", "implement", "review:normal", "review:security"]);
     expect(list(st({ stage: "merge", track: "issue", pr }))).toEqual([]);
-    expect(list(st({ stage: "verify", track: "issue", pr, sensitive: false }))).toEqual(["review:normal"]);
+    // verify has not yet assessed this head's sensitivity: the stored false is not a determination, so security stays reserved.
+    expect(list(st({ stage: "verify", track: "issue", pr, sensitive: false }))).toEqual(["review:normal", "review:security"]);
   });
   it("includes a fix or rescue only when already owed, on the rescue model", () => {
     const inv = remainingInvocations({ state: st({ stage: "fix", track: "issue", rescueRun: true, pr: { number: 5, head_sha: "h" }, sensitive: false }), running: false, stages, rescueModel: "claude-fable-5-2", route: same });
-    expect(inv.map((i) => [i.stage, i.model])).toEqual([["fix", "claude-fable-5-2"], ["review", "claude-opus-5-5"]]);
+    expect(inv.map((i) => [i.stage, i.model])).toEqual([["fix", "claude-fable-5-2"], ["review", "claude-opus-5-5"], ["review", "claude-opus-5-5"]]);
     expect(list(st({ stage: "implement" }))).not.toContain("fix");
   });
   it("uses the resumable session's model for an owed resumed run, and a waiting chain's resume stage", () => {
@@ -52,6 +53,37 @@ describe("remainingInvocations (spec 370 AC-4)", () => {
     const inv = remainingInvocations({ state: st({ stage: "plan" }), running: false, stages, rescueModel: "r", route });
     const r = reservationFor(inv, { "plan|claude-opus-5-5": [1, 2], "implement|claude-opus-5-5": [3], "review|claude-opus-5-5": [9] });
     expect(r.total).toBe(5);
+  });
+});
+
+describe("remainingInvocations: machine paths and routing (spec 370 AC-4)", () => {
+  const pr = { number: 5, head_sha: "h" };
+  it("keeps a known design track through the spec PR's verify, review and merge", () => {
+    for (const stage of ["verify", "review", "merge"] as const) {
+      const l = list(st({ stage, track: "spec", pr, sensitive: false, designProblem: "ui" } as never));
+      expect(l).toContain("design");
+    }
+  });
+  it("derives a parked issue PR's continuation from parkedPr and specChange", () => {
+    expect(list(st({ stage: "merge", track: "spec", pr, parkedPr: { number: 9, head_sha: "p" } } as never))).toEqual(["fix", "review:normal", "review:security"]);
+    expect(list(st({ stage: "merge", track: "spec", pr, parkedPr: { number: 9, head_sha: "p" }, specChange: { pr: 9 } } as never))).toEqual(["plan", "fix", "review:normal", "review:security"]);
+  });
+  it("inventories a conversation turn, then its persisted next state", () => {
+    const next = st({ stage: "spec" } as never);
+    expect(list(st({ stage: "implement", conversation: { asking: "implement", retried: false, next, actions: [] } } as never))[0]).toBe("implement");
+    expect(list(st({ stage: "implement", conversation: { asking: "implement", retried: false, next, actions: [] } } as never)).slice(1, 3)).toEqual(["spec", "review:normal"]);
+  });
+  it("prices a design-track fix on the design model and a rescued implement on the rescue model", () => {
+    const withDesign = { ...(stages as Record<string, object>), design: { ...(stages as Record<string, object>).fix, model: "claude-design" } } as never;
+    const fix = remainingInvocations({ state: st({ stage: "fix", track: "design", pr, sensitive: false } as never), running: false, stages: withDesign, rescueModel: "claude-fable-5-2", route: same });
+    expect(fix[0]).toMatchObject({ stage: "fix", model: "claude-design" });
+    const resc = remainingInvocations({ state: st({ stage: "implement", rescueRun: true } as never), running: false, stages, rescueModel: "claude-fable-5-2", route: same });
+    expect(resc[0]).toMatchObject({ stage: "implement", model: "claude-fable-5-2" });
+  });
+  it("uses a persisted owed invocation's model and keeps it out of routing", () => {
+    const route: Route = () => ({ model: "routed", harness: "claude" });
+    const inv = remainingInvocations({ state: st({ stage: "implement", attempt: 1 } as never), running: false, stages, rescueModel: "r", route, pending: { stage: "implement", attempt: 1, model: "openai/x", harness: "pi" } });
+    expect(inv[0]).toMatchObject({ model: "openai/x", harness: "pi" });
   });
 });
 
