@@ -1,4 +1,4 @@
-import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow } from "./capacity.ts";
+import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow, type WindowDrift } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -56,6 +56,11 @@ export const BACKOFF_MAX_MS = 4 * 3_600_000;
 export const MAX_WAIT_MS = 7 * 86_400_000;
 const COST_SAMPLES = 10;
 const CAPACITY_RULE = 3;
+/** Spec 373 AC-4: the book is "over" when its spend share exceeds the reported utilisation by more than this. */
+const DRIFT_MARGIN = 0.25;
+/** Spec 373 AC-4: consecutive over reports before the window's spend is corrected. */
+const DRIFT_REPORTS = 2;
+const round6 = (x: number): number => Math.round(x * 1e6) / 1e6;
 /** Spec 260 AC-1: an in-flight entry no runner write has confirmed is dropped after this long. */
 const UNCONFIRMED_MAX_MS = 10 * 60_000;
 
@@ -198,11 +203,15 @@ function capReset(resetsAt: Date, scope: LimitScope, now: Date, sessionWindowMs:
 }
 
 /** AC-4, AC-8: every run ends here. Returns the limit a 429 recorded, or null. */
-export function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: { log?: Log; what?: string } = {}): Promise<Limit | null> {
-  return update(paths, now, async (book) => {
+export async function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: { log?: Log; what?: string } = {}): Promise<Limit | null> {
+  let drift = null as Record<string, unknown> | null;
+  const limit = await update(paths, now, async (book) => {
     await seed(paths, book);
     delete book.in_flight[inFlightKey(opts.what ?? `issue:${usage.issue}`, usage.stage)];
-    if (usage.harness === "claude") accumulateCompletion(book, usage, sessionWindowMs);
+    if (usage.harness === "claude") {
+      accumulateCompletion(book, usage, sessionWindowMs, { run_id: usage.run_id, ended_at: usage.ended_at });
+      drift = checkReport(book, usage, now);
+    }
     if (judgement.outcome === "ok") {
       if (typeof usage.cost_usd === "number") book.costs[`${usage.stage}|${usage.model}`] = push(book.costs[`${usage.stage}|${usage.model}`] ?? [], usage.cost_usd, COST_SAMPLES);
       // AC-3: a run that worked proves the limits covering its model have lifted.
@@ -236,6 +245,52 @@ export function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Jud
     }
     return limit;
   }, opts.log, { sessionWindowMs, excludeRunId: usage.run_id });
+  if (drift) {
+    const who = opts.what?.startsWith("agent:") ? { agent: opts.what.slice("agent:".length) } : { issue: usage.issue };
+    try { await record(paths, "quota.drift", now, drift, { run_id: usage.run_id, ...who }); } catch { /* the book's update and the limit stand */ }
+  }
+  return limit;
+}
+
+const finite = (t: number): boolean => Number.isFinite(t);
+
+/**
+ * Spec 373 AC-3, AC-4: the run's utilisation report ends the window at the account's reset, and is compared with the
+ * book's spend. Returns the payload of the `quota.drift` event when this report first corrected the window.
+ */
+function checkReport(book: Book, usage: UsageRecord, now: Date): Record<string, unknown> | null {
+  const rep = usage.rate_limits?.five_hour;
+  const w = book.window;
+  if (!rep || !w) return null;
+  const started = Date.parse(usage.started_at), ended = Date.parse(usage.ended_at), at = usage.rate_limits?.at ? Date.parse(usage.rate_limits.at) : NaN;
+  const t = finite(at) && at >= started && at <= ended ? at : started;
+  const resets = Date.parse(rep.resets_at);
+  if (!finite(t) || !finite(resets) || !(Date.parse(w.start) <= t && t < resets && resets <= Date.parse(w.end))) return null;
+  if (resets < Date.parse(w.end)) w.end = new Date(resets).toISOString();
+  if (!w.runs) return null;
+  const capacity = selectCapacity(book.capacity, now, 0, w.model_spend_usd ?? null);
+  if (capacity === null) return null;
+  const later = w.runs.filter((r) => Date.parse(r.ended_at) > t);
+  const laterUsd = later.reduce((a, r) => a + r.cost_usd, 0);
+  const booked = Math.max(0, w.spent_usd - laterUsd);
+  const over = booked / capacity - rep.utilization > DRIFT_MARGIN;
+  w.over_reports = over ? (w.over_reports ?? 0) + 1 : 0;
+  if (!over || (w.over_reports < DRIFT_REPORTS && !w.drift)) return null;
+  const before = w.spent_usd;
+  const corrected = rep.utilization * capacity;
+  w.spent_usd = round6(corrected + laterUsd);
+  if (w.model_spend_usd) {
+    const scale = before > 0 ? w.spent_usd / before : 0;
+    w.model_spend_usd = Object.fromEntries(Object.entries(w.model_spend_usd).map(([m, v]) => [m, v * scale]));
+  }
+  if (w.drift) return null;
+  const d: WindowDrift = {
+    detected_at: now.toISOString(), run_id: usage.run_id, report_at: new Date(t).toISOString(), booked_usd: booked, capacity_usd: capacity,
+    utilization: rep.utilization, resets_at: rep.resets_at, corrected_usd: corrected, reported: false,
+  };
+  w.drift = d;
+  const { reported: _r, ...fields } = d;
+  return { ...fields, window_start: w.start, window_end: w.end, runs: w.runs.filter((r) => Date.parse(r.ended_at) <= t) };
 }
 
 /** The limit that blocks `model` on `harness` at `now` (the one that lifts last), or null. */
