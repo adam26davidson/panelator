@@ -1,0 +1,13 @@
+{
+  "scene": "conf-store-oversize",
+  "panel": {
+    "height": 64,
+    "width": 128
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "358e83de180dacc3a17ac2dc1b15bccff9d7c7a21b0792a260b285b60442fab1"
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 use panelator_test_host::tool::manifest_check;
 
 fn root() -> PathBuf {
@@ -93,4 +95,54 @@ fn usage_and_load_errors_exit_2() {
     assert_eq!(code, 2);
     assert!(err.contains("load error"), "{err}");
     assert!(manifest_check(b"not json", &std::fs::read(clock_module()).unwrap()).is_err());
+}
+
+/// A module stating 0.3 that imports `import` (or nothing), 64 by 32 at 1 Hz, and a manifest
+/// that agrees with it in `abi`, `update_hz` and `size.default` and has `storage_bytes`.
+fn store_pair(import: &str, storage_bytes: Option<u64>) -> (Vec<u8>, Vec<u8>) {
+    let wasm = common::Wat {
+        version: 3,
+        imports: import.into(),
+        ..common::Wat::default()
+    }
+    .bytes();
+    let manifest = serde_json::json!({
+        "abi": "0.3",
+        "update_hz": 1,
+        "size": {"default": {"width": 64, "height": 32}},
+        "storage_bytes": storage_bytes,
+    });
+    (serde_json::to_vec(&manifest).unwrap(), wasm)
+}
+
+const KV_SET: &str = r#"(import "panelator" "kv_set" (func (param i32 i32 i32 i32) (result i32)))"#;
+
+#[test]
+fn storage_bytes_is_checked_against_the_cap_and_the_imports() {
+    let (m, w) = store_pair(KV_SET, Some(4097));
+    let d = manifest_check(&m, &w).unwrap();
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].contains("storage_bytes") && d[0].contains("4097") && d[0].contains("4096"));
+    let (m, w) = store_pair(KV_SET, Some(0));
+    let d = manifest_check(&m, &w).unwrap();
+    assert!(
+        d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("kv_set"),
+        "{d:?}"
+    );
+    let (m, w) = store_pair("", Some(64));
+    let d = manifest_check(&m, &w).unwrap();
+    assert!(
+        d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("none"),
+        "{d:?}"
+    );
+    let (m, w) = store_pair(KV_SET, Some(4096));
+    assert!(manifest_check(&m, &w).unwrap().is_empty());
+    let (m, w) = store_pair("", Some(0));
+    assert!(manifest_check(&m, &w).unwrap().is_empty());
+    let (m, w) = store_pair("", None);
+    let d = manifest_check(&m, &w).unwrap();
+    assert!(
+        d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("absent"),
+        "{d:?}"
+    );
 }

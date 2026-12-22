@@ -1,7 +1,8 @@
 # panelator-widget
 
-The Rust SDK for panelator widgets, on [widget ABI 0.2](../../../docs/widget-abi.md). `no_std`,
-no allocator, no dependencies. A widget crate built on it contains no `unsafe` and no `extern`
+The Rust SDK for panelator widgets, on [widget ABI 0.3](../../../docs/widget-abi.md). On wasm32,
+`no_std`, no allocator, no dependencies. Native storage and logging stand-ins use thread-local
+memory backed by `std` for tests. A widget crate built on it contains no `unsafe` and no `extern`
 block: the SDK holds the imports and `widget!` emits the exports and the panic handler.
 
 A complete widget (a crate of type `cdylib`, built for `wasm32-unknown-unknown`):
@@ -39,8 +40,8 @@ impl Widget for Hello {
 panelator_widget::widget!(Hello);
 ```
 
-**ABI versions.** A widget states 0.1 unless it sets `const ABI: Abi = Abi::V0_2;` in its `Widget`
-impl. Version 0.2 adds `Font::Unifont` and `Font::Unscii8`, `layer::set_content_size(w, h)`,
+**ABI versions.** A widget states 0.1 unless it chooses `Abi::V0_2` or `Abi::V0_3` in its
+`Widget::ABI` constant. Version 0.2 adds `Font::Unifont` and `Font::Unscii8`, `layer::set_content_size(w, h)`,
 `layer::scroll(vx, vy)` and `layer::fade(level, ticks)`; each needs `Abi::V0_2`, and a host serves a
 module the version it states. The host scrolls and fades the layer's content in every frame with no
 widget call, so a line wider than its layer scrolls with no further call:
@@ -52,6 +53,30 @@ layer::set_content_size(256, 16).ok(); // a content twice as wide, cleared, scro
 draw::text(Font::Unifont, 0, 0, "A line wider than the layer, ", Color::WHITE);
 layer::scroll(-30, 0); // 30 pixels a second to the left; it wraps at the content's edge
 layer::fade(0, 90); // and fades out over 1.5 s
+```
+
+**Storage and the log (0.3).** With `const ABI: Abi = Abi::V0_3;` a widget has a small key-value
+store of its own and a log. The store is capped (a key is 1 to 32 bytes of printable ASCII without the space, a
+value 0 to 1024 bytes, at most 64 entries and 4096 bytes), is still there after the board
+restarts and is removed with the placement. `store::get(key, &mut buf)` returns the value's whole
+length, `store::set(key, value)` and `store::delete(key)` return `Result<_, StoreError>`.
+`log::info(text)` (also `debug`, `warn`, `error`, or `log::write(level, text)`) writes one line of
+at most 256 bytes (longer text is cut between two characters); a placement may write 16 lines at
+once and one more each second, and a line over that returns `LogError::Dropped`. On the build
+machine's target both are in-memory stand-ins, so a widget's logic can be unit tested.
+
+```rust
+use panelator_widget::{Abi, log, store};
+
+const ABI: Abi = Abi::V0_3;
+// in init(): a counter kept across restarts
+let mut raw = [0u8; 4];
+let n = match store::get("boots", &mut raw) {
+    Ok(4) => u32::from_le_bytes(raw),
+    _ => 0,
+};
+store::set("boots", &n.wrapping_add(1).to_le_bytes()).ok();
+log::info("started").ok();
 ```
 
 Config is read as bytes and looked up by key: `config::read(&mut buf)` fills `buf`, then

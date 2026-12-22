@@ -101,7 +101,7 @@ fn scene_parsing_accepts_a_good_scene_and_rejects_each_fault_by_name() {
             .contains("seed")
     );
     assert!(
-        parse(&good.replace("\"0.1\"", "\"0.3\""))
+        parse(&good.replace("\"0.1\"", "\"0.4\""))
             .unwrap_err()
             .contains("abi")
     );
@@ -414,6 +414,7 @@ fn run_writes_pngs_and_hashes_and_check_reports_the_first_difference() {
         "tick 0: first difference at (1, 1): got #000000, golden #ff0000"
     );
     assert!(actual.join("tick-0.png").exists() && actual.join("frames.json").exists());
+    assert!(!out.join("log.json").exists() && !actual.join("log.json").exists());
     // a missing golden frame fails too
     std::fs::remove_file(out.join("tick-2.png")).unwrap();
     std::fs::write(
@@ -636,4 +637,126 @@ fn asset_row_14_length_inside_limit_at_maximum_sides() {
 #[test]
 fn asset_row_15_length_inside_limit_at_minimum_sides() {
     assert_asset_length_error(["1", "1", "715827882"], "2147483646");
+}
+
+fn store_scene(abi: &str, store: Option<&str>) -> String {
+    let store = store.map_or(String::new(), |s| format!(", \"store\": {s}"));
+    format!(
+        r#"{{"abi": "{abi}", "panel": {{"width": 8, "height": 8}}, "start_unix_ms": 1, "utc_offset_s": 0, "ticks": [0], "assets": [], "placements": [{{"module": "m", "x": 0, "y": 0, "width": 4, "height": 4, "z": 0, "opacity": 255, "config": {{}}, "seed": 1{store}}}]}}"#
+    )
+}
+
+#[test]
+fn run_writes_the_log_and_check_reports_the_first_differing_line() {
+    let dir = scratch("log-cli");
+    let modules = dir.join("modules");
+    std::fs::create_dir_all(&modules).unwrap();
+    let w = Wat {
+        version: 3,
+        imports: r#"(import "panelator" "log" (func $log (param i32 i32 i32) (result i32)))"#.into(),
+        data: r#"(data (i32.const 0) "firstsecond")"#.into(),
+        init: "(drop (call $log (i32.const 1) (i32.const 0) (i32.const 5))) (drop (call $log (i32.const 2) (i32.const 5) (i32.const 6)))".into(),
+        ..Wat::default()
+    };
+    std::fs::write(modules.join("m.wasm"), w.bytes()).unwrap();
+    let path = dir.join("logged.json");
+    std::fs::write(&path, store_scene("0.3", Some("{}"))).unwrap();
+    let out = dir.join("out");
+    tool::run_to_dir(&path, &modules, &out, 1_000_000).unwrap();
+    let log_path = out.join("log.json");
+    let text = std::fs::read_to_string(&log_path).unwrap();
+    assert!(text.ends_with('\n'));
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"scene": "logged", "lines": [
+            {"tick": 0, "placement": 0, "level": "info", "text": "first"},
+            {"tick": 0, "placement": 0, "level": "warn", "text": "second"}
+        ]})
+    );
+    let checked = tool::check(&path, &modules, &out, None, 1_000_000).unwrap();
+    assert!(checked.ok, "{}", checked.report);
+    json["lines"][1]["text"] = "different".into();
+    std::fs::write(
+        &log_path,
+        serde_json::to_string_pretty(&json).unwrap() + "\n",
+    )
+    .unwrap();
+    let actual = dir.join("actual");
+    let checked = tool::check(&path, &modules, &out, Some(&actual), 1_000_000).unwrap();
+    assert!(!checked.ok);
+    assert!(
+        checked.report.contains("first difference at line 2"),
+        "{}",
+        checked.report
+    );
+    assert_eq!(
+        std::fs::read_to_string(actual.join("log.json")).unwrap(),
+        text
+    );
+    std::fs::remove_file(log_path).unwrap();
+    let checked = tool::check(&path, &modules, &out, None, 1_000_000).unwrap();
+    assert!(!checked.ok && checked.report.contains("no golden log"));
+}
+
+#[test]
+fn a_store_belongs_to_a_scene_of_abi_0_3_and_only_there() {
+    for abi in ["0.1", "0.2"] {
+        for store in ["{}", "null", "false"] {
+            let e = parse(&store_scene(abi, Some(store))).unwrap_err();
+            assert!(
+                e.contains("placements[0].store") && e.contains("unknown field"),
+                "{e}"
+            );
+        }
+    }
+    let e = parse(&store_scene("0.3", Some("null"))).unwrap_err();
+    assert!(
+        e.contains("placements[0].store") && e.contains("object"),
+        "{e}"
+    );
+    let e = parse(&store_scene("0.3", None)).unwrap_err();
+    assert!(
+        e.contains("placements[0].store") && e.contains("missing"),
+        "{e}"
+    );
+    assert!(parse(&store_scene("0.2", None)).is_ok());
+    let s = parse(&store_scene(
+        "0.3",
+        Some(r#"{"kept": "from the prior run"}"#),
+    ))
+    .unwrap();
+    assert_eq!(s.placements[0].initial_store[b"kept".as_slice()].len(), 18);
+}
+
+#[test]
+fn a_store_over_a_cap_or_with_a_member_that_is_not_a_string_is_refused_naming_the_placement() {
+    let big = |n: usize| "x".repeat(n);
+    let many = (0..65)
+        .map(|i| format!(r#""k{i:02}": """#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let bytes = (0..5)
+        .map(|i| format!(r#""k{i}": "{}""#, big(1000)))
+        .collect::<Vec<_>>()
+        .join(",");
+    for (store, what) in [
+        (format!("{{\"k\": \"{}\"}}", big(1025)), "1025"),
+        (format!("{{{many}}}"), "65 entries"),
+        (format!("{{{bytes}}}"), "5010 bytes"),
+        (format!("{{\"{}\": \"x\"}}", big(33)), "not valid"),
+        (r#"{"a b": "x"}"#.to_string(), "not valid"),
+        (r#"{"": "x"}"#.to_string(), "not valid"),
+        (r#"{"k": 1}"#.to_string(), "not a string"),
+    ] {
+        let e = parse(&store_scene("0.3", Some(&store))).unwrap_err();
+        assert!(e.contains("placements[0].store"), "{what}: {e}");
+    }
+    assert!(
+        parse(&store_scene(
+            "0.3",
+            Some(&format!("{{\"k\": \"{}\"}}", big(1024)))
+        ))
+        .is_ok()
+    );
 }

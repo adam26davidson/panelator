@@ -3,7 +3,7 @@
 /// The host's ABI version, major.
 pub const MAJOR: u32 = 0;
 /// The host's ABI version, minor.
-pub const MINOR: u32 = 2;
+pub const MINOR: u32 = 3;
 /// The largest maximum a module's memory may declare, in 64 KiB pages.
 pub const MAX_PAGES: u64 = 4;
 
@@ -60,6 +60,28 @@ const fn g(name: &'static str, params: &'static [Ty], result: Option<Ty>) -> Fun
     }
 }
 
+const fn h(name: &'static str, params: &'static [Ty], result: Option<Ty>) -> Func {
+    Func {
+        name,
+        params,
+        result,
+        since: 3,
+    }
+}
+
+/// The caps of a placement's key-value store (AC-2 of spec 374).
+pub const KV_MAX_KEY: usize = 32;
+/// The longest value of a store, in bytes.
+pub const KV_MAX_VALUE: usize = 1024;
+/// The most entries of a store.
+pub const KV_MAX_ENTRIES: usize = 64;
+/// The most bytes of a store: keys plus values.
+pub const KV_MAX_BYTES: usize = 4096;
+/// The longest line `log` takes, in bytes.
+pub const LOG_MAX_LINE: usize = 256;
+/// The allowance of log lines a placement starts with and regains up to.
+pub const LOG_ALLOWANCE: u32 = 16;
+
 /// The exports besides `memory`.
 pub const EXPORTS: &[Func] = &[
     f("pn_abi_version", &[], Some(I32)),
@@ -91,6 +113,10 @@ pub const IMPORTS: &[Func] = &[
     g("layer_content", &[I32, I32], Some(I32)),
     g("layer_scroll", &[I32, I32], None),
     g("layer_fade", &[I32, I32], None),
+    h("kv_get", &[I32, I32, I32, I32], Some(I32)),
+    h("kv_set", &[I32, I32, I32, I32], Some(I32)),
+    h("kv_delete", &[I32, I32], Some(I32)),
+    h("log", &[I32, I32, I32], Some(I32)),
 ];
 
 /// The signature of `f` as one string, `(i32,i32)->i32`, the form the tests compare.

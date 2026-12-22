@@ -212,10 +212,22 @@ mod tests {
             ("conf-fade.json", 3) => {
                 "{\"content\":[160,18],\"fade\":[[0,90]],\"scroll\":[-30,0],\"text\":\"Grüße, 東京 12:34\"}"
             }
+            // The ABI 0.3 modules (spec 374).
+            ("conf-store-full.json", 0) => {
+                r#"{"ops":[{"cap":32,"key":"kept","op":"get"},{"byte":97,"key":"a","len":1024,"op":"set"},{"byte":98,"key":"b","len":1024,"op":"set"},{"byte":99,"key":"c","len":1024,"op":"set"},{"byte":100,"key":"d","len":998,"op":"set"},{"byte":101,"key":"e","len":0,"op":"set"},{"byte":100,"key":"d","len":999,"op":"set"},{"cap":0,"key":"d","op":"get"},{"byte":68,"key":"d","len":998,"op":"set"},{"key":"a","op":"delete"},{"key":"a","op":"delete"},{"cap":32,"key":"a","op":"get"},{"byte":101,"key":"e","len":1024,"op":"set"}]}"#
+            }
+            ("conf-store-full.json", 1) => {
+                r#"{"ops":[{"cap":32,"key":"kept","op":"get"},{"count":64,"op":"fill"},{"byte":107,"key":"k64","len":0,"op":"set"},{"byte":107,"key":"k00","len":8,"op":"set"},{"key":"k00","op":"delete"},{"byte":107,"key":"k64","len":0,"op":"set"}]}"#
+            }
+            ("conf-store-oversize.json", 0) => {
+                r#"{"ops":[{"byte":118,"key":"v","len":1024,"op":"set"},{"byte":118,"key":"v","len":1025,"op":"set"},{"cap":0,"key":"v","op":"get"},{"byte":119,"key":"w","len":1025,"op":"set"},{"cap":32,"key":"w","op":"get"},{"key":"abcdefghijklmnopqrstuvwxyz012345","op":"set","text":"x"},{"key":"abcdefghijklmnopqrstuvwxyz0123456","op":"set","text":"x"},{"key":"a b","op":"set","text":"x"},{"key":"é","op":"set","text":"x"},{"byte":120,"key":"a b","len":1025,"op":"set"},{"cap":32,"key":"abcdefghijklmnopqrstuvwxyz0123456","op":"get"},{"key":"t","op":"set","text":"panelator"},{"cap":4,"key":"t","op":"get"},{"cap":32,"key":"t","op":"get"},{"key":"","op":"set","text":"x"}]}"#
+            }
+            ("conf-log-flood.json", 0) => r#"{"burst":4}"#,
+            ("conf-log-flood.json", 1) => r#"{"probe":true}"#,
             other => panic!("no expected text for the placement {other:?}: add it to this test"),
         };
         let expected = |scene: &str, index: usize, module: &str| match module {
-            "conf-text" | "conf-motion" => conf(scene, index),
+            "conf-text" | "conf-motion" | "conf-store" | "conf-log" => conf(scene, index),
             "spike-clock" | "spike-image" => "{}",
             "spike-scroll" => r#"{"text":"panelator 60 Hz"}"#,
             "clock" => clock(scene, index),

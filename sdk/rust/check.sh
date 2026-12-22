@@ -13,10 +13,10 @@ step "cargo fmt --all --check"
 cargo fmt --all --check
 
 step "clippy, host, SDK, clock and its zone generator, build machine target ($HOST), all targets"
-cargo clippy -p panelator-test-host -p panelator-widget -p clock -p conf-text -p conf-motion -p clock-zonegen --all-targets --target "$HOST" -- "${PEDANTIC[@]}"
+cargo clippy -p panelator-test-host -p panelator-widget -p clock -p conf-text -p conf-motion -p conf-store -p conf-log -p clock-zonegen --all-targets --target "$HOST" -- "${PEDANTIC[@]}"
 
 step "clippy, SDK and widgets, wasm32-unknown-unknown"
-cargo clippy -p panelator-widget -p spike-clock -p spike-scroll -p spike-image -p clock -p conf-text -p conf-motion --target wasm32-unknown-unknown -- "${PEDANTIC[@]}"
+cargo clippy -p panelator-widget -p spike-clock -p spike-scroll -p spike-image -p clock -p conf-text -p conf-motion -p conf-store -p conf-log --target wasm32-unknown-unknown -- "${PEDANTIC[@]}"
 
 step "cargo deny check"
 cargo deny check

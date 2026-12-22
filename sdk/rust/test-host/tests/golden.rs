@@ -17,7 +17,7 @@ use panelator_test_host::abi::{IMPORTS, signature};
 use panelator_test_host::conformance::spike_image;
 use panelator_test_host::frame::Frame;
 use panelator_test_host::host::{Instance, Setup};
-use panelator_test_host::scene::{FramesJson, Run, Scene, run};
+use panelator_test_host::scene::{FramesJson, LogJson, Run, Scene, run};
 use panelator_test_host::tool::{self, dir_loader};
 
 fn root() -> PathBuf {
@@ -39,7 +39,7 @@ fn bless() -> bool {
     std::env::var("PANELATOR_BLESS").is_ok_and(|v| v == "1")
 }
 
-const SCENES: [&str; 11] = [
+const SCENES: [&str; 14] = [
     "spike-clock",
     "spike-scroll",
     "spike-image",
@@ -51,17 +51,22 @@ const SCENES: [&str; 11] = [
     "conf-fonts",
     "conf-scroll",
     "conf-fade",
+    "conf-store-full",
+    "conf-store-oversize",
+    "conf-log-flood",
 ];
-const MODULES: [&str; 6] = [
+const MODULES: [&str; 8] = [
     "spike-clock",
     "spike-scroll",
     "spike-image",
     "clock",
     "conf-text",
     "conf-motion",
+    "conf-store",
+    "conf-log",
 ];
 /// The ABI minor each module states.
-const MINORS: [u32; 6] = [1, 1, 1, 1, 2, 2];
+const MINORS: [u32; 8] = [1, 1, 1, 1, 2, 2, 3, 3];
 
 fn run_scene(name: &str) -> (Scene, Run) {
     for m in MODULES {
@@ -82,6 +87,7 @@ fn per_scene_test(name: &str) {
     if bless() {
         let _ = std::fs::remove_dir_all(&dir);
         tool::write_frames(&dir, &scene, &r.frames).unwrap();
+        tool::write_log(&dir, &scene, &r).unwrap();
         return;
     }
     let c = tool::compare(&r.frames, &dir);
@@ -93,6 +99,8 @@ fn per_scene_test(name: &str) {
         want,
         "scene {name}: frames.json"
     );
+    let l = tool::compare_log(&scene, &r, &dir);
+    assert!(l.ok, "scene {name}: {}", l.report);
 }
 
 #[test]
@@ -143,6 +151,21 @@ fn golden_conf_fonts() {
 #[test]
 fn golden_conf_scroll() {
     per_scene_test("conf-scroll");
+}
+
+#[test]
+fn golden_conf_store_full() {
+    per_scene_test("conf-store-full");
+}
+
+#[test]
+fn golden_conf_store_oversize() {
+    per_scene_test("conf-store-oversize");
+}
+
+#[test]
+fn golden_conf_log_flood() {
+    per_scene_test("conf-log-flood");
 }
 
 #[test]
@@ -256,9 +279,19 @@ fn the_committed_frames_are_consistent_with_the_scenes() {
         let mut pngs = BTreeSet::new();
         for entry in std::fs::read_dir(&dir).unwrap() {
             let file = entry.unwrap().file_name().into_string().unwrap();
-            if file != "frames.json" {
+            if file == "log.json" {
+                assert_eq!(scene.abi, "0.3", "{name}: log.json only for a scene of 0.3");
+            } else if file != "frames.json" {
                 pngs.insert(file);
             }
+        }
+        if scene.abi == "0.3" {
+            let log: LogJson =
+                serde_json::from_str(&std::fs::read_to_string(dir.join("log.json")).unwrap())
+                    .unwrap();
+            assert_eq!(log.scene, name);
+        } else {
+            assert!(!dir.join("log.json").exists(), "{name}: no log.json");
         }
         let want: BTreeSet<String> = scene
             .ticks
@@ -377,8 +410,10 @@ fn the_document_the_host_and_the_sdk_name_the_same_imports_with_the_same_signatu
         .map(|f| (f.name.to_string(), f.since))
         .collect();
     let doc_rows = doc_import_signatures();
-    assert_eq!(doc_rows.len(), 19);
+    assert_eq!(doc_rows.len(), 23);
     assert_eq!(doc_rows.iter().filter(|r| r.2 == 1).count(), 16);
+    assert_eq!(doc_rows.iter().filter(|r| r.2 == 2).count(), 3);
+    assert_eq!(doc_rows.iter().filter(|r| r.2 == 3).count(), 4);
     let mut doc_since: Vec<(String, u32)> = doc_rows.iter().map(|r| (r.0.clone(), r.2)).collect();
     let (mut doc, mut sdk): (Vec<(String, String)>, _) = (
         doc_rows.into_iter().map(|r| (r.0, r.1)).collect(),
@@ -472,7 +507,12 @@ fn a_scenes_abi_is_the_highest_version_its_modules_state() {
 
 #[test]
 fn the_new_modules_declare_what_the_spec_says() {
-    for (m, hz) in [("conf-text", 0), ("conf-motion", 1)] {
+    for (m, hz) in [
+        ("conf-text", 0),
+        ("conf-motion", 1),
+        ("conf-store", 0),
+        ("conf-log", 60),
+    ] {
         let bytes = std::fs::read(modules().join(format!("{m}.wasm")))
             .expect("the widget modules are not built (sdk/rust/build-widgets.sh)");
         let i = Instance::new(&bytes, Setup::minimal()).unwrap();
@@ -504,4 +544,132 @@ fn the_cost_of_the_scroll_scene_and_the_cell_counts_of_the_spec() {
     // 上り 7: 上 and り are 16 wide, the space and 7 are 8: (16 + 16 + 8 + 8) * 16
     assert_eq!(costs[1].max_cells, 48 * 16);
     assert_eq!(costs[1].update_glyphs, 0);
+}
+
+fn flood() -> (Scene, Run) {
+    run_scene("conf-log-flood")
+}
+
+#[test]
+fn the_log_of_the_flood_scene_has_the_lines_of_the_design_in_order() {
+    let (_, r) = flood();
+    assert_eq!(r.log.len(), 33);
+    let text = |i: usize| r.log[i].1.text.as_str();
+    // the probe's seven lines first, from pn_init
+    assert!(r.log[..7].iter().all(|(p, l)| *p == 1 && l.tick == 0));
+    assert_eq!(text(0), "");
+    assert_eq!(text(1), "a b c");
+    assert_eq!(r.log[2].1.text.len(), 255);
+    let levels: Vec<i32> = r.log[..7].iter().map(|l| l.1.level).collect();
+    assert_eq!(levels, [1, 1, 1, 0, 1, 2, 3]);
+    assert_eq!(
+        &r.log[3..7]
+            .iter()
+            .map(|l| l.1.text.as_str())
+            .collect::<Vec<_>>(),
+        &["debug", "info", "warn", "error"]
+    );
+    // placement 0: four each at ticks 0 to 3, then one at each multiple of 60
+    let first: Vec<&str> = (7..23).map(text).collect();
+    let want: Vec<String> = (0..4)
+        .flat_map(|t| (0..4).map(move |i| format!("{t}.{i}")))
+        .collect();
+    assert_eq!(first, want);
+    let later: Vec<&str> = (23..33).map(text).collect();
+    let want: Vec<String> = (1..=10).map(|k| format!("{}.0", k * 60)).collect();
+    assert_eq!(later, want);
+    assert!(r.log[7..].iter().all(|(p, _)| *p == 0));
+    // the lines taken up to each captured tick: AC-8's table
+    for (tick, taken) in [
+        (0, 4),
+        (3, 16),
+        (4, 16),
+        (59, 16),
+        (60, 17),
+        (61, 17),
+        (600, 26),
+    ] {
+        let n = r
+            .log
+            .iter()
+            .filter(|(p, l)| *p == 0 && l.tick <= tick)
+            .count();
+        assert_eq!(n, taken, "tick {tick}");
+    }
+}
+
+#[test]
+fn a_zero_burst_draws_zero_counts_but_the_probe_keeps_its_init_frame() {
+    let (mut scene, flood) = run_scene("conf-log-flood");
+    scene.placements[0].config = serde_json::from_str(r#"{"burst":0}"#).unwrap();
+    let zero = run(&scene, &mut dir_loader(&modules()), 10_000_000);
+    assert!(zero.error.is_none(), "{:?}", zero.error);
+    assert_eq!(zero.log.len(), 7, "only the probe logs");
+    let first = &zero.frames[0].1;
+    for (tick, frame) in &zero.frames {
+        assert_eq!(frame, first, "tick {tick}: no lines change the counts");
+    }
+    let reference = &flood.frames[0].1;
+    for y in 0..64 {
+        for x in 0..128 {
+            if x < 64 || y >= 32 {
+                assert_eq!(
+                    first.pixel(x, y),
+                    reference.pixel(x, y),
+                    "labels/probe at {x},{y}"
+                );
+            }
+        }
+    }
+    // The top count is the same font-2 zero as the dropped count below, in cyan instead of amber.
+    let mut lit = 0;
+    for y in 0..16 {
+        for x in 64..72 {
+            let on = reference.pixel(x, y + 16) != [0, 0, 0];
+            assert_eq!(
+                first.pixel(x, y),
+                if on { [0x4f, 0xd8, 0xff] } else { [0, 0, 0] }
+            );
+            lit += usize::from(on);
+        }
+    }
+    assert!(lit > 0);
+}
+
+#[test]
+fn the_store_scenes_log_nothing_and_hand_back_the_stores_of_the_design() {
+    let (_, full) = run_scene("conf-store-full");
+    assert!(full.log.is_empty());
+    let bytes = |s: &std::collections::BTreeMap<Vec<u8>, Vec<u8>>| {
+        s.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>()
+    };
+    let s0 = &full.stores[0];
+    let keys: Vec<&[u8]> = s0.keys().map(Vec::as_slice).collect();
+    assert_eq!(keys, [b"b".as_slice(), b"c", b"d", b"e", b"kept"]);
+    assert_eq!(bytes(s0), 4096);
+    assert_eq!(s0[b"d".as_slice()], vec![0x44; 998]);
+    assert_eq!((full.stores[1].len(), bytes(&full.stores[1])), (64, 192));
+    let (_, over) = run_scene("conf-store-oversize");
+    assert!(over.log.is_empty());
+    assert_eq!((over.stores[0].len(), bytes(&over.stores[0])), (3, 1068));
+}
+
+#[test]
+fn a_run_started_from_the_stores_of_an_earlier_run_is_the_suites_restart() {
+    let (scene, first) = run_scene("conf-store-full");
+    let dir = modules();
+    let mut load = dir_loader(&dir);
+    // placement 0 of the second run starts from the full store: its first get still says 18
+    let second = panelator_test_host::scene::run_from(
+        &scene,
+        &mut load,
+        10_000_000,
+        Some(first.stores.clone()),
+    );
+    assert!(second.error.is_none());
+    assert_ne!(second.frames[0].1.sha256(), first.frames[0].1.sha256());
+    // a fresh run starts from the scene's store again
+    let (_, again) = run_scene("conf-store-full");
+    assert_eq!(again.frames[0].1.sha256(), first.frames[0].1.sha256());
+    assert_eq!(again.stores, first.stores);
 }

@@ -22,4 +22,8 @@ unsafe extern "C" {
     pub fn layer_content(width: i32, height: i32) -> i32;
     pub fn layer_scroll(vx: i32, vy: i32);
     pub fn layer_fade(level: i32, ticks: i32);
+    pub fn kv_get(key_ptr: i32, key_len: i32, ptr: i32, cap: i32) -> i32;
+    pub fn kv_set(key_ptr: i32, key_len: i32, ptr: i32, len: i32) -> i32;
+    pub fn kv_delete(key_ptr: i32, key_len: i32) -> i32;
+    pub fn log(level: i32, ptr: i32, len: i32) -> i32;
 }

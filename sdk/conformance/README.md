@@ -1,6 +1,6 @@
 # Conformance suite
 
-The material every host of [widget ABI 0.2](../../docs/widget-abi.md) is tested against: the
+The material every host of [widget ABI 0.3](../../docs/widget-abi.md) is tested against: the
 device runtime, the browser engine and the Rust test host (`sdk/rust/test-host`, the reference).
 Same module, same scene, same frames, in every host (product spec 13).
 
@@ -13,6 +13,7 @@ Same module, same scene, same frames, in every host (product spec 13).
 | `screen-scene/vectors.json` | The screen-to-scene vectors (spec 242): `cases`, each a screen (a stem of `schemas/product/fixtures/`), a module table, the panel, the scene placements expected (module, position, size, z, opacity, config text) and the ids of placements with no row. Read by the web unit test `web/src/entities/screen/model/scene.test.ts` (the editor's `screenScene`) and the firmware host test `test_screen_scene` (the board's `wh_screen_build`). |
 | `golden/<scene>/tick-<n>.png` | The composed frame of scene `<scene>` at tick `n`: an 8-bit RGB PNG. |
 | `golden/<scene>/frames.json` | The scene's name, the panel size and, per captured tick, the SHA-256 in hex of the frame's raw bytes (RGB, rows top to bottom). |
+| `golden/<scene>/log.json` | The lines a scene of `abi` `"0.3"` logged, in order, each with its tick, placement, level and text. Absent for earlier scenes. |
 
 The scenes are `spike-clock`, `spike-scroll` and `spike-image` (one widget each) and `spike` (the
 three together: overlap, z-order, a transparent layer over an image, layer opacity below 255), and
@@ -21,11 +22,14 @@ the four clock scenes of spec 216: `clock-default` (the default size and config,
 `clock-zones` (the timezones, across New York's change to daylight saving time), and the three scenes
 of ABI 0.2 (spec 347), `abi` `"0.2"`: `conf-fonts` (rows of text in fonts 3, 4 and 2), `conf-scroll`
 (the host's scroll of a line, a tall content and a layer-sized content) and `conf-fade` (fades over
-`spike-image`): eleven scenes in all. A host of 0.1 is not given a scene whose `abi` is `"0.2"`; the
+`spike-image`) and the three scenes of ABI 0.3 (spec 374), `abi` `"0.3"`: `conf-store-full` (a full store,
+and a store of 64 entries), `conf-store-oversize` (an oversized value and keys that are not valid) and
+`conf-log-flood` (a burst of log lines against the allowance, beside a probe of the line rules):
+fourteen scenes in all. A host is not given a scene whose `abi` is later than its own version; the
 board and the browser engine name their scenes in lists of their own until their children (issues
-#907 and #910) add these. A placement's
+#909 and #910) add the scenes of 0.3. A placement's
 `module` is any module's name: the modules these scenes name are the three spike widgets, the
-built-in `clock` and the two conformance modules `conf-text` and `conf-motion` (no product widgets,
+built-in `clock` and the four conformance modules `conf-text`, `conf-motion`, `conf-store` and `conf-log` (no product widgets,
 no manifest) in `widgets/`, built by `sdk/rust/build-widgets.sh` into `target/widgets/`. Modules are not committed: any build of the
 same sources that conforms must produce the same frames.
 
@@ -34,7 +38,8 @@ same sources that conforms must produce the same frames.
 A host refuses a module whose memory declares no maximum or one over 4 pages, as the document's
 "Module form and limits" says.
 
-1. Read a scene. Load each placement's module by name (`spike-clock` is `spike-clock.wasm`),
+1. Read a scene. A placement of a scene of `abi` `"0.3"` has a `store`, an object of strings: start
+   its key-value store from it. Load each placement's module by name (`spike-clock` is `spike-clock.wasm`),
    give it a layer of the placement's size and the config in the document's canonical form, and
    call `pn_init` and then `pn_update` as the document's stepping rules say, with the clock and the
    random sequence of the conformance profile. Check the host's canonical form against
@@ -42,7 +47,9 @@ A host refuses a module whose memory declares no maximum or one over 4 pages, as
    is refused.
 2. Compose the frame at each captured tick with the document's integer formula.
 3. Compare with `golden/<scene>/tick-<n>.png`, or, if the host cannot read PNG (the board), print
-   the SHA-256 of the raw RGB bytes and compare it with `frames.json`.
+   the SHA-256 of the raw RGB bytes and compare it with `frames.json`. For a scene of `abi` `"0.3"`
+   also compare the lines the host took with `log.json` when the host can show them to a test;
+   otherwise compare the frames alone.
 
 ## The Rust test host
 
@@ -60,8 +67,10 @@ call of `pn_init` or `pn_update`, and the glyphs drawn by `pn_init` and after it
 glyph data and fuel, not microseconds (spec 347 section 4 turns them into an estimate).
 
 `manifest` exits 0 when the manifest's `abi`, `update_hz` and `size.default` are the module's
-declarations, else 1 after naming each field that differs with both values (the document's "The
-manifest"); it does not validate the manifest.
+declarations and its `storage_bytes` is at most 4096 and is 0 exactly when the module imports none of
+`kv_get`, `kv_set` and `kv_delete`, else 1 after naming each field that differs with both values (the
+document's "The manifest"); it does not validate the manifest. `run` writes and `check` compares
+`log.json` for scenes of `"0.3"`.
 
 `check` exits 0 when every captured frame equals its golden frame, else 1 after printing the first
 differing tick and pixel with both colours (`--actual` keeps the frames it produced).
@@ -77,7 +86,7 @@ sdk/rust/build-widgets.sh
 PANELATOR_BLESS=1 cargo nextest run -p panelator-test-host golden_
 ```
 
-writes `golden/<scene>/` for the eleven scenes, the four spike scenes, the four clock scenes and the three of ABI 0.2, and
+writes `golden/<scene>/` for the fourteen scenes, the four spike scenes, the four clock scenes, the three of ABI 0.2 and the three of ABI 0.3, and
 nothing else. `assets/spike-image.rgb` is
 committed; were it ever missing, it is written first (the scenes cannot load without it, and the
 `golden_` filter does not select the test that writes it) by

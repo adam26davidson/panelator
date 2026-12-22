@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::frame::Frame;
 use crate::host::{Instance, Setup};
-use crate::scene::{FramesJson, Run, Scene, run};
+use crate::scene::{FramesJson, LogJson, Run, Scene, run};
 
 /// A loader that reads `<dir>/<name>.wasm`.
 pub fn dir_loader(dir: &Path) -> impl FnMut(&str) -> Result<Vec<u8>, String> {
@@ -36,6 +36,59 @@ pub fn write_frames(dir: &Path, scene: &Scene, frames: &[(u64, Frame)]) -> Resul
         .map_err(|e| format!("{}: {e}", dir.display()))
 }
 
+/// Writes `log.json` into `dir`, for a scene of `abi` `"0.3"` only.
+///
+/// # Errors
+/// An I/O error as text.
+pub fn write_log(dir: &Path, scene: &Scene, run: &Run) -> Result<(), String> {
+    if scene.abi != "0.3" {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let json =
+        serde_json::to_string_pretty(&LogJson::of(scene, &run.log)).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("log.json"), json + "\n").map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Compares a run's log with `log.json` in `golden`, for a scene of `abi` `"0.3"` only.
+#[must_use]
+pub fn compare_log(scene: &Scene, run: &Run, golden: &Path) -> Check {
+    let ok = Check {
+        ok: true,
+        report: String::new(),
+    };
+    if scene.abi != "0.3" {
+        return ok;
+    }
+    let fail = |report: String| Check { ok: false, report };
+    let path = golden.join("log.json");
+    let want: LogJson = match std::fs::read_to_string(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+    {
+        Ok(w) => w,
+        Err(e) => return fail(format!("log: no golden log: {}: {e}", path.display())),
+    };
+    let got = LogJson::of(scene, &run.log);
+    if got == want {
+        return ok;
+    }
+    let n = got
+        .lines
+        .iter()
+        .zip(&want.lines)
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| got.lines.len().min(want.lines.len()));
+    fail(format!(
+        "log: first difference at line {} (of {} got, {} golden): got {:?}, golden {:?}",
+        n + 1,
+        got.lines.len(),
+        want.lines.len(),
+        got.lines.get(n),
+        want.lines.get(n)
+    ))
+}
+
 /// `run`: runs the scene and writes its frames. The frames before an error are written; none for
 /// the tick of the error or later.
 ///
@@ -43,9 +96,10 @@ pub fn write_frames(dir: &Path, scene: &Scene, frames: &[(u64, Frame)]) -> Resul
 /// The scene, I/O or run error as text.
 pub fn run_to_dir(scene_path: &Path, modules: &Path, out: &Path, fuel: u64) -> Result<(), String> {
     let scene = Scene::load(scene_path)?;
-    let Run { frames, error, .. } = run(&scene, &mut dir_loader(modules), fuel);
-    write_frames(out, &scene, &frames)?;
-    error.map_or(Ok(()), |e| Err(e.to_string()))
+    let r = run(&scene, &mut dir_loader(modules), fuel);
+    write_frames(out, &scene, &r.frames)?;
+    write_log(out, &scene, &r)?;
+    r.error.map_or(Ok(()), |e| Err(e.to_string()))
 }
 
 /// What `check` found.
@@ -113,17 +167,22 @@ pub fn check(
     fuel: u64,
 ) -> Result<Check, String> {
     let scene = Scene::load(scene_path)?;
-    let Run { frames, error, .. } = run(&scene, &mut dir_loader(modules), fuel);
+    let r = run(&scene, &mut dir_loader(modules), fuel);
     if let Some(dir) = actual {
-        write_frames(dir, &scene, &frames)?;
+        write_frames(dir, &scene, &r.frames)?;
+        write_log(dir, &scene, &r)?;
     }
-    if let Some(e) = error {
+    if let Some(e) = &r.error {
         return Ok(Check {
             ok: false,
             report: format!("run failed: {e}"),
         });
     }
-    Ok(compare(&frames, golden))
+    let frames = compare(&r.frames, golden);
+    if !frames.ok {
+        return Ok(frames);
+    }
+    Ok(compare_log(&scene, &r, golden))
 }
 
 /// The cost of a placement over a run, from `cost`.
@@ -238,8 +297,8 @@ pub fn inspect(wasm: &[u8]) -> String {
     }
 }
 
-/// `manifest`: whether a module and its manifest agree (spec 216 AC-10). Reads only the
-/// manifest's `abi`, `update_hz` and `size.default`, and does not validate the manifest. Returns
+/// `manifest`: whether a module and its manifest agree (spec 216 AC-10, spec 374 AC-9). Reads only
+/// the manifest's `abi`, `update_hz`, `size.default` and `storage_bytes`, and does not validate the manifest. Returns
 /// one line for each field that differs, naming it with the manifest's value and the module's;
 /// empty when they agree. An error when the manifest is not JSON or the module does not load.
 ///
@@ -284,6 +343,37 @@ pub fn manifest_check(manifest: &[u8], wasm: &[u8]) -> Result<Vec<String>, Strin
             i.width,
             i.height
         ));
+    }
+    let stores: Vec<&str> = i
+        .imports
+        .iter()
+        .map(String::as_str)
+        .filter(|n| {
+            [
+                "panelator.kv_get",
+                "panelator.kv_set",
+                "panelator.kv_delete",
+            ]
+            .contains(n)
+        })
+        .collect();
+    match m["storage_bytes"].as_u64() {
+        None => diffs.push(format!(
+            "storage_bytes: manifest {}, not a non-negative integer",
+            show(&m["storage_bytes"])
+        )),
+        Some(n) if n > crate::abi::KV_MAX_BYTES as u64 => diffs.push(format!(
+            "storage_bytes: manifest {n}, over the cap {}",
+            crate::abi::KV_MAX_BYTES
+        )),
+        Some(0) if !stores.is_empty() => diffs.push(format!(
+            "storage_bytes: manifest 0, but the module imports {}",
+            stores.join(", ")
+        )),
+        Some(n) if n > 0 && stores.is_empty() => diffs.push(format!(
+            "storage_bytes: manifest {n}, but the module imports none of kv_get, kv_set, kv_delete"
+        )),
+        Some(_) => {}
     }
     Ok(diffs)
 }

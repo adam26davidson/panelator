@@ -3,7 +3,7 @@
 # member that assembles its test fixtures.
 [workspace]
 resolver = "3"
-members = ["sdk/rust/panelator-widget", "sdk/rust/test-host", "widgets/spike-clock", "widgets/spike-scroll", "widgets/spike-image", "widgets/clock", "widgets/conf-text", "widgets/conf-motion", "widgets/clock/zonegen", "firmware/tools/assemble-fixtures"]
+members = ["sdk/rust/panelator-widget", "sdk/rust/test-host", "widgets/spike-clock", "widgets/spike-scroll", "widgets/spike-image", "widgets/clock", "widgets/conf-text", "widgets/conf-store", "widgets/conf-log", "widgets/conf-motion", "widgets/clock/zonegen", "firmware/tools/assemble-fixtures"]
 exclude = ["backend", "firmware"]
 
 [workspace.package]

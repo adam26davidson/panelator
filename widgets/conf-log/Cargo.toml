@@ -1,0 +1,17 @@
+[package]
+name = "conf-log"
+description = "Conformance module of spec 374: writes log lines in bursts or as a probe and draws how many were taken (widget ABI 0.3, no product widget)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+panelator-widget = { path = "../../sdk/rust/panelator-widget", version = "0.1.0" }

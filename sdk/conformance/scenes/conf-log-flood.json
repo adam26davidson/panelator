@@ -1,0 +1,12 @@
+{
+  "abi": "0.3",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0, 3, 4, 59, 60, 61, 600],
+  "assets": [],
+  "placements": [
+    { "module": "conf-log", "x": 0, "y": 0, "width": 128, "height": 32, "z": 0, "opacity": 255, "seed": 1, "store": {}, "config": {"burst":4} },
+    { "module": "conf-log", "x": 0, "y": 48, "width": 128, "height": 16, "z": 0, "opacity": 255, "seed": 2, "store": {}, "config": {"probe":true} }
+  ]
+}

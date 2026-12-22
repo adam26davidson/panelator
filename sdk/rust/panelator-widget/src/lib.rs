@@ -1,18 +1,26 @@
-//! The Rust SDK for panelator widgets, on widget ABI 0.2 (`docs/widget-abi.md`).
+//! The Rust SDK for panelator widgets, on widget ABI 0.3 (`docs/widget-abi.md`).
 //!
 //! A widget states the ABI version it is built for with [`Widget::ABI`], by default 0.1; what 0.2
-//! adds (fonts 3 and 4, the layer's content, scroll and fade) needs [`Abi::V0_2`].
+//! adds (fonts 3 and 4, the layer's content, scroll and fade) needs [`Abi::V0_2`], and what 0.3
+//! adds (the key-value store [`store`] and the log [`log`]) needs [`Abi::V0_3`].
 //!
 //! A widget implements [`Widget`] and names its type to [`widget!`], which emits the exports the
 //! ABI requires and the panic handler. This crate is the only one in the repository that contains
 //! `unsafe`: the calls to the host imports, and the one static a widget keeps its state in.
 //!
-//! Everything here is `no_std` and allocation-free. On the build machine's own target the imports
-//! are stand-ins that panic, so the pure parts (config readers, date arithmetic) can be unit tested.
+//! On wasm32 everything here is `no_std` and allocation-free. On the build machine's own target
+//! the store and log use thread-local, in-memory stand-ins backed by `std`; the other imports
+//! panic. This lets a widget's storage and logging logic, and pure parts such as config readers
+//! and date arithmetic, be unit tested without a WebAssembly host.
 
 #![cfg_attr(not(test), no_std)]
 
+#[cfg(not(target_arch = "wasm32"))]
+extern crate std;
+
 pub mod config;
+pub mod log;
+pub mod store;
 pub mod time;
 
 #[cfg(target_arch = "wasm32")]
@@ -31,8 +39,8 @@ pub const ABI_VERSION: i32 = 1;
 
 /// The ABI version a widget states through [`Widget::ABI`].
 ///
-/// A host serves a module the version it states: a module that states 0.1 and uses a function of
-/// 0.2 (or font 3 or 4) fails to load or finds the font unknown.
+/// A host serves a module the version it states: a module that states an earlier minor and uses a function of
+/// a later one (or font 3 or 4) fails to load or finds the font unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Abi {
     /// ABI 0.1, `0x00000001`.
@@ -40,6 +48,9 @@ pub enum Abi {
     /// ABI 0.2, `0x00000002`: adds fonts 3 and 4, [`layer::set_content_size`], [`layer::scroll`]
     /// and [`layer::fade`].
     V0_2,
+    /// ABI 0.3, `0x00000003`: adds the per-placement key-value store ([`store`]) and the log
+    /// ([`log`]).
+    V0_3,
 }
 
 impl Abi {
@@ -49,6 +60,7 @@ impl Abi {
         match self {
             Abi::V0_1 => 1,
             Abi::V0_2 => 2,
+            Abi::V0_3 => 3,
         }
     }
 }
@@ -504,6 +516,7 @@ mod abi_tests {
     fn the_versions_are_those_of_the_document() {
         assert_eq!(Abi::V0_1.version(), 1);
         assert_eq!(Abi::V0_2.version(), 2);
+        assert_eq!(Abi::V0_3.version(), 3);
         assert_eq!(super::ABI_VERSION, Abi::V0_1.version());
     }
 
