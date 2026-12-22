@@ -7,17 +7,16 @@ import { LineChart } from "../../shared/ui/LineChart.tsx";
 import { Skel } from "../../shared/ui/parts.tsx";
 import { BlockedPRs } from "./BlockedPRs.tsx";
 
-/** Spec 221 AC-4, AC-5: the stage named is the running one, never a failed one; with none running, the claim's `stage`. */
+/** Spec 369: both rows are subgrids of one grid whose tracks are at least as wide as their label. Spec 221 AC-4, AC-5: the stage named is the running one, never a failed one; with none running, the claim's `stage`. */
 function StageProgress({ stages, stage }: { stages: Claim["stages"]; stage: string }) {
-  const cols = { gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` };
+  const cols = { gridTemplateColumns: `repeat(${stages.length}, minmax(max-content, 1fr))` };
   const i = stages.findIndex((s) => s.status === "running");
   const at = i < 0 ? null : stages[i];
   const next = at ? stages[i + 1] : undefined;
   return (
-    <div className="c-section" style={{ gap: 6 }}>
+    <div className="c-progress" style={cols}>
       <div
         className="c-stages"
-        style={cols}
         role="img"
         aria-label={at ? `Stage ${i + 1} of ${stages.length}: ${at.name}` : `Stage: ${stage}`}
       >
@@ -25,7 +24,7 @@ function StageProgress({ stages, stage }: { stages: Claim["stages"]; stage: stri
           <div key={s.name} className={`c-seg ${s.status}`} />
         ))}
       </div>
-      <div className="c-stage-labels" style={cols}>
+      <div className="c-stage-labels">
         {stages.map((s) => (
           <span key={s.name} className={s.status}>
             {s.status === "done" ? "✓ " : s.status === "failed" ? "✕ " : ""}
