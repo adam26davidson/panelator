@@ -23,6 +23,7 @@ import type { PiJudgement } from "../adapters/pi.ts";
 import { linkProfileSkills } from "./skills.ts";
 import { noteRunStarted, observeRun, type Limit } from "../quota/book.ts";
 import { record } from "../events/store.ts";
+import type { HoldReason, LaunchGrant, PriorityAdmission } from "../service/pipeline-priority.ts";
 
 export const OUTSIDE_CONVERSATION = "conversation turn outside a conversation";
 
@@ -41,9 +42,13 @@ export interface RunnerContext {
   gitIdentity?: { name: string; email: string };
   /** Spec 013 AC-8: `quota.session_window`; the default when unset. */
   sessionWindowMs?: number;
+  /** Spec 370: the pipeline-priority admission; without it a run is never held. */
+  priority?: PriorityAdmission;
 }
 
 export interface StageRequest {
+  /** Spec 370 AC-3: an in-run continuation of a run that has already started (a retry, a repair turn): not gated. */
+  priorityExempt?: boolean;
   /** `cut`: the session was stopped by a usage limit (spec 260 AC-6): the prompt says to continue, with no answer. */
   resume?:{sessionId:string;harness:Harness;model:string;cut?:boolean};
   conversation?:boolean;
@@ -97,7 +102,47 @@ export interface StageOutcome {
 
 const rec = (e: unknown): Record<string, unknown> => (typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {});
 
+/** Spec 370 AC-6: the fresh invocation a failed resume owes, carried back when its launch is held. */
+export interface FreshContinuation { runId: string; resumeFallback: string; resumedSessionId: string }
+
+/** Spec 370 AC-2/AC-6: this invocation may not launch now. Thrown before any directory, prompt, usage record or event exists. */
+export class PriorityHold extends Error {
+  readonly reason: HoldReason;
+  readonly continuation: FreshContinuation | undefined;
+  constructor(reason: HoldReason, continuation?: FreshContinuation) {
+    super(`launch held by pipeline priority: ${reason}`);
+    this.name = "PriorityHold";
+    this.reason = reason;
+    this.continuation = continuation;
+  }
+}
+
+/** The request that starts a held fresh-after-resume invocation directly, without running or judging the resume again. */
+export function freshRequest(req: StageRequest, c: FreshContinuation): StageRequest {
+  return { ...req, resume: undefined, replyPrompt: undefined, runId: c.runId, resumeFallback: c.resumeFallback, resumedSessionId: c.resumedSessionId };
+}
+
+const NO_GRANT: LaunchGrant = { started() {}, notStarted() {} };
+
+/**
+ * Spec 370 AC-2: every invocation passes the coordinator before anything is allocated, and keeps its launch reservation
+ * through asynchronous preparation until the child spawns; every non-starting exit returns it.
+ */
 export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<StageOutcome> {
+  const p = ctx.priority;
+  if (!p || req.priorityExempt) return runStageBody(ctx, req, NO_GRANT);
+  const issue = req.def.kind === "standing" ? null : req.issue;
+  const why = p.mustHold(issue);
+  if (why) throw new PriorityHold(why);
+  const grant = p.beginLaunch(issue);
+  try {
+    return await runStageBody(ctx, req, grant);
+  } finally {
+    grant.notStarted();
+  }
+}
+
+async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: LaunchGrant): Promise<StageOutcome> {
   // The adapter decides what runs, so it is the single source of the harness (skills link, AC-24 record).
   const harness: Harness = ctx.adapter.harness;
   if (req.harness !== undefined && req.harness !== harness && harness !== "fake") {
@@ -199,6 +244,7 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
   const spawnStart = Date.now();
   let spawned: SpawnResult | null = null;
   let spawnError: string | null = null;
+  let childStarted = false;
   let malformed: string[] = [];
   try {
     try {
@@ -221,10 +267,12 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
         onStderrChunk: (c) => stderrOut.write(c),
         killOnEvent: () => turnEnds > req.def.bounds.max_turns,
         onKill: () => { killedAt = now(); eventsAtKill = events.length; },
+        onSpawn: () => { childStarted = true; grant.started(); },
       });
     } catch (e) {
       spawnError = (e as Error).message;
     }
+    if (childStarted && req.def.kind !== "standing" && !req.priorityExempt) ctx.priority?.childExited(req.issue);
     const tail = splitter.end();
     events.push(...tail.records);
     malformed = tail.malformed;
@@ -340,7 +388,13 @@ export async function runStage(ctx: RunnerContext, req: StageRequest): Promise<S
     if(!turn&&(!init||(namesSession&&judgement.outcome==='failed'))){
       const fallback=!init?'resume: no init event':'resume: session unavailable';
       await writeFile(join(dir,'outcome.json'),JSON.stringify({...persisted,resume_fallback:fallback},null,2));
-      return runStage(ctx,{...req,resume:undefined,replyPrompt:undefined,runId:runId+'-fresh',resumeFallback:fallback,resumedSessionId:req.resume.sessionId});
+      const cont: FreshContinuation = { runId: runId + '-fresh', resumeFallback: fallback, resumedSessionId: req.resume.sessionId };
+      try {
+        return await runStage(ctx, freshRequest(req, cont));
+      } catch (e) {
+        if (e instanceof PriorityHold && !e.continuation) throw new PriorityHold(e.reason, cont);
+        throw e;
+      }
     }
   }
   return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, neverStarted: spawned === null, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal };
