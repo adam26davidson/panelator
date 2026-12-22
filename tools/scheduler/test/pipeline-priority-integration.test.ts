@@ -464,6 +464,8 @@ describe("a persisted hold survives liveness and a restart (spec 370 AC-8 I-5; S
 // spawn acknowledgement. It competes with a pre-existing ordinary chain, an answered paused ordinary issue and a due
 // event-subscribing standing agent, while an eligible unclaimed issue sits in the listing with spare capacity. Each
 // security-review preparation is a barrier inside which a Scheduler tick offers every competitor its launch.
+// A claim file can be renamed or removed between a directory read and a file read while a drive finishes: read again.
+const claimsNow = async (paths: Parameters<typeof listClaims>[0]) => { for (let i = 0; ; i++) { try { return await listClaims(paths); } catch (e) { if (i > 20) throw e; } } };
 describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1; Scheduler-wired)", () => {
   const FILE = "backend/x/auth/y.txt";
   const PARENT = "docs/delivery-system-design.md";
@@ -562,12 +564,12 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
         // a Scheduler tick while the stopper's security review is preparing: every competitor is offered its launch
         inWindow = true;
         await s.tick();
-        if (stopperLabelled) await waitFor({ "the ordinary claim's hold is recorded": async () => (await listClaims(a.paths)).find((c) => c.issue === 8)?.priority_hold?.held_since != null });
+        if (stopperLabelled) await waitFor({ "the ordinary claim's hold is recorded": async () => (await claimsNow(a.paths)).find((c) => c.issue === 8)?.priority_hold?.held_since != null });
         // control: with no label the same tick launches the competitors inside the barrier
         else await waitFor({ "the competitors launched": () => acks.some((x) => x.issue === 8) && standingRuns.length > 0 });
         await new Promise((r) => setImmediate(r));
         windows.push({
-          claims: (await listClaims(a.paths)).map((c) => c.issue).sort(), held8: (await listClaims(a.paths)).find((c) => c.issue === 8)?.priority_hold,
+          claims: (await claimsNow(a.paths)).map((c) => c.issue).sort(), held8: (await claimsNow(a.paths)).find((c) => c.issue === 8)?.priority_hold,
           acksAt: acks.filter((x) => x.issue !== 7).length, standing: standingRuns.length,
           filerEvents: (await readAgentState(a.paths, "findings-filer"))!.pending_events.length, claimed20: claimedPayloads(a.paths, 20).length,
         });
@@ -590,7 +592,7 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
     const w = await run(true);
     await w.s.tick();
     // the stopper's drive runs the whole journey; the ordinary competitors were offered launches at each barrier
-    await waitFor({ "the stopper's chain is done": async () => !(await listClaims(w.a.paths)).some((c) => c.issue === 7) }, 90_000);
+    await waitFor({ "the stopper's chain is done": async () => !(await claimsNow(w.a.paths)).some((c) => c.issue === 7) }, 90_000);
     await settled(w.s);
     expect(w.merges.map((m) => m.pr)).toEqual([12, 9]);
     const mine = w.acks.filter((x) => x.issue === 7);
@@ -610,7 +612,7 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
       expect(win.claimed20).toBe(0);
       expect(win.claims).not.toContain(20);
     }
-    expect((await listClaims(w.a.paths)).map((c) => c.issue)).not.toContain(20);
+    expect((await claimsNow(w.a.paths)).map((c) => c.issue)).not.toContain(20);
     // after the episode: the held work goes and the unclaimed issue becomes claimable
     for (let i = 0; i < 6 && (w.standingRuns.length === 0 || claimedPayloads(w.a.paths, 20).length === 0 || !w.acks.some((x) => x.issue === 8) ); i++) {
       await w.s.tick();
@@ -624,7 +626,7 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
   it("ordinary control: with no label the competitors launch in the same tick", async () => {
     const w = await run(false);
     await w.s.tick();
-    await waitFor({ "the stopper's chain is done": async () => !(await listClaims(w.a.paths)).some((c) => c.issue === 7) }, 90_000);
+    await waitFor({ "the stopper's chain is done": async () => !(await claimsNow(w.a.paths)).some((c) => c.issue === 7) }, 90_000);
     await settled(w.s);
     // the competitors launched inside the first security window, before the stopper's own security review
     expect(w.windows[0].standing).toBeGreaterThan(0);
