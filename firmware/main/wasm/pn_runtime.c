@@ -81,6 +81,9 @@ static void on_scene_error(void* ctx, size_t index, uint64_t tick) {
                                       .detail = wh_error_token(state.error),
                                       .tick = (int64_t)tick};
   char line[PC_LINE_MAX];
+  if (state.import_name != NULL && pc_format_import(line, sizeof line, s_table->name, (uint32_t)index, state.import_name) > 0) {
+    console_line(line);
+  }
   if (pc_format_placement(line, sizeof line, &fields) > 0) {
     console_line(line);
   }
@@ -141,6 +144,9 @@ static void print_placements(bool sleeping) {
                                           .hz = state.hz,
                                           .detail = wh_error_token(state.error),
                                           .tick = -1};
+      if (state.import_name != NULL && pc_format_import(line, sizeof line, s_table->name, (uint32_t)i, state.import_name) > 0) {
+        console_line(line);
+      }
       if (pc_format_placement(line, sizeof line, &fields) > 0) {
         console_line(line);
       }

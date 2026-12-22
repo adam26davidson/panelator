@@ -1,4 +1,4 @@
-/* The widget host: the board's side of widget ABI 0.1 (docs/widget-abi.md, spec 128). It is the sandbox boundary:
+/* The widget host: the board's side of widget ABI 0.2 (docs/widget-abi.md, spec 128). It is the sandbox boundary:
  * every call into WAMR and every read or write of a module's memory is behind this interface. Portable: no ESP-IDF
  * header; what it needs from the platform it takes from wh_platform_t. Not thread safe: one task calls it. */
 #ifndef PANELATOR_WH_HOST_H
@@ -60,7 +60,7 @@ typedef enum {
 /* The token of an error as the console prints it; "ok" for WH_OK. */
 const char* wh_error_token(wh_error_t error);
 
-/* Starts WAMR with the platform's allocator and registers the sixteen imports. The table must live until wh_stop. */
+/* Starts WAMR with the platform's allocator and registers the nineteen imports. The table must live until wh_stop. */
 bool wh_start(const wh_platform_t* platform);
 void wh_stop(void);
 /* The version of the embedded WAMR, "major.minor.patch". */
@@ -106,7 +106,8 @@ typedef struct {
   wh_error_t error;
   uint32_t hz; /* 0 when the module did not get as far as declaring it */
   uint32_t overruns;
-  uint32_t calls; /* pn_update calls that returned within the budget (spec 191 AC-3) */
+  uint32_t calls;          /* pn_update calls that returned within the budget (spec 191 AC-3) */
+  const char* import_name; /* offending 0.2 function in a module declaring 0.1, or NULL */
 } wh_placement_state_t;
 
 /* The pn_update calls of a placement that returned within the budget since the previous take: how many, their total
@@ -147,7 +148,7 @@ size_t wh_scene_count(const wh_scene_t* scene);
 wh_placement_state_t wh_scene_state(const wh_scene_t* scene, size_t index);
 /* Reads the interval's numbers and starts the next one; zeros when there were no calls. */
 wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index);
-/* The layer's RGBA bytes (width * height * 4), or NULL for a bad index or a placement without one. */
+/* The content's RGBA bytes (content width * content height * 4), or NULL for a bad index or a placement without one. */
 const uint8_t* wh_scene_layer(wh_scene_t* scene, size_t index);
 
 #ifdef __cplusplus

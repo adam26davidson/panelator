@@ -1,4 +1,4 @@
-/* The sixteen imports of widget ABI 0.1. Every pointer and length from a module goes through memory_at before
+/* The nineteen imports of widget ABI 0.2. Every pointer and length from a module goes through memory_at before
  * anything else the import does; WAMR's own pointer checks, whose rules differ, are not used. */
 #include <string.h>
 
@@ -107,11 +107,11 @@ void wh_finish_layer(wh_call_state_t* state) {
 }
 
 static int32_t pn_layer_width(wasm_exec_env_t env) {
-  return (int32_t)state_of(env)->layer.width;
+  return (int32_t)state_of(env)->window_width;
 }
 
 static int32_t pn_layer_height(wasm_exec_env_t env) {
-  return (int32_t)state_of(env)->layer.height;
+  return (int32_t)state_of(env)->window_height;
 }
 
 static void pn_draw_fill(wasm_exec_env_t env, int32_t color) {
@@ -155,6 +155,9 @@ static int32_t pn_draw_text(wasm_exec_env_t env, int32_t font, int32_t x, int32_
   if (text == NULL) {
     return 0;
   }
+  if (state_of(env)->abi < 2U && (font == 3 || font == 4)) {
+    return -1;
+  }
   pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
   const int32_t width = pc_text(layer, font, x, y, text, (size_t)len, (uint32_t)color);
@@ -168,6 +171,9 @@ static int32_t pn_text_width(wasm_exec_env_t env, int32_t font, int32_t ptr, int
   if (text == NULL) {
     return 0;
   }
+  if (state_of(env)->abi < 2U && (font == 3 || font == 4)) {
+    return -1;
+  }
   const uint64_t started = timed_start();
   const int32_t width = pc_text(NULL, font, 0, 0, text, (size_t)len, 0);
   timed_end(env, WH_HOST_TEXT, started);
@@ -175,8 +181,7 @@ static int32_t pn_text_width(wasm_exec_env_t env, int32_t font, int32_t ptr, int
 }
 
 static int32_t pn_font_height(wasm_exec_env_t env, int32_t font) {
-  (void)env;
-  return pc_font_height(font);
+  return state_of(env)->abi < 2U && (font == 3 || font == 4) ? -1 : pc_font_height(font);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
@@ -250,16 +255,58 @@ static int32_t pn_random_u32(wasm_exec_env_t env) {
   return (int32_t)x;
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's width then height
+static int32_t pn_layer_content(wasm_exec_env_t env, int32_t width, int32_t height) {
+  wh_call_state_t* state = state_of(env);
+  if (!pc_content_size(state->window_width, state->window_height, width, height)) {
+    return -1;
+  }
+  const wh_platform_t* platform = wh_platform();
+  const size_t bytes = (size_t)width * (size_t)height * PC_LAYER_BYTES_PER_LED;
+  uint8_t* pixels = platform->alloc(platform->ctx, bytes);
+  uint8_t* scratch = pixels == NULL ? NULL : platform->alloc(platform->ctx, bytes);
+  if (pixels == NULL || scratch == NULL) {
+    platform->free(platform->ctx, pixels);
+    platform->free(platform->ctx, scratch);
+    return -1;
+  }
+  if (state->resized) {
+    platform->free(platform->ctx, state->layer.pixels);
+    platform->free(platform->ctx, state->resized_scratch);
+  }
+  state->resized = true;
+  state->resized_scratch = scratch;
+  state->layer = (pc_layer_t){.width = (uint32_t)width, .height = (uint32_t)height, .pixels = pixels};
+  pc_layer_fill(&state->layer, 0); /* transparent lazy rows; no boot or per-draw font allocation */
+  pc_motion_reset_scroll(&state->motion);
+  state->stale_from = NULL;
+  state->deferred = false;
+  return 0;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's x then y
+static void pn_layer_scroll(wasm_exec_env_t env, int32_t vx, int32_t vy) {
+  wh_call_state_t* state = state_of(env);
+  pc_motion_scroll(&state->motion, vx, vy, state->layer.width, state->layer.height, state->tick);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's level then duration
+static void pn_layer_fade(wasm_exec_env_t env, int32_t level, int32_t ticks) {
+  wh_call_state_t* state = state_of(env);
+  pc_motion_fade(&state->motion, level, ticks, state->tick);
+}
+
 /* The registration table: name, function, WAMR signature (i is i32, I is i64). WAMR keeps and sorts it. */
 /* Releases of clang-format 18 lay this one macro out differently. */
 /* clang-format off */
 #define IMPORT(name, signature) {#name, (void*)pn_##name, signature, NULL}
 /* clang-format on */
 static NativeSymbol s_imports[] = {
-    IMPORT(layer_width, "()i"),   IMPORT(layer_height, "()i"),   IMPORT(draw_fill, "(i)"),         IMPORT(draw_pixel, "(iii)"),
-    IMPORT(draw_line, "(iiiii)"), IMPORT(draw_rect, "(iiiiii)"), IMPORT(draw_circle, "(iiiii)"),   IMPORT(draw_text, "(iiiiii)i"),
-    IMPORT(text_width, "(iii)i"), IMPORT(font_height, "(i)i"),   IMPORT(draw_image, "(iiiii)i"),   IMPORT(config_len, "()i"),
-    IMPORT(config_read, "(ii)i"), IMPORT(time_unix_ms, "()I"),   IMPORT(time_utc_offset_s, "()i"), IMPORT(random_u32, "()i"),
+    IMPORT(layer_width, "()i"),     IMPORT(layer_height, "()i"),   IMPORT(draw_fill, "(i)"),         IMPORT(draw_pixel, "(iii)"),
+    IMPORT(draw_line, "(iiiii)"),   IMPORT(draw_rect, "(iiiiii)"), IMPORT(draw_circle, "(iiiii)"),   IMPORT(draw_text, "(iiiiii)i"),
+    IMPORT(text_width, "(iii)i"),   IMPORT(font_height, "(i)i"),   IMPORT(draw_image, "(iiiii)i"),   IMPORT(config_len, "()i"),
+    IMPORT(config_read, "(ii)i"),   IMPORT(time_unix_ms, "()I"),   IMPORT(time_utc_offset_s, "()i"), IMPORT(random_u32, "()i"),
+    IMPORT(layer_content, "(ii)i"), IMPORT(layer_scroll, "(ii)"),  IMPORT(layer_fade, "(ii)"),
 };
 #define IMPORT_COUNT (sizeof s_imports / sizeof s_imports[0])
 

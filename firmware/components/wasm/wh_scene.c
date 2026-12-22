@@ -16,7 +16,11 @@ typedef struct {
   wasm_module_t module;
   wasm_module_inst_t instance; /* NULL after an overrun until the next due update */
   wasm_exec_env_t env;
-  uint8_t* committed; /* the layer as composed */
+  uint8_t* committed; /* the content as composed */
+  uint32_t content_width;
+  uint32_t content_height;
+  pc_motion_t motion;
+  const char* import_name;
   /* What pc_layer_t's lazy rows say of committed (spec 191 AC-16): carried into each call and back when it commits. */
   bool lazy;
   uint32_t lazy_color;
@@ -43,6 +47,7 @@ typedef struct {
 struct wh_scene {
   wh_scene_options_t options;
   size_t count;
+  uint64_t tick;
   size_t order[WH_MAX_PLACEMENTS];
   placement_t placements[WH_MAX_PLACEMENTS];
 };
@@ -205,7 +210,12 @@ static void lazy_to(const placement_t* placement, pc_layer_t* layer) {
 static call_result_t draw_call(placement_t* placement, const char* name, uint32_t limit_us, wasm_val_t* argument) {
   placement->state.copy_us = 0;
   memset(placement->state.host_us, 0, sizeof placement->state.host_us);
+  placement->state.layer.width = placement->content_width;
+  placement->state.layer.height = placement->content_height;
   placement->state.layer.pixels = placement->scratch;
+  placement->state.motion = placement->motion;
+  placement->state.resized = false;
+  placement->state.resized_scratch = NULL;
   /* The call's layer starts as the committed one, whose copy the imports make when they need it: so does its record
    * of the rows a fill has not written. */
   lazy_to(placement, &placement->state.layer);
@@ -215,14 +225,34 @@ static call_result_t draw_call(placement_t* placement, const char* name, uint32_
   if (result == CALL_OK) {
     wh_finish_layer(&placement->state);
   }
+  if (result == CALL_OK) {
+    placement->motion = placement->state.motion;
+  }
   if (result == CALL_OK && placement->state.stale_from == NULL) {
-    placement->scratch = placement->committed;
+    if (placement->state.resized) {
+      s_platform->free(s_platform->ctx, placement->committed);
+      s_platform->free(s_platform->ctx, placement->scratch);
+      placement->scratch = placement->state.resized_scratch;
+      placement->content_width = placement->state.layer.width;
+      placement->content_height = placement->state.layer.height;
+    } else {
+      placement->scratch = placement->committed;
+    }
     placement->committed = placement->state.layer.pixels;
     placement->lazy = placement->state.layer.lazy;
     placement->lazy_color = placement->state.layer.lazy_color;
     placement->lazy_y0 = placement->state.layer.lazy_y0;
     placement->lazy_y1 = placement->state.layer.lazy_y1;
   }
+  if (result != CALL_OK && placement->state.resized) {
+    s_platform->free(s_platform->ctx, placement->state.layer.pixels);
+    s_platform->free(s_platform->ctx, placement->state.resized_scratch);
+  }
+  placement->state.resized = false;
+  placement->state.resized_scratch = NULL;
+  placement->state.layer.width = placement->content_width;
+  placement->state.layer.height = placement->content_height;
+  placement->state.motion = placement->motion;
   placement->state.stale_from = NULL;
   placement->state.deferred = false;
   placement->copy_us = placement->state.copy_us;
@@ -256,10 +286,11 @@ static wh_error_t declarations(const wh_scene_t* scene, placement_t* placement) 
   if (error != WH_OK) {
     return error;
   }
-  /* The same major (0) and a minor of at most 1. */
-  if ((value >> 16U) != 0U || (value & 0xFFFFU) > 1U) {
+  /* The same major (0) and a minor of at most 2. */
+  if ((value >> 16U) != 0U || (value & 0xFFFFU) > 2U) {
     return WH_ERR_VERSION;
   }
+  placement->state.abi = value;
   error = declaration(scene, placement, "pn_update_hz", &value);
   if (error != WH_OK) {
     return error;
@@ -278,7 +309,8 @@ static wh_error_t declarations(const wh_scene_t* scene, placement_t* placement) 
       return WH_ERR_DECLARATION;
     }
   }
-  return WH_OK;
+  placement->import_name = wh_later_import(placement->module, placement->state.abi);
+  return placement->import_name == NULL ? WH_OK : WH_ERR_IMPORT;
 }
 
 static wh_error_t load(const wh_scene_t* scene, placement_t* placement) {
@@ -311,8 +343,13 @@ static bool make_layer(placement_t* placement) {
   if (def->width < 1U || def->width > PC_LAYER_MAX_SIDE || def->height < 1U || def->height > PC_LAYER_MAX_SIDE) {
     return false;
   }
+  placement->state.window_width = def->width;
+  placement->state.window_height = def->height;
+  placement->content_width = def->width;
+  placement->content_height = def->height;
   placement->state.layer.width = def->width;
   placement->state.layer.height = def->height;
+  pc_motion_init(&placement->motion);
   const size_t bytes = pc_layer_bytes(&placement->state.layer);
   placement->committed = s_platform->alloc(s_platform->ctx, bytes);
   placement->scratch = s_platform->alloc(s_platform->ctx, bytes);
@@ -395,6 +432,7 @@ void wh_scene_destroy(wh_scene_t* scene) {
 
 /* One due update; the placement's error, when it gets one, is reported by the caller. */
 static void update(wh_scene_t* scene, placement_t* placement, uint64_t tick) {
+  placement->state.tick = tick;
   if (placement->instance == NULL) {
     /* The fresh instance after an overrun: pn_init before its first update. */
     const wh_error_t error = make_instance(placement);
@@ -438,6 +476,7 @@ static void update(wh_scene_t* scene, placement_t* placement, uint64_t tick) {
 }
 
 void wh_scene_step(wh_scene_t* scene, uint64_t tick) {
+  scene->tick = tick;
   for (size_t i = 0; i < scene->count; i++) {
     const size_t index = scene->order[i];
     placement_t* placement = &scene->placements[index];
@@ -491,7 +530,11 @@ wh_placement_state_t wh_scene_state(const wh_scene_t* scene, size_t index) {
     return (wh_placement_state_t){.error = WH_ERR_LOAD};
   }
   const placement_t* placement = &scene->placements[index];
-  return (wh_placement_state_t){.error = placement->error, .hz = placement->hz, .overruns = placement->overruns, .calls = placement->calls};
+  return (wh_placement_state_t){.error = placement->error,
+                                .hz = placement->hz,
+                                .overruns = placement->overruns,
+                                .calls = placement->calls,
+                                .import_name = placement->import_name};
 }
 
 wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index) {
@@ -520,7 +563,7 @@ const uint8_t* wh_scene_layer(wh_scene_t* scene, size_t index) {
   }
   /* Every row written out, so that the bytes are the layer's (rows a fill left are written now; nothing changes). */
   placement_t* placement = &scene->placements[index];
-  pc_layer_t layer = {.width = placement->def->width, .height = placement->def->height, .pixels = placement->committed};
+  pc_layer_t layer = {.width = placement->content_width, .height = placement->content_height, .pixels = placement->committed};
   lazy_to(placement, &layer);
   pc_layer_materialize(&layer);
   placement->lazy = false;

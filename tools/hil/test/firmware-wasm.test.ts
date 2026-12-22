@@ -51,15 +51,15 @@ describe("the registered imports are the document's (AC-5)", () => {
 
   it("has the same names and signatures", () => {
     const table = read("docs/widget-abi.md").split("## Imports")[1]!.split("\n## ")[0]!;
-    // The board implements 0.1: the rows whose Since is at most that (spec 347 AC-10).
-    const documented = [...table.matchAll(/^\| `panelator` \| `(\w+)` \|([^|]*)\|([^|]*)\|[^|]*\| 0\.1 \|$/gm)].map(([, name, params, result]) => {
+    // The board implements 0.2: all rows whose Since is at most that (spec 375 AC-1).
+    const documented = [...table.matchAll(/^\| `panelator` \| `(\w+)` \|([^|]*)\|([^|]*)\|[^|]*\| 0\.[12] \|$/gm)].map(([, name, params, result]) => {
       const types = (cell: string) => [...cell.matchAll(/\bi(?:32|64)\b/g)].map((m) => valtype[m[0]]).join("");
       return `${name} (${types(params!)})${types(result!)}`;
     });
     const registered = [...read("firmware/components/wasm/wh_imports.c").matchAll(/\bIMPORT\((\w+), "([^"]*)"\)/g)].map(
       ([, name, signature]) => `${name} ${signature}`,
     );
-    expect(documented).toHaveLength(16);
+    expect(documented).toHaveLength(19);
     expect(registered).toEqual(documented);
   });
 });

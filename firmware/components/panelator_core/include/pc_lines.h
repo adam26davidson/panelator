@@ -81,6 +81,7 @@ int pc_format_calls(char* buf, size_t size, const pc_calls_line_t* line);
 int pc_format_module(char* buf, size_t size, const char* name, const char* sha256);
 int pc_format_runtime(char* buf, size_t size, const pc_runtime_line_t* line);
 int pc_format_runtime_error(char* buf, size_t size, const char* token);
+int pc_format_import(char* buf, size_t size, const char* scene, uint32_t index, const char* function);
 int pc_format_placement(char* buf, size_t size, const pc_placement_line_t* line);
 int pc_format_frame(char* buf, size_t size, const char* scene, uint64_t tick, const char* sha256);
 int pc_format_conformance(char* buf, size_t size, const pc_conformance_line_t* line);
