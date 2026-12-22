@@ -2,7 +2,11 @@
 // of the successful-child-spawn acknowledgement the runner forwards to the launch grant (issue and stage); no `buildCommand`
 // order or drive-call order is asserted.
 import { describe, expect, it } from "vitest";
-import { driveChain } from "../src/chain/driver.ts";
+import { driveChain, step } from "../src/chain/driver.ts";
+import type { StageRun } from "../src/adapters/types.ts";
+import { PipelinePriority } from "../src/service/pipeline-priority.ts";
+import { approve, commitIn, ghRoutes, impl, setup as driverSetup, spec } from "./helpers/driver-harness.ts";
+import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { listClaims, writeClaim } from "../src/state/claims.ts";
@@ -97,4 +101,102 @@ describe("a pipeline-stopping chain's launch is served before a competing one (s
     await waitFor({ "the ordinary child spawned": () => w.spawned().includes("7:plan") });
     await settled(w.s);
   }, 60_000);
+});
+
+// A sensitive stopper through its issue-PR review pair, while an ordinary drive reaches its own launch boundary in the
+// window where the stopper prepares its security review. Both worlds use the real driver and runner over a scripted
+// harness and share one coordinator. The observation is the ordered successful-spawn acknowledgement.
+describe("a sensitive stopper's review pair is served before an ordinary drive's next launch (spec 370 AC-2, AC-8)", () => {
+  const FILE = "backend/x/auth/y.txt";
+  // The ordinary world's issue is 7 inside its own driver; the shared coordinator knows it as 8.
+  const asOrdinary = (p: PipelinePriority) => ({
+    mustHold: (i: number | null) => p.mustHold(i === 7 ? 8 : i), stoppersFor: (i: number | null) => p.stoppersFor(i === 7 ? 8 : i),
+    markReady: (i: number) => p.markReady(i === 7 ? 8 : i), markNotReady: (i: number) => p.markNotReady(i === 7 ? 8 : i), settleNotStarted: (i: number) => p.settleNotStarted(i === 7 ? 8 : i),
+    childExited: (i: number) => p.childExited(i === 7 ? 8 : i), beginLaunch: (i: number | null) => p.beginLaunch(i === 7 ? 8 : i),
+  });
+
+  const world = async (stopperLabelled: boolean) => {
+    const rec: string[] = [];
+    const p = new PipelinePriority();
+    let origin = "";
+    let merged = false;
+    let securityPrep = false;
+    let ordinaryStep: Promise<unknown> | null = null;
+    const a = await driverSetup(
+      () => ({ plan: [{ verdict: "ready", domain: "backend", tasks: [{ id: "T1", description: "d", files: [FILE] }] }], implement: [(r: StageRun) => {
+        commitIn(r.worktree, { [FILE]: "work\n" }, "work");
+        git(r.worktree, "push", "-q", "-u", "origin", "issue-7");
+        return impl(git(r.worktree, "rev-parse", "HEAD").trim());
+      }], review: [approve, approve] }),
+      (sha) => [
+        { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { number: 9, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: "issue-7", sha: git(origin, "rev-parse", "issue-7").trim() }, html_url: "u", body: "", mergeable: true, mergeable_state: "blocked", merged, state: merged ? "closed" : "open" } }) },
+        { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => { merged = true; return { body: { merged: true, message: "ok" } }; } },
+        ...ghRoutes(sha),
+      ],
+      (pair) => { origin = pair.origin; },
+      withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec.replace("- `schemas/thing.json`", `- \`${FILE}\``) }, "specs/010-thing/spec.md"),
+    );
+    const b = await driverSetup(() => ({ plan: [plan] }));
+    b.claim.state = { ...b.claim.state, stage: "plan" };
+    // the labels are known; the stopper (issue 7 in world a) and the ordinary claim (issue 8, as the coordinator names it) are live
+    const claims = [{ issue: 7, started_at: "2026-10-01T00:00:00Z", state: { stage: "plan" } }, { issue: 8, started_at: "2026-10-01T01:00:00Z", state: { stage: "plan" } }] as never[];
+    p.observe({ ok: true, labelled: new Set(stopperLabelled ? [7] : []) }, claims);
+
+    // Acknowledgements of both worlds, in order, labelled with the stage and review profile being launched.
+    const label = (who: string, adapter: { buildCommand: (r: StageRun) => unknown }, last: { v: string }) => {
+      const build = adapter.buildCommand.bind(adapter);
+      adapter.buildCommand = (r: StageRun) => { last.v = `${who}:${r.stage}${r.profile?.name === "security" ? ":security" : ""}`; return build(r); };
+    };
+    const lastA = { v: "" };
+    const lastB = { v: "" };
+    label("stopper", a.adapter, lastA);
+    label("ordinary", b.adapter, lastB);
+    const tap = (base: ReturnType<typeof asOrdinary> | PipelinePriority, last: { v: string }) => ({
+      mustHold: (i: number | null) => base.mustHold(i), stoppersFor: (i: number | null) => base.stoppersFor(i), markReady: (i: number) => base.markReady(i),
+      markNotReady: (i: number) => base.markNotReady(i), settleNotStarted: (i: number) => base.settleNotStarted(i), childExited: (i: number) => base.childExited(i),
+      beginLaunch: (i: number | null) => { const g = base.beginLaunch(i); return { started: () => { rec.push(last.v); g.started(); }, notStarted: () => g.notStarted() }; },
+    });
+    a.deps.priority = tap(p, lastA) as never;
+    b.deps.priority = tap(asOrdinary(p), lastB) as never;
+    // the normal review's child has ended once the next review's preparation begins: start the ordinary step inside that window
+    const baseFree = a.deps.freeSpace!;
+    a.deps.freeSpace = async (path: string) => {
+      if (securityPrep && !ordinaryStep) ordinaryStep = step(b.deps, b.claim).then((r) => { rec.push(`ordinary-step:${r.status}`); return r; });
+      if (securityPrep) await new Promise((r) => setTimeout(r, 150));
+      return baseFree(path);
+    };
+    const judge = a.adapter.judge.bind(a.adapter);
+    a.adapter.judge = (...args: Parameters<typeof judge>) => { if (lastA.v === "stopper:review") securityPrep = true; return judge(...args); };
+    return { a, b, p, rec, ordinaryStep: () => ordinaryStep };
+  };
+
+  it("holds the ordinary drive while the stopper's security review prepares, then runs it once the stopper is done", async () => {
+    const w = await world(true);
+    const final = await driveChain(w.a.deps, w.a.claim, () => false);
+    expect(final.state.stage).toBe("done");
+    const held = (await w.ordinaryStep()) as { status: string; claim: { priority_hold?: { reason: string } } };
+    // the ordinary drive's attempt to launch inside the window was held: no run, a priority hold, nothing waiting
+    expect(held.status).toBe("waiting");
+    expect(held.claim.priority_hold).toMatchObject({ reason: "launch-order" });
+    expect(w.b.adapter.ran).toEqual([]);
+    // both review passes ran for the sensitive diff, and every stopper launch was acknowledged before the ordinary one
+    expect(w.rec.filter((r) => r.startsWith("stopper:"))).toEqual(["stopper:plan", "stopper:implement", "stopper:review", "stopper:review:security"]);
+    expect(w.rec.filter((r) => r.startsWith("ordinary:"))).toEqual([]);
+    // the episode over, the held ordinary stage launches once
+    w.p.observe({ ok: true, labelled: new Set() }, []);
+    const next = await step(w.b.deps, held.claim as never);
+    expect(w.b.adapter.ran).toHaveLength(1);
+    expect(next.claim.priority_hold).toBeUndefined();
+    expect(w.rec.at(-1)).toBe("ordinary:plan");
+  }, 120_000);
+
+  it("ordinary control: with no label the ordinary drive launches inside the same window", async () => {
+    const w = await world(false);
+    const final = await driveChain(w.a.deps, w.a.claim, () => false);
+    expect(final.state.stage).toBe("done");
+    await w.ordinaryStep();
+    expect(w.b.adapter.ran).toHaveLength(1);
+    expect(w.rec).toContain("ordinary:plan");
+    expect(w.rec.indexOf("ordinary:plan")).toBeLessThan(w.rec.indexOf("stopper:review:security"));
+  }, 120_000);
 });

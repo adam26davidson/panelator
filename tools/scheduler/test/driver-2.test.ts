@@ -2302,3 +2302,33 @@ describe("driver: a stage that builds starts only when its volume has room (spec
     expect(admit).not.toHaveBeenCalled();
   }, 60_000);
 });
+
+describe("driveChain: a next invocation held on priority inside a drive (spec 370 AC-2, AC-6)", () => {
+  it("runs the plan, yields before the implement run with budgets unchanged, and finishes the chain once released; the ordinary control runs straight through", async () => {
+    const control = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
+    expect((await driveChain(control.deps, control.claim, () => false)).state.stage).toBe("done");
+
+    const t = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
+    let holding = true;
+    t.deps.priority = {
+      mustHold: () => (t.adapter.ran.length >= 1 && holding ? "launch-order" : null), beginLaunch: () => ({ started() {}, notStarted() {} }), childExited() {}, stoppersFor: () => [],
+      markReady() {}, markNotReady() {}, settleNotStarted() {},
+    };
+    const yielded = await driveChain(t.deps, t.claim, () => false);
+    expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+    expect(yielded.state.stage).toBe("implement");
+    expect(yielded.priority_hold).toMatchObject({ reason: "launch-order" });
+    const attempt = yielded.state.attempt;
+    expect(yielded.state.chainFailures ?? null).toBeNull();
+    // only the plan run exists: the held implement run has no directory and no usage record
+    expect(readdirSync(t.paths.runs).filter((d) => d.startsWith("7-implement-"))).toEqual([]);
+    expect(readdirSync(t.paths.usage).filter((d) => d.includes("implement"))).toEqual([]);
+
+    holding = false;
+    const final = await driveChain(t.deps, (await readClaim(t.paths, 7))!, () => false);
+    expect(final.state.stage).toBe("done");
+    expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
+    expect(final.state.attempt).toBeGreaterThanOrEqual(attempt);
+    expect(final.priority_hold).toBeUndefined();
+  }, 60_000);
+});
