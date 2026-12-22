@@ -139,6 +139,9 @@ bool wh_scene_config_too_deep(const wh_scene_def_t* def, size_t* index);
  * before any module is loaded, or no memory). */
 wh_scene_t* wh_scene_create(const wh_scene_def_t* def, const wh_scene_options_t* options);
 void wh_scene_destroy(wh_scene_t* scene);
+/* Gives every placement a new asset table between frames, without creating the scene again (spec 376 AC-12). The table must
+ * outlive the scene or its next replacement. Render task only, never inside a call. */
+void wh_scene_set_assets(wh_scene_t* scene, const pc_asset_t* assets, size_t count);
 /* Calls every due placement, in ascending z, ties in table order. */
 void wh_scene_step(wh_scene_t* scene, uint64_t tick);
 /* Writes the whole frame from the running placements' layers. */

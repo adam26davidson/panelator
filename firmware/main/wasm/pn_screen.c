@@ -12,6 +12,7 @@
 #include "pc_screen_lines.h"
 #include "pc_sha256.h"
 #include "pc_store.h"
+#include "pn_assets.h"
 #include "pn_runtime.h"
 #include "pn_tables.h"
 #include "sdkconfig.h"
@@ -75,6 +76,8 @@ static bool try_scene(const uint8_t* message, size_t length) {
   }
   const unsigned which = s_which ^ 1U;
   wh_screen_build(&s_decoded, pn_builtins, pn_builtin_count, &s_built[which]);
+  /* The scene draws from the board's table (spec 376 AC-12). */
+  s_built[which].def.assets = pn_assets_current(&s_built[which].def.asset_count);
   const pc_panel_config_t config = panel_config_from_build();
   s_tables[which] = (wh_scene_table_t){
       .name = "screen", .panel_width = pc_panel_fb_width(&config), .panel_height = config.height, .def = s_built[which].def};
@@ -175,6 +178,15 @@ static void report(const uint8_t sha[WH_SCREEN_SHA_BYTES], bool memory) {
 }
 
 void pn_screen_poll(void) {
+  /* A new asset table goes to the running screen between frames, with no new scene (spec 376 AC-12). */
+  if (pn_assets_poll()) {
+    size_t count = 0;
+    const pc_asset_t* table = pn_assets_current(&count);
+    if (s_message != NULL) {
+      pn_runtime_set_assets(table, count);
+    }
+    pn_assets_retire();
+  }
   portENTER_CRITICAL(&s_lock);
   uint8_t* message = s_mail.message;
   const size_t length = s_mail.length;

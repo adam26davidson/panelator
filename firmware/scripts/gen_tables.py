@@ -185,6 +185,7 @@ def main():
     parser.add_argument("--out", required=True)
     parser.add_argument("--module", action="append", default=[])
     parser.add_argument("--widget", action="append", default=[], help="a built-in widget: its module's name and manifest.json")
+    parser.add_argument("--test-widget", action="store_true", help="the frame-dump image's row panelator-test/spike-image/0.1.0 (spec 376 AC-16)")
     parser.add_argument("--scenes", help="the firmware's own scenes directory")
     parser.add_argument("--wasm-dir", help="the directory of the .wasm files the modules were built from")
     parser.add_argument("--golden", help="also write the golden hashes as C (the host tests)")
@@ -213,6 +214,11 @@ def main():
             f"    {{{c_string(manifest['namespace'])}, {c_string(manifest['name'])}, {c_string(manifest['version'])}, "
             f"{c_string(name)}, k_module_{index[0]}, {index[1]}U}},"
         )
+    if args.test_widget:
+        if "spike-image" not in modules:
+            sys.exit("--test-widget: no module spike-image")
+        index = modules["spike-image"]
+        rows.append(f'    {{"panelator-test", "spike-image", "0.1.0", "spike-image", k_module_{index[0]}, {index[1]}U}},')
     out += ["const wh_builtin_t pn_builtins[] = {", *(rows or ["    {0},"]), "};", f"const size_t pn_builtin_count = {len(rows)}U;"]
     tables = [scene_tables(out, args.conformance, name, f"scene{i}", modules) for i, name in enumerate(SCENES)]
     out += ["const wh_scene_table_t pn_conformance_scenes[] = {", *(f"    {t}," for t in tables), "};"]

@@ -6,8 +6,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use panelator_wire::{
-    BackendMessage, BoardScreen, ConfigPush, MAX_UNIX_MS, ScreenConfig, Time, encode,
+    ASSET_CHUNK_BYTES, AssetBegin, AssetChunk, AssetDrop, BackendMessage, BoardScreen, ConfigPush,
+    HeldAsset, MAX_ASSET_BYTES, MAX_ASSET_FRAMES, MAX_HELD_ASSETS, MAX_SCREEN_ASSETS, MAX_UNIX_MS,
+    ScreenConfig, Time, base64url, encode, is_asset_name,
 };
+use std::sync::Arc;
 
 use crate::cli::ServeArgs;
 
@@ -52,6 +55,206 @@ pub fn from_json(text: &str) -> Result<Push, String> {
         bytes: Bytes::from(bytes),
         sha256,
     })
+}
+
+// The stub's assets (spec 376 AC-17): test equipment for the rig. A board whose hello lists assets is sent an
+// `asset_drop` of the `--drop-asset` names it lists, then each `--push-asset` it does not list.
+
+/// One asset to push: its begin and its bytes.
+#[derive(Debug, Clone)]
+pub struct PushedAsset {
+    /// The begin message's content.
+    pub begin: AssetBegin,
+    /// The frames' bytes.
+    pub data: Arc<Vec<u8>>,
+}
+
+/// The assets the stub sends and the names it drops.
+#[derive(Debug, Clone, Default)]
+pub struct AssetConfig {
+    /// `--push-asset`, in the order given.
+    pub push: Vec<PushedAsset>,
+    /// `--drop-asset`, in the order given.
+    pub drop: Vec<String>,
+}
+
+impl AssetConfig {
+    /// Builds a configuration from raw bytes already checked by the caller or by [`Self::new`].
+    ///
+    /// # Errors
+    /// The problem, naming the option, when a name or size is outside spec 376 AC-2, a length is not the product, or
+    /// a name is given twice.
+    pub fn new(push: Vec<(String, u32, u32, u32, Vec<u8>)>, drop: Vec<String>) -> Result<Self, String> {
+        if push.len() > MAX_SCREEN_ASSETS {
+            return Err(format!("--push-asset is given more than {MAX_SCREEN_ASSETS} times"));
+        }
+        if drop.len() > MAX_HELD_ASSETS {
+            return Err(format!("--drop-asset is given more than {MAX_HELD_ASSETS} times"));
+        }
+        let mut pushed = Vec::new();
+        for (i, (name, width, height, frames, data)) in push.into_iter().enumerate() {
+            let option = "--push-asset";
+            if !is_asset_name(&name) {
+                return Err(format!("{option}: the name {name:?} does not match ^[a-z0-9][a-z0-9-]{{0,63}}$"));
+            }
+            if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+                return Err(format!("{option} {name}: the width and height must be 1 to 4096"));
+            }
+            if !(1..=MAX_ASSET_FRAMES as u32).contains(&frames) {
+                return Err(format!("{option} {name}: the frames must be 1 to {MAX_ASSET_FRAMES}"));
+            }
+            let product = u64::from(width) * u64::from(height) * 3 * u64::from(frames);
+            if product > MAX_ASSET_BYTES as u64 {
+                return Err(format!("{option} {name}: {product} bytes is above {MAX_ASSET_BYTES}"));
+            }
+            if data.len() as u64 != product {
+                return Err(format!(
+                    "{option} {name}: the file holds {} bytes, not {product}",
+                    data.len()
+                ));
+            }
+            if pushed.iter().any(|p: &PushedAsset| p.begin.name == name) {
+                return Err(format!("{option}: the name {name} is given twice (argument {})", i + 1));
+            }
+            let sha = crate::sha256::sha256_hex(&data);
+            let digest: Vec<u8> = (0..32)
+                .map(|k| u8::from_str_radix(&sha[2 * k..2 * k + 2], 16).unwrap_or(0))
+                .collect();
+            pushed.push(PushedAsset {
+                begin: AssetBegin {
+                    name,
+                    width,
+                    height,
+                    frames,
+                    bytes: u32::try_from(product).unwrap_or(0),
+                    sha256: base64url(&digest),
+                },
+                data: Arc::new(data),
+            });
+        }
+        for (i, name) in drop.iter().enumerate() {
+            if !is_asset_name(name) {
+                return Err(format!("--drop-asset: the name {name:?} does not match ^[a-z0-9][a-z0-9-]{{0,63}}$"));
+            }
+            if drop[..i].contains(name) {
+                return Err(format!("--drop-asset: the name {name} is given twice"));
+            }
+        }
+        Ok(Self { push: pushed, drop })
+    }
+
+    /// Reads the options. `Ok(None)` without either.
+    ///
+    /// # Errors
+    /// The problem, naming the option.
+    pub fn from_args(args: &ServeArgs) -> Result<Option<Self>, String> {
+        if args.push_asset.is_empty() && args.drop_asset.is_empty() {
+            return Ok(None);
+        }
+        let mut push = Vec::new();
+        for a in &args.push_asset {
+            let data = std::fs::read(&a.file).map_err(|e| {
+                format!("--push-asset {}: cannot read {}: {e}", a.name, a.file.display())
+            })?;
+            push.push((a.name.clone(), a.width, a.height, a.frames, data));
+        }
+        Self::new(push, args.drop_asset.clone()).map(Some)
+    }
+
+    /// The names of `--drop-asset` that the hello lists, in the order given.
+    #[must_use]
+    pub fn drops(&self, held: &[HeldAsset]) -> Vec<String> {
+        self.drop
+            .iter()
+            .filter(|n| held.iter().any(|h| &h.name == *n))
+            .cloned()
+            .collect()
+    }
+
+    /// The assets of `--push-asset` that the hello does not list, in the order given.
+    #[must_use]
+    pub fn pushes(&self, held: &[HeldAsset]) -> Vec<PushedAsset> {
+        self.push
+            .iter()
+            .filter(|p| !held.iter().any(|h| h.name == p.begin.name))
+            .cloned()
+            .collect()
+    }
+}
+
+impl PushedAsset {
+    /// The encoded begin.
+    #[must_use]
+    pub fn begin_frame(&self) -> Bytes {
+        Bytes::from(encode(&BackendMessage::AssetBegin(self.begin.clone())))
+    }
+
+    /// The encoded chunks, each of at most 16384 bytes, in order from offset 0.
+    pub fn chunk_frames(&self) -> impl Iterator<Item = Bytes> + '_ {
+        self.data
+            .chunks(ASSET_CHUNK_BYTES)
+            .enumerate()
+            .map(|(i, c)| {
+                Bytes::from(encode(&BackendMessage::AssetChunk(AssetChunk {
+                    offset: u32::try_from(i * ASSET_CHUNK_BYTES).unwrap_or(0),
+                    data: c.to_vec(),
+                })))
+            })
+    }
+}
+
+/// The encoded `asset_drop` of `names`.
+#[must_use]
+pub fn drop_frame(names: &[String]) -> Bytes {
+    Bytes::from(encode(&BackendMessage::AssetDrop(AssetDrop {
+        names: names.to_vec(),
+    })))
+}
+
+#[cfg(test)]
+mod asset_tests {
+    use super::*;
+
+    fn one(name: &str, w: u32, h: u32, f: u32, len: usize) -> Result<AssetConfig, String> {
+        AssetConfig::new(vec![(name.into(), w, h, f, vec![7; len])], vec![])
+    }
+
+    #[test]
+    fn limits_name_the_option() {
+        one("a", 2, 2, 1, 12).unwrap();
+        one("a", 4096, 1, 1, 12288).unwrap();
+        for (name, w, h, f, len) in [
+            ("A", 2, 2, 1, 12),
+            ("", 2, 2, 1, 12),
+            ("-a", 2, 2, 1, 12),
+            (&"a".repeat(65)[..], 2, 2, 1, 12),
+            ("a", 0, 2, 1, 0),
+            ("a", 4097, 1, 1, 12291),
+            ("a", 2, 2, 0, 0),
+            ("a", 2, 2, 513, 6156),
+            ("a", 2, 2, 1, 11),
+            ("a", 1000, 1000, 2, 6_000_000),
+        ] {
+            let e = one(name, w, h, f, len).unwrap_err();
+            assert!(e.contains("--push-asset"), "{name} {w}x{h}x{f}: {e}");
+        }
+        let e = AssetConfig::new(
+            vec![
+                ("a".into(), 1, 1, 1, vec![0; 3]),
+                ("a".into(), 1, 1, 1, vec![0; 3]),
+            ],
+            vec![],
+        )
+        .unwrap_err();
+        assert!(e.contains("--push-asset") && e.contains("twice"), "{e}");
+        let e = AssetConfig::new(vec![], vec!["x".into(), "x".into()]).unwrap_err();
+        assert!(e.contains("--drop-asset"), "{e}");
+        let e = AssetConfig::new(vec![], vec!["X".into()]).unwrap_err();
+        assert!(e.contains("--drop-asset"), "{e}");
+        let many: Vec<String> = (0..65).map(|i| format!("n{i}")).collect();
+        assert!(AssetConfig::new(vec![], many[..64].to_vec()).is_ok());
+        assert!(AssetConfig::new(vec![], many).is_err());
+    }
 }
 
 #[cfg(test)]

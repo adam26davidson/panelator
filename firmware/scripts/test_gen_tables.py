@@ -178,6 +178,25 @@ class Directories(unittest.TestCase):
             refused = subprocess.run(args + modules + ["--widget", f"nothing={manifest}"], capture_output=True)
             self.assertNotEqual(refused.returncode, 0)
 
+    def test_test_widget_row_only_with_the_option(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance")
+        with tempfile.TemporaryDirectory() as tmp:
+            wasm = os.path.join(tmp, "m.wasm")
+            with open(wasm, "wb") as handle:
+                handle.write(b"x")
+            out = os.path.join(tmp, "t.c")
+            args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
+                    "--conformance", root, "--live", "spike", "--out", out]
+            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock"] for a in ("--module", f"{n}={wasm}")]
+            subprocess.run(args + modules, check=True)
+            with open(out, encoding="utf-8") as handle:
+                self.assertNotIn("panelator-test", handle.read())
+            subprocess.run(args + modules + ["--test-widget"], check=True)
+            with open(out, encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertIn('{"panelator-test", "spike-image", "0.1.0", "spike-image", ', text)
+            self.assertIn("pn_builtin_count = 1U", text)
+
 
 if __name__ == "__main__":
     unittest.main()

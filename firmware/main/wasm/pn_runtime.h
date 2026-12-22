@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "pc_fb.h"
+#include "pc_layer.h"
 #include "wh_conformance.h"
 
 /* Starts WAMR, creates the live scene (widgets builds), then prints one runtime line, the success line or the error
@@ -47,6 +48,10 @@ bool pn_runtime_take_calls(size_t index, pn_calls_t* out);
 bool pn_runtime_set_scene(const wh_scene_table_t* table);
 /* The build's live scene again (spec 128 AC-9). Render task only. */
 bool pn_runtime_set_live(void);
+
+/* Gives the running screen scene a new asset table between frames, without creating it again (spec 376 AC-12). Render task
+ * only; the table must live until the next call. */
+void pn_runtime_set_assets(const pc_asset_t* assets, size_t count);
 
 /* The content loop starts (the board's clock does not depend on it, spec 247 AC-6). */
 void pn_runtime_loop_begins(void);

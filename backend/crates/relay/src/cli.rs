@@ -134,6 +134,13 @@ pub struct ServeArgs {
         hide_env_values = true
     )]
     pub time_rule: Option<String>,
+    /// An asset of raw frames to send to a board whose hello lists assets and not this one, up to 32 times:
+    /// NAME:WIDTHxHEIGHTxFRAMES:FILE (spec 376 AC-17). The file holds WIDTH * HEIGHT * 3 * FRAMES bytes.
+    #[arg(long, value_name = "NAME:WxHxFRAMES:FILE", value_parser = parse_push_asset)]
+    pub push_asset: Vec<PushAsset>,
+    /// An asset name to drop from a board whose hello lists it, up to 64 times (spec 376 AC-17).
+    #[arg(long, value_name = "NAME")]
+    pub drop_asset: Vec<String>,
     /// Level of the logs on stderr: trace, debug, info, warn or error. Default info.
     #[arg(
         long,
@@ -143,6 +150,45 @@ pub struct ServeArgs {
         hide_env_values = true
     )]
     pub log_level: LogLevel,
+}
+
+/// One `--push-asset`: the parts of `NAME:WIDTHxHEIGHTxFRAMES:FILE`, not yet checked against spec 376 AC-2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushAsset {
+    /// The asset's name.
+    pub name: String,
+    /// A frame's width.
+    pub width: u32,
+    /// A frame's height.
+    pub height: u32,
+    /// The number of frames.
+    pub frames: u32,
+    /// The file of raw RGB frames.
+    pub file: PathBuf,
+}
+
+fn parse_push_asset(text: &str) -> Result<PushAsset, String> {
+    let bad = || format!("expected NAME:WIDTHxHEIGHTxFRAMES:FILE, got {text:?}");
+    let (name, rest) = text.split_once(':').ok_or_else(bad)?;
+    let (size, file) = rest.split_once(':').ok_or_else(bad)?;
+    let dims: Vec<u32> = size
+        .split('x')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|_| bad())?;
+    let [width, height, frames] = dims[..] else {
+        return Err(bad());
+    };
+    if file.is_empty() {
+        return Err(bad());
+    }
+    Ok(PushAsset {
+        name: name.to_string(),
+        width,
+        height,
+        frames,
+        file: PathBuf::from(file),
+    })
 }
 
 /// Options of `gen-cert`. It reads no environment variables.
@@ -261,6 +307,8 @@ mod tests {
             "--time-start-ms",
             "--time-zone",
             "--time-rule",
+            "--push-asset",
+            "--drop-asset",
             "PANELATOR_STUB_TIME",
             "PANELATOR_STUB_TIME_START_MS",
             "PANELATOR_STUB_TIME_ZONE",

@@ -11,7 +11,7 @@ use crate::certs::{ConfigError, write_set};
 use crate::challenge::ChallengeConfig;
 use crate::cli::{Cli, Command, GenCertArgs, LogLevel, ServeArgs};
 use crate::events::EventSink;
-use crate::push::TimeConfig;
+use crate::push::{AssetConfig, TimeConfig};
 use crate::server::{Config, Server, Timings};
 use crate::tls::load_config;
 
@@ -87,6 +87,10 @@ fn serve(args: &ServeArgs) -> ExitCode {
         Ok(t) => t,
         Err(e) => return config_error(&ConfigError(e)),
     };
+    let assets = match AssetConfig::from_args(args) {
+        Ok(a) => a,
+        Err(e) => return config_error(&ConfigError(e)),
+    };
     let cfg = Config {
         listen: args.listen,
         down_rate: args.down_rate,
@@ -98,6 +102,7 @@ fn serve(args: &ServeArgs) -> ExitCode {
         push,
         challenge,
         time,
+        assets,
     };
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()

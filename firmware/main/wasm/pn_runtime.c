@@ -159,6 +159,10 @@ bool pn_runtime_set_scene(const wh_scene_table_t* table) {
 bool pn_runtime_set_live(void) {
   return pn_runtime_set_scene(&pn_live_scene);
 }
+
+void pn_runtime_set_assets(const pc_asset_t* assets, size_t count) {
+  wh_scene_set_assets(s_scene, assets, count);
+}
 #else
 bool pn_runtime_set_scene(const wh_scene_table_t* table) {
   (void)table;
@@ -167,6 +171,11 @@ bool pn_runtime_set_scene(const wh_scene_table_t* table) {
 
 bool pn_runtime_set_live(void) {
   return false;
+}
+
+void pn_runtime_set_assets(const pc_asset_t* assets, size_t count) {
+  (void)assets;
+  (void)count;
 }
 #endif
 
