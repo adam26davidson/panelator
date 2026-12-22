@@ -347,3 +347,34 @@ describe('a shortened schedule starts the agent (spec 337 AC-7)',()=>{
   await tick(w);expect(w.adapter.ran).toEqual([AGENT]);
  },30000);
 });
+// Spec 370 AC-3: an event-subscribing agent is held, without consuming anything, while a pipeline-stopping chain is active.
+import {PipelinePriority} from '../src/service/pipeline-priority.ts';
+describe('standing agents under a pipeline-stopping chain (spec 370 AC-3)',()=>{
+ const episode=()=>{const p=new PipelinePriority();p.observe({ok:true,labelled:new Set([3])},[{issue:3,started_at:'2026-12-01T00:00:00Z',state:{stage:'implement'}} as never]);return p;};
+ it('holds the filer with its pending events, counters and run record untouched, then runs once after the episode',async()=>{
+  const w=await standingWorld({[FILER]:[good]});
+  await queue(w);
+  // The filer is woken by the finding event: its pending events are the evidence of retained work.
+  await emit(w.paths,w.registry,'finding_queued',{issue:7},w.deps.now());
+  const before=JSON.stringify((await readAgentState(w.paths,FILER))!);
+  const p=episode();
+  const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters,pipelinePriority:p},w.registry[FILER]!,(await readAgentState(w.paths,FILER))!);
+  await wake();
+  expect(filerRuns(w)).toHaveLength(0);
+  expect(JSON.stringify((await readAgentState(w.paths,FILER))!)).toBe(before);
+  expect(readdirSync(w.paths.usage)).toEqual([]);
+  p.observe({ok:true,labelled:new Set()},[]);
+  await wake();
+  expect(filerRuns(w)).toHaveLength(1);
+ },30000);
+ it('does not hold infra health during an episode, and unknown label state holds only event agents',async()=>{
+  const w=await standingWorld({});
+  const p=episode();
+  expect(p.standingHeld(w.registry['infra-health']!)).toBe(false);
+  expect(p.standingHeld(w.registry[FILER]!)).toBe(true);
+  expect(p.standingHeld(w.registry['action-audit']!)).toBe(false);
+  const unknown=new PipelinePriority();
+  expect(unknown.standingHeld(w.registry['infra-health']!)).toBe(false);
+  expect(unknown.standingHeld(w.registry[FILER]!)).toBe(true);
+ },30000);
+});
