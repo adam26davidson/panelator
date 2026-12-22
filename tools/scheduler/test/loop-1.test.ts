@@ -25,7 +25,8 @@ async function heldPlanRun() {
   const h = await setup(routes([]), 1, driveChain);
   const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, 7);
   const sha = git(wt.path, "rev-parse", "HEAD").trim();
-  h.gh.routes.unshift(...ghRoutes(sha, { checks: [{ id: 1, name: "test", status: "in_progress", conclusion: null }] }));
+  // Spec 370 AC-7: the tick lists the open issues first, so the driver routes must leave the list route's GraphQL count alone.
+  h.gh.routes.unshift(...ghRoutes(sha, { checks: [{ id: 1, name: "test", status: "in_progress", conclusion: null }] }).filter((r) => !String(r.path).includes("graphql")));
   const adapter = scriptedAdapter({ plan: [plan], implement: [impl(sha)] });
   const gate = join(h.pair.root, "release-plan");
   const build = adapter.buildCommand.bind(adapter);

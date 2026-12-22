@@ -33,7 +33,8 @@ import { rankIssues, rankLabels, classifyWork, classOf } from "../shortlist/rank
 import type { IssueData } from "../types.ts";
 import type { BlockCondition } from "../chain/types.ts";
 import { preGate, selectEligible, type SelectContext } from "../shortlist/select.ts";
-import { listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
+import { beginHold, endHold, heldMs, listClaims, readClaim, removeClaim, writeClaim, type Claim, type Outage } from "../state/claims.ts";
+import { PipelinePriority, type HeldRecord } from "./pipeline-priority.ts";
 import { CEILING_MIN_FAILURES, CEILING_MIN_SPAN_MS, DISK_FULL, forgiveTransientChainErrors, HARNESS_AUTH, HARNESS_START, outageBackoffS, OUTAGE_ALARM_MS, OUTAGE_CEILING_MS, PAST_CEILING, failureCause, outageAgeMs, transientCause } from "../chain/transient.ts";
 import { readLedger, writeLedger } from "../state/ledger.ts";
 import { listBlocked, removeBlocked, writeBlocked, type BlockedRecord } from "../state/blocked.ts";
@@ -198,6 +199,8 @@ export class Scheduler {
   #deps: SchedulerDeps;
   #drive: DriveFn;
   #active = new Map<number, Promise<void>>();
+  /** Spec 370: the pipeline-priority coordinator; in memory, rebuilt from the claims and the issue labels. */
+  #priority = new PipelinePriority();
   #sweepMemory = newSweepMemory();
   #plainFilesCheckedAt: number | null = null;
   #expiryCheckedAt: number | null = null;
@@ -374,6 +377,22 @@ export class Scheduler {
     await rename(d.paths.eligibleMarks + ".tmp", d.paths.eligibleMarks);
   }
 
+  /** Spec 370 AC-6: a claim a priority hold keeps from launching records its hold (no activity), so liveness excludes the time. */
+  async #noteHeld(claim: Claim, reason: "launch-order" | "unknown-priority-state", held: HeldRecord[]): Promise<void> {
+    held.push({ candidate: `issue:${claim.issue}`, reason });
+    const d = this.#deps;
+    const c = await readClaim(d.paths, claim.issue).catch(() => null);
+    if (!c || this.#active.has(c.issue) || c.priority_hold?.held_since != null) return;
+    await writeClaim(d.paths, beginHold(c, reason, d.now())).catch((e) => d.log({ kind: "error", error: `hold note ${claim.issue}: ${(e as Error).message}` }));
+  }
+
+  /** Spec 370 AC-3, AC-2: whether a standing agent waits (an event agent during an episode, any agent behind an unserved stopper, unknown labels). */
+  #standingWaits(def: StandingDefinition): boolean {
+    const infra = def.input === "infra-health-input";
+    if (this.#priority.standingHeld(def)) return true;
+    return infra ? this.#priority.known() && this.#priority.mustHold(null) !== null : this.#priority.mustHold(null) !== null;
+  }
+
   #start(claim: Claim): void {
     if (this.#active.has(claim.issue)) return;
     this.#advanceRestart();
@@ -385,6 +404,8 @@ export class Scheduler {
     // before the first step, so only a later refusal is a hand-off (spec 170 AC-3).
     let checks = 0;
     let handoff: string | null = null;
+    /** Spec 370 AC-6: the drive's last step yielded on priority: no failure accounting. */
+    let yielded = false;
     const isStopping = (current: Claim) => {
       // The step before this boundary is over.
       this.#writers.delete(claim.issue);
@@ -400,11 +421,12 @@ export class Scheduler {
     };
     // In the active set before the drive asks for its first step.
     this.#active.set(claim.issue, Promise.resolve());
-    const run = this.#drive(d, claim, isStopping)
+    const run = this.#drive({ ...d, priority: this.#priority }, claim, isStopping)
       .then((returned) => {
+        yielded = returned.priority_hold?.held_since != null;
         if (handoff) d.serviceLog.write({ kind: "restart-handoff", issue: claim.issue, stage: returned.state.stage, phase: handoff });
       });
-    const p = this.#settle(claim, run)
+    const p = this.#settle(claim, run, () => yielded)
       .finally(async () => {
         this.#writers.delete(claim.issue);
         this.#finishing.add(claim.issue);
@@ -428,10 +450,11 @@ export class Scheduler {
    * The accounting of a drive or of a single step (spec 346 AC-5): a return resets the chain failures and ends an outage;
    * a throw is a transient outage or a counted chain failure. Never rejects.
    */
-  #settle(claim: Claim, run: Promise<void>): Promise<void> {
+  #settle(claim: Claim, run: Promise<void>, yielded: () => boolean = () => false): Promise<void> {
     const d = this.#deps;
     return run
-      .then(() => this.#countFailure(claim.issue, null, claim.outage))
+      // Spec 370 AC-6: a yield on priority is no progress and no failure; the counters and an outage stay as they were.
+      .then(() => (yielded() ? undefined : this.#countFailure(claim.issue, null, claim.outage)))
       .catch(async (e) => {
         const message = String((e as Error)?.message ?? e);
         // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
@@ -629,7 +652,12 @@ export class Scheduler {
     const last = ghActivity > claim.last_activity_at ? ghActivity : claim.last_activity_at;
     // Spec 336: a suspend since the last check is recorded first, and the claim is judged as of that reading.
     const now = new Date(await this.#checkWake("tick", "liveness"));
-    const downtimeMs = d.host!.downtimeMs(last, now.getTime());
+    // Spec 370 AC-6: time held by the scheduler's own priority policy is no idleness, across a restart too.
+    if (claim.priority_hold?.held_since != null && this.#priority.known() && this.#priority.stoppersFor(claim.issue).length === 0) {
+      claim = endHold(claim, now);
+      await writeClaim(d.paths, claim);
+    }
+    const downtimeMs = d.host!.downtimeMs(last, now.getTime()) + heldMs(claim, new Date(last), now);
     const g = livenessGate(last, claim.run_id !== null, now, d.cfg.liveness_hours, downtimeMs);
     // Spec 023: a waiting claim is not stalled, before or after its reset: each tick starts it or it is queued for a slot, and starting it leaves `waiting`.
     if (g.ok || !expirable(claim) || claim.state.stage === "waiting" || this.#restart.restricted) return false;
@@ -849,7 +877,7 @@ export class Scheduler {
         // Spec 229 AC-4: the claim follows when a slot is free.
         const heldNow = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...this.#active.keys()]).size + this.#activeStanding.size;
         this.#advanceRestart();
-        if (heldNow >= slots || this.#restart.draining) continue;
+        if (heldNow >= slots || this.#restart.draining || this.#priority.mustHold(rec.issue) !== null) continue;
         const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
         const by = cur.ended?.by;
         const now = d.now().toISOString();
@@ -1088,6 +1116,38 @@ export class Scheduler {
       // the next process counts the interval as downtime (spec 104 AC-2). Batching restricts nothing.
       this.#advanceRestart();
       await this.#restartMark;
+      // Spec 370 AC-1, AC-7: the issue labels are refreshed on every tick that can grant a launch (the serving drain and full
+      // held capacity included): one shared listing, before the liveness pass and the grants.
+      let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
+      let listed = false;
+      const openIssues = async () => {
+        if (listed) return issues;
+        listed = true;
+        const caller = steps.enter("listing");
+        try {
+          issues = await d.gh.listOpenIssues();
+          if (d.console) d.console.view.issues = new Map(issues.map((i) => [i.number, { title: i.title, class: i.labels.find((l) => l.startsWith("class:"))?.slice(6) ?? "" }]));
+        } catch (e) {
+          info.errors.push((e as Error).message);
+        } finally {
+          steps.enter(caller);
+        }
+        return issues;
+      };
+
+      if (!this.#stopping && !this.#restart.draining && !d.host!.paused) {
+        const open = await openIssues();
+        const live = await listClaims(d.paths);
+        this.#priority.observe(open
+          ? { ok: true, labelled: new Set(open.filter((i) => i.labels.includes(d.cfg.labels.stops_pipeline)).map((i) => i.number)) }
+          : { ok: false, error: info.errors.at(-1) ?? "issue listing failed" }, live);
+        // Spec 370 AC-2: the readiness of each stopper's next launch, from its claim; a running drive manages its own.
+        for (const c of live) {
+          if (!this.#priority.isStopper(c.issue) || this.#active.has(c.issue)) continue;
+          const idle = slotFreeStage(c) || postponed(c, d.now()) || inOutage(c, d.now()) || !this.#restart.admits(c);
+          if (idle) this.#priority.markNotReady(c.issue); else this.#priority.markReady(c.issue);
+        }
+      }
       for (const claim of await listClaims(d.paths)) {
         if (this.#restart.restricted) break;
         if (this.#active.has(claim.issue) || pausedIssues.has(claim.issue) || carriesPending(claim)) continue;
@@ -1129,22 +1189,18 @@ export class Scheduler {
       // A stop or a host pause that came during a step grants nothing more.
       if (this.#stopping || d.host!.paused) return info;
 
-      let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
-      let listed = false;
-      const openIssues = async () => {
-        if (listed) return issues;
-        listed = true;
-        const caller = steps.enter("listing");
-        try {
-          issues = await d.gh.listOpenIssues();
-          if (d.console) d.console.view.issues = new Map(issues.map((i) => [i.number, { title: i.title, class: i.labels.find((l) => l.startsWith("class:"))?.slice(6) ?? "" }]));
-        } catch (e) {
-          info.errors.push((e as Error).message);
-        } finally {
-          steps.enter(caller);
-        }
-        return issues;
-      };
+      const heldRecs: HeldRecord[] = [];
+      // Spec 370 AC-2: a ready stopper launch is served first, in stopper order, before answered resumes, unblocked
+      // continuations, standing runs and every other claim; it consumes no turn.
+      for (const issue of this.#priority.stoppers()) {
+        if (this.active >= slots || this.#stopping) break;
+        const at = startable.findIndex((c) => c.issue === issue);
+        const answeredAt = answeredClaims.findIndex((c) => c.issue === issue);
+        const mine = at >= 0 ? startable.splice(at, 1)[0] : answeredAt >= 0 ? answeredClaims.splice(answeredAt, 1)[0] : null;
+        if (!mine || this.#priority.mustHold(issue) !== null) continue;
+        this.#advanceRestart();
+        if (this.#restart.admits(mine)) this.#start(mine);
+      }
 
       steps.enter("paused");
       // Spec 016 AC-1 to AC-3 (spec 006 AC-15): an answered question takes a free running slot before anything else.
@@ -1155,7 +1211,7 @@ export class Scheduler {
         for (const rec of paused) {
           if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
           try {
-            await this.#handlePaused(rec, open.has(rec.issue), this.active < slots, info);
+            await this.#handlePaused(rec, open.has(rec.issue), this.active < slots && this.#priority.mustHold(rec.issue) === null, info);
           } catch (e) {
             info.errors.push(`paused ${rec.issue}: ${(e as Error).message}`);
           }
@@ -1164,7 +1220,11 @@ export class Scheduler {
 
       steps.enter("claim");
       // Like an answered paused issue, outside the turns below.
-      for (const claim of answeredClaims) { if (this.active < slots && !this.#stopping) this.#start(claim); else this.#answerAwaitsSlot = true; }
+      for (const claim of answeredClaims) {
+        const why = this.#priority.mustHold(claim.issue);
+        if (this.active < slots && !this.#stopping && why === null) this.#start(claim);
+        else { this.#answerAwaitsSlot = true; if (why !== null && why !== "event-agent" && why !== "reserved-headroom") await this.#noteHeld(claim, why, heldRecs); }
+      }
 
       steps.enter("blocked");
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
@@ -1229,11 +1289,13 @@ export class Scheduler {
         steps.enter("standing");
         for (let next = dueStanding.shift(); next; next = dueStanding.shift()) {
           const { def, state } = next;
+          // Spec 370 AC-3: rechecked at each grant; a held agent's record is not touched.
+          if (this.#standingWaits(def)) { heldRecs.push({ candidate: `agent:${def.name}`, reason: this.#priority.standingHeld(def) ? "event-agent" : (this.#priority.known() ? "launch-order" : "unknown-priority-state") }); continue; }
           if (state.running && (await Promise.all(runningUnits(state.running.run_id).map((u) => d.unitActive(u)))).some(Boolean)) continue;
           this.#advanceRestart();
           if (!this.#restart.admitsNew) return false;
           d.inhibitor.acquire(`standing ${def.name}`);
-          const p = (d.runStanding ?? runStandingAgent)({ ...d, parameters: d.parameters! }, def, state)
+          const p = (d.runStanding ?? runStandingAgent)({ ...d, parameters: d.parameters!, pipelinePriority: this.#priority }, def, state)
             .catch((e) => d.log({ kind: "standing-error", agent: def.name, error: String(e) }))
             .finally(async () => {
               this.#finishing.add(def.name);
@@ -1303,17 +1365,22 @@ export class Scheduler {
         for (let claim = startable.shift(); claim; claim = startable.shift()) {
           this.#advanceRestart();
           if (!this.#restart.admits(claim)) continue;
+          const why = this.#priority.mustHold(claim.issue);
+          if (why !== null) { if (why !== "event-agent" && why !== "reserved-headroom") await this.#noteHeld(claim, why, heldRecs); continue; }
           this.#start(claim);
           return true;
         }
         this.#advanceRestart();
         if (!this.#restart.admitsNew) return false;
+        // Spec 370 AC-1: no new claim while a pipeline-stopping chain is active or the labels are unknown.
+        if (!this.#priority.mayClaimNew()) return false;
         if (held + this.#activeStanding.size >= slots) return false;
         for (let issue = (await shortlist()).shift(); issue; issue = ranked!.shift()) {
           // Re-checked per issue: a claim that failed after its claim file was written still holds its slot.
           if (this.#stopping || held + this.#activeStanding.size >= slots) return false;
           // Spec 346: an issue whose claim a step of this tick ended, paused or blocked is not claimed in the same tick.
           if (removed.has(issue.number)) continue;
+          if (!this.#priority.mayClaimNew()) return false;
           try {
             // Claim file before the label: a failure in between leaves a claim without in-progress, which the
             // next tick's stale-claim check drops (GitHub wins), never an in-progress label with no claim file.
@@ -1333,12 +1400,15 @@ export class Scheduler {
             // Spec 345 AC-4: the reads above may have outlasted the batch.
             this.#advanceRestart();
             if (!this.#restart.admitsNew) return false;
+            // Spec 370 AC-1: checked again immediately before the claim is committed.
+            if (!this.#priority.mayClaimNew()) return false;
             const state = initialChainState(issue.number, specProblems.get(issue.number) ?? null, ledger, designProblems.get(issue.number) ?? null);
             const c: Claim = {
               issue: issue.number, state, worktree: wt.path,
               started_at: d.now().toISOString(), last_activity_at: d.now().toISOString(), run_id: null,
             };
             await writeClaim(d.paths, c);
+            this.#priority.claimWritten(c, issue.labels.includes(d.cfg.labels.stops_pipeline));
             held++;
             await d.gh.addLabels(issue.number, [CLAIM_LABEL]);
             await record(d.paths, "issue.claimed", d.now(), {}, { issue: issue.number });
@@ -1364,6 +1434,8 @@ export class Scheduler {
         if (!granted) break;
         this.#lastGrant = granted;
       }
+      const summary = this.#priority.summary(heldRecs);
+      if (summary) d.serviceLog.write({ ...summary });
       return info;
     } finally {
       steps.enter("end");
