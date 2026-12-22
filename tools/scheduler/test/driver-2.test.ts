@@ -15,6 +15,7 @@ import { CLOSING_KEYWORD, driveChain, step, type DriverDeps } from "../src/chain
 import { openIndex } from "../src/events/index.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
+import { BUILD_FLOOR_BYTES, BUILD_RESERVE_BYTES, createBuildSpace } from "../src/runner/build-space.ts";
 import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
 import type { Question } from "../src/types.ts";
@@ -2219,5 +2220,85 @@ describe("driver: a run that never started rejects the step (spec 344 AC-6)", ()
     }
     expect(head(t.claim.worktree)).toBe(before);
     expect((await readClaim(t.deps.paths, 7))!.state).toMatchObject({ stage: "review", attempt: 2, rescueRun: true, rescues: 1, history: [] });
+  }, 60_000);
+});
+
+describe("driver: a stage that builds starts only when its volume has room (spec 362)", () => {
+  const floor = BUILD_FLOOR_BYTES;
+  const space = (deps: DriverDeps, free: number) => {
+    deps.freeSpace = async (path) => ({ bytes: path === deps.paths.worktrees ? free : 50 * 2 ** 30, inodes: 100_000 });
+    deps.buildSpace = createBuildSpace({ paths: deps.paths, freeSpace: deps.freeSpace, walk: async () => ({ bytes: 0, cut: false }), now: deps.now, log: deps.log });
+    return deps.buildSpace;
+  };
+  const implementing = (claim: Claim, extra: Partial<Claim> = {}): Claim => at(claim, { stage: "implement", plan: plan as never }, extra);
+
+  it("defers an implement step that does not fit: the exact event, no run, nothing lost (AC-1, AC-4)", async () => {
+    const { deps, claim, paths, pair } = await setup((sha) => ({ implement: [impl(sha)] }));
+    git(pair.repo, "commit", "--allow-empty", "-q", "-m", "marker");
+    git(pair.repo, "push", "-q", "origin", "HEAD:main");
+    const before = head(claim.worktree);
+    const adapter = scriptedAdapter({});
+    deps.adapterFor = () => adapter;
+    const logs: Record<string, unknown>[] = [];
+    deps.log = (r) => { logs.push(r); };
+    deps.now = () => new Date("2026-12-21T12:00:00Z");
+    const bs = space(deps, floor + BUILD_RESERVE_BYTES - 1);
+    const outage = { since: "2026-12-21T10:00:00Z", count: 2, last: "2026-12-21T10:05:00Z", retry_at: "2026-12-21T10:10:00Z", alarmed: false };
+    const c = implementing(claim, { outage });
+    c.state.chainFailures = { count: 2, last: "x" };
+    await writeClaim(paths, c);
+    const r = await step(deps, c);
+    const ev = lastEvent();
+    const until = new Date(deps.now().getTime() + 300_000).toISOString();
+    expect(ev).toEqual({
+      type: "stage_failed", stage: "implement", postpone: true, until,
+      reason: `space: implement needs 8192 MiB, ${Math.floor((floor + BUILD_RESERVE_BYTES - 1) / 2 ** 20)} MiB free, 0 MiB reserved for 0 running builds, floor 2048 MiB`,
+    });
+    expect(logs.find((l) => l.kind === "build-space-defer")).toEqual({
+      kind: "build-space-defer", issue: 7, stage: "implement", free_bytes: floor + BUILD_RESERVE_BYTES - 1, need_bytes: BUILD_RESERVE_BYTES, reserved_bytes: 0, floor_bytes: floor, running: [],
+    });
+    expect(adapter.ran).toEqual([]);
+    expect(readdirSync(paths.runs)).toEqual([]);
+    expect(head(claim.worktree)).toBe(before);
+    expect(r.claim.run_id).toBeNull();
+    expect(r.claim.state).toMatchObject({ attempt: c.state.attempt, fixes: c.state.fixes, chainFailures: c.state.chainFailures });
+    expect(r.claim.outage).toEqual(outage);
+    expect(bs.takeSweepRequest()).toBe(true);
+  }, 60_000);
+
+  it("launches with room, logs build-space-admit, and counts nothing as building after the step, also when the run throws (AC-1, AC-3)", async () => {
+    const { deps, claim, paths } = await setup((sha) => ({ implement: [impl(sha)] }));
+    const logs: Record<string, unknown>[] = [];
+    deps.log = (r) => { logs.push(r); };
+    const bs = space(deps, floor + BUILD_RESERVE_BYTES);
+    const c = implementing(claim);
+    await writeClaim(paths, c);
+    await step(deps, c);
+    expect(logs.find((l) => l.kind === "build-space-admit")).toEqual({ kind: "build-space-admit", issue: 7, stage: "implement", free_bytes: floor + BUILD_RESERVE_BYTES, need_bytes: BUILD_RESERVE_BYTES, reserved_bytes: 0 });
+    const other = await bs.admit(8, "implement", "/wt/8");
+    expect(other).toMatchObject({ admitted: true, running: [] });
+    bs.release(8);
+    // A run that throws releases too.
+    deps.adapterFor = () => { throw new Error("adapter exploded"); };
+    await expect(step(deps, implementing(claim))).rejects.toThrow("adapter exploded");
+    expect(await bs.admit(8, "implement", "/wt/8")).toMatchObject({ running: [] });
+  }, 60_000);
+
+  it("does not ask for a review step or a conversation turn of a building stage (AC-1)", async () => {
+    const { deps, claim, paths, sha } = await setup(() => ({ review: [approve] }), undefined, prBehindMain);
+    const bs = space(deps, 1);
+    const admit = vi.spyOn(bs, "admit");
+    deps.freeSpace = async (path) => ({ bytes: path === deps.paths.worktrees ? 1 : 50 * 2 ** 30, inodes: 100_000 });
+    const c = at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } });
+    await writeClaim(paths, c);
+    await step(deps, c);
+    expect(admit).not.toHaveBeenCalled();
+    const base = implementing(claim).state;
+    const turn = { ...claim, state: { ...base, answer: "Question #1: second", conversation: { asking: "implement" as const, retried: false, next: base, actions: [] } } };
+    expect(turn.state.conversation).toBeTruthy();
+    deps.adapterFor = () => scriptedAdapter({ implement: [settled] });
+    await writeClaim(paths, turn);
+    await step(deps, turn).catch(() => undefined);
+    expect(admit).not.toHaveBeenCalled();
   }, 60_000);
 });

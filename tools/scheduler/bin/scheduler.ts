@@ -23,6 +23,7 @@ import { HostMonitor, logStart, probeHost } from "../src/service/host.ts";
 import { probeHarness } from "../src/service/harness-probe.ts";
 import { claudeLoginExpiry } from "../src/credentials/check.ts";
 import { statfsFreeSpace } from "../src/runner/host-space.ts";
+import { createBuildSpace } from "../src/runner/build-space.ts";
 import { systemdStopUnit, systemdUnitActive } from "../src/service/units.ts";
 import { loadStageDefinitions } from "../src/stages/definition.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -416,8 +417,9 @@ if(cfg.console){
 }else serviceLog.write({kind:'console',status:'off'});
 // Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
 if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec),host);
+const buildSpace = createBuildSpace({ paths, freeSpace: statfsFreeSpace, now: () => new Date(), log: (rec) => serviceLog.write(rec) });
 const scheduler: Scheduler = new Scheduler({
-  cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
+  buildSpace, cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
   unitActive: (unit) => systemdUnitActive(unit, { enabled: cfg.systemd.scope }),

@@ -23,6 +23,7 @@ import type { RequestOutcome } from "../state/questions.ts";
 import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../profiles/resolve.ts";
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
+import { BUILD_DEFER_S, isBuildDefer, isBuildStage, type BuildSpace } from "../runner/build-space.ts";
 import { blocking, modelLimitFallback, planLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
 import { OUTSIDE_CONVERSATION, runStage, type StageOutcome } from "../runner/run.ts";
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
@@ -135,6 +136,8 @@ export interface DriverDeps {
   fetchOrigin: () => Promise<void>;
   /** Spec 059 test seam: reads free space for the pre-flight check; production leaves it unset (statfs). */
   freeSpace?: (path: string) => Promise<FreeSpace>;
+  /** Spec 362: admits a stage that builds only when its volume has room for it; absent means no such check. */
+  buildSpace?: BuildSpace;
   /** Spec 100: the host monitor; absent means no downtime is known. */
   host?: import("../service/host.ts").HostMonitor;
 }
@@ -1154,6 +1157,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   try {
     return await runAgentStageBody(deps, claim, stage, decided);
   } finally {
+    deps.buildSpace?.release(claim.issue);
     if (decided.what !== null) {
       await releaseInFlight(deps.paths, { what: decided.what, stage }).catch((e: Error) => deps.log({ kind: "quota-release-failed", issue: claim.issue, stage, error: e.message }));
     }
@@ -1285,6 +1289,17 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
 
   // Spec 059 AC-3: no run is launched into a full volume; the error is transient, so the loop postpones the claim.
   await checkHostSpace(deps.paths, claim.worktree, { freeSpace: deps.freeSpace, log: deps.log });
+  // Spec 362 AC-1, AC-4: a stage that builds starts only when the volume has room for what it may still write.
+  if (deps.buildSpace && isBuildStage(stage) && !state.conversation) {
+    const r = await deps.buildSpace.admit(claim.issue, stage, claim.worktree);
+    if (!r.admitted) {
+      const until = new Date(deps.now().getTime() + BUILD_DEFER_S * 1000).toISOString();
+      const m = (b: number): number => Math.floor(b / 2 ** 20);
+      deps.log({ kind: "build-space-defer", issue: claim.issue, stage, free_bytes: r.free, need_bytes: r.need, reserved_bytes: r.reserved, floor_bytes: r.floor, running: r.running });
+      return { type: "stage_failed", stage, reason: `space: ${stage} needs ${m(r.need)} MiB, ${m(r.free ?? 0)} MiB free, ${m(r.reserved)} MiB reserved for ${r.running.length} running builds, floor ${m(r.floor)} MiB`, postpone: true, until };
+    }
+    if (r.free !== null) deps.log({ kind: "build-space-admit", issue: claim.issue, stage, free_bytes: r.free, need_bytes: r.need, reserved_bytes: r.reserved });
+  }
   // Spec 205 AC-1: a resumed step fetches and fast-forwards a branch with no work of its own, and notes how its tree stands.
   const resumeTree = state.conversation || state.resumeSession ? await prepareResumedTree(deps, claim, stage) : undefined;
   if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
@@ -2555,7 +2570,7 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   const next = transition(before, event, { designRevisions: deps.cfg.bounds.design_revisions, boardBricks: deps.cfg.bounds.board_bricks });
   // Tm3: a transition that went through is progress: the count of consecutive chain errors starts again.
   // Spec 344 AC-4: a quota postponement is no progress either way; the count stays as it was.
-  const quotaWait = event.type === "stage_failed" && event.postpone === true && event.quota === true;
+  const quotaWait = (event.type === "stage_failed" && event.postpone === true && event.quota === true) || isBuildDefer(event);
   const state = quotaWait || next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
   const actions = next.actions;
   // Spec 015 AC-10: the recorded run is the event's now.
