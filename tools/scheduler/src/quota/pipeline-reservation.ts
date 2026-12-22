@@ -113,7 +113,7 @@ export function reservationFor(inv: Invocation[], costs: Record<string, number[]
   let dropFlight = opts.inFlightStage ?? null;
   let dropRecorded = opts.recordedStage ?? null;
   for (const i of inv) {
-    if (dropFlight && i.stage === dropFlight && i.current) { dropFlight = null; continue; }
+    if (dropFlight && i.stage === dropFlight) { dropFlight = null; continue; }
     if (dropRecorded && i.stage === dropRecorded.stage && (dropRecorded.pass === undefined || dropRecorded.pass === i.pass)) { dropRecorded = null; continue; }
     if (i.harness !== "claude") continue;
     const key = `${i.stage}|${i.model}`;

@@ -2,10 +2,12 @@ import { existsSync, mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
+import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, admitPinnedRun, blocking, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, waitAfterLimit } from "../src/quota/book.ts";
 import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
+import { writeClaim } from "../src/state/claims.ts";
+import { initialChainState } from "../src/chain/machine.ts";
 import type { UsageRecord } from "../src/state/runs.ts";
 
 const SESSION = "You've hit your session limit · resets 8:10am (Europe/Berlin)";
@@ -992,5 +994,95 @@ describe("spec 363 evidence policy", () => {
     for (let day = 14; day <= 20; day++) xs = recordObservation(xs, obs("hit", day, day));
     expect(xs.filter((o) => o.kind === "hit").map((o) => o.spent_usd)).toEqual([16, 17, 18, 19, 20]);
     expect(xs.filter((o) => o.kind === "closed")).toHaveLength(5);
+  });
+});
+
+describe("pipeline-stopper headroom reservation (spec 370 AC-5, AC-6)", () => {
+  const T = at("2026-10-29T06:14:39Z");
+  const FM = "claude-fable-5-2";
+  const stage = (name: string, model = FM, extra = {}) => ({ name, kind: "agent", harness: "claude", model, tier: "strong", ...extra }) as never;
+  const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix"].map((n) => [n, stage(n)])) as never;
+  const ctx = (stoppers: number[]) => ({ stoppers, stages, rescueModel: "claude-fable-5-2" });
+  const hit = { kind: "hit", window_start: "2026-10-24T00:00:00Z", window_end: "2026-10-24T05:00:00Z", observed_at: "2026-10-24T04:00:00Z", spent_usd: 40, model_spend_usd: { [FM]: 40 }, run_id: "h0" };
+  async function world(o: { spent?: number; costs: Record<string, number[]>; flights?: Record<string, string>; capacity?: boolean; stopperStage?: string; stopperPatch?: Record<string, unknown>; stoppers?: number[] }) {
+    const paths = setup(); await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({
+      capacity: o.capacity === false ? [] : [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, costs: o.costs,
+      window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: o.spent ?? 10, model_spend_usd: { [FM]: o.spent ?? 10 } },
+      in_flight: Object.fromEntries(Object.entries(o.flights ?? {}).map(([k, model]) => [k, { model, started_at: T.toISOString(), confirmed: true }])),
+    }));
+    for (const issue of o.stoppers ?? [884]) {
+      const state = { ...initialChainState(issue), stage: o.stopperStage ?? "implement", track: "issue", sensitive: true, ...(o.stopperPatch ?? {}) } as never;
+      await writeClaim(paths, { issue, state, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
+    }
+    return paths;
+  }
+  const costs = (candidate: number) => ({ [`implement|${FM}`]: [12], [`review|${FM}`]: [4], [`plan|${FM}`]: [candidate], [`fix|${FM}`]: [4] });
+  const cand = (paths: ReturnType<typeof setup>, over: Record<string, unknown> = {}, stoppers = [884], what = "issue:3") =>
+    planLaunch(paths, { what, stage: "plan", tier: "strong", harness: "claude", model: FM, ...over, priority: ctx(stoppers) } as never, DEFAULT_QUOTA_PARAMS, T);
+
+  it("holds an $8 candidate at $42 and admits a $6 candidate at exactly $40 (equality admits)", async () => {
+    const flights = { "issue:2|fix": FM };
+    const held = await cand(await world({ costs: costs(8), flights }));
+    expect(held).toMatchObject({ kind: "hold", reason: "reserved-headroom", detail: { spent: 10, in_flight: 4, estimate: 8, capacity: 40, reserved: 20, unknown: [], stoppers: [884] } });
+    const exact = await cand(await world({ costs: costs(6), flights }));
+    expect(exact).toMatchObject({ kind: "run", harness: "claude" });
+  });
+
+  it("holds without a run entry, a deferral key or a quota event, and is an ordinary run without a priority context", async () => {
+    const paths = await world({ costs: costs(8), flights: { "issue:2|fix": FM } });
+    expect(await cand(paths)).toMatchObject({ kind: "hold" });
+    const b = await readBook(paths);
+    expect(Object.keys(b.in_flight)).toEqual(["issue:2|fix"]);
+    expect(b.window!.deferred ?? []).toEqual([]);
+    expect(existsSync(paths.events) ? readdirSync(paths.events) : []).toEqual([]);
+    expect(await planLaunch(paths, { what: "issue:3", stage: "plan", tier: "strong", harness: "claude", model: FM }, DEFAULT_QUOTA_PARAMS, T)).toMatchObject({ kind: "run" });
+  });
+
+  it("removes only the stopper's current invocation when its flight is in the book, and still reserves its later reviews", async () => {
+    // Stopper in review (sensitive): normal + security owed. Its normal review flight is counted once, in flight.
+    const patch = { stopperStage: "review", stopperPatch: { pr: { number: 5, head_sha: "h" } } };
+    const c = { ...costs(8), [`review|${FM}`]: [5] };
+    const withFlight = await cand(await world({ costs: c, spent: 10, flights: { "issue:884|review": FM }, ...patch }));
+    expect(withFlight).toMatchObject({ kind: "run" }); // 10 + 5 + 8 + 5 = 28 <= 40
+    const both = await cand(await world({ costs: { ...c, [`plan|${FM}`]: [20] }, spent: 14, flights: { "issue:884|review": FM }, ...patch }));
+    expect(both).toMatchObject({ kind: "hold", detail: { in_flight: 5, reserved: 5 } }); // 14 + 5 + 20 + 5 = 44 > 40: the security review is still reserved
+  });
+
+  it("counts a standard-tier flight and reports unknown components without inventing a cost", async () => {
+    const partial = { [`implement|${FM}`]: [12], [`plan|${FM}`]: [8] };
+    const r = await cand(await world({ costs: partial, spent: 25 }));
+    expect(r).toMatchObject({ kind: "hold", detail: { reserved: 12, unknown: [`review|${FM}`] } });
+  });
+
+  it("reserves only earlier stoppers for a stopper candidate", async () => {
+    const paths = await world({ costs: costs(18), spent: 5, stoppers: [884, 900] });
+    expect(await cand(paths, {}, [884], "issue:900")).toMatchObject({ kind: "hold", detail: { stoppers: [884] } });
+    expect(await cand(paths, {}, [], "issue:884")).toMatchObject({ kind: "run" });
+  });
+
+  it("is not held with planning off, without capacity, for standard tier, or on a non-Claude decision", async () => {
+    const flights = { "issue:2|fix": FM };
+    expect(await planLaunch(await world({ costs: costs(8), flights }), { what: "issue:3", stage: "plan", tier: "strong", harness: "claude", model: FM, priority: ctx([884]) } as never, { ...DEFAULT_QUOTA_PARAMS, planWindows: false }, T)).toMatchObject({ kind: "run" });
+    expect(await cand(await world({ costs: costs(8), flights, capacity: false }))).toMatchObject({ kind: "run" });
+    expect(await cand(await world({ costs: costs(8), flights }), { tier: "standard" })).toMatchObject({ kind: "run" });
+    expect(await cand(await world({ costs: costs(8), flights }), { harness: "pi", model: "openai/gpt-6.1-sol" })).toMatchObject({ kind: "run", harness: "pi" });
+  });
+
+  it("serializes: two concurrent decisions cannot both take the last headroom", async () => {
+    const paths = await world({ costs: costs(6), spent: 10 });
+    const [a, b] = await Promise.all([cand(paths, {}, [884], "issue:3"), cand(paths, {}, [884], "issue:4")]);
+    // each alone: 10 + 6 + 20 = 36 fits; together 10 + 6 + 6 + 20 = 42 does not
+    expect([a.kind, b.kind].sort()).toEqual(["hold", "run"]);
+  });
+
+  it("applies the gate to a resumed run on the session's own model and writes the unconfirmed flight on admit", async () => {
+    const paths = await world({ costs: costs(8), flights: { "issue:2|fix": FM } });
+    const req = { what: "issue:3", stage: "plan", tier: "strong" as const, harness: "claude" as const, model: FM, priority: ctx([884]) };
+    expect(await admitPinnedRun(paths, req, FM, DEFAULT_QUOTA_PARAMS, T)).toMatchObject({ kind: "hold" });
+    expect(Object.keys((await readBook(paths)).in_flight)).toEqual(["issue:2|fix"]);
+    const ok2 = await world({ costs: costs(6), flights: { "issue:2|fix": FM } });
+    expect(await admitPinnedRun(ok2, req, FM, DEFAULT_QUOTA_PARAMS, T)).toEqual({ kind: "run" });
+    expect((await readBook(ok2)).in_flight["issue:3|plan"]).toMatchObject({ model: FM });
   });
 });
