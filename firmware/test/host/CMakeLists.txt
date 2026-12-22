@@ -153,7 +153,7 @@ add_custom_command(OUTPUT ${FIXTURE_TABLES_C}
 add_custom_target(gen_fixture_tables_c DEPENDS ${FIXTURE_TABLES_C})
 add_library(fixture_tables STATIC ${FIXTURE_TABLES_C})
 add_dependencies(fixture_tables gen_fixture_tables_c)
-target_include_directories(fixture_tables PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+target_include_directories(fixture_tables PUBLIC ${CMAKE_CURRENT_LIST_DIR} ${CORE}/include)
 target_compile_options(fixture_tables PRIVATE ${OURS})
 
 add_executable(test_messages test_messages.c)

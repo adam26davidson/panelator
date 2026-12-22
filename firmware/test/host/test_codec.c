@@ -211,6 +211,176 @@ static void test_mutations_and_truncations(void) {
   }
 }
 
+/* A deliberately simple test encoder: always 32-bit heads, members in reverse wire order. */
+static uint8_t asset_buffer[17000];
+static size_t asset_at;
+
+/* CBOR's independent major type and argument, matching the head notation used by these test cases. */
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+static void asset_head(uint8_t major, uint32_t n) {
+  TEST_ASSERT_LESS_OR_EQUAL_size_t(sizeof asset_buffer, asset_at + 5U);
+  asset_buffer[asset_at++] = (uint8_t)((major << 5U) | 26U);
+  asset_buffer[asset_at++] = (uint8_t)(n >> 24U);
+  asset_buffer[asset_at++] = (uint8_t)(n >> 16U);
+  asset_buffer[asset_at++] = (uint8_t)(n >> 8U);
+  asset_buffer[asset_at++] = (uint8_t)n;
+}
+
+static void asset_text(const char* text) {
+  const size_t n = strlen(text);
+  asset_head(3, (uint32_t)n);
+  TEST_ASSERT_LESS_OR_EQUAL_size_t(sizeof asset_buffer, asset_at + n);
+  for (size_t i = 0; i < n; i++) {
+    asset_buffer[asset_at++] = (uint8_t)text[i];
+  }
+}
+
+static pc_msg_kind_t asset_begin_message(const char* name, const char* hash, uint32_t width, uint32_t frames, uint32_t bytes) {
+  asset_at = 0;
+  asset_head(5, 7);
+  asset_text("sha256");
+  asset_text(hash);
+  asset_text("bytes");
+  asset_head(0, bytes);
+  asset_text("frames");
+  asset_head(0, frames);
+  asset_text("height");
+  asset_head(0, 1);
+  asset_text("width");
+  asset_head(0, width);
+  asset_text("name");
+  asset_text(name);
+  asset_text("type");
+  asset_text("asset_begin");
+  return pc_msg_decode_backend(asset_buffer, asset_at, &msg);
+}
+
+static void test_asset_bounds(void) {
+  const char* hash = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  char name[66];
+  memset(name, 'a', 65);
+  name[64] = '\0';
+  TEST_ASSERT_EQUAL_INT(PC_MSG_OK, asset_begin_message(name, hash, 4096, 1, 12288));
+  name[64] = 'a';
+  name[65] = '\0';
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, asset_begin_message(name, hash, 1, 1, 3));
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, asset_begin_message("a", hash, 4097, 1, 12291));
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, asset_begin_message("a", hash, UINT32_MAX, UINT32_MAX, 3));
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, asset_begin_message("a", hash, 1, 513, 1539));
+  TEST_ASSERT_EQUAL_INT(PC_MSG_OK, asset_begin_message("a", hash, 1, 512, 1536));
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, asset_begin_message("a", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB", 1, 1, 3));
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, asset_begin_message("-a", hash, 1, 1, 3));
+  const uint32_t lengths[] = {0, 1, PC_ASSET_CHUNK_BYTES, PC_ASSET_CHUNK_BYTES + 1U};
+  for (size_t i = 0; i < sizeof lengths / sizeof lengths[0]; i++) {
+    const uint32_t length = lengths[i];
+    asset_at = 0;
+    asset_head(5, 3);
+    asset_text("data");
+    asset_head(2, length);
+    memset(asset_buffer + asset_at, 42, length);
+    asset_at += length;
+    asset_text("offset");
+    asset_head(0, PC_ASSET_MAX_BYTES - 1U);
+    asset_text("type");
+    asset_text("asset_chunk");
+    TEST_ASSERT_EQUAL_INT(length == 0U || length > PC_ASSET_CHUNK_BYTES ? PC_MSG_LIMIT : PC_MSG_OK,
+                          pc_msg_decode_backend(asset_buffer, asset_at, &msg));
+  }
+  /* A duplicate name is a limit, but a mistyped element is shape even in an overlong list. */
+  asset_at = 0;
+  asset_head(5, 2);
+  asset_text("type");
+  asset_text("asset_drop");
+  asset_text("names");
+  asset_head(4, 2);
+  asset_text("a");
+  asset_text("a");
+  TEST_ASSERT_EQUAL_INT(PC_MSG_LIMIT, pc_msg_decode_backend(asset_buffer, asset_at, &msg));
+  asset_buffer[asset_at - 6U] = 0x5a;
+  TEST_ASSERT_EQUAL_INT(PC_MSG_SHAPE, pc_msg_decode_backend(asset_buffer, asset_at, &msg));
+}
+
+static void test_assets_against_the_index(void) {
+  TEST_ASSERT_GREATER_THAN_size_t(0, fx_asset_count);
+  for (size_t i = 0; i < fx_asset_count; i++) {
+    const fx_asset_t* f = &fx_assets[i];
+    const pc_msg_kind_t kind = pc_msg_decode_backend(f->bytes, f->length, &msg);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(f->accept ? "ok" : f->error, pc_msg_kind_name(kind), f->file);
+    if (!f->accept) {
+      continue;
+    }
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(f->type, pc_backend_type_name(msg.type), f->file);
+    if (msg.type == PC_BACKEND_ASSET_BEGIN) {
+      TEST_ASSERT_EQUAL_size_t(strlen(f->name), msg.asset_begin.name.length);
+      TEST_ASSERT_EQUAL_MEMORY(f->name, msg.asset_begin.name.text, msg.asset_begin.name.length);
+      TEST_ASSERT_TRUE(msg.asset_begin.name.text >= (const char*)f->bytes &&
+                       msg.asset_begin.name.text + msg.asset_begin.name.length <= (const char*)f->bytes + f->length);
+      TEST_ASSERT_EQUAL_UINT32(f->width, msg.asset_begin.width);
+      TEST_ASSERT_EQUAL_UINT32(f->height, msg.asset_begin.height);
+      TEST_ASSERT_EQUAL_UINT32(f->frames, msg.asset_begin.frames);
+      TEST_ASSERT_EQUAL_UINT32(f->asset_bytes, msg.asset_begin.bytes);
+      TEST_ASSERT_EQUAL_MEMORY(f->sha256, msg.asset_begin.sha256, 32);
+    } else if (msg.type == PC_BACKEND_ASSET_CHUNK) {
+      TEST_ASSERT_EQUAL_UINT32(f->offset, msg.asset_chunk.offset);
+      TEST_ASSERT_EQUAL_size_t(f->data_length, msg.asset_chunk.length);
+      TEST_ASSERT_EQUAL_MEMORY(f->data, msg.asset_chunk.data, f->data_length);
+      TEST_ASSERT_TRUE(msg.asset_chunk.data >= f->bytes && msg.asset_chunk.data + msg.asset_chunk.length <= f->bytes + f->length);
+    } else {
+      TEST_ASSERT_EQUAL_size_t(f->count, msg.asset_drop.count);
+      for (size_t k = 0; k < f->count; k++) {
+        TEST_ASSERT_EQUAL_size_t(strlen(f->names[k]), msg.asset_drop.names[k].length);
+        TEST_ASSERT_EQUAL_MEMORY(f->names[k], msg.asset_drop.names[k].text, msg.asset_drop.names[k].length);
+      }
+    }
+  }
+}
+
+static void test_asset_results_against_the_index(void) {
+  TEST_ASSERT_GREATER_THAN_size_t(0, fx_asset_result_count);
+  for (size_t i = 0; i < fx_asset_result_count; i++) {
+    const fx_asset_result_t* f = &fx_asset_results[i];
+    pc_asset_result_t result = PC_ASSET_STORED;
+    while (result < PC_ASSET_FAILED && strcmp(pc_asset_result_name(result), f->result) != 0) {
+      result++;
+    }
+    uint8_t out[160];
+    const size_t n = pc_msg_encode_asset_result(f->name, result, out, sizeof out);
+    TEST_ASSERT_EQUAL_size_t(f->length, n);
+    TEST_ASSERT_EQUAL_MEMORY(f->bytes, out, n);
+    memset(out, 0x55, sizeof out);
+    TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_asset_result(f->name, result, out, n - 1U));
+    for (size_t k = 0; k < sizeof out; k++) {
+      TEST_ASSERT_EQUAL_UINT8(0x55, out[k]);
+    }
+  }
+}
+
+static void test_asset_mutations_and_truncations(void) {
+  for (size_t i = 0; i < fx_asset_count; i++) {
+    const fx_asset_t* f = &fx_assets[i];
+    if (!f->accept) {
+      continue;
+    }
+    uint8_t* copy = malloc(f->length);
+    TEST_ASSERT_NOT_NULL(copy);
+    for (size_t cut = 0; cut < f->length; cut++) {
+      uint8_t* exact = malloc(cut == 0U ? 1U : cut);
+      TEST_ASSERT_NOT_NULL(exact);
+      memcpy(exact, f->bytes, cut);
+      TEST_ASSERT_EQUAL_INT_MESSAGE(PC_MSG_MALFORMED, pc_msg_decode_backend(exact, cut, &msg), f->file);
+      free(exact);
+    }
+    for (size_t at = 0; at < f->length; at++) {
+      for (unsigned v = 0; v < 256U; v++) {
+        memcpy(copy, f->bytes, f->length);
+        copy[at] = (uint8_t)v;
+        TEST_ASSERT_TRUE(pc_msg_decode_backend(copy, f->length, &msg) <= PC_MSG_LIMIT);
+      }
+    }
+    free(copy);
+  }
+}
+
 static uint32_t rng_state = 0x2545f491U;
 
 static uint32_t next_random(void) {
@@ -231,7 +401,10 @@ static void test_random_inputs(void) {
     /* Two starts in three from a real message, so that the walk gets past the first bytes. */
     if (n % 3U != 0U && size > 0U) {
       const fx_backend_t* f = &fx_backends[n % fx_backend_count];
-      memcpy(buffer, f->bytes, size < f->length ? size : f->length);
+      const fx_asset_t* a = &fx_assets[n % fx_asset_count];
+      const uint8_t* bytes = n % 2U == 0U ? f->bytes : a->bytes;
+      const size_t length = n % 2U == 0U ? f->length : a->length;
+      memcpy(buffer, bytes, size < length ? size : length);
       if (n % 3U == 2U && size > 0U) {
         buffer[next_random() % size] = (uint8_t)next_random();
       }
@@ -296,6 +469,10 @@ static void test_base64url_refusals(void) {
 
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_asset_bounds);
+  RUN_TEST(test_assets_against_the_index);
+  RUN_TEST(test_asset_results_against_the_index);
+  RUN_TEST(test_asset_mutations_and_truncations);
   RUN_TEST(test_tables_hold_what_the_tests_need);
   RUN_TEST(test_backend_fixtures_against_the_index);
   RUN_TEST(test_config_push_fixtures_through_the_one_decoder);

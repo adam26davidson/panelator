@@ -49,8 +49,6 @@ TIME_PREFIX = "time-"
 # The board's reports (spec 348 AC-2): the firmware has no encoder for them yet, and every other accepted board message
 # but `auth` is read as a hello. firmware-widget-storage-logs-and-overruns removes this exception.
 REPORT_PREFIXES = ("widget-logs", "widget-error")
-# The firmware has no decoder for the asset messages yet (spec 349 AC-4); firmware-assets removes this.
-ASSET_PREFIXES = ("asset-", "hello-assets")
 
 
 def rows(fixtures):
@@ -60,8 +58,6 @@ def rows(fixtures):
         if entry["schema"] not in (BACKEND, BOARD) or not entry["file"].endswith(".cbor"):
             continue
         if entry["schema"] == BOARD and entry["file"].startswith(REPORT_PREFIXES):
-            continue
-        if entry["file"].startswith(ASSET_PREFIXES):
             continue
         result.append(entry)
     return result
@@ -191,6 +187,8 @@ def generate(directory, vectors=None, tz_vectors=None):
     backends = []  # the messages spec 232 added, read by the one decoder (spec 235 AC-4)
     auths = []
     times = []  # the `time` message (spec 247 AC-2)
+    assets = []
+    asset_results = []
     for entry in rows({"entries": index["fixtures"]}):
         with open(os.path.join(directory, entry["file"]), "rb") as f:
             data = f.read()
@@ -200,6 +198,27 @@ def generate(directory, vectors=None, tz_vectors=None):
             continue  # a rejected board message is not for the encoders
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
         error = entry.get("error", "")
+        if entry["file"].startswith("asset-"):
+            value = {}
+            if accept:
+                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
+                    value = json.load(f)
+            if entry["schema"] == BOARD:
+                asset_results.append('{%s,bytes_%s,sizeof(bytes_%s),%s,%s}' % (
+                    c_text(entry["file"]), ident, ident, c_text(value["name"]), c_text(value["result"])))
+                continue
+            text = value.get("data", "")
+            data = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+            lines.append("static const uint8_t data_%s[] = %s;" % (ident, c_bytes(data)))
+            names = value.get("names", [])
+            lines.append("static const char* const names_%s[] = {%s};" % (
+                ident, ",".join(c_text(n) for n in names) or "NULL"))
+            assets.append('{%s,bytes_%s,sizeof(bytes_%s),%d,%s,%s,%s,%d,%d,%d,%d,%s,%d,data_%s,%d,names_%s,%d}' % (
+                c_text(entry["file"]), ident, ident, int(accept), c_text(error), c_text(value.get("type", "")),
+                c_text(value.get("name", "")), value.get("width", 0), value.get("height", 0), value.get("frames", 0),
+                value.get("bytes", 0), c_bytes(b64url_bytes(value["sha256"], 32) if "sha256" in value else bytes(32)),
+                value.get("offset", 0), ident, len(data), ident, len(names)))
+            continue
         if entry["file"].startswith(TIME_PREFIX):
             unix_ms, zone, rule = 0, "", ""
             if accept:
@@ -287,8 +306,11 @@ def generate(directory, vectors=None, tz_vectors=None):
         elif accept:
             with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
                 value = json.load(f)
+            inventory = value.get("assets", [])
+            lines.append("static const pc_asset_inventory_entry_t inventory_%s[] = {%s};" % (
+                ident, ",".join("{%s,%d}" % (c_text(a["name"]), a["bytes"]) for a in inventory) or "{0}"))
             hellos.append(
-                '{"%s",bytes_%s,sizeof(bytes_%s),%s,%d,%d}'
+                '{"%s",bytes_%s,sizeof(bytes_%s),%s,%d,%d,%d,{inventory_%s,%d}}'
                 % (
                     entry["file"],
                     ident,
@@ -296,6 +318,9 @@ def generate(directory, vectors=None, tz_vectors=None):
                     c_text(value["firmware_version"]),
                     value["panel"]["width"],
                     value["panel"]["height"],
+                    int("assets" in value),
+                    ident,
+                    len(inventory),
                 )
             )
     lines.append("const fx_push_t fx_pushes[] = {%s};" % ",".join(pushes or ["{0}"]))
@@ -308,6 +333,10 @@ def generate(directory, vectors=None, tz_vectors=None):
     lines.append("const size_t fx_auth_count = %d;" % len(auths))
     lines.append("const fx_time_t fx_times[] = {%s};" % ",".join(times or ["{0}"]))
     lines.append("const size_t fx_time_count = %d;" % len(times))
+    lines.append("const fx_asset_t fx_assets[] = {%s};" % ",".join(assets or ["{0}"]))
+    lines.append("const size_t fx_asset_count = %d;" % len(assets))
+    lines.append("const fx_asset_result_t fx_asset_results[] = {%s};" % ",".join(asset_results or ["{0}"]))
+    lines.append("const size_t fx_asset_result_count = %d;" % len(asset_results))
     lines.extend(tz_cases(tz_vectors))
     if vectors is not None:
         lines.extend(scene_cases(directory, vectors))

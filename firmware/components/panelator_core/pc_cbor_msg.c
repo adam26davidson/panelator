@@ -485,7 +485,10 @@ typedef struct {
 
 static void put_byte(writer_t* w, uint8_t b) {
   if (w->ok && w->at < w->capacity) {
-    w->out[w->at++] = b;
+    if (w->out != NULL) {
+      w->out[w->at] = b;
+    }
+    w->at++;
   } else {
     w->ok = false;
   }
@@ -497,8 +500,14 @@ static void put_head(writer_t* w, uint8_t major, uint32_t value) {
   } else if (value <= UINT8_MAX) {
     put_byte(w, (uint8_t)((major << 5U) | 24U));
     put_byte(w, (uint8_t)value);
-  } else {
+  } else if (value <= UINT16_MAX) {
     put_byte(w, (uint8_t)((major << 5U) | 25U));
+    put_byte(w, (uint8_t)(value >> 8U));
+    put_byte(w, (uint8_t)value);
+  } else {
+    put_byte(w, (uint8_t)((major << 5U) | 26U));
+    put_byte(w, (uint8_t)(value >> 24U));
+    put_byte(w, (uint8_t)(value >> 16U));
     put_byte(w, (uint8_t)(value >> 8U));
     put_byte(w, (uint8_t)value);
   }
@@ -512,7 +521,44 @@ static void put_text(writer_t* w, const char* s) {
   }
 }
 
-size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height, uint8_t* out, size_t capacity) {
+static bool asset_c_name_valid(const char* name) {
+  if (name == NULL) {
+    return false;
+  }
+  size_t n = 0;
+  while (n <= PC_ASSET_NAME_MAX && name[n] != '\0') {
+    n++;
+  }
+  return pc_asset_name_valid(name, n);
+}
+
+static void put_hello(writer_t* w, const char* version, uint32_t width, uint32_t height, const pc_asset_inventory_t* inventory) {
+  put_head(w, MAJOR_MAP, inventory == NULL ? 3U : 4U);
+  put_text(w, "type");
+  put_text(w, "hello");
+  put_text(w, "firmware_version");
+  put_text(w, version);
+  put_text(w, "panel");
+  put_head(w, MAJOR_MAP, 2U);
+  put_text(w, "width");
+  put_head(w, MAJOR_UINT, width);
+  put_text(w, "height");
+  put_head(w, MAJOR_UINT, height);
+  if (inventory != NULL) {
+    put_text(w, "assets");
+    put_head(w, MAJOR_ARRAY, (uint32_t)inventory->count);
+    for (size_t i = 0; i < inventory->count; i++) {
+      put_head(w, MAJOR_MAP, 2U);
+      put_text(w, "name");
+      put_text(w, inventory->entries[i].name);
+      put_text(w, "bytes");
+      put_head(w, MAJOR_UINT, inventory->entries[i].bytes);
+    }
+  }
+}
+
+size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height, const pc_asset_inventory_t* inventory, uint8_t* out,
+                           size_t capacity) {
   if (version == NULL || out == NULL || width < 1U || width > PC_MSG_MAX_PANEL_SIDE || height < 1U || height > PC_MSG_MAX_PANEL_SIDE) {
     return 0;
   }
@@ -526,20 +572,51 @@ size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height,
   if (vlen < 1U || vlen > PC_MSG_MAX_VERSION) {
     return 0;
   }
-  /* Written into a scratch copy, so that a buffer too small is left untouched. */
-  uint8_t scratch[160];
+  if (inventory != NULL) {
+    if (inventory->count > PC_ASSET_MAX_HELD || (inventory->count > 0U && inventory->entries == NULL)) {
+      return 0;
+    }
+    for (size_t i = 0; i < inventory->count; i++) {
+      const pc_asset_inventory_entry_t* e = &inventory->entries[i];
+      if (!asset_c_name_valid(e->name) || e->bytes == 0U || e->bytes > PC_ASSET_MAX_BYTES) {
+        return 0;
+      }
+      for (size_t j = 0; j < i; j++) {
+        if (strcmp(e->name, inventory->entries[j].name) == 0) {
+          return 0;
+        }
+      }
+    }
+  }
+  /* Count first, avoiding both partial output and an inventory-sized stack copy. */
+  writer_t count = {.out = NULL, .capacity = SIZE_MAX, .at = 0, .ok = true};
+  put_hello(&count, version, width, height, inventory);
+  if (!count.ok || count.at > capacity) {
+    return 0;
+  }
+  writer_t w = {.out = out, .capacity = capacity, .at = 0, .ok = true};
+  put_hello(&w, version, width, height, inventory);
+  return w.at;
+}
+
+const char* pc_asset_result_name(pc_asset_result_t result) {
+  static const char* const names[] = {"stored", "no_space", "corrupt", "failed"};
+  return (int)result < 0 || result > PC_ASSET_FAILED ? "unknown" : names[result];
+}
+
+size_t pc_msg_encode_asset_result(const char* name, pc_asset_result_t result, uint8_t* out, size_t capacity) {
+  if (!asset_c_name_valid(name) || (int)result < 0 || result > PC_ASSET_FAILED || out == NULL) {
+    return 0;
+  }
+  uint8_t scratch[128];
   writer_t w = {.out = scratch, .capacity = sizeof scratch, .at = 0, .ok = true};
   put_head(&w, MAJOR_MAP, 3U);
   put_text(&w, "type");
-  put_text(&w, "hello");
-  put_text(&w, "firmware_version");
-  put_text(&w, version);
-  put_text(&w, "panel");
-  put_head(&w, MAJOR_MAP, 2U);
-  put_text(&w, "width");
-  put_head(&w, MAJOR_UINT, width);
-  put_text(&w, "height");
-  put_head(&w, MAJOR_UINT, height);
+  put_text(&w, "asset_result");
+  put_text(&w, "name");
+  put_text(&w, name);
+  put_text(&w, "result");
+  put_text(&w, pc_asset_result_name(result));
   if (!w.ok || w.at > capacity) {
     return 0;
   }
@@ -574,7 +651,8 @@ size_t pc_msg_encode_auth(const uint8_t point[PC_MSG_POINT_BYTES], const uint8_t
   return w.at;
 }
 
-static const char* const backend_names[] = {"config_push", "challenge", "claim_code", "claimed", "factory_reset", "time"};
+static const char* const backend_names[] = {"config_push", "challenge",   "claim_code",  "claimed",   "factory_reset",
+                                            "time",        "asset_begin", "asset_chunk", "asset_drop"};
 
 const char* pc_backend_type_name(pc_backend_type_t type) {
   return (int)type < 0 || (size_t)type >= sizeof backend_names / sizeof backend_names[0] ? "unknown" : backend_names[type];
@@ -690,11 +768,133 @@ static pc_msg_kind_t decode_time(const cursor_t* c, pc_backend_msg_t* msg) {
   return PC_MSG_OK;
 }
 
+/* Read an integer's type separately from its bounds, without narrowing first. */
+static pc_msg_kind_t asset_uint(cursor_t* c, uint32_t lo, uint32_t hi, uint32_t* out) {
+  uint8_t major = 0;
+  uint64_t value = 0;
+  if (!read_head(c, &major, &value) || (major != MAJOR_UINT && major != MAJOR_NEGINT)) {
+    return PC_MSG_SHAPE;
+  }
+  if (major == MAJOR_NEGINT || value < lo || value > hi) {
+    return PC_MSG_LIMIT;
+  }
+  *out = (uint32_t)value;
+  return PC_MSG_OK;
+}
+
+static pc_msg_kind_t decode_asset_begin(const cursor_t* c, pc_asset_begin_t* begin) {
+  static const char* const names[] = {"type", "name", "width", "height", "frames", "bytes", "sha256"};
+  cursor_t map = *c;
+  size_t where[7] = {0};
+  if (!read_members(&map, names, 7, where)) {
+    return PC_MSG_SHAPE;
+  }
+  cursor_t name = at_position(c, where[1]);
+  cursor_t hash = at_position(c, where[6]);
+  pc_text_t sha = {NULL, 0};
+  if (!read_text(&name, &begin->name) || !read_text(&hash, &sha)) {
+    return PC_MSG_SHAPE;
+  }
+  uint32_t* const numbers[] = {&begin->width, &begin->height, &begin->frames, &begin->bytes};
+  const uint32_t maxima[] = {4096, 4096, PC_ASSET_MAX_FRAMES, PC_ASSET_MAX_BYTES};
+  pc_msg_kind_t kind = PC_MSG_OK;
+  for (size_t i = 0; i < 4U; i++) {
+    cursor_t number = at_position(c, where[i + 2U]);
+    const pc_msg_kind_t k = asset_uint(&number, 1, maxima[i], numbers[i]);
+    if (k == PC_MSG_SHAPE) {
+      return k;
+    }
+    if (k != PC_MSG_OK) {
+      kind = k;
+    }
+  }
+  uint32_t bytes = 0;
+  if (kind != PC_MSG_OK || !pc_asset_name_valid(begin->name.text, begin->name.length) ||
+      !pc_base64url_decode(sha.text, sha.length, begin->sha256, sizeof begin->sha256) ||
+      !pc_asset_size(begin->width, begin->height, begin->frames, &bytes) || bytes != begin->bytes) {
+    return PC_MSG_LIMIT;
+  }
+  return PC_MSG_OK;
+}
+
+static pc_msg_kind_t decode_asset_chunk(const cursor_t* c, pc_asset_chunk_t* chunk) {
+  static const char* const names[] = {"type", "offset", "data"};
+  cursor_t map = *c;
+  size_t where[3] = {0};
+  if (!read_members(&map, names, 3, where)) {
+    return PC_MSG_SHAPE;
+  }
+  cursor_t offset = at_position(c, where[1]);
+  cursor_t data = at_position(c, where[2]);
+  uint8_t major = 0;
+  uint64_t length = 0;
+  if (!read_head(&data, &major, &length) || major != 2U || length > data.size - data.at) {
+    return PC_MSG_SHAPE;
+  }
+  const pc_msg_kind_t kind = asset_uint(&offset, 0, PC_ASSET_MAX_BYTES - 1U, &chunk->offset);
+  if (kind != PC_MSG_OK) {
+    return kind;
+  }
+  if (length == 0U || length > PC_ASSET_CHUNK_BYTES) {
+    return PC_MSG_LIMIT;
+  }
+  chunk->data = data.data + data.at;
+  chunk->length = (size_t)length;
+  return PC_MSG_OK;
+}
+
+static pc_msg_kind_t decode_asset_drop(const cursor_t* c, pc_asset_drop_t* drop) {
+  static const char* const names[] = {"type", "names"};
+  cursor_t map = *c;
+  size_t where[2] = {0};
+  if (!read_members(&map, names, 2, where)) {
+    return PC_MSG_SHAPE;
+  }
+  cursor_t list = at_position(c, where[1]);
+  uint8_t major = 0;
+  uint64_t count = 0;
+  if (!read_head(&list, &major, &count) || major != MAJOR_ARRAY) {
+    return PC_MSG_SHAPE;
+  }
+  bool limit = count == 0U || count > PC_ASSET_MAX_HELD;
+  for (uint64_t i = 0; i < count; i++) {
+    pc_text_t name = {NULL, 0};
+    if (!read_text(&list, &name)) {
+      return PC_MSG_SHAPE;
+    }
+    if (!pc_asset_name_valid(name.text, name.length)) {
+      limit = true;
+    }
+    if (i < PC_ASSET_MAX_HELD) {
+      for (size_t j = 0; j < (size_t)i; j++) {
+        if (same_text(&name, &drop->names[j])) {
+          limit = true;
+        }
+      }
+      drop->names[i] = name;
+    }
+  }
+  if (limit) {
+    return PC_MSG_LIMIT;
+  }
+  drop->count = (size_t)count;
+  return PC_MSG_OK;
+}
+
 static pc_msg_kind_t decode_variant(const cursor_t* c, pc_backend_type_t type, pc_backend_msg_t* msg) {
   static const char* const members[] = {NULL, "nonce", "code", "name", NULL, NULL};
   msg->type = type; /* so that a refusal can be told by the type that was named */
   if (type == PC_BACKEND_TIME) {
     return decode_time(c, msg);
+  }
+  if (type == PC_BACKEND_ASSET_BEGIN) {
+    return decode_asset_begin(c, &msg->asset_begin);
+  }
+  if (type == PC_BACKEND_ASSET_CHUNK) {
+    return decode_asset_chunk(c, &msg->asset_chunk);
+  }
+  if (type == PC_BACKEND_ASSET_DROP) {
+    return decode_asset_drop(c, &msg->asset_drop);
   }
   pc_text_t name = {NULL, 0};
   pc_text_t text = {NULL, 0};

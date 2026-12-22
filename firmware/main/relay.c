@@ -689,7 +689,7 @@ static bool send_hello(const link_t* link) {
   (void)snprintf(version, sizeof version, "0.0.0-dev+g%.40s", PANELATOR_COMMIT);
   const pc_panel_config_t panel = panel_config_from_build();
   uint8_t frame[160];
-  const size_t length = pc_msg_encode_hello(version, pc_panel_fb_width(&panel), panel.height, frame, sizeof frame);
+  const size_t length = pc_msg_encode_hello(version, pc_panel_fb_width(&panel), panel.height, NULL, frame, sizeof frame);
   if (length == 0U || !send_frame(link, WS_TRANSPORT_OPCODES_BINARY, frame, length)) {
     return false;
   }
