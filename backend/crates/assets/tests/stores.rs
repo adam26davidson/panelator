@@ -27,16 +27,57 @@ struct Bucket {
     calls: Mutex<u32>,
 }
 
+fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
+    ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key), data)
+        .as_ref()
+        .to_vec()
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Recomputes AWS Signature Version 4 from what arrived, by the published algorithm.
+fn signature_is_right(req: &Request<Incoming>, secret: &str) -> bool {
+    let h = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
+    let Some(auth) = h("authorization") else {
+        return false;
+    };
+    let Some(rest) = auth.strip_prefix("AWS4-HMAC-SHA256 Credential=") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split(", ").collect();
+    let [cred, signed, sig] = parts[..] else {
+        return false;
+    };
+    let scope = cred.split_once('/').unwrap().1;
+    let signed = signed.strip_prefix("SignedHeaders=").unwrap();
+    let sig = sig.strip_prefix("Signature=").unwrap();
+    let mut canonical = format!("{}\n{}\n\n", req.method(), req.uri().path());
+    for name in signed.split(';') {
+        canonical += &format!("{name}:{}\n", h(name).unwrap_or("").trim());
+    }
+    let payload = h("x-amz-content-sha256").unwrap_or("");
+    canonical += &format!("\n{signed}\n{payload}");
+    let stamp = h("x-amz-date").unwrap_or("");
+    let to_sign = format!(
+        "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
+        hex(ring::digest::digest(&ring::digest::SHA256, canonical.as_bytes()).as_ref())
+    );
+    // The scope is date/region/service/aws4_request, each step keyed by the one before.
+    let mut key = format!("AWS4{secret}").into_bytes();
+    for part in scope.split('/') {
+        key = hmac(&key, part.as_bytes());
+    }
+    hex(&hmac(&key, to_sign.as_bytes())) == sig
+}
+
 async fn serve(
     bucket: Arc<Bucket>,
     req: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     *bucket.calls.lock().unwrap() += 1;
-    let signed = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("AWS4-HMAC-SHA256 Credential=") && v.contains("Signature="));
+    let signed = signature_is_right(&req, "secret");
     if !signed {
         *bucket.unsigned.lock().unwrap() += 1;
         return Ok(Response::builder()
@@ -134,6 +175,13 @@ async fn serve(
 }
 
 async fn s3() -> (S3Store, Arc<Bucket>) {
+    s3_with(Some(("AKIDEXAMPLE".into(), "secret".into())), None).await
+}
+
+async fn s3_with(
+    credentials: Option<(String, String)>,
+    metadata: Option<String>,
+) -> (S3Store, Arc<Bucket>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr: SocketAddr = listener.local_addr().unwrap();
     let bucket = Arc::new(Bucket::default());
@@ -154,7 +202,8 @@ async fn s3() -> (S3Store, Arc<Bucket>) {
         bucket: "assets".into(),
         region: "us-east-1".into(),
         endpoint: Some(format!("http://{addr}")),
-        credentials: Some(("AKIDEXAMPLE".into(), "secret".into())),
+        credentials,
+        metadata_endpoint: metadata,
     })
     .unwrap();
     (store, bucket)
@@ -266,4 +315,66 @@ async fn an_unwritable_directory_is_refused() {
     let file = dir.path().join("a-file");
     std::fs::write(&file, b"x").unwrap();
     assert!(FileStore::open(file.join("below")).await.is_err());
+}
+
+#[tokio::test]
+async fn credentials_come_from_the_instance_role_and_are_renewed() {
+    // A loopback metadata service (IMDSv2): a token, the role's name, and its credentials.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let meta: SocketAddr = listener.local_addr().unwrap();
+    let hits = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = hits.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let svc = hyper::service::service_fn(move |r: Request<Incoming>| {
+                    let seen = seen.clone();
+                    async move {
+                        let path = r.uri().path().to_owned();
+                        seen.lock().unwrap().push(format!("{} {path}", r.method()));
+                        let ok = r.method() == Method::PUT
+                            || r.headers()
+                                .get("x-aws-ec2-metadata-token")
+                                .map(|v| v.as_bytes())
+                                == Some(b"tok");
+                        let body = if !ok {
+                            String::new()
+                        } else if path == "/latest/api/token" {
+                            "tok".into()
+                        } else if path.ends_with("security-credentials/") {
+                            "role\n".into()
+                        } else {
+                            // Already inside the renewal window, so every call fetches again.
+                            r#"{"AccessKeyId":"ROLEID","SecretAccessKey":"secret","Token":"t","Expiration":"2020-01-01T00:00:00Z"}"#.into()
+                        };
+                        let status = if ok { 200 } else { 401 };
+                        Ok::<_, Infallible>(
+                            Response::builder()
+                                .status(status)
+                                .body(Full::<Bytes>::from(body))
+                                .unwrap(),
+                        )
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), svc)
+                    .await;
+            });
+        }
+    });
+    let (store, bucket) = s3_with(None, Some(format!("http://{meta}"))).await;
+    let k = key("2b1d1c1e-5a0b-4f0e-9d52-0c7a4f7f2b11");
+    store.put(&k, Bytes::from_static(b"x")).await.unwrap();
+    store.delete(&k).await.unwrap();
+    assert_eq!(*bucket.unsigned.lock().unwrap(), 0);
+    let hits = hits.lock().unwrap().clone();
+    assert_eq!(
+        hits.iter()
+            .filter(|h| h.starts_with("PUT /latest/api/token"))
+            .count(),
+        2,
+        "expired credentials are fetched again: {hits:?}"
+    );
 }

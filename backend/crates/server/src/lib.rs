@@ -203,6 +203,7 @@ async fn open_assets(
             region,
             endpoint,
             credentials: None,
+            metadata_endpoint: None,
         })
         .map_err(|e| format!("--asset-s3-bucket: {e}"))?;
         return Ok(Some(Arc::new(store)));
