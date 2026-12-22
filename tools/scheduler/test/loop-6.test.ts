@@ -11,7 +11,7 @@ import { recordDowntime } from "../src/service/host.ts";
 import { openIndex } from "../src/events/index.ts";
 import { listClaims, readClaim, writeClaim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
-import { initialChainState } from "../src/chain/machine.ts";
+import { initialChainState, transition } from "../src/chain/machine.ts";
 import type { Claim } from "../src/state/claims.ts";
 import { applyActions } from "../src/chain/driver.ts";
 import { listBlocked, writeBlocked, type BlockedRecord } from "../src/state/blocked.ts";
@@ -993,18 +993,23 @@ describe("Scheduler.tick: pipeline-stopping restart and liveness cases (spec 370
   it("after a restart, the labelled pending-answer claim's answer is applied and served before a lower-numbered ordinary claim and a due standing run (AC-2, AC-8)", async () => {
     const run = async (label: boolean) => {
       const seen: [number, string | undefined][] = [];
+      const stages: string[] = [];
       const log = grantLog();
       const driveApplying = async (_d: unknown, claim: Claim) => {
         seen.push([claim.issue, claim.pendingEvent?.type]);
         await log.hold(`chain:${claim.issue}`);
-        // the driver's first step applies the event and saves the claim without it
-        const { pendingEvent: _applied, ...rest } = claim;
-        await writeClaim(h.paths, rest);
-        return rest;
+        // the driver's first step applies the event through the machine's own answered transition
+        const { pendingEvent, ...rest } = claim;
+        const moved = transition(rest.state, pendingEvent!, { designRevisions: 3, boardBricks: 3 });
+        stages.push(moved.state.stage);
+        const next = { ...rest, state: moved.state };
+        await writeClaim(h.paths, next);
+        return next;
       };
       const h = await setup(routes([issue(3, ["validated", "class:product", ...(label ? [STOP] : [])])], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])], 2: ["validated", "in-progress"] }), 1, driveApplying);
       await claimAt(h, 2, { started_at: "2026-10-12T10:00:00Z" });
-      await claimAt(h, 3, { pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 5 } });
+      // a valid paused claim: the asking stage and its question, so the production answered transition accepts the event
+      await claimAt(h, 3, { state: { ...pausedState(), ...initialChainState(3), stage: "paused", askingStage: "plan", question: pausedState().question }, pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 5 } });
       await withStanding(h, log, true);
       // the old scheduler is discarded; a fresh one over the same claims, labels and due standing agent takes the slot
       const fresh = h.watch(new Scheduler(h.deps, { driveChain: driveApplying }));
@@ -1013,7 +1018,7 @@ describe("Scheduler.tick: pipeline-stopping restart and liveness cases (spec 370
       const grants = [...log.grants];
       await log.release("chain:3", fresh);
       const applied = (await readClaim(h.paths, 3))?.pendingEvent ?? null;
-      return { seen, grants, standing: t.standing, applied };
+      return { seen, grants, standing: t.standing, applied, stages };
     };
     for (const label of [true, false]) {
       const r = await run(label);
@@ -1022,6 +1027,8 @@ describe("Scheduler.tick: pipeline-stopping restart and liveness cases (spec 370
       expect(r.grants).toEqual(["chain:3"]);
       expect(r.standing).toEqual([]);
       expect(r.applied).toBeNull();
+      // the real transition ran: the claim left `paused`
+      expect(r.stages).toEqual(["spec"]); // a product answer is recorded by the spec stage
     }
   }, 60_000);
 

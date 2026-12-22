@@ -651,7 +651,7 @@ export class Scheduler {
     if (!def) return false;
     try {
       const model = claim.state.resumeSession?.model ?? def.model;
-      return await headroomHeldNow(d.paths, { what: `issue:${claim.issue}`, stage, tier: def.tier, harness: def.harness, model, priority: { stoppers, stages: d.stages, rescueModel: d.cfg.rescue_model } }, model, await quotaParams(d.parameters), now);
+      return await headroomHeldNow(d.paths, { what: `issue:${claim.issue}`, stage, tier: def.tier, harness: def.harness, model, priority: { stoppers, stages: d.stages, rescueModel: d.cfg.rescue_model } }, model, await quotaParams(d.parameters), now, claim);
     } catch {
       return true;
     }
@@ -680,8 +680,8 @@ export class Scheduler {
     // protection no longer causes ends now; downtime inside a hold is excluded once (the union of both).
     const lastDate = new Date(last);
     if (claim.priority_hold?.held_since != null && !(await this.#stillHeld(claim, now))) {
-      const since = new Date(claim.priority_hold.held_since);
-      claim = endHold(claim, now, d.host!.downtimeMs(since.getTime() > lastDate.getTime() ? since.toISOString() : last, now.getTime()));
+      // The interval is kept whole: `heldMs` removes the downtime inside its part after the anchor itself.
+      claim = endHold(claim, now);
       await writeClaim(d.paths, claim);
     }
     const downtimeMs = d.host!.downtimeMs(last, now.getTime()) + heldMs(claim, lastDate, now, (from, to) => d.host!.downtimeMs(from.toISOString(), to.getTime()));

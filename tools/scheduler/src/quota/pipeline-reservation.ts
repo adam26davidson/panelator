@@ -29,9 +29,11 @@ export interface InventoryInput {
   route: Route;
   /** A persisted owed invocation (a held fallback or fresh run) that matches the current stage and attempt: it is what runs next. */
   pending?: { stage: string; attempt: number; model: string; harness: string } | null;
+  /** The claim's persisted, not yet applied event: a paused claim with `answered`, a blocked one with `unblocked`. */
+  pendingEvent?: { type: string } | null;
 }
 
-type Step = { stage: AgentStageName; pass?: "normal" | "security"; /** After the current track's own work: a later track of the chain. */ later?: boolean };
+type Step = { stage: AgentStageName; pass?: "normal" | "security"; /** A rescue run: the rescue model, as `run` makes of a fix while a rescue is active on the issue branch. */ rescue?: boolean; /** After the current track's own work: a later track of the chain. */ later?: boolean };
 
 const harnessOf = (model: string): "claude" | "pi" => (model.includes("/") ? "pi" : "claude");
 
@@ -39,7 +41,7 @@ const harnessOf = (model: string): "claude" | "pi" => (model.includes("/") ? "pi
  * Whether the stored sensitivity describes this PR's head: the verify that reads it for a head comes before the review of
  * that head, and an approval is bound to its head. In any other state `sensitive` may be an initial or previous head's value.
  */
-const sensitivityCurrent = (s: ChainState, a: { normal: boolean } | null): boolean => s.stage === "review" || !!a?.normal;
+const sensitivityCurrent = (s: ChainState, a: { normal: boolean } | null): boolean => s.stage === "review" || (s.stage === "waiting" && s.resumeStage === "review") || !!a?.normal;
 
 const reviewPair = (s: ChainState, onThisPr: boolean): Step[] => {
   const known = onThisPr && s.pr !== null;
@@ -68,8 +70,11 @@ const issueTrack = (s: ChainState, from: "plan" | "implement"): Step[] => [
 
 /** The issue PR's work after a merged spec or design PR: `proceedToPlan` restores a parked PR (its fix, after a plan when a spec change is owed). */
 const issueWork = (s: ChainState): Step[] => asLater(s.parkedPr
-  ? [...(s.specChange ? [{ stage: "plan" as const }] : []), { stage: "fix" as const }, ...reviewPair(s, false)]
+  ? [...(s.specChange ? [{ stage: "plan" as const }] : []), issueFix(s), ...reviewPair(s, false)]
   : issueTrack(s, "plan"));
+
+/** A fix on the issue PR; a rescue on the issue branch comes back with it (`proceedToPlan`), so it runs on the rescue model. */
+const issueFix = (s: ChainState): Step => (s.rescueOn === `issue-${s.issue}` ? { stage: "fix", rescue: true } : { stage: "fix" });
 
 const specLike = (s: ChainState, own: AgentStageName): Step[] => [{ stage: own }, ...reviewPair(s, false)];
 
@@ -79,12 +84,23 @@ function afterTrack(s: ChainState): Step[] {
   return [...(s.track === "spec" && s.designProblem ? asLater(specLike(s, "design")) : []), ...issueWork(s)];
 }
 
+/**
+ * The state the chain's next invocation is read from: a waiting claim as its resume stage, and a claim holding an
+ * already-persisted event as the state that event leads to (an answer resumes the asking stage, an unblock verifies again).
+ */
+export function effectiveState(s: ChainState, pendingEvent?: { type: string } | null): ChainState {
+  if (s.stage === "waiting" && s.resumeStage) return { ...s, stage: s.resumeStage };
+  if (s.stage === "paused" && pendingEvent?.type === "answered" && s.askingStage) return { ...s, stage: s.askingStage as ChainState["stage"], question: null };
+  if (s.stage === "blocked" && pendingEvent?.type === "unblocked") return { ...s, stage: "verify" };
+  return s;
+}
+
 /** The path `machine.ts` routes the current state along, as steps (normal success only). */
-export function remainingSteps(s: ChainState): Step[] {
+export function remainingSteps(input: ChainState, pendingEvent?: { type: string } | null): Step[] {
   // A conversation turn is the current invocation; its persisted `next` state is where it settles.
-  if (s.conversation) return [{ stage: s.conversation.asking }, ...remainingSteps({ ...s.conversation.next, conversation: null })];
-  const stage = s.stage === "waiting" && s.resumeStage ? s.resumeStage : s.stage;
-  switch (stage) {
+  if (input.conversation) return [{ stage: input.conversation.asking }, ...remainingSteps({ ...input.conversation.next, conversation: null })];
+  const s = effectiveState(input, pendingEvent);
+  switch (s.stage) {
     case "claimed":
       if (s.specProblem) return [...specLike(s, "spec"), ...(s.designProblem ? specLike(s, "design") : []), ...issueWork(s)];
       if (s.designProblem) return s.pendingAnswer ? [...specLike(s, "spec"), ...specLike(s, "design"), ...issueWork(s)] : [...specLike(s, "design"), ...issueWork(s)];
@@ -92,21 +108,29 @@ export function remainingSteps(s: ChainState): Step[] {
     case "spec":
       return [...specLike(s, "spec"), ...(s.designProblem ? specLike(s, "design") : []), ...issueWork(s)];
     case "design": return [...specLike(s, "design"), ...issueWork(s)];
-    case "plan": return issueTrack(s, "plan");
+    // With a spec change owed, a plan leads to the fix on the existing PR, not to a new implement (machine.ts stageOk).
+    case "plan": return s.specChange ? [{ stage: "plan" }, issueFix(s), ...reviewPair(s, false)] : issueTrack(s, "plan");
     case "implement": return issueTrack(s, "implement");
-    case "fix": return [{ stage: "fix" }, ...reviewPair(s, true), ...afterTrack(s)];
+    case "fix": {
+      const owed = s.track === "issue" ? s.specChange : null;
+      // An unplanned spec change sends this fix to the plan and a second fix before the reviews.
+      const again: Step[] = owed && !owed.planned ? [{ stage: "plan" }, issueFix(s)] : [];
+      return [{ stage: "fix" }, ...again, ...reviewPair(s, true), ...afterTrack(s)];
+    }
     case "verify": return [...reviewPair(s, true), ...afterTrack(s)];
     case "review": return [...currentReviews(s), ...afterTrack(s)];
     case "merge": return afterTrack(s);
+    // The question check is an unfinished agent invocation; what its outcome leads to is not known.
+    case "question-check": return [{ stage: "question-check" }];
     default: return [];
   }
 }
 
 export function remainingInvocations(i: InventoryInput): Invocation[] {
   const s = i.state;
-  const steps = remainingSteps(s);
+  const steps = remainingSteps(s, i.pendingEvent);
   const out: Invocation[] = [];
-  const stageNow = s.conversation ? s.conversation.asking : s.stage === "waiting" && s.resumeStage ? s.resumeStage : s.stage;
+  const stageNow = s.conversation ? s.conversation.asking : effectiveState(s, i.pendingEvent).stage;
   steps.forEach((st, idx) => {
     const base = i.stages[st.stage];
     if (!base) return;
@@ -116,9 +140,10 @@ export function remainingInvocations(i: InventoryInput): Invocation[] {
     let def: StageDefinition = !st.later && s.track === "design" && st.stage === "fix" && design
       ? { ...base, model: design.model, harness: design.harness, tier: design.tier, fallback: design.fallback, independent: design.independent } : base;
     let pinned: { model: string; harness: Harness } | null = null;
-    if (isFirst && s.rescueRun) def = { ...def, model: i.rescueModel, harness: harnessOf(i.rescueModel), tier: "strong", fallback: undefined, independent: false };
-    else if (isFirst && i.pending && i.pending.stage === stageNow && i.pending.attempt === s.attempt) pinned = { model: i.pending.model, harness: i.pending.harness as Harness };
-    else if (isFirst && s.resumeSession) pinned = { model: s.resumeSession.model, harness: s.resumeSession.harness as Harness };
+    if (st.rescue || (isFirst && s.rescueRun)) def = { ...def, model: i.rescueModel, harness: harnessOf(i.rescueModel), tier: "strong", fallback: undefined, independent: false };
+    // A held, persisted invocation is the one that runs next, whatever the rescue or the stage definition would pick.
+    if (isFirst && i.pending && i.pending.stage === stageNow && i.pending.attempt === s.attempt) pinned = { model: i.pending.model, harness: i.pending.harness as Harness };
+    else if (isFirst && !s.rescueRun && s.resumeSession) pinned = { model: s.resumeSession.model, harness: s.resumeSession.harness as Harness };
     const to = pinned ?? i.route({ stage: st.stage, model: def.model, harness: def.harness, tier: def.tier, fallback: def.fallback, independent: def.independent });
     out.push({ stage: st.stage, ...(st.pass ? { pass: st.pass } : {}), model: to.model, harness: to.harness, tier: def.tier, current: isFirst && i.running });
   });
