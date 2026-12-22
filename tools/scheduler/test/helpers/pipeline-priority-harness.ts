@@ -20,3 +20,22 @@ export function ackRecorder(base: PriorityHooks, label: () => string, record: (e
     },
   };
 }
+
+/** Explicit reached/release barriers for asynchronous launch preparation (no sleeps): `wait(n)` blocks until `release(n)`. */
+export function barriers() {
+  const m = new Map<number, { reached: boolean; open: () => void; p: Promise<void> }>();
+  const get = (n: number) => {
+    let g = m.get(n);
+    if (!g) { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); g = { reached: false, open, p }; m.set(n, g); }
+    return g;
+  };
+  return {
+    /** Gate issue `n`: its next preparation blocks until released. */
+    close: (n: number) => { get(n); },
+    /** Called by the preparation of issue `n`; resolves at once for an issue not gated. */
+    wait: async (n: number) => { const g = m.get(n); if (!g) return; g.reached = true; await g.p; },
+    reached: (n: number) => m.get(n)?.reached ?? false,
+    release: (n: number) => { get(n).open(); },
+    releaseAll: () => { for (const g of m.values()) g.open(); },
+  };
+}

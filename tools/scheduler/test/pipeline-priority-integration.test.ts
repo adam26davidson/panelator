@@ -11,7 +11,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { listClaims, writeClaim } from "../src/state/claims.ts";
 import { plan, scriptedAdapter } from "./helpers/driver-harness.ts";
-import { ackRecorder, type PriorityHooks } from "./helpers/pipeline-priority-harness.ts";
+import { ackRecorder, barriers, type PriorityHooks } from "./helpers/pipeline-priority-harness.ts";
 import { issue, routes, setup, settled, waitFor, type Drive } from "./helpers/loop-harness.ts";
 
 const STOP = "stops-pipeline";
@@ -25,16 +25,17 @@ const oneStep: Drive = async (d, claim, isStopping) => {
   return driveChain({ ...d, ...(priority ? { priority: priority as never } : {}) }, claim, (c) => (n++ < steps ? isStopping(c) : true));
 };
 
-async function world(labels: Record<number, string[]>, preparationDelayMs: Record<number, number>) {
+async function world(labels: Record<number, string[]>, gated: number[]) {
+  const gate = barriers();
+  for (const n of gated) gate.close(n);
   const list = [8, 7].map((n) => issue(n, labels[n]));
   const h = await setup(routes(list, { 7: labels[7], 8: labels[8] }), 2, oneStep);
   acks.length = 0;
   steps = 1;
   h.deps.adapterFor = () => scriptedAdapter({ plan: [plan, plan] });
-  // The preparation of a claim's launch (the host-space read) is asynchronous and slower for some issues.
+  // The preparation of a claim's launch (the host-space read) is asynchronous and blocks on a barrier for a gated issue.
   h.deps.freeSpace = async (path: string) => {
-    const n = Number(/issue-(\d+)/.exec(path)?.[1]);
-    if (preparationDelayMs[n]) await new Promise((r) => setTimeout(r, preparationDelayMs[n]));
+    await gate.wait(Number(/issue-(\d+)/.exec(path)?.[1]));
     return { bytes: 20 * 2 ** 30, inodes: 1e6 };
   };
   for (const n of [7, 8]) {
@@ -42,15 +43,18 @@ async function world(labels: Record<number, string[]>, preparationDelayMs: Recor
     await writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "plan" }, worktree: wt.path, started_at: `2026-10-12T1${n === 8 ? 1 : 0}:00:00Z`, last_activity_at: h.deps.now().toISOString(), run_id: null });
   }
   const spawned = () => [...acks];
-  return { ...h, spawned, list };
+  const holdOf = async (n: number) => (await listClaims(h.paths)).find((c) => c.issue === n)?.priority_hold;
+  return { ...h, spawned, list, gate, holdOf };
 }
 
 describe("a pipeline-stopping chain's launch is served before a competing one (spec 370 AC-2)", () => {
   it("does not spawn the ordinary child before the stopper's, even when the stopper's preparation is slow and the ordinary one fast", async () => {
-    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product", STOP] }, { 8: 400 });
+    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product", STOP] }, [8]);
     await w.s.tick();
-    // The ordinary claim is not launched while the stopper's launch is unserved.
+    // The stopper's preparation is blocked on its barrier and the ordinary claim has reached its launch boundary: held.
+    await waitFor({ "the stopper is preparing": () => w.gate.reached(8), "the ordinary launch is held": async () => (await w.holdOf(7))?.reason === "launch-order" });
     expect(w.spawned()).toEqual([]);
+    w.gate.release(8);
     await waitFor({ "the stopper's child spawned": () => w.spawned().length === 1 });
     expect(w.spawned()).toEqual(["8:plan"]);
     await settled(w.s);
@@ -65,25 +69,30 @@ describe("a pipeline-stopping chain's launch is served before a competing one (s
   }, 60_000);
 
   it("launches both claims in the same tick when no issue carries the label (ordinary control)", async () => {
-    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product"] }, { 8: 400 });
+    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product"] }, [8]);
     await w.s.tick();
+    // control: the ordinary child spawns while the other claim is still preparing, so the barrier is what held it above
+    await waitFor({ "the ordinary child spawned past the barrier": () => w.spawned().includes("7:plan") && w.gate.reached(8) });
+    w.gate.release(8);
     await waitFor({ "both children spawned": () => w.spawned().length === 2 });
     expect(w.spawned().sort()).toEqual(["7:plan", "8:plan"]);
     await settled(w.s);
   }, 60_000);
 
   it("a held ordinary launch keeps its stage, attempt and claim, and is not marked waiting or failed", async () => {
-    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product", STOP] }, { 8: 300 });
+    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product", STOP] }, [8]);
     await w.s.tick();
+    await waitFor({ "the stopper is preparing": () => w.gate.reached(8), "the ordinary launch is held": async () => (await w.holdOf(7))?.reason === "launch-order" });
     const ordinary = (await listClaims(w.paths)).find((c) => c.issue === 7)!;
     expect(ordinary.state.stage).toBe("plan");
     expect(ordinary.state.attempt).toBe(initialChainState(7).attempt);
     expect(ordinary.state.chainFailures ?? null).toBeNull();
+    w.gate.release(8);
     await settled(w.s);
   }, 60_000);
 
   it("a stopper whose child fails to spawn sends no acknowledgement and returns the grant, so the ordinary claim goes next tick", async () => {
-    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product", STOP] }, {});
+    const w = await world({ 7: ["validated", "in-progress", "class:product"], 8: ["validated", "in-progress", "class:product", STOP] }, []);
     const adapter = scriptedAdapter({ plan: [plan, plan] });
     const build = adapter.buildCommand.bind(adapter);
     adapter.buildCommand = (run) => (run.issue === 8 ? { ...build(run), argv: ["/nonexistent/panelator-binary"] } : build(run));
@@ -152,8 +161,8 @@ describe("a sensitive stopper's review pair is served before an ordinary drive's
     // the normal review's child has ended once the next review's preparation begins: start the ordinary step inside that window
     const baseFree = a.deps.freeSpace!;
     a.deps.freeSpace = async (path: string) => {
-      if (securityPrep && !ordinaryStep) ordinaryStep = step(b.deps, b.claim).then((r) => { rec.push(`ordinary-step:${r.status}`); return r; });
-      if (securityPrep) await new Promise((r) => setTimeout(r, 150));
+      // the ordinary drive reaches its next invocation boundary now, while the stopper's launch is preparing (awaited, no sleep)
+      if (securityPrep && !ordinaryStep) { ordinaryStep = step(b.deps, b.claim).then((r) => { rec.push(`ordinary-step:${r.status}`); return r; }); await ordinaryStep; }
       return baseFree(path);
     };
     const judge = a.adapter.judge.bind(a.adapter);
@@ -281,7 +290,6 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
         ordinary = await step(b.deps, (ordinary?.claim ?? b.claim) as never);
         heldWindows.push({ status: ordinary.status, hold: ordinary.claim.priority_hold, ran: b.adapter.ran.length - ranBefore });
         rec.push(`ordinary-step:${ordinary.status}`);
-        await new Promise((r) => setTimeout(r, 100));
       }
       return baseFree(path);
     };
@@ -331,6 +339,8 @@ describe("one stopper's two-track journey from a missing spec (spec 370 AC-8 I-1
 // issue whose answer has arrived. The observation is the successful-spawn acknowledgement the runner forwards.
 describe("an answered ordinary continuation does not spawn before a preparing stopper (spec 370 AC-2, AC-8; Scheduler-wired)", () => {
   const run = async (stopper: boolean) => {
+    const gate = barriers();
+    gate.close(8);
     const { writePaused: wp } = await import("../src/state/paused.ts");
     const { ME, BOT_LOGIN, comment, pausedState, record } = await import("./helpers/loop-harness.ts");
     const labels8 = ["validated", "in-progress", "class:product", ...(stopper ? [STOP] : [])];
@@ -341,7 +351,7 @@ describe("an answered ordinary continuation does not spawn before a preparing st
     steps = 2; // the first step applies the answered event; the second launches the plan run
     h.deps.adapterFor = () => scriptedAdapter({ plan: [plan, plan, plan] });
     h.deps.freeSpace = async (path: string) => {
-      if (/issue-8/.test(path)) await new Promise((r) => setTimeout(r, 400));
+      if (/issue-8/.test(path)) await gate.wait(8);
       return { bytes: 20 * 2 ** 30, inodes: 1e6 };
     };
     const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, 8);
@@ -349,7 +359,13 @@ describe("an answered ordinary continuation does not spawn before a preparing st
     await wp(h.paths, record({ issue: 7, state: { ...pausedState(), ...initialChainState(7), stage: "paused", askingStage: "plan", question: { ...record().question, kind: "capability" } } as never, question: { ...record().question, kind: "capability" }, nonce: "nonce-7" }));
     h.allowErrors(/.*/);
     await h.s.tick();
-    await waitFor({ "a child spawned": () => acks.length >= 1 });
+    if (stopper) {
+      // the stopper is preparing (barrier) and the answered ordinary claim has reached its launch boundary: nothing spawned yet
+      await waitFor({ "the stopper is preparing": () => gate.reached(8) });
+      await new Promise((r) => setImmediate(r));
+      expect(acks).toEqual([]);
+    }
+    gate.release(8);
     await waitFor({ "the first child spawned": () => acks.length >= 1 });
     await settled(h.s);
     // the episode ends (the label goes) and a later tick serves whatever was held
