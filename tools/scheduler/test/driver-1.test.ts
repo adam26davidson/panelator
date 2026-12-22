@@ -547,6 +547,55 @@ describe("driver: quota (spec 013)", () => {
       expect(r2.claim.priority_hold).toBeUndefined();
     }, 60_000);
 
+    // Spec 370 AC-8 I-3: the same scenario wired to the production coordinator. The stopper's opportunity is served (its child
+    // spawned), then its drive reaches its next launch boundary; the held fresh run is acknowledged exactly once after a restart.
+    it("I-3 with the real coordinator: the fresh run after a failed resume is held while a stopper's launch is unserved, persisted, and acknowledged once after a restart (spec 370 AC-6, AC-8)", async () => {
+      const { PipelinePriority } = await import("../src/service/pipeline-priority.ts");
+      const w = await world({ "claude-fable-5-2": [plan, plan] }, "2026-10-29T07:11:00Z");
+      const empty = join(w.paths.root, "empty.jsonl");
+      writeFileSync(empty, "");
+      const p = new PipelinePriority();
+      const stopper = { issue: 884, started_at: "2026-10-29T01:00:00Z", state: { stage: "implement" } } as never;
+      p.observe({ ok: true, labelled: new Set([884]) }, [stopper]);
+      p.beginLaunch(884).started(); // the stopper's current child is running: served
+      const acks: string[] = [];
+      const priority = {
+        mustHold: (i: number | null) => p.mustHold(i), stoppersFor: (i: number | null) => p.stoppersFor(i), markReady: (i: number) => p.markReady(i),
+        markNotReady: (i: number) => p.markNotReady(i), settleNotStarted: (i: number) => p.settleNotStarted(i), childExited: (i: number) => p.childExited(i),
+        beginLaunch: (i: number | null) => { const g = p.beginLaunch(i); return { started: () => { acks.push(`${i}:${w.adapter.ran.length}`); g.started(); }, notStarted: () => g.notStarted() }; },
+      };
+      w.deps.priority = priority as never;
+      const build = w.adapter.buildCommand.bind(w.adapter);
+      w.adapter.buildCommand = (run) => {
+        const cmd = build(run);
+        if (run.resume) { cmd.argv[2] = empty; cmd.argv[4] = "1"; p.childExited(884); } // the stopper's drive reaches its next boundary meanwhile
+        return cmd;
+      };
+      const c = at(w.claim, { stage: "plan", resumeSession: cutSession(w.claim.worktree) });
+      await writeClaim(w.paths, c);
+      const r1 = await step(w.deps, c);
+      expect(r1.status).toBe("waiting");
+      expect(w.adapter.resumes).toEqual(["cut-session"]);
+      const planDirs = () => readdirSync(w.paths.runs).filter((d) => d.startsWith("7-plan-")).sort();
+      expect(planDirs().some((d) => d.endsWith("-fresh"))).toBe(false);
+      expect(r1.claim.pending_invocation).toMatchObject({ kind: "fresh-after-resume", stage: "plan" });
+      expect(acks).toEqual(["7:1"]); // only the resume acknowledged (the failed resume child did spawn)
+      // the stopper's launch is served: the restart (a fresh coordinator over the same claims and labels) lets the fresh run go
+      const restarted = new PipelinePriority();
+      restarted.observe({ ok: true, labelled: new Set([884]) }, [stopper]);
+      w.deps.priority = { ...priority, mustHold: (i: number | null) => restarted.mustHold(i), stoppersFor: (i: number | null) => restarted.stoppersFor(i), markReady: (i: number) => restarted.markReady(i), markNotReady: (i: number) => restarted.markNotReady(i), settleNotStarted: (i: number) => restarted.settleNotStarted(i), childExited: (i: number) => restarted.childExited(i), beginLaunch: (i: number | null) => restarted.beginLaunch(i) } as never;
+      const disk = (await readClaim(w.paths, 7))!;
+      expect((await step(w.deps, disk)).status).toBe("waiting"); // the stopper is unserved after the restart: still held, nothing spawned
+      expect(w.adapter.resumes).toEqual(["cut-session"]);
+      restarted.beginLaunch(884).started();
+      const r2 = await step(w.deps, (await readClaim(w.paths, 7))!);
+      expect(w.adapter.resumes).toEqual(["cut-session", undefined]);
+      expect(planDirs().filter((d) => d.endsWith("-fresh"))).toHaveLength(1);
+      expect(planDirs().filter((d) => !d.endsWith("-fresh"))).toHaveLength(1);
+      expect(r2.claim.state.stage).toBe("implement");
+      expect(r2.claim.pending_invocation).toBeUndefined();
+    }, 60_000);
+
     it("a hold on the stopper's reserved headroom ends before the reset when the stopper's stage completes, with no deferral and no quota event (spec 370 AC-5, AC-6, AC-8)", async () => {
       const FM = "claude-fable-5-2";
       const w = await world({ [FM]: [plan] }, "2026-10-29T06:14:39Z");
@@ -576,6 +625,40 @@ describe("driver: quota (spec 013)", () => {
       expect(w.adapter.ran).toEqual([`plan:${FM}`]);
       expect(r2.claim.state.stage).toBe("implement");
       expect(r2.claim.priority_hold).toBeUndefined();
+    }, 60_000);
+
+    // Spec 370 AC-8 I-4: the same hold, with the production coordinator supplying the stopper set and the opportunity state.
+    it("I-4 with the real coordinator: a hold on reserved headroom ends before the reset when the stopper's stage completes, and the candidate then spawns (spec 370 AC-5, AC-6, AC-8)", async () => {
+      const { PipelinePriority } = await import("../src/service/pipeline-priority.ts");
+      const FM = "claude-fable-5-2";
+      const w = await world({ [FM]: [plan] }, "2026-10-29T06:14:39Z");
+      const hit = { kind: "hit", window_start: "2026-10-24T00:00:00Z", window_end: "2026-10-24T05:00:00Z", observed_at: "2026-10-24T04:00:00Z", spent_usd: 40, model_spend_usd: { [FM]: 40 }, run_id: "h0" };
+      writeFileSync(w.paths.quota, JSON.stringify({
+        capacity: [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, in_flight: {},
+        costs: { [`plan|${FM}`]: [8], [`implement|claude-sonnet-5-5`]: [12], [`review|claude-opus-5-5`]: [4] },
+        window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: 14, model_spend_usd: { [FM]: 14 } },
+      }));
+      const stopperAt = (stage: string) => writeClaim(w.paths, { issue: 884, state: { ...initialChainState(884), stage: stage as never, track: "issue", sensitive: true }, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
+      await stopperAt("implement");
+      const p = new PipelinePriority();
+      p.observe({ ok: true, labelled: new Set([884]) }, [{ issue: 884, started_at: "2026-10-29T01:00:00Z", state: { stage: "implement" } }]);
+      p.beginLaunch(884).started(); // the stopper's implement child is running: its launch is served, only its headroom is left to protect
+      w.deps.priority = p as never;
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      const r1 = await step(w.deps, c);
+      expect(r1.status).toBe("waiting");
+      expect(w.adapter.ran).toEqual([]);
+      expect(r1.claim.priority_hold).toMatchObject({ reason: "reserved-headroom" });
+      expect(quotaEvents(w.paths).filter((e) => e.kind === "quota.deferred" || e.kind === "quota.limit")).toEqual([]);
+      // the stopper's stage completes: the chain is at verify, no agent cost remains; the candidate spawns before the reset
+      await stopperAt("verify");
+      p.observe({ ok: true, labelled: new Set([884]) }, [{ issue: 884, started_at: "2026-10-29T01:00:00Z", state: { stage: "verify" } }]);
+      const r2 = await step(w.deps, r1.claim);
+      expect(w.adapter.ran).toEqual([`plan:${FM}`]);
+      expect(r2.claim.state.stage).toBe("implement");
+      expect(r2.claim.priority_hold).toBeUndefined();
+      expect(quotaEvents(w.paths).filter((e) => e.kind === "quota.deferred" || e.kind === "quota.limit")).toEqual([]);
     }, 60_000);
 
     it("leaves no in-flight entry when the step throws after the launch decision (AC-1)", async () => {
@@ -3237,5 +3320,45 @@ describe("driver: a held in-stage fallback starts once (spec 370 AC-6)", () => {
     expect(r2.claim.state.stage).toBe("implement");
     expect(r2.claim.pending_invocation).toBeUndefined();
     expect(r2.claim.priority_hold).toBeUndefined();
+  }, 60_000);
+
+  // Spec 370 AC-8 I-2 with the production coordinator: while the primary runs, the stopper's drive reaches its next launch.
+  it("I-2 with the real coordinator: the fallback is held at its invocation gate, releases its resources, and starts once when the stopper's launch is served", async () => {
+    const { PipelinePriority } = await import("../src/service/pipeline-priority.ts");
+    const t = await setup(() => ({}));
+    const fallback = t.deps.stages.plan.fallback!;
+    const ran: string[] = [];
+    const answers: Record<string, unknown[]> = { "claude-fable-5-2": [SESSION], [fallback]: [plan] };
+    let last: unknown;
+    const p = new PipelinePriority();
+    p.observe({ ok: true, labelled: new Set([884]) }, [{ issue: 884, started_at: "2026-10-29T01:00:00Z", state: { stage: "review" } } as never]);
+    p.beginLaunch(884).started();
+    t.deps.adapterFor = () => ({
+      harness: "fake", quotaHarness: "claude",
+      buildCommand: (run) => {
+        ran.push(run.model);
+        if (ran.length === 1) p.childExited(884); // the stopper's review child ended and its next launch is being prepared
+        last = answers[run.model]?.shift();
+        const argv = [process.execPath, script, events, run.resultPath, typeof last === "string" ? "2" : "0", "0"];
+        if (typeof last !== "string" && last !== undefined) argv.push(JSON.stringify(last));
+        return { argv, env: {} };
+      },
+      judge: (_e, exit) => exit === 2 ? { outcome: "failed", reason: String(last), apiErrorStatus: 429, finalText: null } : { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" },
+      usage: () => ({ cost_usd: 0.5, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
+    });
+    t.deps.now = () => new Date("2026-10-29T02:58:53Z");
+    t.deps.priority = p as never;
+    t.claim.state = { ...t.claim.state, stage: "plan" };
+    const r1 = await step(t.deps, t.claim);
+    expect(r1.status).toBe("waiting");
+    expect(ran).toEqual(["claude-fable-5-2"]);
+    expect(r1.claim.pending_invocation).toMatchObject({ kind: "fallback", model: fallback });
+    expect(readdirSync(t.paths.runs).filter((d) => d.startsWith("7-plan-"))).toHaveLength(1);
+    expect(JSON.parse(readFileSync(t.paths.quota, "utf8")).in_flight ?? {}).toEqual({});
+    p.beginLaunch(884).started();
+    const r2 = await step(t.deps, (await readClaim(t.paths, 7))!);
+    expect(ran).toEqual(["claude-fable-5-2", fallback]);
+    expect(r2.claim.state.stage).toBe("implement");
+    expect(r2.claim.pending_invocation).toBeUndefined();
   }, 60_000);
 });
