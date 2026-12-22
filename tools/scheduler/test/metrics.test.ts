@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, closeSync, mkdirSync, openSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -26,8 +26,8 @@ async function fixtureState() {
 const range = { from: new Date(expected.from), to: new Date(expected.to) };
 
 describe("the seed set (AC-5, AC-6)", () => {
-  it("loads the twenty-three definitions of the repository", () => {
-    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "review_rework_per_merge", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
+  it("loads the twenty-five definitions of the repository", () => {
+    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "eligible_to_final_chain_days", "final_chain_hours", "issue_to_merge_days", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "review_rework_per_merge", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
     expect(new Set(Object.values(seeds).map((d) => d.goal))).toEqual(new Set(["speed", "delivery", "quality", "spend", "autonomy"]));
   });
 
@@ -44,13 +44,13 @@ describe("the seed set (AC-5, AC-6)", () => {
         else expect(b.value, `${m.name} ${b.bucket}`).toBeCloseTo(want[i]!.value!, 6);
       });
     }
-    expect(report.metrics).toHaveLength(23);
+    expect(report.metrics).toHaveLength(25);
     db.close();
   });
 
   it("every definition reading merge events counts only the completing ones (spec 253 AC-7)", () => {
     const reading = Object.values(seeds).filter((d) => d.query.includes("kind = 'merge'"));
-    expect(reading).toHaveLength(18);
+    expect(reading).toHaveLength(20);
     for (const d of reading) expect(d.query, d.name).toContain("'$.pr_type') IS NULL");
   });
 
@@ -242,6 +242,19 @@ describe("review_rework_per_merge replaces rework_per_merge (spec 338 AC-1)", ()
   });
 });
 
+describe("final_chain_hours and eligible_to_final_chain_days replace the first-claim metrics (spec 371 AC-1)", () => {
+  it.each([["chain_hours", "final_chain_hours"], ["eligible_to_claimed_days", "eligible_to_final_chain_days"]])("marks %s replaced by %s", async (oldName, newName) => {
+    const p = await fixtureState();
+    const db = openIndex(p, { readOnly: true });
+    const today = new Date(Date.parse(`${seeds[newName]!.introduced}T00:00:00Z`) + 8 * 86_400_000);
+    const report = computeMetrics(db, seeds, { from: range.from, to: range.to, today, names: [oldName, newName] });
+    db.close();
+    expect(report.metrics.find((m) => m.name === oldName)).toMatchObject({ status: "replaced", replaced_by: newName, overlap_days_left: 20 });
+    expect(report.metrics.find((m) => m.name === newName)!.status).toBe("active");
+    expect(seeds[oldName]!.retired).toBeUndefined();
+  });
+});
+
 describe("post_merge_defects cites #<pr> not followed by a digit (AC-2)", () => {
   const filed = (n: number, body: string) => ({ number: n, by: "bot", class: "class:bug", labels: ["class:bug"], marker: "m", body });
   async function count(pr: number, body: string, daysAfter = 3) {
@@ -301,12 +314,12 @@ describe("where the waiting is (spec 252)", () => {
   const ELIGIBLE = { rank: 0, stops_pipeline: false, work: "system", cls: "debt", validated_at: "2026-11-01T00:00:00Z", created_at: "2026-11-01T00:00:00Z" };
   const d = (t: string) => `2026-11-${t}Z`;
   const tr = (issue: number, at: string, to: string): Ev => ["chain.transition", d(at), { from: "implement", to, event: "stage_ok", attempt: 1, fixes: 0, track: "issue", rescue: false }, issue];
-  async function run(events: Ev[], from = "2026-11-09", to = "2026-11-30") {
+  async function run(events: Ev[], from = "2026-11-09", to = "2026-11-30", names = NAMES) {
     const p = statePaths(mkdtempSync(join(tmpdir(), "metrics-wait-")));
     await ensureStateDirs(p);
     for (const [kind, at, payload, issue] of events) await record(p, kind as never, at, payload as never, issue === undefined ? {} : { issue });
     const db = openIndex(p, { readOnly: true });
-    const report = computeMetrics(db, seeds, { from: new Date(from), to: new Date(to), names: NAMES });
+    const report = computeMetrics(db, seeds, { from: new Date(from), to: new Date(to), names });
     db.close();
     const out: Record<string, { bucket: string; value: number | null; n: number }[]> = {};
     for (const m of report.metrics) out[m.name] = m.buckets.filter((b) => b.n > 0 || b.value !== null);
@@ -391,6 +404,83 @@ describe("where the waiting is (spec 252)", () => {
     expect(b.n).toBe(1);
     expect(b.value).toBeCloseTo(600.001 / 3600, 5);
   });
+
+  describe("the final chain (spec 371)", () => {
+    const FN = ["final_chain_hours", "eligible_to_final_chain_days", "chain_hours", "eligible_to_claimed_days"];
+    const rel = (issue: number, at: string, reason: string): Ev => ["issue.released", d(at), { reason }, issue];
+    const claim = (issue: number, at: string): Ev => ["issue.claimed", d(at), {}, issue];
+    const elig = (issue: number, at: string): Ev => ["issue.eligible", d(at), ELIGIBLE, issue];
+    const ps = (issue: number, at: string): Ev => ["pause.started", d(at), { stage: "plan", reason: "product" }, issue];
+    const pe = (issue: number, at: string): Ev => ["pause.ended", d(at), { stage: "plan", question_comment_id: 1, reason: "answered" }, issue];
+    const go = (events: Ev[], from = "2026-11-02", to = "2026-11-30") => run(events, from, to, FN);
+    const worked: Ev[] = [
+      elig(21, "02T08:00:00"), claim(21, "03T08:00:00"), rel(21, "03T08:00:17", "abandoned"), claim(21, "20T08:00:00"), ps(21, "20T09:00:00"), rel(21, "20T09:00:00", "paused"), pe(21, "20T10:00:00"), claim(21, "20T10:00:00"), merge(21, "20T11:00:00"),
+      elig(22, "16T08:00:00"), claim(22, "17T08:00:00"), rel(22, "17T09:00:00", "postponed"), claim(22, "17T12:00:00"), merge(22, "17T14:00:00"),
+      elig(23, "16T08:00:00"), claim(23, "18T08:00:00"), rel(23, "18T08:00:10", "abandoned"),
+      elig(24, "10T08:00:00"), claim(24, "11T08:00:00"), rel(24, "11T09:00:00", "abandoned"), claim(24, "19T08:00:00"),
+      elig(25, "08T02:00:00"), claim(25, "09T02:00:00"), rel(25, "09T03:00:00", "abandoned"), claim(25, "10T12:00:00"), rel(25, "10T13:00:00", "abandoned"), claim(25, "18T02:00:00"), rel(25, "18T03:00:00", "blocked"), claim(25, "18T05:00:00"), merge(25, "18T06:00:00"),
+    ];
+    it("computes the worked example in both ranges (AC-5)", async () => {
+      const r = await go(worked);
+      near(r.final_chain_hours![0], 4, 3);
+      expect(r.final_chain_hours).toHaveLength(1);
+      expect(r.final_chain_hours![0]!.bucket).toBe("2026-11-16");
+      near(r.eligible_to_final_chain_days![0], 9.5, 4);
+      expect(r.eligible_to_final_chain_days).toHaveLength(1);
+      expect(r.eligible_to_final_chain_days![0]!.bucket).toBe("2026-11-16");
+      near(r.chain_hours![0], 220, 3);
+      expect(r.chain_hours![0]!.bucket).toBe("2026-11-16");
+      const e = (b: string) => r.eligible_to_claimed_days!.find((x) => x.bucket === b);
+      near(e("2026-11-02"), 1, 1);
+      near(e("2026-11-09"), 1, 2);
+      near(e("2026-11-16"), 1.5, 2);
+      const early = await go(worked, "2026-11-02", "2026-11-19");
+      near(early.final_chain_hours![0], 5, 2);
+      near(early.eligible_to_final_chain_days![0], 5.5, 2);
+      expect(early.final_chain_hours![0]!.bucket).toBe("2026-11-16");
+      expect(early.eligible_to_final_chain_days![0]!.bucket).toBe("2026-11-16");
+    });
+    it.each(["paused", "postponed", "blocked", "error", "stopped", "done"])("a release with reason %s leaves the start at the first claim (AC-2)", async (reason) => {
+      const r = await go([elig(1, "10T00:00:00"), claim(1, "11T00:00:00"), rel(1, "11T01:00:00", reason), claim(1, "11T05:00:00"), merge(1, "11T10:00:00")]);
+      near(r.final_chain_hours![0], 10, 1);
+      near(r.eligible_to_final_chain_days![0], 1, 1);
+    });
+    it("does not take a claim at the same instant as an abandonment as the start (AC-2)", async () => {
+      const r = await go([elig(1, "10T00:00:00"), claim(1, "11T00:00:00"), rel(1, "11T01:00:00", "abandoned"), claim(1, "11T01:00:00"), claim(1, "12T00:00:00"), merge(1, "12T06:00:00")]);
+      near(r.final_chain_hours![0], 6, 1);
+    });
+    it("ignores an abandonment at or after the final merge and a claim after it (AC-2)", async () => {
+      const r = await go([elig(1, "10T00:00:00"), claim(1, "11T00:00:00"), merge(1, "11T10:00:00"), rel(1, "11T10:00:00", "abandoned"), claim(1, "12T00:00:00")]);
+      near(r.final_chain_hours![0], 10, 1);
+      near(r.eligible_to_final_chain_days![0], 1, 1);
+    });
+    it("counts an abandonment after a merge with a pr_type and before the final merge (AC-2)", async () => {
+      const outside: Ev = ["merge", d("11T02:00:00"), { issue: 1, pr: 1, cls: "feature", work: "product", at: d("11T02:00:00"), pr_type: "outside" }, 1];
+      const r = await go([elig(1, "10T00:00:00"), claim(1, "11T00:00:00"), outside, rel(1, "11T03:00:00", "abandoned"), claim(1, "12T00:00:00"), merge(1, "12T04:00:00")]);
+      near(r.final_chain_hours![0], 4, 1);
+      near(r.eligible_to_final_chain_days![0], 2, 1);
+    });
+    it("gives no start to an issue abandoned and not claimed again before the bound (AC-2, AC-3, AC-4)", async () => {
+      const r = await go([elig(1, "10T00:00:00"), claim(1, "11T00:00:00"), rel(1, "11T01:00:00", "abandoned"), merge(1, "12T00:00:00")]);
+      expect(r.final_chain_hours).toEqual([]);
+      expect(r.eligible_to_final_chain_days).toEqual([]);
+    });
+    it("leaves out an issue with no eligible event at or before its start (AC-4)", async () => {
+      const r = await go([claim(1, "11T00:00:00"), elig(1, "12T00:00:00"), merge(1, "11T10:00:00")]);
+      expect(r.eligible_to_final_chain_days).toEqual([]);
+      near(r.final_chain_hours![0], 10, 1);
+    });
+    it("takes nothing off for a pause that ended before the start (AC-3)", async () => {
+      const r = await go([elig(1, "10T00:00:00"), claim(1, "11T00:00:00"), ps(1, "11T01:00:00"), pe(1, "11T02:00:00"), rel(1, "11T02:00:00", "abandoned"), claim(1, "12T00:00:00"), merge(1, "12T05:00:00")]);
+      near(r.final_chain_hours![0], 5, 1);
+    });
+    it("gives the old values without an abandonment (AC-6)", async () => {
+      const r = await go(example, "2026-11-09", "2026-11-30");
+      near(r.final_chain_hours![0], 10.6667, 1);
+      near(r.eligible_to_final_chain_days![0], 2, 1);
+      expect(r.final_chain_hours![0]!.bucket).toBe("2026-11-09");
+    });
+  });
 });
 
 describe("the commands (AC-6)", () => {
@@ -398,13 +488,23 @@ describe("the commands (AC-6)", () => {
     const p = await fixtureState();
     const config = join(p.root, "cli-config.json");
     writeFileSync(config, JSON.stringify({ ...loadConfig(defaultConfigPath), state_dir: p.root }));
-    const run = (a: string[]) => execFileSync(process.execPath, [join(agentsDir, "..", "tools", "scheduler", "bin", "scheduler.ts"), ...a, "--config", config], { encoding: "utf8" });
+    // The command ends with process.exit, which cuts a piped stdout short once the report is large; a file is written synchronously.
+    const run = (a: string[]) => {
+      const out = join(p.root, "cli-out.txt");
+      const fd = openSync(out, "w");
+      try {
+        execFileSync(process.execPath, [join(agentsDir, "..", "tools", "scheduler", "bin", "scheduler.ts"), ...a, "--config", config], { stdio: ["ignore", fd, "pipe"] });
+      } finally {
+        closeSync(fd);
+      }
+      return readFileSync(out, "utf8");
+    };
     return { p, run: () => run(args), runOther: run };
   }
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
     const { p, runOther } = await cli([]);
     const report = JSON.parse(runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]));
-    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(23);
+    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(25);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows).toEqual([{ c: 2 }]); // the fixture's own snapshot and this one

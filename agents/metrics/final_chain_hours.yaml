@@ -1,0 +1,42 @@
+name: final_chain_hours
+goal: speed
+description: Median hours from the start of an issue's final chain to its final merge, less maintainer pauses
+unit: hours
+direction: lower
+introduced: 2026-12-22
+replaces: chain_hours
+rationale: >-
+  The speed goal asks how long the pipeline takes once an issue is claimed. A claim that ends
+  abandoned returns the issue to the queue, so the time until its next claim is queue time, not
+  chain time. chain_hours counted from the issue's first claim, and so read weeks of queue as chain
+  time for every issue that was abandoned and claimed again. This starts the chain at the first
+  claim after the issue's last abandonment before its final merge, or at the first claim when it
+  was never abandoned. A release for a pause, a postponement or a block keeps the chain running.
+  The maintainer's pauses are left out, because maintainer_wait_hours measures them. Postponements
+  and scheduler downtime stay in, and postponed_hours, quota_hours and scheduler_idle_hours say how
+  much of the value they are. A median over the issues merged in the week is used. It drives the
+  delivery reflection's bottleneck question and the choice of which stage to speed up: with
+  eligible_to_final_chain_days beside it, it splits issue_to_merge_days into queue and chain.
+query: |-
+  WITH m AS (
+      SELECT e.issue, e.at AS merged_at, date(e.at, 'weekday 0', '-6 days') AS bucket FROM events e
+      WHERE e.kind = 'merge' AND json_extract(e.payload, '$.pr_type') IS NULL AND e.issue IS NOT NULL AND e.at >= :from AND e.at < :to
+        AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind = 'merge' AND json_extract(x.payload, '$.pr_type') IS NULL AND x.issue = e.issue AND x.at > e.at AND x.at < :to)),
+    c AS (
+      SELECT m.issue, m.bucket, m.merged_at,
+             (SELECT min(k.at) FROM events k WHERE k.kind = 'issue.claimed' AND k.issue = m.issue AND k.at <= m.merged_at
+                AND k.at > coalesce((SELECT max(r.at) FROM events r WHERE r.kind = 'issue.released' AND r.issue = m.issue AND json_extract(r.payload, '$.reason') = 'abandoned' AND r.at < m.merged_at), '')) AS claimed_at
+      FROM m),
+    p AS (
+      SELECT s.issue, s.at AS started,
+             (SELECT min(e.at) FROM events e WHERE e.kind = 'pause.ended' AND e.issue = s.issue AND e.at >= s.at) AS ended
+      FROM events s WHERE s.kind = 'pause.started' AND s.issue IS NOT NULL),
+    d AS (
+      SELECT c.bucket AS bucket,
+             (julianday(c.merged_at) - julianday(c.claimed_at)
+              - coalesce((SELECT sum(max(0, julianday(min(coalesce(p.ended, c.merged_at), c.merged_at)) - julianday(max(p.started, c.claimed_at))))
+                          FROM p WHERE p.issue = c.issue), 0)) * 24 AS v
+      FROM c WHERE c.claimed_at IS NOT NULL),
+    x AS (
+      SELECT bucket, v, row_number() OVER (PARTITION BY bucket ORDER BY v) AS rn, count(*) OVER (PARTITION BY bucket) AS c FROM d)
+    SELECT bucket, avg(v) AS value, c AS n FROM x WHERE rn IN ((c + 1) / 2, (c + 2) / 2) GROUP BY bucket

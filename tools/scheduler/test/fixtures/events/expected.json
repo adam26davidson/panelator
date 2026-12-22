@@ -737,6 +737,70 @@
     "value": null,
     "n": 0
    }
+  ],
+  "final_chain_hours": [
+   {
+    "bucket": "2026-09-14",
+    "value": 48.95,
+    "n": 2
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
+  ],
+  "eligible_to_final_chain_days": [
+   {
+    "bucket": "2026-09-14",
+    "value": 0.00208333,
+    "n": 2
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
   ]
  }
 }
