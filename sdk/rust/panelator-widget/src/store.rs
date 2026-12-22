@@ -235,7 +235,11 @@ mod tests {
         for n in 0..63 {
             set(&std::format!("e{n:02}"), b"").unwrap();
         }
-        assert_eq!(set("one-more", b""), Err(StoreError::Full), "the 65th entry");
+        assert_eq!(
+            set("one-more", b""),
+            Err(StoreError::Full),
+            "the 65th entry"
+        );
         assert_eq!(set("e00", b"x"), Ok(()), "a replace is not a new entry");
         clear_host_store();
         for k in ["a", "b", "c"] {
@@ -244,7 +248,11 @@ mod tests {
         assert_eq!(set("d", &[0u8; 1021]), Err(StoreError::Full));
         assert_eq!(set("d", &[0u8; 1020]), Ok(()));
         assert_eq!(set("d", &[0u8; 1021]), Err(StoreError::Full));
-        assert_eq!(set("d", &[1u8; 1020]), Ok(()), "same length at exactly 4096");
+        assert_eq!(
+            set("d", &[1u8; 1020]),
+            Ok(()),
+            "same length at exactly 4096"
+        );
         assert_eq!(set("e", b""), Err(StoreError::Full));
         clear_host_store();
     }

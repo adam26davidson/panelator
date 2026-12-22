@@ -1,0 +1,35 @@
+{
+  "abi": "0.3",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0],
+  "assets": [],
+  "placements": [
+    { "module": "conf-store", "x": 0, "y": 0, "width": 96, "height": 64, "z": 0, "opacity": 255, "seed": 1, "store": {"kept":"from the prior run"},
+      "config": {"ops":[
+        {"op":"get","key":"kept","cap":32},
+        {"op":"set","key":"a","len":1024,"byte":97},
+        {"op":"set","key":"b","len":1024,"byte":98},
+        {"op":"set","key":"c","len":1024,"byte":99},
+        {"op":"set","key":"d","len":998,"byte":100},
+        {"op":"set","key":"e","len":0,"byte":101},
+        {"op":"set","key":"d","len":999,"byte":100},
+        {"op":"get","key":"d","cap":0},
+        {"op":"set","key":"d","len":998,"byte":68},
+        {"op":"delete","key":"a"},
+        {"op":"delete","key":"a"},
+        {"op":"get","key":"a","cap":32},
+        {"op":"set","key":"e","len":1024,"byte":101}
+      ]} },
+    { "module": "conf-store", "x": 104, "y": 0, "width": 24, "height": 64, "z": 0, "opacity": 255, "seed": 2, "store": {},
+      "config": {"ops":[
+        {"op":"get","key":"kept","cap":32},
+        {"op":"fill","count":64},
+        {"op":"set","key":"k64","len":0,"byte":107},
+        {"op":"set","key":"k00","len":8,"byte":107},
+        {"op":"delete","key":"k00"},
+        {"op":"set","key":"k64","len":0,"byte":107}
+      ]} }
+  ]
+}

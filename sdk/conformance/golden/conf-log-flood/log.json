@@ -1,0 +1,203 @@
+{
+  "scene": "conf-log-flood",
+  "lines": [
+    {
+      "tick": 0,
+      "placement": 1,
+      "level": "info",
+      "text": ""
+    },
+    {
+      "tick": 0,
+      "placement": 1,
+      "level": "info",
+      "text": "a b c"
+    },
+    {
+      "tick": 0,
+      "placement": 1,
+      "level": "info",
+      "text": "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234"
+    },
+    {
+      "tick": 0,
+      "placement": 1,
+      "level": "debug",
+      "text": "debug"
+    },
+    {
+      "tick": 0,
+      "placement": 1,
+      "level": "info",
+      "text": "info"
+    },
+    {
+      "tick": 0,
+      "placement": 1,
+      "level": "warn",
+      "text": "warn"
+    },
+    {
+      "tick": 0,
+      "placement": 1,
+      "level": "error",
+      "text": "error"
+    },
+    {
+      "tick": 0,
+      "placement": 0,
+      "level": "info",
+      "text": "0.0"
+    },
+    {
+      "tick": 0,
+      "placement": 0,
+      "level": "info",
+      "text": "0.1"
+    },
+    {
+      "tick": 0,
+      "placement": 0,
+      "level": "info",
+      "text": "0.2"
+    },
+    {
+      "tick": 0,
+      "placement": 0,
+      "level": "info",
+      "text": "0.3"
+    },
+    {
+      "tick": 1,
+      "placement": 0,
+      "level": "info",
+      "text": "1.0"
+    },
+    {
+      "tick": 1,
+      "placement": 0,
+      "level": "info",
+      "text": "1.1"
+    },
+    {
+      "tick": 1,
+      "placement": 0,
+      "level": "info",
+      "text": "1.2"
+    },
+    {
+      "tick": 1,
+      "placement": 0,
+      "level": "info",
+      "text": "1.3"
+    },
+    {
+      "tick": 2,
+      "placement": 0,
+      "level": "info",
+      "text": "2.0"
+    },
+    {
+      "tick": 2,
+      "placement": 0,
+      "level": "info",
+      "text": "2.1"
+    },
+    {
+      "tick": 2,
+      "placement": 0,
+      "level": "info",
+      "text": "2.2"
+    },
+    {
+      "tick": 2,
+      "placement": 0,
+      "level": "info",
+      "text": "2.3"
+    },
+    {
+      "tick": 3,
+      "placement": 0,
+      "level": "info",
+      "text": "3.0"
+    },
+    {
+      "tick": 3,
+      "placement": 0,
+      "level": "info",
+      "text": "3.1"
+    },
+    {
+      "tick": 3,
+      "placement": 0,
+      "level": "info",
+      "text": "3.2"
+    },
+    {
+      "tick": 3,
+      "placement": 0,
+      "level": "info",
+      "text": "3.3"
+    },
+    {
+      "tick": 60,
+      "placement": 0,
+      "level": "info",
+      "text": "60.0"
+    },
+    {
+      "tick": 120,
+      "placement": 0,
+      "level": "info",
+      "text": "120.0"
+    },
+    {
+      "tick": 180,
+      "placement": 0,
+      "level": "info",
+      "text": "180.0"
+    },
+    {
+      "tick": 240,
+      "placement": 0,
+      "level": "info",
+      "text": "240.0"
+    },
+    {
+      "tick": 300,
+      "placement": 0,
+      "level": "info",
+      "text": "300.0"
+    },
+    {
+      "tick": 360,
+      "placement": 0,
+      "level": "info",
+      "text": "360.0"
+    },
+    {
+      "tick": 420,
+      "placement": 0,
+      "level": "info",
+      "text": "420.0"
+    },
+    {
+      "tick": 480,
+      "placement": 0,
+      "level": "info",
+      "text": "480.0"
+    },
+    {
+      "tick": 540,
+      "placement": 0,
+      "level": "info",
+      "text": "540.0"
+    },
+    {
+      "tick": 600,
+      "placement": 0,
+      "level": "info",
+      "text": "600.0"
+    }
+  ]
+}

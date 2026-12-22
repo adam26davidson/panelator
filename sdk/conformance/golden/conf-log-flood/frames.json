@@ -1,0 +1,37 @@
+{
+  "scene": "conf-log-flood",
+  "panel": {
+    "height": 64,
+    "width": 128
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "7726116ebc9183bff47bbd0b4ecee70f8afd5b36f08733f02ea194a112997dd8"
+    },
+    {
+      "tick": 3,
+      "sha256": "8560cd3b090de3bab6ab036c8e90e9356594d8f8fd8b127977fff1a2496bc22f"
+    },
+    {
+      "tick": 4,
+      "sha256": "77a312a339c2a2aabfadaa046c9b7aba52a5c464d622b3db261b20d73d9bc75a"
+    },
+    {
+      "tick": 59,
+      "sha256": "e57a7684f64d9cf3b8fabd34a8725a0e0cec502a4636c52b90781f64652c396a"
+    },
+    {
+      "tick": 60,
+      "sha256": "e71a83f9b72178e404dfc709a0064f225c23f5f389c55b9b5fbb0b45ff299c5e"
+    },
+    {
+      "tick": 61,
+      "sha256": "a44931932c9dee2c612e702cb0880e06303eb82a65e2b7f1931ac17b277714be"
+    },
+    {
+      "tick": 600,
+      "sha256": "5aac292c830697a699582c455fdb3d92ae9f362b922754349ff277d620d77f66"
+    }
+  ]
+}

@@ -115,8 +115,7 @@ fn store_pair(import: &str, storage_bytes: serde_json::Value) -> (Vec<u8>, Vec<u
     (serde_json::to_vec(&manifest).unwrap(), wasm)
 }
 
-const KV_SET: &str =
-    r#"(import "panelator" "kv_set" (func (param i32 i32 i32 i32) (result i32)))"#;
+const KV_SET: &str = r#"(import "panelator" "kv_set" (func (param i32 i32 i32 i32) (result i32)))"#;
 
 #[test]
 fn storage_bytes_is_checked_against_the_cap_and_the_imports() {
@@ -126,15 +125,24 @@ fn storage_bytes_is_checked_against_the_cap_and_the_imports() {
     assert!(d[0].contains("storage_bytes") && d[0].contains("4097") && d[0].contains("4096"));
     let (m, w) = store_pair(KV_SET, 0.into());
     let d = manifest_check(&m, &w).unwrap();
-    assert!(d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("kv_set"), "{d:?}");
+    assert!(
+        d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("kv_set"),
+        "{d:?}"
+    );
     let (m, w) = store_pair("", 64.into());
     let d = manifest_check(&m, &w).unwrap();
-    assert!(d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("none"), "{d:?}");
+    assert!(
+        d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("none"),
+        "{d:?}"
+    );
     let (m, w) = store_pair(KV_SET, 4096.into());
     assert!(manifest_check(&m, &w).unwrap().is_empty());
     let (m, w) = store_pair("", 0.into());
     assert!(manifest_check(&m, &w).unwrap().is_empty());
     let (m, w) = store_pair("", serde_json::Value::Null);
     let d = manifest_check(&m, &w).unwrap();
-    assert!(d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("absent"), "{d:?}");
+    assert!(
+        d.len() == 1 && d[0].contains("storage_bytes") && d[0].contains("absent"),
+        "{d:?}"
+    );
 }

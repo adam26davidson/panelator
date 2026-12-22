@@ -51,7 +51,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "conf-log"
+version = "0.1.0"
+dependencies = [
+ "panelator-widget",
+]
+
+[[package]]
 name = "conf-motion"
+version = "0.1.0"
+dependencies = [
+ "panelator-widget",
+]
+
+[[package]]
+name = "conf-store"
 version = "0.1.0"
 dependencies = [
  "panelator-widget",

@@ -648,11 +648,21 @@ fn store_scene(abi: &str, store: Option<&str>) -> String {
 #[test]
 fn a_store_belongs_to_a_scene_of_abi_0_3_and_only_there() {
     let e = parse(&store_scene("0.2", Some("{}"))).unwrap_err();
-    assert!(e.contains("placements[0].store") && e.contains("unknown field"), "{e}");
+    assert!(
+        e.contains("placements[0].store") && e.contains("unknown field"),
+        "{e}"
+    );
     let e = parse(&store_scene("0.3", None)).unwrap_err();
-    assert!(e.contains("placements[0].store") && e.contains("missing"), "{e}");
+    assert!(
+        e.contains("placements[0].store") && e.contains("missing"),
+        "{e}"
+    );
     assert!(parse(&store_scene("0.2", None)).is_ok());
-    let s = parse(&store_scene("0.3", Some(r#"{"kept": "from the prior run"}"#))).unwrap();
+    let s = parse(&store_scene(
+        "0.3",
+        Some(r#"{"kept": "from the prior run"}"#),
+    ))
+    .unwrap();
     assert_eq!(s.placements[0].initial_store[b"kept".as_slice()].len(), 18);
 }
 
@@ -679,5 +689,11 @@ fn a_store_over_a_cap_or_with_a_member_that_is_not_a_string_is_refused_naming_th
         let e = parse(&store_scene("0.3", Some(&store))).unwrap_err();
         assert!(e.contains("placements[0].store"), "{what}: {e}");
     }
-    assert!(parse(&store_scene("0.3", Some(&format!("{{\"k\": \"{}\"}}", big(1024))))).is_ok());
+    assert!(
+        parse(&store_scene(
+            "0.3",
+            Some(&format!("{{\"k\": \"{}\"}}", big(1024)))
+        ))
+        .is_ok()
+    );
 }

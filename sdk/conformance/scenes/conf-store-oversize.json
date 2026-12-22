@@ -1,0 +1,28 @@
+{
+  "abi": "0.3",
+  "panel": { "width": 128, "height": 64 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0],
+  "assets": [],
+  "placements": [
+    { "module": "conf-store", "x": 0, "y": 0, "width": 128, "height": 64, "z": 0, "opacity": 255, "seed": 1, "store": {},
+      "config": {"ops":[
+        {"op":"set","key":"v","len":1024,"byte":118},
+        {"op":"set","key":"v","len":1025,"byte":118},
+        {"op":"get","key":"v","cap":0},
+        {"op":"set","key":"w","len":1025,"byte":119},
+        {"op":"get","key":"w","cap":32},
+        {"op":"set","key":"abcdefghijklmnopqrstuvwxyz012345","text":"x"},
+        {"op":"set","key":"abcdefghijklmnopqrstuvwxyz0123456","text":"x"},
+        {"op":"set","key":"a b","text":"x"},
+        {"op":"set","key":"é","text":"x"},
+        {"op":"set","key":"a b","len":1025,"byte":120},
+        {"op":"get","key":"abcdefghijklmnopqrstuvwxyz0123456","cap":32},
+        {"op":"set","key":"t","text":"panelator"},
+        {"op":"get","key":"t","cap":4},
+        {"op":"get","key":"t","cap":32},
+        {"op":"set","key":"","text":"x"}
+      ]} }
+  ]
+}

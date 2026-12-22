@@ -1,0 +1,13 @@
+{
+  "scene": "conf-store-full",
+  "panel": {
+    "height": 64,
+    "width": 128
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "376ed28ae0382de52c2df97dac12186c5e2771d0f9261cc2576becca7922cc48"
+    }
+  ]
+}

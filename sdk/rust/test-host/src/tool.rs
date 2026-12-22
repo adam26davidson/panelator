@@ -45,10 +45,9 @@ pub fn write_log(dir: &Path, scene: &Scene, run: &Run) -> Result<(), String> {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let json = serde_json::to_string_pretty(&LogJson::of(scene, &run.log))
-        .map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("log.json"), json + "\n")
-        .map_err(|e| format!("{}: {e}", dir.display()))
+    let json =
+        serde_json::to_string_pretty(&LogJson::of(scene, &run.log)).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("log.json"), json + "\n").map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// Compares a run's log with `log.json` in `golden`, for a scene of `abi` `"0.3"` only.
@@ -350,7 +349,12 @@ pub fn manifest_check(manifest: &[u8], wasm: &[u8]) -> Result<Vec<String>, Strin
         .iter()
         .map(String::as_str)
         .filter(|n| {
-            ["panelator.kv_get", "panelator.kv_set", "panelator.kv_delete"].contains(n)
+            [
+                "panelator.kv_get",
+                "panelator.kv_set",
+                "panelator.kv_delete",
+            ]
+            .contains(n)
         })
         .collect();
     match m["storage_bytes"].as_u64() {

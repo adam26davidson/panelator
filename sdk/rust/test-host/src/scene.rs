@@ -9,11 +9,11 @@ use std::rc::Rc;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error as _, SeqAccess, Visitor};
 
+use crate::abi;
 use crate::abi::update_due;
 use crate::config;
 use crate::frame::Frame;
-use crate::abi;
-use crate::host::{Asset, Assets, Instance, LogLine, Setup, KvStore};
+use crate::host::{Asset, Assets, Instance, KvStore, LogLine, Setup};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -479,8 +479,7 @@ pub fn run_from(
             tick: None,
             cost: inst.last_call(),
         });
-        run.log
-            .extend(inst.take_log().into_iter().map(|l| (i, l)));
+        run.log.extend(inst.take_log().into_iter().map(|l| (i, l)));
         if let Err(m) = result {
             run.error = Some(err(i, "pn_init", 0, m));
             return run;
