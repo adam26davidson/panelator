@@ -82,7 +82,7 @@ the same seven-day measurement period, without changing models or reviews.
 
 ## 3. Acceptance criteria
 
-- AC-1. **Typed, dated evidence, never replacement by value.** Given a
+- AC-1. Amended by [373-quota-book-checks-reported-utilisation](../373-quota-book-checks-reported-utilisation/spec.md) AC-5: a window whose spend a quota drift corrected records neither a hit nor a closed observation. **Typed, dated evidence, never replacement by value.** Given a
   rule-3 book, when Claude completions update its existing window, then
   the window accumulates reported dollars by exact model identifier as well
   as its existing total. Its capacity observations have `kind: hit | closed`,
