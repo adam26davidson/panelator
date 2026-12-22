@@ -526,4 +526,82 @@ describe("Scheduler.tick: a pipeline-stopping chain gets launch priority (spec 3
     expect(t.released).not.toContain(2);
     expect(t.released).not.toContain(3);
   }, 30_000);
+
+  it("a label added while every slot is held is seen at the next refresh, and the stopper goes first when the slot frees; unlabelled control keeps listing order (AC-2)", async () => {
+    const run = async (label: boolean) => {
+      const order: number[] = [];
+      const three = issue(3, ["validated", "class:product"]);
+      let open: () => void = () => {};
+      let first = true;
+      const h = await setup(routes([three], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])] }), 1, async (_d, claim) => {
+        order.push(claim.issue);
+        if (first) { first = false; await new Promise<void>((r) => { open = r; }); }
+        return claim;
+      });
+      await claimOf(h, 2, "2026-10-12T10:00:00Z");
+      await claimOf(h, 3, "2026-10-12T11:00:00Z");
+      await h.s.tick();
+      expect(order).toEqual([2]);
+      if (label) three.labels = [...three.labels, { name: STOP }];
+      // a full-slot tick refreshes the labels and claims nothing
+      expect((await h.s.tick()).claimed).toEqual([]);
+      open();
+      await settled(h.s);
+      await h.s.tick();
+      await settled(h.s);
+      return order;
+    };
+    expect((await run(false))[1]).toBe(2);
+    expect((await run(true))[1]).toBe(3);
+  }, 60_000);
+
+  it("a stopper whose quota wait ended is served first at the reset, ahead of a lower-numbered ordinary claim (AC-2)", async () => {
+    const run = async (label: boolean) => {
+      const order: number[] = [];
+      const h = await setup(routes([issue(3, ["validated", "class:product", ...(label ? [STOP] : [])])], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])] }), 1, async (_d, claim) => { order.push(claim.issue); return { ...claim, state: { ...claim.state, stage: "verify" } }; });
+      await writeWaiting(h, 3, FUTURE);
+      await h.s.tick();
+      await settled(h.s);
+      expect(order).toEqual([]);
+      await claimOf(h, 2, "2026-10-12T10:00:00Z");
+      h.setNow(new Date("2026-10-12T13:30:00Z"));
+      await h.s.tick();
+      await settled(h.s);
+      return order;
+    };
+    expect((await run(false))[0]).toBe(2);
+    expect((await run(true))[0]).toBe(3);
+  }, 60_000);
+
+  it("holds a due event-subscribing agent during an episode and runs it after; the schedule-only audit still runs once the stopper is served (AC-3)", async () => {
+    const { loadRegistry } = await import("../src/standing/registry.ts");
+    const { EVENT_NAMES } = await import("../src/standing/events.ts");
+    const { registryActionsCheck } = await import("../src/actions/index.ts");
+    const { loadParameterDefinitions } = await import("../src/parameters/definitions.ts");
+    const { ParameterStore } = await import("../src/parameters/store.ts");
+    const { initializeAgents, readAgentState, writeAgentState } = await import("../src/standing/state.ts");
+    const { agentsDir } = await import("../src/config.ts");
+    const run = async (label: boolean) => {
+      const ran: string[] = [];
+      const five = issue(5, ["validated", "class:product", ...(label ? [STOP] : [])]);
+      const h = await setup(routes([five], { 5: ["validated", "in-progress", ...(label ? [STOP] : [])] }), 3, async (d, claim) => { d.priority?.beginLaunch(claim.issue).started(); await new Promise(() => {}); return claim; });
+      const all = loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml")));
+      h.deps.registry = { "action-audit": all["action-audit"]!, "findings-filer": all["findings-filer"]! };
+      h.deps.parameters = new ParameterStore(h.paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), h.deps.cfg, h.deps.registry));
+      await initializeAgents(h.paths, h.deps.registry, h.deps.parameters, h.deps.now());
+      for (const name of ["action-audit", "findings-filer"]) await writeAgentState(h.paths, name, { ...(await readAgentState(h.paths, name))!, next_run: h.deps.now().toISOString() });
+      h.deps.runStanding = async (_d, def) => { ran.push(def.name); await writeAgentState(h.paths, def.name, { ...(await readAgentState(h.paths, def.name))!, next_run: "2026-12-01T00:00:00Z" }); };
+      await claimOf(h, 5);
+      const before = JSON.stringify(await readAgentState(h.paths, "findings-filer"));
+      await h.s.tick();
+      await new Promise((r) => setTimeout(r, 200));
+      await h.s.tick();
+      await new Promise((r) => setTimeout(r, 200));
+      if (label) expect(JSON.stringify(await readAgentState(h.paths, "findings-filer"))).toBe(before);
+      return ran;
+    };
+    expect((await run(false)).sort()).toEqual(["action-audit", "findings-filer"]);
+    // under an episode the event agent is held; the schedule-only audit is not an event agent
+    expect(await run(true)).toEqual(["action-audit"]);
+  }, 60_000);
 });

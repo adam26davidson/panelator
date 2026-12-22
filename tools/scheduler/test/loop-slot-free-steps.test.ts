@@ -414,6 +414,21 @@ describe("failures and fences of the slot-free step (spec 346 AC-5, AC-6)", () =
     expect(w.log.grants).toEqual(["chain:7"]);
   }, 60_000);
 
+  it("spec 370 AC-2: a stopper the step moved out of verify gets the free slot ahead of an answered resume; ordinary control keeps the resume first", async () => {
+    const run = async (labels: string[]) => {
+      const w = await world(1, { listed: [waiting(), issue(3, labels)] });
+      const c = await w.verify(3, "success");
+      await writePaused(w.paths, record({ phase: "resuming", answer: "Use the file store.", reply_comment_id: 501 }));
+      await w.s.tick();
+      await settled(w.s, 1);
+      expect(w.reads(c.sha)).toBe(1);
+      expect(await w.stage(3)).toBe("review");
+      return w.log.grants;
+    };
+    expect(await run(["validated", "class:product"])).toEqual(["chain:7"]);
+    expect(await run(["validated", "class:product", "stops-pipeline"])).toEqual(["chain:3"]);
+  }, 60_000);
+
   it("leaves the held count and refused claims as before", async () => {
     const w = await world(1, { listed: [issue(9)] });
     await w.verify(3);
