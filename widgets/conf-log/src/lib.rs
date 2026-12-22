@@ -16,6 +16,7 @@ const WHITE: Color = Color(0xFFFF_FFFF);
 
 /// The widget.
 pub struct ConfLog {
+    probe: bool,
     burst: u32,
     taken: u32,
     dropped: u32,
@@ -104,6 +105,7 @@ impl Widget for ConfLog {
                 .unwrap_or(0)
         };
         let mut w = ConfLog {
+            probe,
             burst,
             taken: 0,
             dropped: 0,
@@ -122,7 +124,7 @@ impl Widget for ConfLog {
     }
 
     fn update(&mut self, tick: u64) {
-        if self.burst == 0 {
+        if self.probe {
             return;
         }
         for i in 0..self.burst {

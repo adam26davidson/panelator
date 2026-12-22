@@ -414,6 +414,7 @@ fn run_writes_pngs_and_hashes_and_check_reports_the_first_difference() {
         "tick 0: first difference at (1, 1): got #000000, golden #ff0000"
     );
     assert!(actual.join("tick-0.png").exists() && actual.join("frames.json").exists());
+    assert!(!out.join("log.json").exists() && !actual.join("log.json").exists());
     // a missing golden frame fails too
     std::fs::remove_file(out.join("tick-2.png")).unwrap();
     std::fs::write(
@@ -646,10 +647,72 @@ fn store_scene(abi: &str, store: Option<&str>) -> String {
 }
 
 #[test]
-fn a_store_belongs_to_a_scene_of_abi_0_3_and_only_there() {
-    let e = parse(&store_scene("0.2", Some("{}"))).unwrap_err();
+fn run_writes_the_log_and_check_reports_the_first_differing_line() {
+    let dir = scratch("log-cli");
+    let modules = dir.join("modules");
+    std::fs::create_dir_all(&modules).unwrap();
+    let w = Wat {
+        version: 3,
+        imports: r#"(import "panelator" "log" (func $log (param i32 i32 i32) (result i32)))"#.into(),
+        data: r#"(data (i32.const 0) "firstsecond")"#.into(),
+        init: "(drop (call $log (i32.const 1) (i32.const 0) (i32.const 5))) (drop (call $log (i32.const 2) (i32.const 5) (i32.const 6)))".into(),
+        ..Wat::default()
+    };
+    std::fs::write(modules.join("m.wasm"), w.bytes()).unwrap();
+    let path = dir.join("logged.json");
+    std::fs::write(&path, store_scene("0.3", Some("{}"))).unwrap();
+    let out = dir.join("out");
+    tool::run_to_dir(&path, &modules, &out, 1_000_000).unwrap();
+    let log_path = out.join("log.json");
+    let text = std::fs::read_to_string(&log_path).unwrap();
+    assert!(text.ends_with('\n'));
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({"scene": "logged", "lines": [
+            {"tick": 0, "placement": 0, "level": "info", "text": "first"},
+            {"tick": 0, "placement": 0, "level": "warn", "text": "second"}
+        ]})
+    );
+    let checked = tool::check(&path, &modules, &out, None, 1_000_000).unwrap();
+    assert!(checked.ok, "{}", checked.report);
+    json["lines"][1]["text"] = "different".into();
+    std::fs::write(
+        &log_path,
+        serde_json::to_string_pretty(&json).unwrap() + "\n",
+    )
+    .unwrap();
+    let actual = dir.join("actual");
+    let checked = tool::check(&path, &modules, &out, Some(&actual), 1_000_000).unwrap();
+    assert!(!checked.ok);
     assert!(
-        e.contains("placements[0].store") && e.contains("unknown field"),
+        checked.report.contains("first difference at line 2"),
+        "{}",
+        checked.report
+    );
+    assert_eq!(
+        std::fs::read_to_string(actual.join("log.json")).unwrap(),
+        text
+    );
+    std::fs::remove_file(log_path).unwrap();
+    let checked = tool::check(&path, &modules, &out, None, 1_000_000).unwrap();
+    assert!(!checked.ok && checked.report.contains("no golden log"));
+}
+
+#[test]
+fn a_store_belongs_to_a_scene_of_abi_0_3_and_only_there() {
+    for abi in ["0.1", "0.2"] {
+        for store in ["{}", "null", "false"] {
+            let e = parse(&store_scene(abi, Some(store))).unwrap_err();
+            assert!(
+                e.contains("placements[0].store") && e.contains("unknown field"),
+                "{e}"
+            );
+        }
+    }
+    let e = parse(&store_scene("0.3", Some("null"))).unwrap_err();
+    assert!(
+        e.contains("placements[0].store") && e.contains("object"),
         "{e}"
     );
     let e = parse(&store_scene("0.3", None)).unwrap_err();

@@ -599,6 +599,44 @@ fn the_log_of_the_flood_scene_has_the_lines_of_the_design_in_order() {
 }
 
 #[test]
+fn a_zero_burst_draws_zero_counts_but_the_probe_keeps_its_init_frame() {
+    let (mut scene, flood) = run_scene("conf-log-flood");
+    scene.placements[0].config = serde_json::from_str(r#"{"burst":0}"#).unwrap();
+    let zero = run(&scene, &mut dir_loader(&modules()), 10_000_000);
+    assert!(zero.error.is_none(), "{:?}", zero.error);
+    assert_eq!(zero.log.len(), 7, "only the probe logs");
+    let first = &zero.frames[0].1;
+    for (tick, frame) in &zero.frames {
+        assert_eq!(frame, first, "tick {tick}: no lines change the counts");
+    }
+    let reference = &flood.frames[0].1;
+    for y in 0..64 {
+        for x in 0..128 {
+            if x < 64 || y >= 32 {
+                assert_eq!(
+                    first.pixel(x, y),
+                    reference.pixel(x, y),
+                    "labels/probe at {x},{y}"
+                );
+            }
+        }
+    }
+    // The top count is the same font-2 zero as the dropped count below, in cyan instead of amber.
+    let mut lit = 0;
+    for y in 0..16 {
+        for x in 64..72 {
+            let on = reference.pixel(x, y + 16) != [0, 0, 0];
+            assert_eq!(
+                first.pixel(x, y),
+                if on { [0x4f, 0xd8, 0xff] } else { [0, 0, 0] }
+            );
+            lit += usize::from(on);
+        }
+    }
+    assert!(lit > 0);
+}
+
+#[test]
 fn the_store_scenes_log_nothing_and_hand_back_the_stores_of_the_design() {
     let (_, full) = run_scene("conf-store-full");
     assert!(full.log.is_empty());

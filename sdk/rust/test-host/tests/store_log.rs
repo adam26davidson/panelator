@@ -113,6 +113,7 @@ fn the_range_rule_traps_for_every_range_of_the_four_functions() {
         "(call $kv_get (i32.const 0) (i32.const -1) (i32.const 0) (i32.const 0))".to_string(),
         format!("(call $kv_get (i32.const 0) (i32.const 1) (i32.const {past}) (i32.const 1))"),
         "(call $kv_get (i32.const 0) (i32.const 1) (i32.const 0) (i32.const -1))".into(),
+        "(call $kv_get (i32.const 0) (i32.const 1) (i32.const 65537) (i32.const 0))".into(),
         // the whole buffer, not the bytes copied: the key has no entry
         format!(
             "(call $kv_get (i32.const 0) (i32.const 1) (i32.const {}) (i32.const 2))",
@@ -121,12 +122,17 @@ fn the_range_rule_traps_for_every_range_of_the_four_functions() {
         format!("(call $kv_set (i32.const {past}) (i32.const 1) (i32.const 0) (i32.const 0))"),
         format!("(call $kv_set (i32.const 0) (i32.const 1) (i32.const {past}) (i32.const 1))"),
         "(call $kv_set (i32.const 0) (i32.const 1) (i32.const 0) (i32.const -1))".into(),
+        "(call $kv_set (i32.const 0) (i32.const -1) (i32.const 0) (i32.const 0))".into(),
+        "(call $kv_set (i32.const 65537) (i32.const 0) (i32.const 0) (i32.const 0))".into(),
+        "(call $kv_set (i32.const 0) (i32.const 1) (i32.const 65537) (i32.const 0))".into(),
         // a bad key does not hide a bad range
         format!("(call $kv_set (i32.const 8) (i32.const 3) (i32.const {past}) (i32.const 1))"),
         format!("(call $kv_delete (i32.const {past}) (i32.const 1))"),
         "(call $kv_delete (i32.const 0) (i32.const -1))".into(),
+        "(call $kv_delete (i32.const 65537) (i32.const 0))".into(),
         format!("(call $log (i32.const 9) (i32.const {past}) (i32.const 1))"),
         "(call $log (i32.const 1) (i32.const 0) (i32.const -1))".into(),
+        "(call $log (i32.const 1) (i32.const 65537) (i32.const 0))".into(),
     ] {
         let e = trap_of(&call);
         assert!(e.contains("outside the module's memory"), "{call}: {e}");
@@ -147,9 +153,40 @@ fn kv_get_returns_the_whole_length_and_copies_what_fits() {
     let pa = "(call $kv_set (i32.const 0) (i32.const 1) (i32.const 64) (i32.const 9))";
     let (r, i) = run_init(&[pa, &get(K, 4), &get(K, 0), &get(K, 20)], KvStore::new());
     assert_eq!(r, [0, 9, 9, 9]);
-    let _ = i;
-    // and the bytes: read back through the store handed back
     assert_eq!(i.store()[b"k".as_slice()], b"panelator");
+    // Inspect the module's actual buffer through draw_pixel, including untouched bytes after
+    // the copy. A store snapshot alone cannot tell whether kv_get wrote the right prefix.
+    for cap in [0, 4, 20] {
+        let mut update = String::new();
+        for n in 0..20 {
+            write!(
+                update,
+                "(call $draw_pixel (i32.const {n}) (i32.const 0) (i32.load8_u (i32.const {})))",
+                4096 + n
+            )
+            .unwrap();
+        }
+        let w = Wat {
+            version: 3,
+            imports: IMPORTS.into(),
+            data: r#"(data (i32.const 0) "k") (data (i32.const 64) "panelator")"#.into(),
+            init: format!(
+                "(memory.fill (i32.const 4096) (i32.const 170) (i32.const 20)) (drop {pa}) (drop {})",
+                get(K, cap)
+            ),
+            update,
+            ..Wat::default()
+        };
+        let mut i = Instance::new(&w.bytes(), setup(KvStore::new())).unwrap();
+        i.init(0, 0).unwrap();
+        i.update(0, 0, 0).unwrap();
+        let mut want = [170u32; 20];
+        let copied = usize::try_from(cap).unwrap().min(9);
+        for (out, byte) in want.iter_mut().zip(&b"panelator"[..copied]) {
+            *out = u32::from(*byte);
+        }
+        assert_eq!(&i.layer().pixels[..20], &want, "cap {cap}");
+    }
     assert_eq!(
         results(&[&get(K, 4), &get(SPACE, 4), &get(K33, 4)]),
         [-1, -2, -2]
@@ -267,20 +304,59 @@ fn an_empty_value_is_an_entry_and_delete_frees_at_once() {
     for n in 0..64 {
         s.insert(format!("k{n:02}").into_bytes(), vec![]);
     }
-    // delete one, and the freed place is usable at once
-    let (r, _) = run_init(&[&del((16, 3)), &set(K, 0)], s);
-    // key at 16 is `abc`, no entry: -1 and the store stays full
-    assert_eq!(r, [-1, -4]);
+    // The existing key at memory 16 is `abc`: remove it from a 64-entry store, then the
+    // freed count is usable by a different key in the very next call.
+    s.remove(b"k00".as_slice());
+    s.insert(b"abc".to_vec(), vec![]);
+    let (r, i) = run_init(&[&del((16, 3)), &set(K, 0)], s);
+    assert_eq!(r, [0, 0]);
+    assert_eq!(i.store().len(), 64);
+    let mut full = KvStore::new();
+    for key in [b"a", b"b", b"c"] {
+        full.insert(key.to_vec(), vec![0; 1024]);
+    }
+    full.insert(b"k".to_vec(), vec![0; 1020]);
+    let (r, i) = run_init(&[&del(K), &set(K, 1020)], full);
+    assert_eq!(r, [0, 0], "the bytes are free at once too");
+    assert_eq!(panelator_test_host::host::store_bytes(i.store()), 4096);
 }
 
 #[test]
 fn a_store_is_one_placements_and_a_run_can_start_from_what_an_earlier_one_left() {
-    let (_, first) = run_init(&[&set(K, 9)], KvStore::new());
-    let handed = first.store().clone();
-    let (r, _) = run_init(&[&get(K, 0)], handed);
-    assert_eq!(r, [9]);
-    let (r, _) = run_init(&[&get(K, 0)], KvStore::new());
-    assert_eq!(r, [-1]);
+    use panelator_test_host::scene::{Scene, run, run_from};
+
+    // Both placements use the same module. Each reads before setting: the first placement
+    // has already set k when the second reads, so a shared store would show 9, not -1.
+    let w = Wat {
+        version: 3,
+        imports: IMPORTS.into(),
+        data: r#"(data (i32.const 0) "k") (data (i32.const 64) "panelator")"#.into(),
+        init: format!(
+            "(call $draw_pixel (i32.const 0) (i32.const 0) (i32.or (i32.shl (i32.add {} (i32.const 2)) (i32.const 24)) (i32.const 255))) (drop (call $kv_set (i32.const 0) (i32.const 1) (i32.const 64) (i32.const 9)))",
+            get(K, 0)
+        ),
+        ..Wat::default()
+    }.bytes();
+    let placements = (0..2).map(|x| format!(
+        r#"{{"module":"m","x":{x},"y":0,"width":1,"height":1,"z":0,"opacity":255,"config":{{}},"seed":1,"store":{{}}}}"#
+    )).collect::<Vec<_>>().join(",");
+    let json = format!(
+        r#"{{"abi":"0.3","panel":{{"width":2,"height":1}},"start_unix_ms":0,"utc_offset_s":0,"ticks":[0],"assets":[],"placements":[{placements}]}}"#
+    );
+    let scene = Scene::from_json("restart", &json, std::path::Path::new(".")).unwrap();
+    let mut load = |_: &str| Ok(w.clone());
+    let first = run(&scene, &mut load, 10_000_000);
+    assert!(first.error.is_none(), "{:?}", first.error);
+    assert_eq!(first.frames[0].1.rgb, [1, 0, 0, 1, 0, 0]); // Missing (-1) + 2
+    for store in &first.stores {
+        assert_eq!(store[b"k".as_slice()], b"panelator");
+    }
+    let second = run_from(&scene, &mut load, 10_000_000, Some(first.stores.clone()));
+    assert!(second.error.is_none(), "{:?}", second.error);
+    assert_eq!(second.frames[0].1.rgb, [11, 0, 0, 11, 0, 0]); // length 9 + 2
+    let fresh = run(&scene, &mut load, 10_000_000);
+    assert!(fresh.error.is_none());
+    assert_eq!(fresh.frames, first.frames);
 }
 
 #[test]
@@ -336,19 +412,19 @@ fn a_refused_or_dropped_call_takes_nothing_and_the_allowance_stops_at_16() {
         KvStore::new(),
     );
     assert_eq!(&r[15..], [0, -1, -2, -3]);
-    // after 2000 quiet ticks the allowance is 16, no more
-    let mut i = Instance::new(&module(&[], ""), setup(KvStore::new())).unwrap();
-    i.init(0, 0).unwrap();
-    for t in 0..2000 {
-        i.begin_tick(t);
-    }
+    // Spend the initial allowance, then after 2000 ticks with no update the allowance has
+    // recovered to 16, no more. Refill must not depend on whether an update is due.
     let w = Wat {
         version: 3,
+        hz: 0,
         imports: IMPORTS.into(),
+        init: format!("(drop {})", logc(1, 0, 0)).repeat(16),
         update: format!("(drop {})", logc(1, 0, 0)).repeat(17),
         ..Wat::default()
     };
     let mut i = Instance::new(&w.bytes(), setup(KvStore::new())).unwrap();
+    i.init(0, 0).unwrap();
+    assert_eq!(i.take_log().len(), 16);
     for t in 0..2000 {
         i.begin_tick(t);
     }
@@ -358,7 +434,15 @@ fn a_refused_or_dropped_call_takes_nothing_and_the_allowance_stops_at_16() {
 
 #[test]
 fn the_allowance_of_ac_8_gives_its_table() {
-    let calls: String = format!("(drop {})", logc(1, 0, 0)).repeat(4);
+    let mut calls = String::new();
+    for n in 0..4 {
+        write!(
+            calls,
+            "(call $draw_pixel (i32.const {n}) (i32.const 0) {})",
+            logc(1, 0, 0)
+        )
+        .unwrap();
+    }
     let w = Wat {
         version: 3,
         hz: 60,
@@ -367,15 +451,15 @@ fn the_allowance_of_ac_8_gives_its_table() {
         ..Wat::default()
     };
     let mut i = Instance::new(&w.bytes(), setup(KvStore::new())).unwrap();
-    let mut taken = 0;
+    let (mut taken, mut dropped) = (0, 0);
     let mut want = vec![
-        (0, 4),
-        (3, 16),
-        (4, 16),
-        (59, 16),
-        (60, 17),
-        (61, 17),
-        (600, 26),
+        (0, 4, 0),
+        (3, 16, 0),
+        (4, 16, 4),
+        (59, 16, 224),
+        (60, 17, 227),
+        (61, 17, 231),
+        (600, 26, 2378),
     ]
     .into_iter()
     .peekable();
@@ -383,8 +467,15 @@ fn the_allowance_of_ac_8_gives_its_table() {
         i.begin_tick(t);
         i.update(t, 0, 0).unwrap();
         taken += i.take_log().len();
+        for &result in &i.layer().pixels[..4] {
+            assert!(
+                [0, u32::MAX].contains(&result),
+                "unexpected log result {result}"
+            );
+            dropped += usize::from(result == u32::MAX);
+        }
         if want.peek().is_some_and(|w| w.0 == t) {
-            assert_eq!((t, taken), want.next().unwrap());
+            assert_eq!((t, taken, dropped), want.next().unwrap());
         }
     }
 }

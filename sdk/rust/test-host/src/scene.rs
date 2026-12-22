@@ -82,10 +82,17 @@ pub struct Placement {
     /// The xorshift32 seed.
     pub seed: u32,
     /// The `store` member as written: required in a scene of `abi` `"0.3"`, unknown before.
+    #[serde(default, deserialize_with = "store_field")]
     store: Option<serde_json::Value>,
     /// What the placement's store holds when `pn_init` is called (empty before 0.3).
     #[serde(skip)]
     pub initial_store: KvStore,
+}
+
+/// Preserve presence even for JSON null: an earlier ABI rejects the field regardless of its
+/// value, while 0.3 must report that null is not an object, not that the field is absent.
+fn store_field<'de, D: Deserializer<'de>>(d: D) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(d).map(Some)
 }
 
 /// The store a scene's `store` member gives, or the message that names what is wrong with it.
