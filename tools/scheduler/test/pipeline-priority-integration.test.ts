@@ -881,3 +881,83 @@ describe("reserved headroom is released by a completed stopper stage before the 
     expect(wakes).toEqual([]); // no priority-progress wake
   }, 90_000);
 });
+
+// Spec 370 AC-8 I-2 (Scheduler-wired): an ordinary chain's primary invocation ends owing its driver-owned fallback while the
+// stopper's next launch is ready and still preparing. The fallback reaches its real invocation gate and yields: no child, no run
+// directory, and its running slot, quota flight and build-space reservation are released. Once the stopper's launch is decided
+// the fallback starts exactly once, without the primary being run again. The coordinator, runner, driver and spawn
+// acknowledgement are the production ones; the recorder only notes the acknowledgements on their way.
+describe("a held driver-owned fallback releases its resources and starts once (spec 370 AC-8 I-2; Scheduler-wired)", () => {
+  const BASE = ["validated", "in-progress", "class:product"];
+  const SESSION = "You've hit your session limit · resets 8:10am (Europe/Berlin)";
+  it("yields at the fallback's gate with the slot, quota flight and build space released, then starts it once", async () => {
+    const { readdirSync, writeFileSync, readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { createBuildSpace } = await import("../src/runner/build-space.ts");
+    const labels8 = [...BASE, STOP];
+    const h = await setup(routes([issue(7, BASE), issue(8, labels8)], { 7: BASE, 8: labels8 }), 2, oneStep);
+    h.allowErrors(/.*/);
+    acks.length = 0;
+    steps = 2; // the stopper's first launch and its next
+    h.setNow(new Date("2026-10-29T02:58:53Z"));
+    const rel = (n: number) => join(h.paths.root, `release-${n}`);
+    const built: { issue: number; model: string; runId: string }[] = [];
+    const adapter = scriptedAdapter({ plan: [plan, plan, plan, plan] });
+    const build = adapter.buildCommand.bind(adapter);
+    adapter.buildCommand = (run) => {
+      const cmd = build(run);
+      built.push({ issue: run.issue, model: run.model, runId: run.runId });
+      // the ordinary primary is cut by the session limit; every child waits for the test's release first
+      if (run.issue === 7 && !run.runId.includes("fallback") && built.filter((b) => b.issue === 7).length === 1) cmd.argv[4] = "1";
+      return { ...cmd, argv: ["bash", "-c", 'while [ ! -f "$0" ]; do sleep 0.02; done; exec "$@"', rel(run.issue), ...cmd.argv] };
+    };
+    const judge = adapter.judge.bind(adapter);
+    adapter.judge = (e, exit, timedOut) => (exit !== 0 && !timedOut ? { outcome: "failed", reason: SESSION, apiErrorStatus: 429, finalText: null } : judge(e, exit, timedOut));
+    adapter.quotaHarness = "claude";
+    h.deps.adapterFor = () => adapter;
+    const gate = barriers();
+    gate.close(8);
+    let ended8 = false;
+    h.deps.freeSpace = async (path: string) => {
+      if (ended8 && /issue-8/.test(path)) await gate.wait(8); // the stopper's next launch is preparing (asynchronous host-space read)
+      return { bytes: 20 * 2 ** 30, inodes: 1e6 };
+    };
+    const buildSpace = createBuildSpace({ paths: h.paths, freeSpace: async () => ({ bytes: 200 * 2 ** 30, inodes: 1e6 }), walk: async () => ({ bytes: 0, cut: false }), now: h.deps.now, log: () => {} });
+    h.deps.buildSpace = buildSpace;
+    for (const [n, state] of [[7, { ...initialChainState(7), stage: "plan" }], [8, { ...initialChainState(8), stage: "plan" }]] as const) {
+      const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, n);
+      await writeClaim(h.paths, { issue: n, state: state as never, worktree: wt.path, started_at: `2026-10-12T1${n === 8 ? 0 : 1}:00:00Z`, last_activity_at: h.deps.now().toISOString(), run_id: null });
+    }
+    const ackOf = (n: number) => acks.filter((a) => a.startsWith(`${n}:`));
+    const runs7 = () => readdirSync(h.paths.runs).filter((d) => d.startsWith("7-"));
+    const flight = () => Object.keys(JSON.parse(readFileSync(h.paths.quota, "utf8")).in_flight ?? {});
+    const probe = async () => { const r = await buildSpace.admit(99, "implement", h.paths.root); buildSpace.release(99); return r.running; };
+    // tick 1: the stopper's first child is served; tick 2: the ordinary primary starts beside it and holds a build-space reservation
+    await h.s.tick();
+    await waitFor({ "the stopper's first child spawned": () => ackOf(8).length === 1 });
+    await h.s.tick();
+    await waitFor({ "the ordinary primary spawned": () => ackOf(7).length === 1 });
+    // the stopper's child ends and its next launch begins preparing (unserved); then the primary is cut and owes its fallback
+    ended8 = true;
+    writeFileSync(rel(8), "");
+    await waitFor({ "the stopper's next launch is preparing": () => gate.reached(8) });
+    writeFileSync(rel(7), "");
+    await waitFor({ "the fallback is held and persisted": async () => (await claimsNow(h.paths)).find((c) => c.issue === 7)?.pending_invocation?.kind === "fallback" });
+    await waitFor({ "the ordinary drive has ended": () => h.s.active === 1 });
+    expect(ackOf(7)).toHaveLength(1); // no child for the fallback
+    expect(built.filter((b) => b.issue === 7)).toHaveLength(1);
+    expect(runs7().filter((d) => d.includes("fallback"))).toEqual([]); // held before its directory exists
+    expect(flight().some((k) => k.includes("issue:7"))).toBe(false); // the quota flight is released
+    // the plan stage is not a build stage, so it holds no reservation here; the release of a held build stage's reservation is covered in driver-2.test.ts
+    expect(await probe()).not.toContain(7);
+    expect((await claimsNow(h.paths)).find((c) => c.issue === 7)?.state.stage).toBe("plan"); // not waiting, not failed
+    // the stopper's launch decision is made: the fallback is next
+    gate.release(8);
+    for (let i = 0; i < 6 && ackOf(7).length < 2; i++) { await waitFor({ "the stopper's launch is decided": async () => (await claimsNow(h.paths)).find((c) => c.issue === 8)?.state.stage === "waiting" || ackOf(8).length > 1 }); await h.s.tick(); await new Promise((r) => setTimeout(r, 50)); }
+    await waitFor({ "the fallback spawned": () => ackOf(7).length === 2 });
+    expect(built.filter((b) => b.issue === 7).map((b) => b.model)[1]).not.toBe(built.find((b) => b.issue === 7)!.model); // the fallback's model, not the primary's
+    expect(built.filter((b) => b.issue === 7)).toHaveLength(2); // the primary ran once, the fallback once
+    writeFileSync(rel(7), "");
+    await settled(h.s);
+  }, 90_000);
+});
