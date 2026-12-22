@@ -130,7 +130,7 @@ records as chain stages.
   section 4: a `finding_queued` event alone makes an agent due only once
   `standing.event_debounce` has passed since its last run, and a first attempt
   ending `result: invalid` gets one repair turn before it counts as a failure.)
-- AC-4. Amended by [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md) AC-5: `ci_failure_main` is also emitted for a failed check named in `watched_checks`, which no PR requires. **Events wake agents.** The scheduler emits these events in code,
+- AC-4. Amended by [366-rerun-workflow-run-id-and-failed-requests](../366-rerun-workflow-run-id-and-failed-requests/spec.md) AC-1: the run id of `ci_failure_main` is the workflow run's, read from the check run's details URL, and null for a check run that has none. Amended by [220-yanked-crate-warns-in-pr-checks](../220-yanked-crate-warns-in-pr-checks/spec.md) AC-5: `ci_failure_main` is also emitted for a failed check named in `watched_checks`, which no PR requires. **Events wake agents.** The scheduler emits these events in code,
   each with a payload: `merge` (an issue PR or spec PR merged: issue, PR,
   SHA), `finding_queued` (lines appended to the findings queue: the count),
   `issue_abandoned` (spec 006 AC-5: the issue), `maintainer_reply` (spec 006
@@ -171,7 +171,7 @@ records as chain stages.
 
 **Direct actions** (design section 6.2)
 
-- AC-8. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-4: set_parameter on a schedule parameter also recomputes the agent's next_run, which its undo does not push back. **Actions are kinds defined in code.** `agents/actions.yaml` lists
+- AC-8. Amended by [366-rerun-workflow-run-id-and-failed-requests](../366-rerun-workflow-run-id-and-failed-requests/spec.md) AC-2: a `rerun_workflow` request that failed is not the day's re-run of its run id, and a third request after two that failed within the day is refused. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-4: set_parameter on a schedule parameter also recomputes the agent's next_run, which its undo does not push back. **Actions are kinds defined in code.** `agents/actions.yaml` lists
   every action kind with `level` (`1` or `2`) and a one-line description; the
   kinds and their arguments, checks, effects and undos are code in
   `tools/scheduler/src/actions/`, and a kind in the file with no code, or

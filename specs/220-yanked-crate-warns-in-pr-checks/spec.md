@@ -208,7 +208,7 @@ large technical decision (design section 3), so it is recorded here.
     those callers keep passing `required_checks` only. No chain fails, waits
     or parks for it.
 
-- AC-6. **Infra health files the finding.** `agents/standing/infra-health.md`
+- AC-6. Amended by [366-rerun-workflow-run-id-and-failed-requests](../366-rerun-workflow-run-id-and-failed-requests/spec.md) AC-3: `run_id` is the workflow run's id, and the finding for an event whose `run_id` is null says that the event named no run. **Infra health files the finding.** `agents/standing/infra-health.md`
   gains one limit, placed after the failed `main` workflow limit:
 
   > - A failed `yanked` check (event `ci_failure_main` whose `check` is
