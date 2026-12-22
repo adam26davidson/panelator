@@ -91,10 +91,10 @@ in `tools/scheduler/test/loop.test.ts`.
   `waiting`, its reset ahead or passed, whose issue no longer has
   `in-progress`, when a tick runs, then the claim is dropped as a stale claim
   and its chain does not start (spec 009 AC-6 unchanged).
-- AC-5. **Other stages still expire.** Given a claim in `implement` or
+- AC-5. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-6: time held by a stopper priority reservation does not count toward `liveness_hours`. **Other stages still expire.** Given a claim in `implement` or
   `verify` with no run in flight and activity older than `liveness_hours`,
   when a tick runs, then it is released as spec 001 AC-15 says.
-- AC-6. **A stepped claim leaves `waiting`.** Given a due claim in stage
+- AC-6. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-6: time held by a stopper priority reservation does not count toward `liveness_hours`. **A stepped claim leaves `waiting`.** Given a due claim in stage
   `waiting`, when its chain takes a step, then the claim on disk is in its
   resume stage with `last_activity_at` set to that step's time; given no
   activity for `liveness_hours` after that, then a tick releases it.
