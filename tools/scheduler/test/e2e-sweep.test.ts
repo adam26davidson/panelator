@@ -150,11 +150,27 @@ describe("end to end: infra health runs (spec 064 AC-7, spec 030 section 6)", ()
     await w.scheduler.tick(); await w.idle();
   };
 
+  // Spec 366 AC-5: a check run's id (the job's) and its workflow run's id differ, and GitHub knows only the workflow run's.
+  const CHECK_RUN_ID = 149122008046, WORKFLOW_RUN_ID = 48537898333;
+  const rerunWorld = async (requestedId: number) => {
+    const w = await sweepWorld(() => ROOMY, { "infra-health": [{ summary: "re-ran main", actions: [{ kind: "rerun_workflow", args: { run_id: requestedId }, why }] }] });
+    w.mock.routes.unshift({ method: "POST", path: /^\/repos\/o\/r\/actions\/runs\/(\d+)\/rerun$/, reply: (m) => Number(m[1]) === WORKFLOW_RUN_ID ? { status: 202, body: {} } : { status: 404, body: { message: "Not Found" } } });
+    await wake(w, [{ event: "ci_failure_main", payload: { check: "test", run_id: WORKFLOW_RUN_ID, sha: "abc" } }]);
+    return w;
+  };
+
   it("re-runs a failed main workflow once", async () => {
-    const w = await sweepWorld(() => ROOMY, { "infra-health": [{ summary: "re-ran main", actions: [{ kind: "rerun_workflow", args: { run_id: 9 }, why }] }] });
-    await wake(w, [{ event: "ci_failure_main", payload: { check: "test", run_id: 9, sha: "abc" } }]);
-    expect(w.mock.calls.filter((c) => /\/actions\/runs\/9\/rerun$/.test(c.url))).toHaveLength(1);
+    const w = await rerunWorld(WORKFLOW_RUN_ID);
+    expect(w.mock.calls.filter((c) => c.url === `/repos/o/r/actions/runs/${WORKFLOW_RUN_ID}/rerun`)).toHaveLength(1);
+    expect(w.mock.calls.filter((c) => c.url === `/repos/o/r/actions/runs/${CHECK_RUN_ID}/rerun`)).toHaveLength(0);
     expect((await w.actions()).filter((r) => r.kind === "rerun_workflow")).toEqual([expect.objectContaining({ status: "applied", agent: "infra-health" })]);
+  }, 60_000);
+
+  it("a re-run requested with the check run's id fails with Not Found", async () => {
+    const w = await rerunWorld(CHECK_RUN_ID);
+    const rows = (await w.actions()).filter((r) => r.kind === "rerun_workflow");
+    expect(rows).toEqual([expect.objectContaining({ status: "failed" })]);
+    expect(rows[0]!.reason).toContain("Not Found");
   }, 60_000);
 
   it("pauses a standing agent with three consecutive failures", async () => {
