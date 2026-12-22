@@ -85,6 +85,23 @@ describe("end to end: charter and meta reflection (spec 028 AC-2, AC-3, AC-9)", 
     expect(filed!.body).toContain("Kind: automate_contact");
   }, 150_000);
 
+  it("charter: the prompt and input carry the contacts metric and weekly label counts, and the posted plan keeps the citation (spec 372 AC-6)", async () => {
+    let prompt = "";
+    const note = "maintainer_contacts_per_week: 2 contacts in the week of 2026-10-05, label spec 2 (maintainer_contacts_by_week)";
+    const w = await reflectionWorld("charter-reflection", [(run: { prompt: string }) => { prompt = run.prompt; return result([], {}, { metrics_note: note }); }]);
+    await record(w.paths, "maintainer.contact", day(5), { channel: "issue", kind: "question", label: "spec", text: "first" });
+    await record(w.paths, "maintainer.contact", day(6), { channel: "telegram", kind: "reminder", label: "spec", text: "second" });
+    await record(w.paths, "maintainer.contact", day(6), { channel: "log", kind: "notification", label: "spec", text: "log only" });
+    w.setNow(day(8));
+    await w.tick();
+    expect(prompt).toContain("maintainer_contacts_per_week");
+    expect(prompt).toContain("maintainer_contacts_by_week");
+    expect(prompt).toContain('"bucket":"2026-10-05","count":2,"by_label":[{"label":"spec","count":2}]');
+    expect(prompt).toContain('"name":"maintainer_contacts_per_week"');
+    const [p] = w.planIssues();
+    expect(p!.body).toContain(note);
+  }, 150_000);
+
   it("meta: a metric_change with a rationale is filed and one without is deferred", async () => {
     const w = await reflectionWorld("meta-reflection", [result([
       item(0, { kind: "metric_change", title: "Add a metric", body: `## Rationale\nIt drives the cadence decision.\n${long("Add metric x replacing y")}` }),

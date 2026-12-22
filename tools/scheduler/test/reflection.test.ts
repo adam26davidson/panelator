@@ -1204,3 +1204,83 @@ describe("the charter input's console (spec 324 AC-2 to AC-4)", () => {
     expect(validate("reflection-input", { ...input, console: { ...c, extra: 1 } }).ok).toBe(false);
   });
 });
+
+describe("the charter input's weekly contacts (spec 372 AC-3, AC-4, AC-6)", () => {
+  type Week = { bucket: string; count: number; by_label: { label: string; count: number }[] };
+  const AGENTS = ["delivery-reflection", "charter-reflection", "meta-reflection"];
+  const contact = (paths: ReturnType<typeof statePaths>, at: string, over: Record<string, unknown> = {}) =>
+    record(paths, "maintainer.contact", at, { channel: "telegram", kind: "notification", label: "ci", text: "t", ...over });
+  async function charter(paths: ReturnType<typeof statePaths>, now = NOW, from = FROM, agent = "charter-reflection") {
+    const root = mkdtempSync(join(tmpdir(), "root-"));
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "docs/charter.md"), "# Charter\n");
+    return buildReflectionInput(deps(paths, { now: () => now }), registry()[agent]!, "r", from, root);
+  }
+  const metricBuckets = (input: Awaited<ReturnType<typeof charter>>) => (input.metrics.metrics as { name: string; buckets: { bucket: string; value: number | null; n: number }[] }[]).find((m) => m.name === "maintainer_contacts_per_week")!.buckets;
+
+  it("matches the metric's buckets and counts, groups by exact label across kinds and leaves log records out", async () => {
+    const paths = await world();
+    await contact(paths, "2026-11-04T00:00:00.000Z", { kind: "question", label: "spec" });
+    await contact(paths, "2026-11-05T00:00:00.000Z", { kind: "reminder", label: "spec", channel: "issue" });
+    await contact(paths, "2026-11-05T01:00:00.000Z", { kind: "notification", label: "Zed" });
+    await contact(paths, "2026-11-05T02:00:00.000Z", { kind: "notification", label: "alpha" });
+    await contact(paths, "2026-11-06T00:00:00.000Z", { label: "ci", channel: "log" });
+    const input = await charter(paths);
+    const weeks = input.maintainer_contacts_by_week as Week[];
+    const mb = metricBuckets(input);
+    expect(weeks.map((w) => w.bucket)).toEqual(mb.map((b) => b.bucket));
+    for (const [i, w] of weeks.entries()) {
+      expect(w.count).toBe(mb[i]!.n);
+      if (mb[i]!.value !== null) expect(w.count).toBe(mb[i]!.value);
+      expect(w.by_label.reduce((n, l) => n + l.count, 0)).toBe(w.count);
+    }
+    const w = weeks.find((x) => x.bucket === "2026-11-02")!;
+    expect(w).toEqual({ bucket: "2026-11-02", count: 4, by_label: [{ label: "Zed", count: 1 }, { label: "alpha", count: 1 }, { label: "spec", count: 2 }] });
+    expect(weeks.find((x) => x.bucket === "2026-10-26")).toEqual({ bucket: "2026-10-26", count: 0, by_label: [] });
+    // The raw views still count the log record.
+    expect((input.maintainer_contacts as { label: string; count: number }[]).find((g) => g.label === "ci")!.count).toBe(1);
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["maintainer.contact"]).toBe(5);
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
+  it("includes contacts of the 2026-10-26 week for a reflection at 2026-12-22", async () => {
+    const paths = await world();
+    await contact(paths, "2026-10-27T00:00:00.000Z", { label: "old" });
+    const input = await charter(paths, new Date("2026-12-22T12:00:00.000Z"), new Date("2026-12-15T12:00:00.000Z"));
+    expect(metricBuckets(input).find((b) => b.bucket === "2026-10-26")).toEqual({ bucket: "2026-10-26", value: 1, n: 1 });
+    expect((input.maintainer_contacts_by_week as Week[]).find((w) => w.bucket === "2026-10-26")).toEqual({ bucket: "2026-10-26", count: 1, by_label: [{ label: "old", count: 1 }] });
+  });
+
+  it.each(AGENTS)("puts the metric in %s's report and snapshot; only the charter carries the weekly view", async (agent) => {
+    const paths = await world();
+    await contact(paths, "2026-11-04T00:00:00.000Z");
+    const input = await charter(paths, NOW, FROM, agent);
+    expect(metricBuckets(input).length).toBeGreaterThan(0);
+    expect("maintainer_contacts_by_week" in input).toBe(agent === "charter-reflection");
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+    const db = openIndex(paths, { readOnly: true });
+    const snap = db.prepare("SELECT payload FROM events WHERE kind = 'metrics.snapshot' AND agent = ?").get(agent) as { payload: string };
+    db.close();
+    expect(JSON.parse(snap.payload).metrics.map((m: { name: string }) => m.name)).toContain("maintainer_contacts_per_week");
+  });
+
+  it("is validated: required for the charter, with counts and entries checked", async () => {
+    const paths = await world();
+    await contact(paths, "2026-11-04T00:00:00.000Z");
+    const input = await charter(paths);
+    const weeks = input.maintainer_contacts_by_week as Week[];
+    const { maintainer_contacts_by_week: _drop, ...without } = input;
+    const bad = (v: unknown) => validate("reflection-input", { ...input, maintainer_contacts_by_week: v }).ok;
+    expect(validate("reflection-input", without).ok).toBe(false);
+    const i = weeks.findIndex((w) => w.count > 0);
+    const patch = (p: Partial<Week> | Record<string, unknown>) => weeks.map((w, j) => (j === i ? { ...w, ...p } : w));
+    expect(bad(weeks)).toBe(true);
+    expect(bad(patch({ count: -1 }))).toBe(false);
+    expect(bad(patch({ count: 1.5 }))).toBe(false);
+    expect(bad(patch({ by_label: "x" }))).toBe(false);
+    expect(bad(patch({ by_label: [{ count: 1 }] }))).toBe(false);
+    expect(bad(patch({ by_label: [{ label: "ci", count: 0 }] }))).toBe(false);
+    expect(bad(patch({ extra: 1 }))).toBe(false);
+    expect(bad(patch({ by_label: [{ label: "ci", count: 1, extra: 1 }] }))).toBe(false);
+  });
+});
