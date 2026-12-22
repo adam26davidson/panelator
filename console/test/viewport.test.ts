@@ -10,7 +10,10 @@ import {
   blockedThree,
   fixAfterRedVerify,
   LONG_PATH,
+  implementFailed,
+  implementPending,
   noRunningStage,
+  oneStage,
   snapshot,
 } from "./fixtures.ts";
 
@@ -190,5 +193,117 @@ describe.each(VIEWPORTS)("$name ($width px)", ({ width, height }) => {
       }
       await page.close();
     }
+  }, 60_000);
+});
+
+// Spec 369 AC-1..AC-3: the stage labels fit on one line each, under their own segment.
+const TOL = 1.5; // CSS px of subpixel tolerance for line, alignment and spacing checks
+const BOUNDARY_WIDTHS = [390, 719, 720, 760, 819, 820, 1199, 1200, 1440];
+
+/** Measures each label's text across all of its text nodes (a Range), plus its segment, the card and overflow. */
+async function measureLabels(page: Awaited<ReturnType<typeof open>>) {
+  await page.waitForSelector(".c-current .c-stages");
+  await page.evaluate(() => document.fonts.ready);
+  return page.evaluate(() => {
+    const card = document.querySelector(".c-current") as HTMLElement;
+    const cardBox = card.getBoundingClientRect();
+    const segs = [...card.querySelectorAll(".c-stages > .c-seg")].map((e) => e.getBoundingClientRect());
+    const row = card.querySelector(".c-stage-labels") as HTMLElement;
+    const labels = [...row.children].map((el) => {
+      const r = document.createRange();
+      r.selectNodeContents(el);
+      const rects = [...r.getClientRects()].filter((q) => q.width > 0);
+      return {
+        text: el.textContent ?? "",
+        lines: new Set(rects.map((q) => Math.round(q.top / 2))).size,
+        tops: rects.map((q) => q.top),
+        left: Math.min(...rects.map((q) => q.left)),
+        right: Math.max(...rects.map((q) => q.right)),
+        fontSize: parseFloat(getComputedStyle(el).fontSize),
+      };
+    });
+    return {
+      visible: row.checkVisibility(),
+      labels,
+      segs: segs.map((q) => ({ left: q.left, width: q.width })),
+      card: { left: cardBox.left, right: cardBox.right },
+      barWidth: (card.querySelector(".c-stages") as HTMLElement).getBoundingClientRect().width,
+      cardOverflow: card.scrollWidth > card.clientWidth,
+      docOverflow: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
+}
+
+type Measured = Awaited<ReturnType<typeof measureLabels>>;
+function expectFit(m: Measured, expected: string[], label: string) {
+  expect(m.docOverflow, `${label} document overflow`).toBe(false);
+  expect(m.cardOverflow, `${label} card overflow`).toBe(false);
+  expect(m.labels.map((l) => l.text), `${label} texts`).toEqual(expected);
+  m.labels.forEach((l, i) => {
+    const t = `${label} ${expected[i]}`;
+    expect(l.fontSize, `${t} size`).toBeGreaterThanOrEqual(14);
+    // One line: every text rect of the label (mark, space and name) shares a top.
+    expect(Math.max(...l.tops) - Math.min(...l.tops), `${t} one line`).toBeLessThanOrEqual(TOL);
+    expect(Math.abs(l.left - m.segs[i].left), `${t} flush with its segment`).toBeLessThanOrEqual(TOL);
+    expect(l.left, `${t} inside card`).toBeGreaterThanOrEqual(m.card.left - TOL);
+    expect(l.right, `${t} inside card`).toBeLessThanOrEqual(m.card.right + TOL);
+    if (i > 0) expect(l.left - m.labels[i - 1].right, `${t} gap`).toBeGreaterThanOrEqual(8 - TOL);
+  });
+}
+
+const FIT_CASES: { name: string; snap: ConsoleState; widths: number[]; expected: string[] }[] = [
+  {
+    name: "implement done",
+    snap: fixAfterRedVerify,
+    widths: BOUNDARY_WIDTHS,
+    expected: ["✓ plan", "✓ implement", "✕ verify", "review", "fix", "merge"],
+  },
+  {
+    name: "implement running",
+    snap: snapshot,
+    widths: [720, 820, 1200],
+    expected: ["✓ plan", "implement", "verify", "review", "fix", "merge"],
+  },
+  {
+    name: "implement failed",
+    snap: implementFailed,
+    widths: [720, 820, 1200],
+    expected: ["✓ plan", "✕ implement", "verify", "review", "fix", "merge"],
+  },
+  {
+    name: "implement pending",
+    snap: implementPending,
+    widths: [720, 820],
+    expected: ["plan", "implement", "verify", "review", "fix", "merge"],
+  },
+  { name: "one stage", snap: oneStage, widths: [720, 820], expected: ["spec"] },
+];
+
+describe("stage labels fit (spec 369)", () => {
+  for (const c of FIT_CASES) {
+    for (const width of c.widths) {
+      it(`${c.name} at ${width}px`, async () => {
+        const page = await open(width, 900, "/", c.snap);
+        const m = await measureLabels(page);
+        const caption = page.locator(".c-current .c-stage-caption");
+        expect(await caption.isVisible(), "caption").toBe(width < 720);
+        expect(m.visible, "labels visible").toBe(width >= 720);
+        if (width >= 720) expectFit(m, c.expected, `${c.name} ${width}`);
+        else expect(m.docOverflow).toBe(false);
+        if (c.expected.length === 1) {
+          // A one-stage claim fills the bar.
+          expect(Math.abs(m.segs[0].width - m.barWidth)).toBeLessThanOrEqual(TOL);
+        }
+        await page.close();
+      }, 60_000);
+    }
+  }
+
+  it.each([390, 820, 1440])("keeps the claim-stage caption with no running stage at %ipx", async (width) => {
+    const page = await open(width, 900, "/", noRunningStage);
+    const m = await measureLabels(page);
+    expect(await page.locator(".c-current .c-stage-caption").isVisible()).toBe(true);
+    if (width >= 720) expectFit(m, ["plan", "implement", "verify", "review", "fix", "merge"], `none ${width}`);
+    await page.close();
   }, 60_000);
 });

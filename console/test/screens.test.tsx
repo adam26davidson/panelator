@@ -12,7 +12,10 @@ import {
   fixAfterRedVerify,
   LONG_PATH,
   mergeAfterFix,
+  implementFailed,
+  implementPending,
   noRunningStage,
+  oneStage,
   snapshot,
 } from "./fixtures.ts";
 import { makeNet, mount } from "./harness.tsx";
@@ -241,13 +244,16 @@ describe("Home's stage progress (spec 221 AC-4, AC-5)", () => {
     return screen.getByLabelText("Running now");
   };
   const caption = (c: HTMLElement) => c.querySelector(".c-stage-caption")?.textContent ?? "";
+  // One logical label per stage: the direct children of the label row, whatever markup each holds inside.
+  const labels = (c: HTMLElement) =>
+    [...c.querySelectorAll(".c-stage-labels > *")].map((s) => `${s.className}:${s.textContent}`);
+  const segments = (c: HTMLElement) => [...c.querySelectorAll(".c-stages > .c-seg")].map((s) => s.className);
   it("names the running stage, not a failed one before it", async () => {
     mount("/", makeNet({ snapshot: fixAfterRedVerify }));
     const c = await card();
     expect(within(c).getByRole("img", { name: "Stage 5 of 6: fix" })).toBeTruthy();
     expect(caption(c)).toBe("fix · stage 5 of 6 · next: merge");
-    const labels = [...c.querySelectorAll(".c-stage-labels span")].map((s) => `${s.className}:${s.textContent}`);
-    expect(labels).toEqual([
+    expect(labels(c)).toEqual([
       "done:✓ plan",
       "done:✓ implement",
       "failed:✕ verify",
@@ -255,6 +261,28 @@ describe("Home's stage progress (spec 221 AC-4, AC-5)", () => {
       "running:fix",
       "pending:merge",
     ]);
+  });
+  it("keeps one label per segment, in order, with the same status", async () => {
+    mount("/", makeNet({ snapshot: fixAfterRedVerify }));
+    const c = await card();
+    expect(segments(c)).toEqual(labels(c).map((l) => `c-seg ${l.split(":")[0]}`));
+  });
+  it("marks a failed implement with ✕ and leaves a pending one unmarked", async () => {
+    mount("/", makeNet({ snapshot: implementFailed }));
+    expect(labels(await card())[1]).toBe("failed:✕ implement");
+  });
+  it("leaves a pending implement unmarked", async () => {
+    mount("/", makeNet({ snapshot: implementPending }));
+    const c = await card();
+    expect(labels(c).slice(0, 2)).toEqual(["running:plan", "pending:implement"]);
+    expect(caption(c)).toBe("plan · stage 1 of 6 · next: implement");
+  });
+  it("names a one-stage claim and its stage", async () => {
+    mount("/", makeNet({ snapshot: oneStage }));
+    const c = await card();
+    expect(within(c).getByRole("img", { name: "Stage 1 of 1: spec" })).toBeTruthy();
+    expect(labels(c)).toEqual(["running:spec"]);
+    expect(caption(c)).toBe("spec · stage 1 of 1");
   });
   it("leaves out next when the running stage is the last", async () => {
     mount("/", makeNet({ snapshot: mergeAfterFix }));
