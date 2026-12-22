@@ -246,7 +246,7 @@ AC-4.
 
 **The screens**
 
-- AC-8. Amended by [314-home-lists-blocked-prs](../314-home-lists-blocked-prs/spec.md) AC-1: Home also lists the blocked pull requests, after the running claims and before the stat tiles, when there are any. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-4: the stage the large card names as current is the one whose status is `running`, never a failed stage before it, and with none running the card names the claim's `stage` alone. **Home (direction A).** Given a signed-in maintainer on any
+- AC-8. Amended by [369-console-stage-labels-fit](../369-console-stage-labels-fit/spec.md) AC-1: the current card's full stage labels and status marks fit together on one line without clipping, overlap or horizontal overflow. Amended by [314-home-lists-blocked-prs](../314-home-lists-blocked-prs/spec.md) AC-1: Home also lists the blocked pull requests, after the running claims and before the stat tiles, when there are any. Amended by [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md) AC-4: the stage the large card names as current is the one whose status is `running`, never a failed stage before it, and with none running the card names the claim's `stage` alone. **Home (direction A).** Given a signed-in maintainer on any
   viewport, then Home shows: a banner with the count of open questions
   linking to Questions, absent when there are none; one large card for the
   oldest entry of `current` (issue, title, the stage progress with the
@@ -466,6 +466,8 @@ says.
   built and untested in the cloud and is not deployed elsewhere.
 
 ## 7. UI design
+
+> Amended by [369-console-stage-labels-fit](../369-console-stage-labels-fit/spec.md) section 6: Home's current-card stage-label layout is revised in that spec's own design, preserving full names, status meaning and the existing responsive modes without editing this landed design.
 
 > Amended by [364-console-breakpoints-and-measurements](../364-console-breakpoints-and-measurements/spec.md) AC-2 and AC-3: the console's breakpoint metadata and named measurement inventory in `design/console-kit.tsx` and `design/tokens.html` are reconciled without changing any screen render.
 
