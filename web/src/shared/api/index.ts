@@ -2,13 +2,14 @@
 // schemas/product/ (specs 210 and 217).
 export type {
   Account,
-  Asset,
-  AssetBudget,
-  AssetList,
   ApiError,
   AppliedScreen,
   ApplyRequest,
   ApplyResult,
+  Asset,
+  AssetBudget,
+  AssetList,
+  AssetOutcome,
   BackendMessage,
   Board,
   BoardApplied,
