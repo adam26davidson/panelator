@@ -186,14 +186,14 @@ const SCENARIOS: { name: string; scenario: Scenario; startup: Counts; steady: Co
     name: "one pending chain and one active chain",
     scenario: { pending: [3], companion: "held", listed: [] },
     // start-up also reads the companion's issue twice, before it is running in this process
-    startup: { [ISSUE]: 4, [CHECKS]: 1 },
-    steady: { [ISSUE]: 2, [CHECKS]: 1 },
+    startup: { [ISSUE]: 4, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
+    steady: { [ISSUE]: 2, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 },
   },
   {
     name: "two pending chains",
     scenario: { pending: [3, 4], companion: null, listed: [] },
-    startup: { [ISSUE]: 4, [CHECKS]: 2 },
-    steady: { [ISSUE]: 4, [CHECKS]: 2 },
+    startup: { [ISSUE]: 4, [CHECKS]: 2, [LIST]: 1, [GRAPHQL]: 1 },
+    steady: { [ISSUE]: 4, [CHECKS]: 2, [LIST]: 1, [GRAPHQL]: 1 },
   },
   {
     name: "one pending chain, a spare slot and one ineligible listed issue",
@@ -224,7 +224,7 @@ describe("pending verify steps keep the poll cadence (spec 319)", () => {
 
   it.each<Timing>(["before-sleep", "during-sleep"])("an agent drive that ends %s, with no answer waiting, wakes nothing (spec 346 AC-7)", async (timing) => {
     // the ending drive's claim is not running when the next tick reads it, so every tick reads its issue as at start-up
-    const counts: Counts = { [ISSUE]: 4, [CHECKS]: 1 };
+    const counts: Counts = { [ISSUE]: 4, [CHECKS]: 1, [LIST]: 1, [GRAPHQL]: 1 };
     await lives({ pending: [3], companion: "ends-each-tick", listed: [] }, timing, { startup: counts, steady: counts });
   }, 90_000);
 });

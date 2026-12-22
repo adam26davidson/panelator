@@ -176,10 +176,10 @@ tick or outside a measured tick.
 
 | Fixture | Tick | `GET .../issues/{n}` | `GET .../commits/{sha}/check-runs` | `GET .../issues` | `POST /graphql` | `GET .../issues/{n}/timeline` | Total |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| One pending chain, one active chain | start-up | 4 | 1 | 0 | 0 | 0 | 5 |
-| One pending chain, one active chain | steady | 2 | 1 | 0 | 0 | 0 | 3 |
-| Two pending chains | start-up | 4 | 2 | 0 | 0 | 0 | 6 |
-| Two pending chains | steady | 4 | 2 | 0 | 0 | 0 | 6 |
+| One pending chain, one active chain | start-up | 4 | 1 | 1 | 1 | 0 | 7 |
+| One pending chain, one active chain | steady | 2 | 1 | 1 | 1 | 0 | 5 |
+| Two pending chains | start-up | 4 | 2 | 1 | 1 | 0 | 8 |
+| Two pending chains | steady | 4 | 2 | 1 | 1 | 0 | 8 |
 | One pending chain, spare slot, one ineligible listed issue | start-up | 2 | 1 | 1 | 1 | 0 | 5 |
 | One pending chain, spare slot, one ineligible listed issue | steady | 2 | 1 | 1 | 1 | 0 | 5 |
 
@@ -193,9 +193,12 @@ the shortlist reads one only for an issue whose label events decide something,
 so the two spare-slot rows above show none. The December 5 evidence, from
 before that change, stands as written.
 
-The shortlist listing (issues and the GraphQL total) is read only when something needs it: here, a slot that no held claim
-fills. With both slots held it is not read, so it is not a cost every tick
-incurs. It grows with the number of open issues and pages.
+Since spec 370 (a pipeline-stopping chain gets launch priority), the tick lists the open issues once, before
+the liveness pass and the launch grants, on every tick that can grant a launch, including one whose running slots are
+all held: the stops-pipeline labels are refreshed from that one listing (one `GET .../issues` and one `POST /graphql`
+total) whether or not a shortlist is computed. A spare slot's shortlist reuses that listing, so the spare-slot row has no
+second one. The label refresh does not depend on the conditional shortlist. The listing grows with the number of open
+issues and pages. A tick whose companion drive ends each tick costs 4 + 1 + 1 + 1 = 7.
 
 These are measurements of these fixtures on current code, **not**
 reconstructed December 5 totals. The December 5 figure remains the
