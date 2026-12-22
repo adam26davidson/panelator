@@ -726,3 +726,73 @@ describe("a held runner-owned fresh fallback survives a Scheduler restart (spec 
     expect((await claimsNow(h.paths)).find((c) => c.issue === 7)?.pending_invocation).toBeUndefined();
   }, 90_000);
 });
+
+// Spec 370 AC-8 I-4 (Scheduler-wired): a strong-Claude candidate is held only by the stopper's outstanding inventory; a
+// completed stopper stage, at a real cost, releases estimated headroom, and the candidate spawns on the next normal tick,
+// before the window's reset, with no quota event and no wake. The real quota book (seeded evidence) decides.
+describe("reserved headroom is released by a completed stopper stage before the reset (spec 370 AC-8 I-4; Scheduler-wired)", () => {
+  const BASE = ["validated", "in-progress", "class:product"];
+  const FM = "claude-fable-5-2";
+  it("holds on the stopper's inventory, then spawns after the stopper's stage completes, with no quota event", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { ParameterStore } = await import("../src/parameters/store.ts");
+    const { loadParameterDefinitions } = await import("../src/parameters/definitions.ts");
+    const { agentsDir } = await import("../src/config.ts");
+    const { openIndex } = await import("../src/events/index.ts");
+    const labels8 = [...BASE, STOP];
+    const list = [issue(7, BASE), issue(8, labels8)];
+    const h = await setup(routes(list, { 7: BASE, 8: labels8 }), 2, oneStep);
+    h.allowErrors(/.*/);
+    acks.length = 0;
+    steps = 1;
+    h.setNow(new Date("2026-10-29T06:14:39Z"));
+    h.deps.parameters = new ParameterStore(h.paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), h.deps.cfg, {}));
+    const hit = { kind: "hit", window_start: "2026-10-24T00:00:00Z", window_end: "2026-10-24T05:00:00Z", observed_at: "2026-10-24T04:00:00Z", spent_usd: 40, model_spend_usd: { [FM]: 40 }, run_id: "h0" };
+    // capacity 40; spent 10; the stopper's plan in flight (8, its own), the candidate 8, the stopper's later work 12 + 2 + 2 = 16
+    writeFileSync(h.paths.quota, JSON.stringify({
+      capacity: [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, in_flight: {},
+      costs: { [`plan|${FM}`]: [8], [`implement|claude-sonnet-5-5`]: [12], [`review|claude-opus-5-5`]: [2] },
+      window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: 10, model_spend_usd: { [FM]: 10 } },
+    }));
+    const rel = join(h.paths.root, "release-8");
+    const adapter = scriptedAdapter({ plan: [plan, plan], implement: [plan] });
+    const build = adapter.buildCommand.bind(adapter);
+    adapter.buildCommand = (run) => {
+      const cmd = build(run);
+      return run.issue === 8 && run.stage === "plan" ? { ...cmd, argv: ["bash", "-c", 'while [ ! -f "$0" ]; do sleep 0.02; done; exec "$@"', rel, ...cmd.argv] } : cmd;
+    };
+    adapter.usage = () => ({ cost_usd: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 });
+    h.deps.adapterFor = () => adapter;
+    for (const n of [7, 8]) {
+      const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, n);
+      await writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "plan" }, worktree: wt.path, started_at: `2026-10-12T1${n === 8 ? 0 : 1}:00:00Z`, last_activity_at: h.deps.now().toISOString(), run_id: null });
+    }
+    const quotaKinds = () => { const db = openIndex(h.paths, { readOnly: true }); try { return (db.prepare("SELECT kind FROM events WHERE kind IN ('quota.deferred','quota.limit')").all() as { kind: string }[]).map((r) => r.kind); } finally { db.close(); } };
+    const claim7 = async () => (await claimsNow(h.paths)).find((c) => c.issue === 7);
+    // the stopper's plan child runs (served); the candidate is held on reserved headroom: 10 + 8 (in flight) + 8 + 16 > 40
+    await h.s.tick();
+    await waitFor({ "the stopper's plan child spawned": () => acks.includes("8:plan") });
+    await h.s.tick();
+    await waitFor({ "the candidate is held on reserved headroom": async () => (await claim7())?.priority_hold?.reason === "reserved-headroom" });
+    expect(acks.filter((a) => a.startsWith("7:"))).toEqual([]);
+    expect(quotaKinds()).toEqual([]);
+    expect((await claim7())?.state.stage).toBe("plan"); // not waiting, no deferral
+    // the stopper's plan completes at a cost of 1; the stopper's next stage launches on the following tick
+    writeFileSync(rel, "");
+    await settled(h.s);
+    // the stopper's plan is complete and its chain is at implement; the next normal tick serves its launch first
+    await waitFor({ "the stopper is at implement": async () => (await claimsNow(h.paths)).find((c) => c.issue === 8)?.state.stage === "implement" });
+    await h.s.tick();
+    await waitFor({ "the stopper's implement launch is served": async () => acks.includes("8:implement") || (await claimsNow(h.paths)).find((c) => c.issue === 8)?.state.stage === "waiting" });
+    await settled(h.s);
+    // the next normal tick reconsiders the held candidate before the window's reset: about 11 spent + 8 + the stopper's later work
+    await h.s.tick();
+    await waitFor({ "the candidate spawned before the reset": () => acks.includes("7:plan") });
+    await settled(h.s);
+    expect(quotaKinds()).toEqual([]);
+    // the book's arithmetic: the completed plan run is spent once (10 + 1 per completed run), not doubled
+    const q = JSON.parse((await import("node:fs")).readFileSync(h.paths.quota, "utf8"));
+    expect(q.window.spent_usd).toBeLessThanOrEqual(10 + 1 + 1 + 1);
+  }, 90_000);
+});
