@@ -52,7 +52,12 @@ export interface PriorityHold {
   intervals?: { from: string; to: string }[];
 }
 
-const MAX_HOLD_INTERVALS = 16;
+/** Intervals that ended before the claim's own activity anchor can no longer count toward liveness; nothing else is dropped. */
+function pruneIntervals(list: { from: string; to: string }[], claim: Claim): { from: string; to: string }[] {
+  const anchor = Date.parse(claim.last_activity_at);
+  if (!Number.isFinite(anchor)) return list;
+  return list.filter((iv) => Date.parse(iv.to) > anchor);
+}
 
 export interface PendingInvocation {
   stage: string;
@@ -80,7 +85,7 @@ export function endHold(claim: Claim, now: Date, overlapMs = 0): Claim {
   if (!h || h.held_since === null) return claim;
   const add = Math.max(0, now.getTime() - Date.parse(h.held_since) - overlapMs);
   return { ...claim, priority_hold: { ...h, held_since: null, accumulated_ms: h.accumulated_ms + add, closed_at: now.toISOString(),
-    intervals: [...(h.intervals ?? []), { from: h.held_since, to: now.toISOString() }].slice(-MAX_HOLD_INTERVALS) } };
+    intervals: pruneIntervals([...(h.intervals ?? []), { from: h.held_since, to: now.toISOString() }], claim) } };
 }
 
 /** Real activity (an invocation that started, or a transition) clears the hold record. */

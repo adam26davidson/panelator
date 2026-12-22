@@ -1,4 +1,5 @@
-import type { ChainState } from "../chain/types.ts";
+import { transition } from "../chain/machine.ts";
+import type { ChainEvent, ChainState } from "../chain/types.ts";
 import type { AgentStageName, Harness, StageDefinition } from "../types.ts";
 
 /**
@@ -34,6 +35,8 @@ export interface InventoryInput {
 }
 
 type Step = { stage: AgentStageName; pass?: "normal" | "security"; /** A rescue run: the rescue model, as `run` makes of a fix while a rescue is active on the issue branch. */ rescue?: boolean; /** After the current track's own work: a later track of the chain. */ later?: boolean };
+
+const ENDED_STAGES = new Set<string>(["done", "released", "abandoned"]);
 
 const harnessOf = (model: string): "claude" | "pi" => (model.includes("/") ? "pi" : "claude");
 
@@ -90,8 +93,16 @@ function afterTrack(s: ChainState): Step[] {
  */
 export function effectiveState(s: ChainState, pendingEvent?: { type: string } | null): ChainState {
   if (s.stage === "waiting" && s.resumeStage) return { ...s, stage: s.resumeStage };
-  if (s.stage === "paused" && pendingEvent?.type === "answered" && s.askingStage) return { ...s, stage: s.askingStage as ChainState["stage"], question: null };
-  if (s.stage === "blocked" && pendingEvent?.type === "unblocked") return { ...s, stage: "verify" };
+  if ((s.stage === "paused" && pendingEvent?.type === "answered") || (s.stage === "blocked" && pendingEvent?.type === "unblocked")) {
+    // The machine's own pure transition says where the event leads (a recordable answer goes to spec record, not back to the
+    // asking stage); the persisted event is not consumed.
+    try {
+      const next = transition(s, pendingEvent as ChainEvent).state;
+      if (next.stage !== "paused" && next.stage !== "blocked" && !ENDED_STAGES.has(next.stage)) return next.stage === "waiting" && next.resumeStage ? { ...next, stage: next.resumeStage } : next;
+    } catch { /* an event the machine cannot apply here: the asking-stage approximation below */ }
+    if (s.stage === "paused" && s.askingStage) return { ...s, stage: s.askingStage as ChainState["stage"], question: null };
+    if (s.stage === "blocked") return { ...s, stage: "verify" };
+  }
   return s;
 }
 
