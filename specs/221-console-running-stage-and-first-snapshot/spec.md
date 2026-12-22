@@ -176,7 +176,7 @@ at or after the claim's `started_at` when it is empty (as today).
   database is not this case: `openIndex` deletes it and rebuilds it from the
   store's month files (spec 026 AC-3), so the build reads the whole trail
   and AC-1 applies.
-- AC-3. **Nothing else in the snapshot changes.** Given any state
+- AC-3. Amended by [368-console-current-chain-totals](../368-console-current-chain-totals/spec.md) AC-5: chain-wide current summary fields and summary-start ordering are additional exceptions to snapshot preservation, while the schema and existing index-open and event-store-write rules remain unchanged. **Nothing else in the snapshot changes.** Given any state
   directory, then every field of the snapshot but the `status` of stages
   before the running one of an issue-track claim is what it was, the four
   status values are the only ones, and `schemas/scheduler/console-state.json`
