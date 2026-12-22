@@ -1,6 +1,6 @@
 [package]
 name = "panelator-widget"
-description = "The Rust SDK for panelator widgets (widget ABI 0.1)"
+description = "The Rust SDK for panelator widgets (widget ABI 0.3)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

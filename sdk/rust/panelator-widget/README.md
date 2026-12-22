@@ -1,6 +1,6 @@
 # panelator-widget
 
-The Rust SDK for panelator widgets, on [widget ABI 0.2](../../../docs/widget-abi.md). `no_std`,
+The Rust SDK for panelator widgets, on [widget ABI 0.3](../../../docs/widget-abi.md). `no_std`,
 no allocator, no dependencies. A widget crate built on it contains no `unsafe` and no `extern`
 block: the SDK holds the imports and `widget!` emits the exports and the panic handler.
 
@@ -52,6 +52,25 @@ layer::set_content_size(256, 16).ok(); // a content twice as wide, cleared, scro
 draw::text(Font::Unifont, 0, 0, "A line wider than the layer, ", Color::WHITE);
 layer::scroll(-30, 0); // 30 pixels a second to the left; it wraps at the content's edge
 layer::fade(0, 90); // and fades out over 1.5 s
+```
+
+**Storage and the log (0.3).** With `const ABI: Abi = Abi::V0_3;` a widget has a small key-value
+store of its own and a log. The store is capped (a key is 1 to 32 bytes of printable ASCII, a
+value 0 to 1024 bytes, at most 64 entries and 4096 bytes), is still there after the board
+restarts and is removed with the placement. `store::get(key, &mut buf)` returns the value's whole
+length, `store::set(key, value)` and `store::delete(key)` return `Result<_, StoreError>`.
+`log::info(text)` (also `debug`, `warn`, `error`, or `log::write(level, text)`) writes one line of
+at most 256 bytes (longer text is cut between two characters); a placement may write 16 lines at
+once and one more each second, and a line over that returns `LogError::Dropped`. On the build
+machine's target both are in-memory stand-ins, so a widget's logic can be unit tested.
+
+```rust
+const ABI: Abi = Abi::V0_3;
+// in init(): a counter kept across restarts
+let mut raw = [0u8; 4];
+let n = store::get("boots", &mut raw).map_or(0, |_| u32::from_le_bytes(raw));
+store::set("boots", &(n + 1).to_le_bytes()).ok();
+log::info("started").ok();
 ```
 
 Config is read as bytes and looked up by key: `config::read(&mut buf)` fills `buf`, then
