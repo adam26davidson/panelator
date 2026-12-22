@@ -418,6 +418,15 @@ if(cfg.console){
 // Spec 162 AC-1: after the state-space gate and every configuration check, so only a process that runs as the service counts.
 if(servicePath)await logStart(paths,new Date(),rec=>serviceLog.write(rec),host);
 const buildSpace = createBuildSpace({ paths, freeSpace: statfsFreeSpace, now: () => new Date(), log: (rec) => serviceLog.write(rec) });
+// Spec 367: the automatic console deploy, only with both a `console` and an `aws` block; the check is the one built above.
+let consoleAutoDeploy:import('../src/console/auto-deploy.ts').ConsoleAutoDeploy|undefined;
+if(cfg.console&&cfg.aws&&consoleCheck){
+  const {ConsoleAutoDeploy,makeBuild}=await import('../src/console/auto-deploy.ts');
+  const {deployConsole}=await import('../src/console/deploy.ts');
+  consoleAutoDeploy=new ConsoleAutoDeploy({repoDir:repoRoot,paths,ctx:awsContext,maintainer:cfg.maintainer,clientId:cfg.console.github_client_id??'',
+    credentialsPath:cfg.console.credentials_path??expandHome('~/.config/panelator/console.json'),parameters,deployConsole,build:makeBuild(),check:consoleCheck,
+    now:()=>new Date(),wait:ms=>new Promise(r=>setTimeout(r,ms)),log:rec=>serviceLog.write(rec),appendFindings,freeSpace:statfsFreeSpace});
+}
 const scheduler: Scheduler = new Scheduler({
   buildSpace, cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
@@ -426,7 +435,7 @@ const scheduler: Scheduler = new Scheduler({
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
   refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
-  aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck,
+  aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
   host, probeHost: hostProbe, probeHarness: harnessProbe,
   fastForward: () => fastForwardMain(repoRoot), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
