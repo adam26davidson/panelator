@@ -34,6 +34,8 @@ export interface Claim {
   priority_hold?: PriorityHold;
   /** Spec 370 AC-6: the owed invocation a priority hold interrupted inside a stage. Old claims lack it. */
   pending_invocation?: PendingInvocation;
+  /** Spec 370 AC-5: the run that ended ok, written in the same claim write that clears `run_id`, so its cost is never reserved twice before `stageRun` exists. */
+  completed_run?: { run_id: string; stage: string };
 }
 
 export type PriorityHoldReason = "launch-order" | "reserved-headroom" | "unknown-priority-state";

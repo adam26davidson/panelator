@@ -1209,13 +1209,14 @@ export class Scheduler {
 
       steps.enter("paused");
       // Spec 016 AC-1 to AC-3 (spec 006 AC-15): an answered question takes a free running slot before anything else.
+      // Spec 370 AC-2: answered and unblocked stoppers (the priority group) come before ordinary answered work.
       const paused = await listPaused(d.paths);
-      if (paused.length && (await openIssues())) {
+      const pausedOpen = paused.length ? await openIssues() : null;
+      const pausedPass = async (labelled: boolean): Promise<void> => {
+        if (!paused.length || !pausedOpen) return;
         const open = new Set(issues!.map((i) => i.number));
         this.#capabilityIssues = new Set(issues!.filter((i) => isCapabilityIssue(i, d.botLogin)).map((i) => i.number));
-        // Spec 370 AC-2: an answered stopper is in the priority group, ahead of ordinary answered work.
-        const labelledFirst = [...paused].sort((a, b) => Number(this.#priority.isLabelled(b.issue)) - Number(this.#priority.isLabelled(a.issue)));
-        for (const rec of labelledFirst) {
+        for (const rec of paused.filter((r) => this.#priority.isLabelled(r.issue) === labelled)) {
           if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
           try {
             await this.#handlePaused(rec, open.has(rec.issue), this.active < slots && this.#priority.mustHold(rec.issue) === null, info);
@@ -1223,13 +1224,15 @@ export class Scheduler {
             info.errors.push(`paused ${rec.issue}: ${(e as Error).message}`);
           }
         }
-      }
+      };
+      await pausedPass(true);
 
-      // Spec 370 AC-2: an unblocked stopper continuation comes before ordinary answered claims.
+      // Spec 370 AC-2: an unblocked stopper continuation comes before ordinary answered resumes.
       if (fresh && (await listBlocked(d.paths)).length) {
         const open = await openIssues();
         await this.#handleBlocked(slots, open ? new Set(open.map((i) => i.number)) : null, removed, info, "stoppers");
       }
+      await pausedPass(false);
 
       steps.enter("claim");
       // Like an answered paused issue, outside the turns below.

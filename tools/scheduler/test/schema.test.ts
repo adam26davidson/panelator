@@ -179,6 +179,8 @@ describe("result schemas", () => {
     expect(validate("claim", { ...base, priority_hold: { ...hold, extra: 1 } }).ok).toBe(false);
     expect(validate("claim", { ...base, pending_invocation: { stage: "implement" } }).ok).toBe(false);
     expect(validate("claim", { ...base, pending_invocation: 3 }).ok).toBe(false);
+    expect(validate("claim", { ...base, completed_run: { run_id: "r", stage: "review" } }).ok).toBe(true);
+    expect(validate("claim", { ...base, completed_run: { run_id: 1, stage: "review" } }).ok).toBe(false);
   });
 
   it("does not know an issue.claimed slot field (spec 095 AC-2)", () => {

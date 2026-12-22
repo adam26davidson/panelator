@@ -18,7 +18,7 @@ import { listPaused, writePaused } from "../src/state/paused.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { awsWorld } from "./helpers/aws.ts";
-import { issue, routes, setup, claimedPayloads, pausedState, record, waiting, firstStep, waitFor, settled, logLines, labelCalls, serviceRecords, type Harness, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes, recordingInhibitor } from "./helpers/loop-harness.ts";
+import { ME, BOT_LOGIN, comment, issue, routes, setup, claimedPayloads, pausedState, record, waiting, firstStep, waitFor, settled, logLines, labelCalls, serviceRecords, type Harness, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes, recordingInhibitor } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick: fair slot scheduling, failure and crash windows (spec 016)", () => {
   it("claims no second issue in the same grant when the first claim's label fails after its claim file (AC-7, AC-8)", async () => {
@@ -259,6 +259,24 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
       return { body: { total_count: 1, check_runs: [{ id: 5, name: "test", status: state.status, conclusion: state.conclusion }] } };
     },
   });
+
+  it("an unblocked stopper takes the one free slot before an ordinary answered paused issue (spec 370 AC-2)", async () => {
+    const STOP = "stops-pipeline";
+    const comments = { 8: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Use the file store.")] };
+    const run = async (label: string[]) => {
+      const order: number[] = [];
+      const h = await setup(routes([waiting(["validated", "class:product", "in-progress", ...label]), issue(8, ["validated", "class:product", "in-progress"])], {}, comments), 1, async (_d, claim) => { order.push(claim.issue); return claim; });
+      const base = mainHead(h);
+      await block(h, { kind: "paths", paths: ["README.md"], main_sha: base });
+      await writePaused(h.paths, record({ issue: 8, state: { ...pausedState(), ...initialChainState(8), stage: "paused", askingStage: "plan", question: record().question } as never, nonce: "nonce-8" }));
+      moveMain(h, { "README.md": "x\n" });
+      await h.s.tick();
+      await settled(h.s);
+      return order[0];
+    };
+    expect(await run([STOP])).toBe(7);
+    expect(await run([])).toBe(8); // control: without the label the ordinary answered resume keeps its place
+  }, 60_000);
 
   it("a blocked issue holds no slot, is not on the shortlist, and a paths condition resumes only on a named file (AC-4, AC-7)", async () => {
     const log = grantLog();

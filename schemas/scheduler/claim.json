@@ -981,6 +981,13 @@
         "accumulated_ms": { "type": "integer", "minimum": 0 }
       }
     },
+    "completed_run": {
+      "description": "Spec 370 AC-5: the run that ended ok, written in the write that clears run_id.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run_id", "stage"],
+      "properties": { "run_id": { "type": "string" }, "stage": { "type": "string" } }
+    },
     "pending_invocation": {
       "description": "Spec 370 AC-6: the one owed invocation a priority hold interrupted inside a stage.",
       "type": "object",

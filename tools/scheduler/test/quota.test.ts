@@ -1061,6 +1061,16 @@ describe("pipeline-stopper headroom reservation (spec 370 AC-5, AC-6)", () => {
     expect(await cand(control)).toMatchObject({ kind: "hold", detail: { reserved: 10 } }); // no usage record: both passes owed, 44 > 40
   });
 
+  it("does not reserve a finished invocation after run_id is cleared and before stageRun, via completed_run (AC-5)", async () => {
+    const patch = { stopperStage: "review", stopperPatch: { pr: { number: 5, head_sha: "h" } } };
+    const c = { ...costs(8), [`review|${FM}`]: [5], [`plan|${FM}`]: [20] };
+    const paths = await world({ costs: c, spent: 14, ...patch });
+    await writeClaim(paths, { issue: 884, state: { ...initialChainState(884), stage: "review", track: "issue", sensitive: true, pr: { number: 5, head_sha: "h" } } as never, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null, completed_run: { run_id: "884-ended", stage: "review" } });
+    expect(await cand(paths)).toMatchObject({ kind: "run" }); // 14 + 20 + 5 (security review only) = 39 <= 40
+    await writeClaim(paths, { issue: 884, state: { ...initialChainState(884), stage: "review", track: "issue", sensitive: true, pr: { number: 5, head_sha: "h" } } as never, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
+    expect(await cand(paths)).toMatchObject({ kind: "hold", detail: { reserved: 10 } }); // control: no marker, both passes owed
+  });
+
   it("counts a standard-tier flight and reports unknown components without inventing a cost", async () => {
     const partial = { [`implement|${FM}`]: [12], [`plan|${FM}`]: [8] };
     const r = await cand(await world({ costs: partial, spent: 25 }));
