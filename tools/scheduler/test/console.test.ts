@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,13 @@ import { validate } from "../src/schema/validate.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { writeBlocked as writeBlockedRecord } from "../src/state/blocked.ts";
 import { initialChainState as blockedChainState } from "../src/chain/machine.ts";
+import { DatabaseSync } from "node:sqlite";
+
+// Wraps the real opener so a test can count the index opens of one snapshot build.
+vi.mock("../src/events/index.ts", async (orig) => {
+  const real = await orig<typeof import("../src/events/index.ts")>();
+  return { ...real, openIndex: vi.fn(real.openIndex) };
+});
 
 export async function consoleCtx() {
   const dir = mkdtempSync(join(tmpdir(), "console-"));
@@ -890,7 +897,7 @@ describe("console/infra/stack.yaml", () => {
 });
 
 import { initialChainState } from "../src/chain/machine.ts";
-import { writeClaim } from "../src/state/claims.ts";
+import { writeClaim, listClaims } from "../src/state/claims.ts";
 import { writeUsageRecord } from "../src/state/runs.ts";
 
 describe("current claims and agent cost (spec 051 AC-2)", () => {
@@ -1057,6 +1064,36 @@ describe("stage statuses from the chain's trail (spec 221 AC-1 to AC-3)", () => 
     expect(validate("console-state", s)).toEqual({ ok: true });
     expect(months()).toEqual(before);
     expect(s.current[0]).toMatchObject({ issue: 77, stage: "fix", model: "", cost_usd: 0 });
+    // Spec 368 AC-3: the returned start is the chain's start (the transition from claimed at 08:01) and elapsed counts from it.
+    expect(s.current[0]).toMatchObject({ started_at: at(1), elapsed_s: 119 * 60 });
+  });
+  it("spec 368 AC-5: with several active tracks one build opens the index once and leaves claims and event months byte-identical", async () => {
+    const { base, paths } = await consoleCtx();
+    await chain(paths, 78, "fix", ["claimed", "plan", "implement", "verify", "fix"], 6);
+    for (const [issue, track] of [[79, "spec"], [80, "design"]] as const) {
+      await record(paths, "chain.transition", at(2), { from: "claimed", to: track, event: "x", attempt: 1, fixes: 0, track, rescue: false }, { issue });
+      await writeClaim(paths, { issue, state: { ...initialChainState(issue), track, stage: track } as never, worktree: "/w", started_at: at(9), last_activity_at: at(9), run_id: null });
+    }
+    openIndex(paths).close();
+    const files = (dir: string) => readdirSync(dir).sort().map((f) => [f, readFileSync(join(dir, f), "utf8")]);
+    const before = [files(paths.events), files(paths.claims)];
+    vi.mocked(openIndex).mockClear();
+    const s = await buildConsoleState(base);
+    expect(vi.mocked(openIndex)).toHaveBeenCalledTimes(1);
+    expect(s.current.map((c) => [c.issue, c.started_at, c.elapsed_s])).toEqual([[78, at(1), 119 * 60], [79, at(2), 118 * 60], [80, at(2), 118 * 60]]);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+    expect([files(paths.events), files(paths.claims)]).toEqual(before);
+  });
+  it("spec 368 AC-5: a fresh claimed->plan at the same instant leaves the earlier stage statuses as the store order gives them", async () => {
+    const { base, paths } = await consoleCtx();
+    const hop = (t: string, from: string, to: string) => record(paths, "chain.transition", t, { from, to, event: "x", attempt: 1, fixes: 0, track: "issue", rescue: false }, { issue: 81 });
+    await hop(at(1), "claimed", "plan");
+    await hop(at(1), "plan", "implement");
+    await hop(at(1), "claimed", "plan");
+    await hop(at(2), "plan", "verify");
+    openIndex(paths).close();
+    await writeClaim(paths, { issue: 81, state: { ...initialChainState(81), track: "issue", stage: "review" } as never, worktree: "/w", started_at: at(3), last_activity_at: at(3), run_id: null });
+    expect(names((await buildConsoleState(base)).current[0])).toBe(expected("done pending done running pending pending"));
   });
 });
 
@@ -1451,5 +1488,196 @@ describe("consoleSource and the deploy record (spec 324 AC-1, AC-2)", () => {
     const record = { commit: "a".repeat(40), console_tree: "b".repeat(40), deployed_at: "2026-11-01T00:00:00.000Z" };
     writeFileSync(path, JSON.stringify(record));
     expect(await readDeployRecord(path)).toEqual(record);
+  });
+});
+
+describe("summary fields of a resumed chain (spec 368)", () => {
+  const rec = (issue: number, stage: string, started_at: string, over: Record<string, unknown> = {}) => ({
+    run_id: `${issue}-${stage}-1-${started_at.replace(/[-:]/g, "").slice(0, 15)}`, issue, stage, attempt: 1, outcome: "ok" as const, harness: "claude" as const, model: "m1", cost_usd: 1,
+    input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 1, wall_seconds: 5, started_at, ended_at: started_at, events_path: "x", ...over,
+  });
+  const CHAIN = "2026-11-20T08:00:00Z";
+  const RESUME = "2026-11-22T09:00:00Z";
+  async function setup(issue: number, track: "issue" | "spec" | "design", opts: { chainAt?: string; resumeAt?: string; resumes?: number; stage?: string; index?: boolean } = {}) {
+    const ctx = await consoleCtx();
+    const { paths } = ctx;
+    await record(paths, "chain.transition", opts.chainAt ?? CHAIN, { from: "claimed", to: "plan", event: "x", attempt: 1, fixes: 0, track, rescue: false }, { issue });
+    if (opts.index !== false) openIndex(paths).close();
+    const started = opts.resumeAt ?? RESUME;
+    const stage = opts.stage ?? (track === "issue" ? "implement" : track);
+    await writeClaim(paths, { issue, state: { ...initialChainState(issue), track, stage } as never, worktree: "/w", started_at: started, last_activity_at: started, run_id: null });
+    return ctx;
+  }
+  for (const track of ["issue", "spec", "design"] as const) {
+    for (const via of ["pause", "unblock"]) {
+      it(`AC-1 to AC-3: ${via} on the ${track} track keeps chain cost, model, start and elapsed`, async () => {
+        const issue = 100 + (track === "issue" ? 0 : track === "spec" ? 1 : 2);
+        const { base, paths } = await setup(issue, track);
+        await record(paths, "chain.transition", "2026-11-21T08:00:00Z", { from: "plan", to: via === "pause" ? "paused" : "blocked", event: "x", attempt: 1, fixes: 0, track, rescue: false }, { issue });
+        await writeUsageRecord(paths, rec(issue, "plan", CHAIN, { cost_usd: 1.25, model: "m1" }));
+        await writeUsageRecord(paths, rec(issue, "implement", "2026-11-20T07:59:59Z", { cost_usd: 50, model: "early" }));
+        await writeUsageRecord(paths, rec(issue, "implement", "2026-11-20T08:05:00Z", { outcome: "failed", cost_usd: 0, model: "mf" }));
+        await writeUsageRecord(paths, { ...rec(issue, "implement", "2026-11-20T08:06:00Z", { model: "mn" }), cost_usd: null } as never);
+        const legacy = rec(issue, "implement", "2026-11-20T08:07:00Z", { model: "ml" }) as Record<string, unknown>;
+        delete legacy.cost_usd;
+        writeFileSync(join(paths.usage, `${legacy.run_id}.json`), JSON.stringify(legacy));
+        await writeUsageRecord(paths, rec(issue, "verify", "2026-11-20T08:10:00Z", { cost_usd: 2, model: "m2" }));
+        await writeUsageRecord(paths, rec(issue + 50, "plan", RESUME, { cost_usd: 9 }));
+        let s = await buildConsoleState(base);
+        expect(validate("console-state", s)).toEqual({ ok: true });
+        expect(s.current[0]).toMatchObject({ issue, model: "m2", cost_usd: 3.25, started_at: CHAIN, elapsed_s: 180000 });
+        await writeUsageRecord(paths, rec(issue, "review", "2026-11-22T09:10:00Z", { cost_usd: 0.75, model: "m3" }));
+        s = await buildConsoleState(base);
+        expect(s.current[0]).toMatchObject({ model: "m3", cost_usd: 4, started_at: CHAIN, elapsed_s: 180000 });
+        expect((await listClaims(paths))[0].started_at).toBe(RESUME);
+      });
+    }
+  }
+  it("AC-1: a fresh chain excludes the preceding one; no usage reads empty and zero; the boundary is inclusive", async () => {
+    const { base, paths } = await setup(110, "issue");
+    await writeUsageRecord(paths, rec(110, "plan", "2026-11-21T00:00:00Z", { cost_usd: 5, model: "old" }));
+    await record(paths, "chain.transition", "2026-11-21T12:00:00Z", { from: "claimed", to: "plan", event: "x", attempt: 1, fixes: 0, track: "issue", rescue: false }, { issue: 110 });
+    let s = await buildConsoleState(base);
+    expect(s.current[0]).toMatchObject({ model: "", cost_usd: 0, started_at: "2026-11-21T12:00:00Z" });
+    await writeUsageRecord(paths, rec(110, "plan", "2026-11-21T12:00:00Z", { cost_usd: 2, model: "edge" }));
+    s = await buildConsoleState(base);
+    expect(s.current[0]).toMatchObject({ model: "edge", cost_usd: 2 });
+  });
+  it("AC-3: elapsed rounds to the second, a future start is zero, and current is ordered by returned starts", async () => {
+    const a = await setup(120, "issue", { chainAt: "2026-11-22T09:59:59.600Z", resumeAt: "2026-11-22T09:00:00Z" });
+    expect((await buildConsoleState(a.base)).current[0].elapsed_s).toBe(0);
+    const f = await setup(121, "issue", { chainAt: "2026-11-23T00:00:00Z" });
+    expect((await buildConsoleState(f.base)).current[0].elapsed_s).toBe(0);
+    const o = await setup(122, "issue", { chainAt: "2026-11-22T08:00:00Z", resumeAt: "2026-11-22T09:50:00Z" });
+    await record(o.paths, "chain.transition", "2026-11-21T08:00:00Z", { from: "claimed", to: "plan", event: "x", attempt: 1, fixes: 0, track: "spec", rescue: false }, { issue: 123 });
+    openIndex(o.paths).close();
+    await writeClaim(o.paths, { issue: 123, state: { ...initialChainState(123), track: "spec", stage: "spec" } as never, worktree: "/w", started_at: "2026-11-22T09:10:00Z", last_activity_at: "2026-11-22T09:10:00Z", run_id: null });
+    expect((await buildConsoleState(o.base)).current.map((c) => c.issue)).toEqual([123, 122]);
+  });
+  it("AC-4: without usable history the claim's own start bounds all four fields", async () => {
+    const mk = async (kind: string) => {
+      const ctx = await setup(130, "issue", { index: kind !== "none" });
+      if (kind === "unreadable") { mkdirSync(join(ctx.paths.events, "2026-01.jsonl")); writeFileSync(join(ctx.paths.events, "2026-01.jsonl", "f"), "x"); }
+      await writeUsageRecord(ctx.paths, rec(130, "plan", "2026-11-22T08:00:00Z", { cost_usd: 7, model: "pre" }));
+      await writeUsageRecord(ctx.paths, rec(130, "plan", "2026-11-22T09:30:00Z", { cost_usd: 1, model: "post" }));
+      return ctx;
+    };
+    for (const kind of ["none", "unreadable"]) {
+      const { base } = await mk(kind);
+      const s = await buildConsoleState(base);
+      expect(validate("console-state", s)).toEqual({ ok: true });
+      expect(s.current[0]).toMatchObject({ model: "post", cost_usd: 1, started_at: RESUME, elapsed_s: 3600 });
+    }
+    const c = await consoleCtx();
+    openIndex(c.paths).close();
+    await writeClaim(c.paths, { issue: 131, state: { ...initialChainState(131), track: "issue", stage: "implement" } as never, worktree: "/w", started_at: RESUME, last_activity_at: RESUME, run_id: null });
+    expect((await buildConsoleState(c.base)).current[0]).toMatchObject({ model: "", cost_usd: 0, started_at: RESUME });
+  });
+  it("AC-5: usage files older than 30 days still count for the chain, not for a standing agent", async () => {
+    const { base, paths } = await setup(140, "issue", { chainAt: "2026-10-01T08:00:00Z" });
+    const old = new Date("2026-10-02T00:00:00Z");
+    const oldRec = rec(140, "plan", "2026-10-02T00:00:00Z", { cost_usd: 3, model: "old" });
+    await writeUsageRecord(paths, oldRec);
+    await writeUsageRecord(paths, rec(0, "audit", "2026-10-02T00:00:00Z", { run_id: "standing-audit-20261002T000000", cost_usd: 4 }));
+    await writeUsageRecord(paths, rec(0, "audit", "2026-11-21T00:00:00Z", { run_id: "standing-audit-20261121T000000", cost_usd: 0.5 }));
+    for (const id of [oldRec.run_id, "standing-audit-20261002T000000"]) utimesSync(join(paths.usage, `${id}.json`), old, old);
+    const ctx = { ...base, registry: { audit: {} as never } };
+    let s = await buildConsoleState(ctx);
+    expect(s.current[0]).toMatchObject({ model: "old", cost_usd: 3 });
+    expect(s.agents.find((a) => a.name === "audit")?.cost_30d_usd).toBe(0.5);
+    await writeUsageRecord(paths, rec(140, "implement", "2026-11-22T09:10:00Z", { cost_usd: 1, model: "new" }));
+    s = await buildConsoleState(ctx);
+    expect(s.current[0]).toMatchObject({ model: "new", cost_usd: 4 });
+  });
+  const hop = (paths: ReturnType<typeof statePaths>, issue: number, t: string, from: string, to: string, track = "issue") =>
+    record(paths, "chain.transition", t, { from, to, event: "x", attempt: 1, fixes: 0, track, rescue: false }, { issue });
+  const claimAt = (paths: ReturnType<typeof statePaths>, issue: number, track: string, stage: string, started: string, extra: Record<string, unknown> = {}) =>
+    writeClaim(paths, { issue, state: { ...initialChainState(issue), track, stage, ...extra } as never, worktree: "/w", started_at: started, last_activity_at: started, run_id: null });
+
+  for (const stage of ["implement", "question-check"]) {
+    it(`AC-1, AC-2: repeated pauses and unblocks, with real departures, keep the chain's summary (${stage})`, async () => {
+      const { base, paths } = await setup(160, "issue");
+      await hop(paths, 160, "2026-11-20T20:00:00Z", "plan", "paused");
+      await hop(paths, 160, "2026-11-21T08:00:00Z", "paused", "plan");
+      await hop(paths, 160, "2026-11-21T09:00:00Z", "plan", "blocked");
+      await hop(paths, 160, "2026-11-22T08:00:00Z", "blocked", "implement");
+      await hop(paths, 160, "2026-11-22T08:30:00Z", "implement", "paused");
+      await hop(paths, 160, "2026-11-22T09:00:00Z", "paused", "implement");
+      openIndex(paths).close();
+      await claimAt(paths, 160, "issue", stage, RESUME, stage === "question-check" ? { askingStage: "implement", resumeStage: "implement" } : {});
+      await writeUsageRecord(paths, rec(160, "plan", CHAIN, { cost_usd: 1, model: "a" }));
+      await writeUsageRecord(paths, rec(160, "plan", "2026-11-21T08:10:00Z", { cost_usd: 2, model: "b" }));
+      await writeUsageRecord(paths, rec(160, "implement", "2026-11-22T08:10:00Z", { cost_usd: 4, model: "c" }));
+      let s = await buildConsoleState(base);
+      expect(s.current[0]).toMatchObject({ issue: 160, model: "c", cost_usd: 7, started_at: CHAIN, elapsed_s: 180000 });
+      await writeUsageRecord(paths, rec(160, "implement", "2026-11-22T09:05:00Z", { cost_usd: 0.5, model: "d" }));
+      s = await buildConsoleState(base);
+      expect(s.current[0]).toMatchObject({ model: "d", cost_usd: 7.5, started_at: CHAIN, elapsed_s: 180000 });
+      expect(validate("console-state", s)).toEqual({ ok: true });
+    });
+  }
+  it("AC-1: ordering follows the returned chain starts, not the resume order, across all three tracks; equal starts keep claim order", async () => {
+    const { base, paths } = await consoleCtx();
+    // Resume order: 171 (09:00), 172 (09:30), 170 (09:50); chain-start order: 170, then 171 and 172 at the same instant.
+    await hop(paths, 170, "2026-11-20T08:00:00Z", "claimed", "plan");
+    await hop(paths, 171, "2026-11-21T08:00:00Z", "claimed", "spec", "spec");
+    await hop(paths, 172, "2026-11-21T08:00:00Z", "claimed", "design", "design");
+    openIndex(paths).close();
+    await claimAt(paths, 170, "issue", "implement", "2026-11-22T09:50:00Z");
+    await claimAt(paths, 171, "spec", "spec", "2026-11-22T09:00:00Z");
+    await claimAt(paths, 172, "design", "design", "2026-11-22T09:30:00Z");
+    const s = await buildConsoleState(base);
+    expect(s.current.map((c) => [c.issue, c.started_at])).toEqual([[170, CHAIN], [171, "2026-11-21T08:00:00Z"], [172, "2026-11-21T08:00:00Z"]]);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("AC-1, AC-2: runs are selected and ordered by instant, whatever the offset notation; equal instants keep the loader's order", async () => {
+    const { base, paths } = await setup(180, "issue");
+    // 08:30+02:00 is 06:30Z, before the start although its text sorts after "08:00"; 09:30+01:00 is 08:30Z, after it.
+    await writeUsageRecord(paths, rec(180, "plan", "2026-11-20T08:30:00+02:00", { cost_usd: 100, model: "early" }));
+    await writeUsageRecord(paths, rec(180, "plan", "2026-11-20T09:30:00+01:00", { cost_usd: 1, model: "in" }));
+    await writeUsageRecord(paths, rec(180, "implement", "2026-11-20T10:00:00Z", { cost_usd: 1, model: "eq-a" }));
+    await writeUsageRecord(paths, rec(180, "verify", "2026-11-20T11:00:00+01:00", { cost_usd: 1, model: "eq-b" }));
+    const s = await buildConsoleState(base);
+    const order = readdirSync(paths.usage).filter((f) => f.endsWith(".json")).sort();
+    const lastOfEqual = order.filter((f) => f.startsWith("180-implement") || f.startsWith("180-verify")).at(-1)!.startsWith("180-implement") ? "eq-a" : "eq-b";
+    expect(s.current[0].cost_usd).toBe(3);
+    expect(s.current[0].model).toBe(["eq-a", "eq-b"].includes(s.current[0].model) ? lastOfEqual : "");
+    expect(["eq-a", "eq-b"]).toContain(s.current[0].model);
+  });
+  it("AC-4: a failed trail query falls back to the claim for all four fields", async () => {
+    const { base, paths } = await setup(190, "issue");
+    await writeUsageRecord(paths, rec(190, "plan", "2026-11-22T08:00:00Z", { cost_usd: 7, model: "pre" }));
+    await writeUsageRecord(paths, rec(190, "plan", "2026-11-22T09:30:00Z", { cost_usd: 1, model: "post" }));
+    const real = DatabaseSync.prototype.prepare;
+    const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql.includes("chain.transition")) throw new Error("query failed");
+      return real.call(this, sql);
+    });
+    try {
+      const s = await buildConsoleState(base);
+      expect(spy).toHaveBeenCalled();
+      expect(validate("console-state", s)).toEqual({ ok: true });
+      expect(s.current[0]).toMatchObject({ model: "post", cost_usd: 1, started_at: RESUME, elapsed_s: 3600 });
+    } finally { spy.mockRestore(); }
+  });
+  it("AC-4: an index with no transition from claimed falls back to the claim, excluding pre-claim usage", async () => {
+    const { base, paths } = await consoleCtx();
+    await hop(paths, 191, "2026-11-20T08:00:00Z", "paused", "plan");
+    openIndex(paths).close();
+    await claimAt(paths, 191, "issue", "implement", RESUME);
+    await writeUsageRecord(paths, rec(191, "plan", "2026-11-21T08:00:00Z", { cost_usd: 7, model: "pre" }));
+    await writeUsageRecord(paths, rec(191, "plan", "2026-11-22T09:30:00Z", { cost_usd: 1, model: "post" }));
+    const s = await buildConsoleState(base);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+    expect(s.current[0]).toMatchObject({ model: "post", cost_usd: 1, started_at: RESUME, elapsed_s: 3600 });
+  });
+  it("AC-4: a corrupt index that is rebuilt from the store supplies the chain's history", async () => {
+    const { base, paths } = await setup(192, "issue", { index: false });
+    writeFileSync(paths.eventsIndex, "not a database, just text that is long enough to not be empty");
+    await writeUsageRecord(paths, rec(192, "plan", "2026-11-21T08:00:00Z", { cost_usd: 7, model: "pre" }));
+    await writeUsageRecord(paths, rec(192, "plan", "2026-11-22T09:30:00Z", { cost_usd: 1, model: "post" }));
+    const s = await buildConsoleState(base);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+    expect(s.current[0]).toMatchObject({ model: "post", cost_usd: 8, started_at: CHAIN, elapsed_s: 180000 });
   });
 });
