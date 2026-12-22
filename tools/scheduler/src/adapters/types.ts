@@ -18,7 +18,14 @@ export interface StageRun {
   effort?: string;
 }
 
+/** Spec 373 AC-1: one window of the account's reported utilisation (0.22 is 22%). */
+export interface RateLimitWindow { utilization: number; resets_at: string }
+/** Spec 373 AC-1: the last `rate_limit_event` of a Claude run. */
+export interface RateLimits { at: string | null; five_hour: RateLimitWindow | null; seven_day: RateLimitWindow | null }
+
 export interface Usage {
+  /** Spec 373 AC-1: the last utilisation report of the run. */
+  rate_limits?: RateLimits;
   cost_usd: number | null;
   input_tokens: number;
   output_tokens: number;
