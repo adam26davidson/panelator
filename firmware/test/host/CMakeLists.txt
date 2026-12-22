@@ -62,6 +62,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf ${FONTS}/unifont-18.0.02.bdf.gz ${FONTS}/unscii-8.hex VERBATIM)
 add_test(NAME gen_fonts COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fonts.py)
 add_test(NAME check_font_storage COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_check_font_storage.py)
+add_test(NAME flash_readonly COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_LIST_DIR}/test_flash_readonly.py)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
   ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_config_depth.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_read_ahead.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
