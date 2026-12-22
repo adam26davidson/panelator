@@ -7,7 +7,7 @@ import { openIndex } from "../src/events/index.ts";
 import { savePatch } from "../src/state/patches.ts";
 import { initialChainState, ledgerOf } from "../src/chain/machine.ts";
 import { readLedger, writeLedger } from "../src/state/ledger.ts";
-import { listClaims, readClaim, removeClaim, touchClaim, writeClaim } from "../src/state/claims.ts";
+import { beginHold, clearHold, endHold, heldMs, listClaims, owedInvocation, readClaim, removeClaim, touchClaim, writeClaim } from "../src/state/claims.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { newRunId, pruneUsage, runDir, writeUsageRecord, type UsageRecord } from "../src/state/runs.ts";
 import { readToken, writeToken } from "../src/state/token.ts";
@@ -265,5 +265,58 @@ describe("readAgentState (spec 132 AC-2)", () => {
     const read = readAgentState(p, "audit");
     await expect(read).rejects.toBeInstanceOf(StateFileError);
     await expect(read).rejects.toMatchObject({ file, message: `${file}: 8 leading NUL bytes` });
+  });
+});
+
+describe("claim priority hold and pending invocation (spec 370 AC-6, AC-7)", () => {
+  const base = { issue: 7, state: initialChainState(7), worktree: "/w/7", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+  const t = (s: string) => new Date(s);
+
+  it("reads an old claim as never held and without a continuation", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    await writeClaim(p, base);
+    const c = (await readClaim(p, 7))!;
+    expect(c.priority_hold).toBeUndefined();
+    expect(heldMs(c, t("2026-10-12T00:00:00Z"), t("2026-10-12T05:00:00Z"))).toBe(0);
+    expect(owedInvocation(c, "implement", 1, "abc")).toEqual({ owed: null, stale: false });
+  });
+
+  it("round-trips both fields without touching last_activity_at", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const pending = { stage: "implement", attempt: 1, head: "abc", run_id: "r1-fresh", model: "m", harness: "claude", kind: "fresh-after-resume" as const, reason: "resume failed", resumed_session_id: "s1", fresh_prompt: true };
+    const c = { ...beginHold(base, "launch-order", t("2026-10-12T01:00:00Z")), pending_invocation: pending };
+    await writeClaim(p, c);
+    expect(await readClaim(p, 7)).toEqual(c);
+    expect(c.last_activity_at).toBe(base.last_activity_at);
+  });
+
+  it("rejects wrong types and unknown properties", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    await expect(writeClaim(p, { ...base, priority_hold: { held_since: 5, reason: "launch-order", accumulated_ms: 0 } } as never)).rejects.toThrow(/invalid claim/);
+    await expect(writeClaim(p, { ...base, priority_hold: { held_since: null, reason: "launch-order", accumulated_ms: 0, extra: 1 } } as never)).rejects.toThrow(/invalid claim/);
+    await expect(writeClaim(p, { ...base, pending_invocation: { stage: "x" } } as never)).rejects.toThrow(/invalid claim/);
+  });
+
+  it("invalidates a continuation whose stage, attempt or head no longer matches", () => {
+    const pending = { stage: "implement", attempt: 1, head: "abc", run_id: "r", model: "m", harness: "h", kind: "fallback" as const, reason: "limit" };
+    const c = { ...base, pending_invocation: pending };
+    expect(owedInvocation(c, "implement", 1, "abc")).toEqual({ owed: pending, stale: false });
+    expect(owedInvocation(c, "implement", 2, "abc").stale).toBe(true);
+    expect(owedInvocation(c, "implement", 1, "def").stale).toBe(true);
+    expect(owedInvocation(c, "review", 1, "abc").stale).toBe(true);
+  });
+
+  it("counts held time after the anchor, including a hold that began before it, and folds ended holds", () => {
+    const held = beginHold(base, "reserved-headroom", t("2026-10-12T01:00:00Z"));
+    expect(heldMs(held, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(3 * 3600_000);
+    expect(heldMs(held, t("2026-10-12T02:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(2 * 3600_000);
+    const ended = endHold(held, t("2026-10-12T02:00:00Z"));
+    expect(ended.priority_hold).toEqual({ held_since: null, reason: "reserved-headroom", accumulated_ms: 3600_000 });
+    const again = beginHold(ended, "launch-order", t("2026-10-12T03:00:00Z"));
+    expect(heldMs(again, t("2026-10-12T00:00:00Z"), t("2026-10-12T04:00:00Z"))).toBe(2 * 3600_000);
+    expect(clearHold(again).priority_hold).toBeUndefined();
   });
 });

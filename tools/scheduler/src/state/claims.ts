@@ -30,6 +30,74 @@ export interface Claim {
   review_record?: ReviewRecord;
   /** Spec 015 AC-5: the claim's consecutive transient failures; the chain is not started again before `retry_at`. */
   outage?: Outage;
+  /** Spec 370 AC-6: local timing of a scheduler-imposed priority hold; liveness excludes it. Old claims lack it. */
+  priority_hold?: PriorityHold;
+  /** Spec 370 AC-6: the owed invocation a priority hold interrupted inside a stage. Old claims lack it. */
+  pending_invocation?: PendingInvocation;
+}
+
+export type PriorityHoldReason = "launch-order" | "reserved-headroom" | "unknown-priority-state";
+
+export interface PriorityHold {
+  /** When the current hold began; null when not currently held. */
+  held_since: string | null;
+  reason: PriorityHoldReason;
+  /** Milliseconds of earlier holds since the claim's last real activity. */
+  accumulated_ms: number;
+}
+
+export interface PendingInvocation {
+  stage: string;
+  attempt: number;
+  head: string;
+  run_id: string;
+  model: string;
+  harness: string;
+  kind: "fallback" | "rescue-fallback" | "fresh-after-resume";
+  reason: string;
+  resumed_session_id?: string;
+  fresh_prompt?: boolean;
+}
+
+/** Begin (or keep) a hold at `now`; the claim's `last_activity_at` is untouched. */
+export function beginHold(claim: Claim, reason: PriorityHoldReason, now: Date): Claim {
+  const h = claim.priority_hold;
+  if (h && h.held_since !== null) return { ...claim, priority_hold: { ...h, reason } };
+  return { ...claim, priority_hold: { held_since: now.toISOString(), reason, accumulated_ms: h?.accumulated_ms ?? 0 } };
+}
+
+/** End the current hold, folding its duration into the accumulated total. */
+export function endHold(claim: Claim, now: Date): Claim {
+  const h = claim.priority_hold;
+  if (!h || h.held_since === null) return claim;
+  const add = Math.max(0, now.getTime() - Date.parse(h.held_since));
+  return { ...claim, priority_hold: { ...h, held_since: null, accumulated_ms: h.accumulated_ms + add } };
+}
+
+/** Real activity (an invocation that started, or a transition) clears the hold record. */
+export function clearHold(claim: Claim): Claim {
+  const { priority_hold: _h, ...rest } = claim;
+  return rest;
+}
+
+/** Milliseconds of hold time after `since` (the last liveness anchor) up to `now`. */
+export function heldMs(claim: Claim, since: Date, now: Date): number {
+  const h = claim.priority_hold;
+  if (!h) return 0;
+  let ms = h.accumulated_ms;
+  if (h.held_since !== null) {
+    const from = Math.max(Date.parse(h.held_since), since.getTime());
+    ms += Math.max(0, now.getTime() - from);
+  }
+  return ms;
+}
+
+/** The owed invocation, only when stage, attempt and head all match; otherwise `stale` so the caller clears it. */
+export function owedInvocation(claim: Claim, stage: string, attempt: number, head: string): { owed: PendingInvocation | null; stale: boolean } {
+  const p = claim.pending_invocation;
+  if (!p) return { owed: null, stale: false };
+  if (p.stage === stage && p.attempt === attempt && p.head === head) return { owed: p, stale: false };
+  return { owed: null, stale: true };
 }
 
 export interface ReviewRecord {
