@@ -352,6 +352,8 @@ that loads them on open is current at each build.
 
 ## 6. UI design
 
+> Amended by [369-console-stage-labels-fit](../369-console-stage-labels-fit/spec.md) section 6: the stage-progress label layout is revised in that spec's own design so a mark and full name fit together on one line, while this spec's stage meaning, responsive visibility and first-snapshot design remain unchanged.
+
 Screens: first-snapshot, stage-progress
 
 The design stage (spec 029) produces `design/` beside this spec. It holds
