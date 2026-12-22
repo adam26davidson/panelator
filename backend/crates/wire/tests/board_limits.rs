@@ -4,7 +4,10 @@
 use std::fs;
 use std::path::Path;
 
-use panelator_wire::{MAX_MESSAGE_BYTES, MAX_PLACEMENTS};
+use panelator_wire::{
+    ASSET_CHUNK_BYTES, BOARD_ASSET_BYTES, MAX_ASSET_BYTES, MAX_ASSET_FRAMES, MAX_HELD_ASSETS,
+    MAX_MESSAGE_BYTES, MAX_PLACEMENTS,
+};
 
 fn read(relative: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
@@ -58,6 +61,30 @@ fn relay_max_down_range_top_equals_the_wires() {
         found, MAX_MESSAGE_BYTES,
         "{file}: the range top is {found}, the wire's MAX_MESSAGE_BYTES is {MAX_MESSAGE_BYTES}"
     );
+}
+
+#[test]
+fn portable_asset_limits_equal_the_wires() {
+    let file = "../../../firmware/components/panelator_core/include/pc_asset_store.h";
+    let text = read(file);
+    for (name, expected) in [
+        ("PC_ASSET_MAX_BYTES", MAX_ASSET_BYTES),
+        ("PC_ASSET_BUDGET_BYTES", BOARD_ASSET_BYTES),
+        ("PC_ASSET_MAX_FRAMES", MAX_ASSET_FRAMES),
+        ("PC_ASSET_MAX_HELD", MAX_HELD_ASSETS),
+        ("PC_ASSET_CHUNK_BYTES", ASSET_CHUNK_BYTES),
+    ] {
+        let found = text
+            .lines()
+            .find_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next() == Some("#define") && words.next() == Some(name))
+                    .then(|| words.next().and_then(number))
+            })
+            .unwrap_or_else(|| panic!("{file}: no line defines {name}"))
+            .unwrap_or_else(|| panic!("{file}: {name} is not a number"));
+        assert_eq!(found, expected, "{file}: {name} differs from the wire");
+    }
 }
 
 #[test]

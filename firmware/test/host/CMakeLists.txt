@@ -61,7 +61,7 @@ add_custom_command(OUTPUT ${FONTS_C}
   COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf ${FONTS_C}
   DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
-  ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
+  ${CORE}/pc_asset_store.c ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
   ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_config_depth.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_read_ahead.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
   ${CORE}/wasm/pc_text.c ${FONTS_C})
 target_include_directories(panelator_core PUBLIC ${CORE}/include ${CORE}/wasm)
@@ -177,6 +177,11 @@ target_compile_options(test_provisioning PRIVATE ${OURS})
 add_test(NAME provisioning COMMAND test_provisioning)
 add_test(NAME gen_fixture_tables COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fixture_tables.py)
 add_test(NAME check_generator_targets COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_check_generator_targets.py)
+
+add_executable(test_asset_store test_asset_store.c)
+target_link_libraries(test_asset_store PRIVATE panelator_core unity)
+target_compile_options(test_asset_store PRIVATE ${OURS})
+add_test(NAME asset_store COMMAND test_asset_store)
 
 add_executable(test_screen_store test_screen_store.c)
 target_link_libraries(test_screen_store PRIVATE panelator_core unity)
