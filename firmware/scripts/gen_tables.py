@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-SCENES = ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones"]
+SCENES = ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones", "conf-fonts", "conf-scroll", "conf-fade"]
 LIMIT = 2**53
 # The most objects and arrays on a path from a config's root object, the root included (docs/widget-abi.md, "Config").
 MAX_DEPTH = 64
@@ -124,6 +124,8 @@ def scene_tables(out, conformance, name, symbol, modules, scenes=None):
     if deep is not None:
         sys.exit(f"scene {name}, placement {deep}: config: {TOO_DEEP}")
     scene = json.loads(text)
+    if scene.get("abi") not in ("0.1", "0.2"):
+        sys.exit(f"{name}: abi must be 0.1 or 0.2")
     assets = []
     for i, asset in enumerate(scene["assets"]):
         data = read(os.path.join(conformance, "assets", asset["file"]))

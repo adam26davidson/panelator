@@ -54,7 +54,7 @@ export const placementLine = (i: number, state = "running", detail = "ok") =>
   `panelator placement scene=spike i=${i} module=m x=0 y=0 w=4 h=4 z=${i} opacity=255 hz=1 state=${state} detail=${detail}`;
 export const frameLines = () =>
   [...goldenHashes(config.expected.runtime.scenes)].map(([key, sha256]) => `panelator frame ${key} sha256=${sha256}`);
-export const conformanceLine = (errors = 0) => `panelator conformance scenes=8 frames=40 errors=${errors} ms=900`;
+export const conformanceLine = (errors = 0) => `panelator conformance scenes=11 frames=62 errors=${errors} ms=900`;
 export const budgetLine = (ended = config.expected.runtime.budget_us + 200, result = "overrun", budget = config.expected.runtime.budget_us) =>
   `panelator budget budget_us=${budget} ended_us=${ended} result=${result}`;
 /** What the runtime prints between the panel line and the content loop. */

@@ -1,0 +1,20 @@
+{
+  "abi": "0.2",
+  "panel": {"width": 128, "height": 64},
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0],
+  "assets": [{"name": "spike-image", "file": "spike-image.rgb", "width": 128, "height": 64, "frames": 1}],
+  "placements": [
+    {"module": "spike-image", "x": 0, "y": 0, "width": 128, "height": 64, "z": 0, "opacity": 255, "config": {}, "seed": 3},
+    {"module": "spike-clock", "x": 0, "y": 0, "width": 64, "height": 32, "z": 1, "opacity": 200, "config": {}, "seed": 1},
+    {"module": "spike-scroll", "x": 0, "y": 48, "width": 128, "height": 16, "z": 2, "opacity": 255, "config": {"text": "panelator 60 Hz"}, "seed": 2},
+    {"module": "text-cost", "x": 0, "y": 0, "width": 128, "height": 16, "z": 3, "opacity": 255, "config": {"font": 1, "text": ""}, "seed": 4},
+    {"module": "text-cost", "x": 0, "y": 16, "width": 128, "height": 16, "z": 4, "opacity": 255, "config": {"font": 1, "text": "panelator 60 Hz"}, "seed": 5},
+    {"module": "text-cost", "x": 0, "y": 32, "width": 128, "height": 16, "z": 5, "opacity": 255, "config": {"font": 2, "text": "panelator 60 Hz"}, "seed": 6},
+    {"module": "text-cost", "x": 0, "y": 48, "width": 128, "height": 16, "z": 6, "opacity": 255, "config": {"font": 3, "text": "panelator 60 Hz"}, "seed": 7},
+    {"module": "text-cost", "x": 0, "y": 0, "width": 128, "height": 16, "z": 7, "opacity": 255, "config": {"font": 4, "text": "panelator 60 Hz"}, "seed": 8},
+    {"module": "text-cost", "x": 0, "y": 16, "width": 128, "height": 16, "z": 8, "opacity": 255, "config": {"font": 3, "text": "Grüße, 東京 12:34"}, "seed": 9},
+    {"module": "conf-motion", "x": 0, "y": 0, "width": 128, "height": 64, "z": 9, "opacity": 128, "config": {"text": "Grüße, 東京 12:34", "content": [512, 64], "scroll": [0, 0]}, "seed": 10}
+  ]
+}
