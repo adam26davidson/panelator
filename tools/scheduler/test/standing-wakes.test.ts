@@ -9,6 +9,8 @@ import {appendFindings} from '../src/state/findings.ts';
 import {emit} from '../src/standing/events.ts';
 import {eventsWake,runningUnits,DEBOUNCED_EVENTS,readAgentState,writeAgentState,type AgentState} from '../src/standing/state.ts';
 import {standingWorld,RATE_LIMITED} from './helpers/e2e-routes.ts';
+import {writeClaim} from '../src/state/claims.ts';
+import {initialChainState} from '../src/chain/machine.ts';
 import {runStandingAgent} from '../src/standing/run.ts';
 import {applyAction,loadActionLevels,type ActionContext} from '../src/actions/index.ts';
 import {ActionLog} from '../src/actions/log.ts';
@@ -345,5 +347,30 @@ describe('a shortened schedule starts the agent (spec 337 AC-7)',()=>{
   await tick(w);expect(w.adapter.ran).toEqual([AGENT]);
   expect(await readAgentState(w.paths,AGENT)).toMatchObject({last_run:{outcome:'ok'},next_run:iso(now+DAY)});
   await tick(w);expect(w.adapter.ran).toEqual([AGENT]);
+ },30000);
+});
+
+describe('a stopper holds event-subscribing agents (spec 370 AC-3)',()=>{
+ const withClaim=async(labels:string[])=>{
+  const w=await standingWorld({[FILER]:[good]});
+  (w.deps.cfg as {slots:number}).slots=2;
+  w.issues.push({number:5,title:'i5',body:'x',user:{login:'adam26davidson'},labels:[...labels,'in-progress'].map(name=>({name})),created_at:'2026-09-01T00:00:00Z'});
+  const at=w.deps.now().toISOString();
+  await writeClaim(w.paths,{issue:5,state:{...initialChainState(5),stage:'waiting',resumeStage:'review',postponedUntil:'2026-10-01T05:00:00Z'},worktree:join(w.pair.worktrees,'issue-5'),started_at:at,last_activity_at:at,run_id:null});
+  return w;
+ };
+ it('keeps the finding queued while a stopper holds a claim, and runs once the label is gone',async()=>{
+  const w=await withClaim(['stops-pipeline']);
+  await queue(w);await tick(w);
+  expect(filerRuns(w)).toHaveLength(0);
+  expect((await readAgentState(w.paths,FILER))!.pending_events.length).toBeGreaterThan(0);
+  w.issues[0]!.labels=[{name:'in-progress'}];
+  await tick(w);
+  expect(filerRuns(w)).toHaveLength(1);
+ },30000);
+ it('control: an ordinary claim holds nothing',async()=>{
+  const w=await withClaim(['validated']);
+  await queue(w);await tick(w);
+  expect(filerRuns(w)).toHaveLength(1);
  },30000);
 });

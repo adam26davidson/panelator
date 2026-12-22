@@ -133,6 +133,17 @@ describe("Scheduler.tick", () => {
     expect((await s.tick()).claimed).toEqual([1, 2]);
   }, 30_000);
 
+  it("claims no second issue in the tick that claims a stops-pipeline issue, with slots: 2 (spec 370 AC-1)", async () => {
+    const { s, paths } = await setup(routes([issue(2), issue(1, ["validated", "stops-pipeline"])]), 2);
+    expect((await s.tick()).claimed).toEqual([1]);
+    expect((await listClaims(paths)).map((c) => c.issue)).toEqual([1]);
+  }, 30_000);
+
+  it("claims a second issue once the stopper's label is gone, and records nothing held (spec 370 AC-1 control)", async () => {
+    const { s } = await setup(routes([issue(2), issue(1, ["validated", "priority"])]), 2);
+    expect((await s.tick()).claimed).toEqual([1, 2]);
+  }, 30_000);
+
   it("claims an issue whose spec is missing, to start at the spec stage, with no label but in-progress (spec 006 AC-19)", async () => {
     const bad = { ...issue(4), body: "Spec: specs/999-none/spec.md" };
     const { s, gh, paths, notifications } = await setup(routes([bad]));

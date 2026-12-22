@@ -9,6 +9,7 @@ import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
+import { PipelinePriority } from "./pipeline-priority.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
 import { boardTick, firmwareHold, releaseTick } from "../firmware/tick.ts";
@@ -221,6 +222,8 @@ export class Scheduler {
   #firstTick = true;
   /** Spec 016: the kind of the last running slot granted; a standing agent goes first after a start. */
   #lastGrant: "standing" | "chain" = "chain";
+  /** Spec 370: the stops-pipeline priority state, kept across ticks. */
+  #priority: PipelinePriority;
   #questionOperation:Promise<unknown>=Promise.resolve();
   #serializeQuestions<T>(fn:()=>Promise<T>):Promise<T>{const p=this.#questionOperation.then(fn);this.#questionOperation=p.catch(()=>{});return p;}
   #wakeRequested=false;
@@ -247,6 +250,7 @@ export class Scheduler {
         this.#restartMark = deps.host!.markRestartPending().catch((e) => deps.log({ kind: "error", error: `host restart pending: ${(e as Error).message}` }));
       },
     });
+    this.#priority = new PipelinePriority(deps.cfg.labels.stops_pipeline);
     this.#skipReports = throttleSkipReports((rec) => deps.serviceLog.write(rec), () => deps.now());
     this.telegramAnswers=new TelegramAnswers(deps,()=>this.wake());
     if(deps.registry) {
@@ -1131,12 +1135,14 @@ export class Scheduler {
 
       let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;
       let listed = false;
+      const priorityHeld: { what: string; reason: string }[] = [];
       const openIssues = async () => {
         if (listed) return issues;
         listed = true;
         const caller = steps.enter("listing");
         try {
           issues = await d.gh.listOpenIssues();
+          this.#priority.observe(issues);
           if (d.console) d.console.view.issues = new Map(issues.map((i) => [i.number, { title: i.title, class: i.labels.find((l) => l.startsWith("class:"))?.slice(6) ?? "" }]));
         } catch (e) {
           info.errors.push((e as Error).message);
@@ -1164,7 +1170,9 @@ export class Scheduler {
 
       steps.enter("claim");
       // Like an answered paused issue, outside the turns below.
-      for (const claim of answeredClaims) { if (this.active < slots && !this.#stopping) this.#start(claim); else this.#answerAwaitsSlot = true; }
+      // Spec 370 AC-2: an answered stopper takes its slot before ordinary answered work (labels from the last successful snapshot).
+      const prio0 = this.#priority.state(await listClaims(d.paths));
+      for (const claim of this.#priority.prefer(answeredClaims, prio0.stoppers)) { if (this.active < slots && !this.#stopping) this.#start(claim); else this.#answerAwaitsSlot = true; }
 
       steps.enter("blocked");
       // Spec 060 AC-7: after answered resumes, before standing agents and new claims.
@@ -1223,6 +1231,15 @@ export class Scheduler {
           // Spec 013 AC-7: a standing agent postponed on a quota limit is skipped until then, whatever events arrive.
           if (s.state.postponed_until && Date.parse(s.state.postponed_until) > d.now().getTime()) continue;
           if (!s.state.paused && !this.#activeStanding.has(s.def.name) && due) dueStanding.push(s);
+        }
+      }
+      // Spec 370 AC-3 and AC-7: event-subscribing agents (not infra health) wait out a stopper's episode, keeping their work.
+      if (dueStanding.length && held > 0) {
+        await openIssues();
+        const st = this.#priority.state(await listClaims(d.paths));
+        for (let i = dueStanding.length - 1; i >= 0; i--) {
+          const why = this.#priority.holdsStanding(dueStanding[i]!.def, st, true);
+          if (why) { priorityHeld.push({ what: dueStanding[i]!.def.name, reason: why }); dueStanding.splice(i, 1); }
         }
       }
       const grantStanding = async (): Promise<boolean> => {
@@ -1299,6 +1316,8 @@ export class Scheduler {
       };
       const grantChain = async (): Promise<boolean> => {
         steps.enter("claim");
+        // Spec 370 AC-2: a stopper's claim is started before any other.
+        { const st = this.#priority.state(await listClaims(d.paths)); const ordered = this.#priority.prefer(startable, st.stoppers); startable.splice(0, startable.length, ...ordered); }
         // The drain may have begun since the claims were listed.
         for (let claim = startable.shift(); claim; claim = startable.shift()) {
           this.#advanceRestart();
@@ -1309,6 +1328,14 @@ export class Scheduler {
         this.#advanceRestart();
         if (!this.#restart.admitsNew) return false;
         if (held + this.#activeStanding.size >= slots) return false;
+        // Spec 370 AC-1 and AC-7: no new claim during a stopper's episode, nor while the labels are unknown.
+        const fence = async (): Promise<boolean> => {
+          const st = this.#priority.state(await listClaims(d.paths));
+          if (st.known && !st.stoppers.length) return false;
+          priorityHeld.push({ what: "new-claim", reason: st.known ? "active-stopper" : "unknown-priority" });
+          return true;
+        };
+        if (held > 0 && (await openIssues()) && (await fence())) return false;
         for (let issue = (await shortlist()).shift(); issue; issue = ranked!.shift()) {
           // Re-checked per issue: a claim that failed after its claim file was written still holds its slot.
           if (this.#stopping || held + this.#activeStanding.size >= slots) return false;
@@ -1318,6 +1345,8 @@ export class Scheduler {
             // Claim file before the label: a failure in between leaves a claim without in-progress, which the
             // next tick's stale-claim check drops (GitHub wins), never an in-progress label with no claim file.
             // Such a drop records no issue.released: no issue.claimed was recorded (spec 096).
+            // Spec 370 AC-1: checked again just before the claim, since an earlier claim of this tick may be a stopper.
+            if (await fence()) return false;
             const wt = await ensureWorktree(d.repoDir, d.paths.worktrees, issue.number);
             // AC-19: a spec-present failure starts at the spec stage; AC-7: the counters and history carry over.
             let ledger = await readLedger(d.paths, issue.number);
@@ -1356,7 +1385,9 @@ export class Scheduler {
       // Spec 016 AC-4 to AC-8: standing agents and chains take turns for the running slots, one grant each; the
       // kind whose turn it is passes the slot on when it has nothing ready.
       while (this.active < slots && !this.#stopping) {
-        const order: ("standing" | "chain")[] = this.#lastGrant === "chain" ? ["standing", "chain"] : ["chain", "standing"];
+        // Spec 370 AC-2: a ready stopper claim is served before a standing run, whatever the turn.
+        const stopperReady = startable.some((c) => this.#priority.state([c]).stoppers.length > 0);
+        const order: ("standing" | "chain")[] = stopperReady || this.#lastGrant !== "chain" ? ["chain", "standing"] : ["standing", "chain"];
         let granted: "standing" | "chain" | null = null;
         for (const kind of order) {
           if (await (kind === "standing" ? grantStanding() : grantChain())) { granted = kind; break; }
@@ -1364,6 +1395,7 @@ export class Scheduler {
         if (!granted) break;
         this.#lastGrant = granted;
       }
+      { const rec = this.#priority.summary(this.#priority.state(await listClaims(d.paths)), priorityHeld); if (rec) d.serviceLog.write(rec); }
       return info;
     } finally {
       steps.enter("end");
