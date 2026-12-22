@@ -9,6 +9,7 @@ import { newAwsState } from "../src/aws/context.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { git, repoPair } from "./helpers/repo-pair.ts";
 
+const API_KEY = "API-KEY-VALUE";
 const T = "a".repeat(40);
 const OLD = "b".repeat(40);
 const NOW = new Date("2026-12-22T10:00:00Z");
@@ -95,17 +96,22 @@ async function setup(opts: { deploy?: (o: any, n: number) => Promise<unknown>; c
   const paths = { ...statePaths(root), worktrees: pair.worktrees };
   await ensureStateDirs(paths);
   if (opts.record === "old") await writeFile(paths.consoleDeploy, JSON.stringify({ commit: first, console_tree: firstTree, deployed_at: "2026-12-01T00:00:00Z" }));
+  const credentialsPath = join(root, "credentials", "console.json");
+  await mkdir(join(root, "credentials"), { recursive: true });
+  await writeFile(credentialsPath, JSON.stringify({ api_key: API_KEY }));
   const logs: Record<string, unknown>[] = [];
   const findings: any[] = [];
+  const keysSeen: string[] = [];
   const calls: { head: string; template: string; source: any; stateAtCall: any; exists: boolean; worktree: string; build: any }[] = [];
   const waits: number[] = [];
   const checks = [...(opts.checks ?? [true])];
   const ctx = { state: { ...newAwsState(), on: true }, paths } as never;
   const deps: AutoDeployDeps = {
-    repoDir: pair.repo, paths, ctx, maintainer: "me", clientId: "", credentialsPath: "/c.json",
+    repoDir: pair.repo, paths, ctx, maintainer: "me", clientId: "", credentialsPath,
     parameters: { read: async () => ({ value: opts.parameter ?? true }) },
     deployConsole: (async (o: any) => {
       const wt = o.templatePath.replace(/\/console\/infra\/stack\.yaml$/, "");
+      keysSeen.push(JSON.parse(await readFile(o.credentialsPath, "utf8")).api_key);
       const source = await o.source();
       const build = o.build ? await o.build() : null;
       calls.push({ head: git(wt, "rev-parse", "HEAD").trim(), template: o.templatePath, source, stateAtCall: JSON.parse(await readFile(paths.consoleAutoDeploy, "utf8")), exists: existsSync(wt), worktree: wt, build });
@@ -115,13 +121,13 @@ async function setup(opts: { deploy?: (o: any, n: number) => Promise<unknown>; c
       return { url: "u" };
     }) as never,
     build: opts.build ?? (async (wt) => ({ appDir: join(wt, "console/dist"), lambdaZip: join(wt, "console/dist-api/lambda.zip") })),
-    check: async () => { const ok = checks.length > 1 ? checks.shift()! : checks[0]!; return { ok, lines: ok ? ["ok  x: 1"] : ["failed  x: 500", "ok  y: 1"] }; },
+    check: async () => { keysSeen.push(JSON.parse(await readFile(credentialsPath, "utf8")).api_key); const ok = checks.length > 1 ? checks.shift()! : checks[0]!; return { ok, lines: ok ? ["ok  x: 1"] : ["failed  x: 500", "ok  y: 1"] }; },
     now: () => NOW, wait: async (ms) => { waits.push(ms); }, log: (r) => logs.push(r),
     appendFindings: (async (_p: unknown, env: unknown, f: unknown[]) => { findings.push({ env, ...(f[0] as object) }); return { queued: 1, rejected: [] }; }) as never,
     freeSpace: async () => ({ bytes: 1e12, inodes: 1e9 }),
   };
   const sut = new ConsoleAutoDeploy(deps);
-  return { sut, deps, paths, pair, first, second, tree, firstTree, logs, findings, calls, waits };
+  return { sut, deps, paths, pair, first, second, tree, firstTree, logs, findings, calls, waits, keysSeen };
 }
 const live = { stopping: () => false, restartPhase: "clean" as const };
 
@@ -200,10 +206,19 @@ describe("the check and the rollback (AC-3, AC-7)", () => {
     expect(r).toMatchObject({ outcome: "check-failed", reason: "net down" });
   });
   it("a secret passed as the API key is in no state, log line or finding", async () => {
-    const s = await setup({ record: "old", checks: [false] });
-    await s.sut.runAttempt({ commit: s.second, console_tree: s.tree, attempt: 1 });
-    const all = JSON.stringify([s.logs, s.findings]) + (await readFile(s.paths.consoleAutoDeploy, "utf8"));
-    expect(all).not.toContain("API-KEY-VALUE");
+    const rolled = await setup({ record: "old", checks: [false] });
+    await rolled.sut.runAttempt({ commit: rolled.second, console_tree: rolled.tree, attempt: 1 });
+    const failed = await setup({ deploy: async () => { throw new Error("stack boom"); } });
+    await failed.sut.runAttempt({ commit: failed.second, console_tree: failed.tree, attempt: 3 });
+    for (const [s, outcome] of [[rolled, "rolled-back"], [failed, "failed"]] as const) {
+      // the fakes did read the key from the file, as the real ones do
+      expect(s.keysSeen.length).toBeGreaterThan(0);
+      expect(s.keysSeen.every((k) => k === API_KEY)).toBe(true);
+      const state = await readFile(s.paths.consoleAutoDeploy, "utf8");
+      expect(JSON.parse(state).outcome).toBe(outcome);
+      expect(s.findings).toHaveLength(1);
+      expect(state + JSON.stringify([s.logs, s.findings])).not.toContain(API_KEY);
+    }
   });
 });
 
