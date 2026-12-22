@@ -4,7 +4,7 @@
 #include <string.h>
 
 const pc_font_t* pc_font(int32_t id) {
-  return id == 1 || id == 2 ? &pc_fonts[id - 1] : NULL;
+  return id >= 1 && id <= 4 ? &pc_fonts[id - 1] : NULL;
 }
 
 int32_t pc_font_height(int32_t font) {
@@ -54,7 +54,21 @@ static size_t decode(const uint8_t* text, size_t len, uint32_t* code) {
   return need;
 }
 
-static const pc_glyph_t* find(const pc_font_t* font, uint32_t code) {
+static const pc_glyph_t* find(const pc_font_t* font, uint32_t code, pc_glyph_t* uniform) {
+  if (font->uniform_index != NULL) {
+    uint32_t index = 0;
+    if (code < 0xD800U) {
+      index = code;
+    } else if (code >= 0xF900U && code <= 0xFFFDU) {
+      index = code - 0xF900U + 0xD800U;
+    } else {
+      return NULL;
+    }
+    const uint32_t entry = font->uniform_index[index];
+    const uint8_t width = (entry & 1U) != 0U ? 16U : 8U;
+    *uniform = (pc_glyph_t){.code = code, .offset = entry >> 1U, .advance = (int8_t)width, .width = width, .height = 16, .y_off = -2};
+    return uniform;
+  }
   size_t low = 0;
   size_t high = font->count;
   while (low < high) {
@@ -108,7 +122,8 @@ int32_t pc_text(pc_layer_t* layer, int32_t font, int32_t x, int32_t y, const uin
   while (at < len) {
     uint32_t code = 0;
     const size_t used = decode(text + at, len - at, &code);
-    const pc_glyph_t* glyph = used == 0U ? NULL : find(found, code);
+    pc_glyph_t uniform;
+    const pc_glyph_t* glyph = used == 0U ? NULL : find(found, code, &uniform);
     if (glyph != NULL && layer != NULL) {
       draw_glyph(layer, found, glyph, (int64_t)x + advance, y, color);
     }

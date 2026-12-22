@@ -1,4 +1,4 @@
-/* Text in the host fonts of widget ABI 0.1 ("Fonts and text"). The glyph tables are generated at build time from the
+/* Text in the host fonts of widget ABI 0.2 ("Fonts and text"). The glyph tables are generated at build time from the
  * conformance suite's BDF files (firmware/scripts/gen_fonts.py). Portable: no ESP-IDF and no WAMR header. */
 #ifndef PANELATOR_PC_TEXT_H
 #define PANELATOR_PC_TEXT_H
@@ -29,10 +29,11 @@ typedef struct {
   int32_t height;    /* the cell height */
   int32_t box_width; /* the advance of a missing glyph */
   int32_t ascent;
+  const uint32_t* uniform_index; /* Unifont only: offset << 1 | (width == 16), indexed by its two code ranges */
 } pc_font_t;
 
-/* Font ids 1 (Spleen 5x8) and 2 (Spleen 8x16); defined by the generated file. */
-extern const pc_font_t pc_fonts[2];
+/* Font ids 1 and 2 (Spleen), 3 (Unifont), 4 (Unscii-8); defined by the generated file. */
+extern const pc_font_t pc_fonts[4];
 
 /* NULL for an unknown id. */
 const pc_font_t* pc_font(int32_t id);
