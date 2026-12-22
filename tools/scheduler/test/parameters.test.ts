@@ -109,3 +109,8 @@ it('an empty lock younger than 30 seconds is not taken (spec 114 AC-8)',async()=
  expect(got).toBe(false);
  await unlink(target+'.lock'); await p; expect(got).toBe(true);
 });
+it('defines console.auto_deploy as a boolean, true, in mode auto (spec 367 AC-6)',()=>{
+ const defs=loadParameterDefinitions('agents/parameters.yaml',{slots:1},{});
+ const d=defs['console.auto_deploy'] as any;
+ expect(d.type).toBe('boolean');expect(d.default).toBe(true);expect(d.mode).toBe('auto');
+});

@@ -64,3 +64,8 @@
   default: true
   mode: auto
   description: Promote beta firmware to stable when the criteria of spec 070 AC-10 hold; set false to hold promotion.
+- name: console.auto_deploy
+  type: boolean
+  default: true
+  mode: auto
+  description: The scheduler deploys the console from main when main's console changes (spec 367); false leaves deploys to the hand-run console deploy command.

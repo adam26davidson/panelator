@@ -78,6 +78,8 @@ export interface StatePaths {
   consoleChanges: string;
   /** Spec 324 AC-1: what the last `console deploy` deployed. */
   consoleDeploy: string;
+  /** Spec 367: the automatic console deploy's state. */
+  consoleAutoDeploy: string;
   /** Spec 253 AC-2: written once when the resumed runs' costs were corrected. */
   costCorrections: string;
   /** Spec 253 AC-5: the `main` head and start time of the outside-merge watch. */
@@ -139,6 +141,7 @@ export function statePaths(root: string): StatePaths {
     awsNotices: join(root, "aws", "notices.json"),
     consoleChanges: join(root, "console", "changes.jsonl"),
     consoleDeploy: join(root, "console", "deploy.json"),
+    consoleAutoDeploy: join(root, "console", "auto-deploy.json"),
     costCorrections: join(root, "cost-corrections.json"),
     mergeWatch: join(root, "merge-watch.json"),
   };
