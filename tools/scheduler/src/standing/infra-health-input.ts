@@ -1,3 +1,4 @@
+import {readFile} from 'node:fs/promises';
 import type {StatePaths} from '../state/paths.ts';
 import {openIndex} from '../events/index.ts';
 import {readTickGaps,type TickGaps} from '../events/tick-gaps.ts';
@@ -126,6 +127,19 @@ async function gapsInput(paths:StatePaths,now:Date,log?:(rec:Record<string,unkno
   return {tick_gaps:null,idle_windows:null};
  }
 }
+export interface MainChecks {sha:string;checks:Record<string,string>}
+/** Spec 366 AC-4: the watcher's last reading of main's checks; null when the file is absent, unreadable or has no `$sha`. */
+async function mainChecksInput(paths:StatePaths):Promise<MainChecks|null> {
+ try{
+  const raw:unknown=JSON.parse(await readFile(paths.mainChecks,'utf8'));
+  if(raw===null||typeof raw!=='object'||Array.isArray(raw))return null;
+  const {$sha:sha,...rest}=raw as Record<string,unknown>;
+  if(typeof sha!=='string')return null;
+  const checks:Record<string,string>={};
+  for(const [k,v] of Object.entries(rest))if(v==='failed'||v==='passing'||v==='pending')checks[k]=v;
+  return {sha,checks};
+ }catch{return null;}
+}
 export async function buildInfraHealthInput(d:{paths:StatePaths;pollIntervalS:number;freeSpace?:(path:string)=>Promise<FreeSpace>;log?:(rec:Record<string,unknown>)=>void;aws?:AwsContext},events:StandingEvent[],since:string|null,now:Date) {
  const read=d.freeSpace??statfsFreeSpace;
  const free_space:{path:string;free_bytes:number|null;free_inodes:number|null;error?:string}[]=[];
@@ -139,5 +153,5 @@ export async function buildInfraHealthInput(d:{paths:StatePaths;pollIntervalS:nu
  const window=(await readRecentJsonLines<LogLine>(d.paths.serviceLog,new Date(day).toISOString(),{log:d.log,onSkipped})).filter(r=>LOG_KINDS(r.kind));
  const actions=(await readJsonLines<LogEntry>(d.paths.actionsLog,{log:d.log,onSkipped})).filter(r=>Date.parse(r.at)>=week);
  const unreadable_files:UnreadableFile[]=[],report=reporter(unreadable_files,d.log),tryRead=tolerant(report);
- return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths,(_agent,e)=>report(e)),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files,...await gapsInput(d.paths,now,d.log)};
+ return {since,events,disk_sweep:await tryRead(()=>readDiskSweep(d.paths),null),free_space,agents:await listAgentStates(d.paths,(_agent,e)=>report(e)),...summariseLog(window,d.pollIntervalS),restarts:countRestarts(window),actions,aws:await awsInput(d.aws,tryRead),skipped_lines,unreadable_files,main_checks:await mainChecksInput(d.paths),...await gapsInput(d.paths,now,d.log)};
 }
