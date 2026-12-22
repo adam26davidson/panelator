@@ -265,7 +265,7 @@ AC-10 second sentence, AC-13)
   security criteria, then that is a finding too. A test asserts that both
   files contain these entries.
 
-  **What enforces the protection is protected too.** The security criterion
+  **What enforces the protection is protected too.** Amended by [365-spec-review-allows-sensitive-path-additions](../365-spec-review-allows-sensitive-path-additions/spec.md) AC-1: the spec-review planning prohibition permits addition-only sensitive-path globs under AC-2's limits, without relaxing any other prohibition. The security criterion
   that lets a merged spec change a gate, a bound or a label rule does not
   cover anything that enforces the charter rule or the protected decisions:
   whatever decides that a sensitive diff gets the security review, that both
@@ -530,7 +530,7 @@ AC-10 second sentence, AC-13)
     product answer (AC-18). Both are sensitive, so the security review checks
     the citation (AC-10).
 
-  **Review.** Review of a spec PR uses the `spec` profile; when the diff
+  **Review.** Amended by [365-spec-review-allows-sensitive-path-additions](../365-spec-review-allows-sensitive-path-additions/spec.md) AC-1: criterion 7 permits addition-only sensitive-path globs under AC-2's limits, without relaxing any other prohibition. Review of a spec PR uses the `spec` profile; when the diff
   touches a sensitive path, the `security` review runs after it and both
   must approve (AC-9). The `spec`
   criteria: the spec fits its parent design and the issue body; it has the
