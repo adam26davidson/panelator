@@ -896,35 +896,60 @@ async fn applied_frames_that_cannot_be_read_are_not_made_again(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
-async fn a_recorded_key_is_not_listed_so_a_commit_error_keeps_its_file(pool: PgPool) {
+async fn a_commit_that_reports_an_error_keeps_the_files_it_recorded(pool: PgPool) {
     let store = Arc::new(MemoryStore::new());
     let (backend, _dir) = started(pool.clone(), store.clone()).await;
     let a = backend.addr;
     let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
     let b = board_id(a, "Kitchen").await;
-    assert_eq!(
-        upload(a, &b, "one.png", "image/png", png(8, 8))
-            .await
-            .status,
-        201
-    );
+    // An upload whose recording transaction commits and then reports an error.
+    backend.store.fail_after_commit(true);
+    let r = upload(a, &b, "one.png", "image/png", png(8, 8)).await;
+    assert!(r.status >= 500, "{} {}", r.status, r.body);
+    backend.store.fail_after_commit(false);
     let key: String = sqlx::query_scalar("SELECT key FROM assets")
         .fetch_one(&pool)
         .await
-        .unwrap();
-    // What the request does after an error of its recording transaction, commit included: make its
-    // keys due where still listed. The transaction took this one off the list, so nothing is due
-    // and the file stays.
-    let due = backend
-        .store
-        .make_due(std::slice::from_ref(&key))
+        .expect("the upload was committed");
+    assert!(store.get(&key).is_some(), "the recorded file was kept");
+    let listed: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash")
+        .fetch_one(&pool)
         .await
         .unwrap();
-    assert!(due.is_empty());
+    assert_eq!(listed, 0, "a recorded key is not listed");
+    // An apply whose recording transaction commits and then reports an error.
+    let asset: String = sqlx::query_scalar("SELECT id::text FROM assets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let path = format!("/api/v0/boards/{b}/screens");
+    let s = send_json(a, "POST", &path, &screen_json(32, 16, &asset, None)).await;
+    let sid = s.body["id"].as_str().unwrap().to_owned();
+    backend.store.fail_after_commit(true);
+    let r = send_json(
+        a,
+        "POST",
+        &format!("{path}/{sid}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
+    assert!(r.status >= 500, "{} {}", r.status, r.body);
+    backend.store.fail_after_commit(false);
+    let frames_key: String = sqlx::query_scalar("SELECT key FROM applied_frames")
+        .fetch_one(&pool)
+        .await
+        .expect("the apply was committed");
+    assert!(
+        store.get(&frames_key).is_some(),
+        "the applied file was kept"
+    );
+    let listed: i64 = sqlx::query_scalar("SELECT count(*) FROM asset_trash")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(listed, 0, "no key of a recorded file is listed");
+    // A key still listed (its transaction never committed) is made due and deleted.
     let files: Arc<dyn AssetStore> = store.clone();
-    panelator_backend::assets::sweep_files(&backend.store, &files).await;
-    assert!(store.get(&key).is_some());
-    // A key that is still listed (the transaction never committed) is made due and deleted.
     let lost = panelator_assets::key(&b);
     backend.store.reserve_key(&lost).await.unwrap();
     store
@@ -941,6 +966,7 @@ async fn a_recorded_key_is_not_listed_so_a_commit_error_keeps_its_file(pool: PgP
     );
     panelator_backend::assets::sweep_files(&backend.store, &files).await;
     assert!(store.get(&lost).is_none());
+    assert!(store.get(&key).is_some() && store.get(&frames_key).is_some());
     backend.stop().await;
 }
 

@@ -198,9 +198,34 @@ fn to_i32(v: u32) -> i32 {
 #[derive(Clone, Debug)]
 pub struct Store {
     pool: PgPool,
+    fail_after_commit: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Store {
+    fn new(pool: PgPool) -> Self {
+        Self {
+            pool,
+            fail_after_commit: std::sync::Arc::default(),
+        }
+    }
+
+    /// A hook for tests: while on, the recording transactions of an upload and of an apply report
+    /// an error after their commit succeeded, as a lost connection would (spec 349 AC-7).
+    pub fn fail_after_commit(&self, on: bool) {
+        self.fail_after_commit
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn commit_error(&self) -> Result<()> {
+        if self
+            .fail_after_commit
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(StoreError::Other("injected error after the commit".into()));
+        }
+        Ok(())
+    }
+
     /// Connects to `url`, waiting up to `wait` for the database to accept connections.
     ///
     /// # Errors
@@ -214,7 +239,7 @@ impl Store {
                 .connect(url)
                 .await;
             match attempt {
-                Ok(pool) => return Ok(Self { pool }),
+                Ok(pool) => return Ok(Self::new(pool)),
                 Err(sqlx::Error::Configuration(e)) => {
                     return Err(StoreError::Other(format!("invalid database URL: {e}")));
                 }
@@ -227,7 +252,7 @@ impl Store {
     /// A store over an existing pool (the tests' database).
     #[must_use]
     pub fn from_pool(pool: PgPool) -> Self {
-        Self { pool }
+        Self::new(pool)
     }
 
     /// Runs the migrations.
@@ -260,6 +285,9 @@ impl Store {
         firmware_version: &str,
         panel: &Panel,
     ) -> Result<HelloOutcome> {
+        // One transaction: the upsert takes the board's row, so an apply cannot commit between the
+        // resolved config's read and the frames' (AC-16).
+        let mut tx = self.pool.begin().await?;
         let row = sqlx::query!(
             r#"INSERT INTO boards (id, public_key, firmware_version, width, height)
                SELECT $1, $2, $3, $4, $5
@@ -275,15 +303,15 @@ impl Store {
             i32::from(panel.width),
             i32::from(panel.height),
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
-        Ok(match row {
+        let outcome = match row {
             None => HelloOutcome::Released,
             Some(r) => {
                 let applied = match r.applied_resolved.or(r.applied_config) {
                     Some(config) => Some(ResolvedApplied {
                         config: config.0,
-                        frames: self.applied_frames(r.id).await?,
+                        frames: Self::applied_frames_on(&mut tx, r.id).await?,
                     }),
                     None => None,
                 };
@@ -294,7 +322,9 @@ impl Store {
                     timezone: r.timezone,
                 }
             }
-        })
+        };
+        tx.commit().await?;
+        Ok(outcome)
     }
 
     /// The timezone of the board with `key`, `UTC` until set.
@@ -371,13 +401,18 @@ impl Store {
     /// # Errors
     /// The database's failure.
     pub async fn applied_by_key(&self, key: &BoardKey) -> Result<Option<ResolvedApplied>> {
+        // One snapshot for the config and its frames (AC-16).
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *tx)
+            .await?;
         let row = sqlx::query!(
             r#"SELECT id, applied_config AS "applied_config: Json<ScreenConfig>",
                       applied_resolved AS "applied_resolved: Json<ScreenConfig>"
                FROM boards WHERE public_key = $1"#,
             key.as_slice()
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         let Some(r) = row else {
             return Ok(None);
@@ -385,7 +420,7 @@ impl Store {
         match r.applied_resolved.or(r.applied_config) {
             Some(config) => Ok(Some(ResolvedApplied {
                 config: config.0,
-                frames: self.applied_frames(r.id).await?,
+                frames: Self::applied_frames_on(&mut tx, r.id).await?,
             })),
             None => Ok(None),
         }

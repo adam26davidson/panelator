@@ -247,5 +247,6 @@ it, on a later apply or connection. A refusal that comes before the last chunk i
 asset under way, so that a newer apply in between does not lose it. A newer
 apply during a transfer lets the current file finish or abandons it, then continues with the new
 plan; files the board holds and the new screen does not name are sent `asset_drop` (on connecting too, when nothing is missing), before the push
-when the push needs the room and after it otherwise. A store read that fails closes the connection
-with 1011. `tests/relay_service.rs` covers each.
+when the push needs the room and after it otherwise. A store read that fails makes the relay read the applied screen again: if it no longer names
+the asset, the relay goes on as for a newer apply; otherwise it closes the connection with 1011
+and the board reconnects. `tests/relay_service.rs` covers each.

@@ -478,7 +478,8 @@ struct Needed {
 
 /// Apply (AC-15): the checks of every limit before anything is transcoded, then the frames not yet
 /// applied are made and stored, and one transaction records the screen, its resolved config and
-/// exactly the frames it names. Returns the time and the keys that transaction made due.
+/// exactly the frames it names. `problems` are those already found (spec 217 AC-17's checks); they
+/// are returned with the asset checks'. Returns the time and the keys that transaction made due.
 #[allow(clippy::too_many_lines)] // the apply's steps, in order
 pub(crate) async fn apply(
     st: &AppState,
@@ -486,9 +487,13 @@ pub(crate) async fn apply(
     board: &BoardRow,
     screen: &ScreenRow,
     revision: u32,
+    mut problems: Vec<Problem>,
 ) -> ApiResult<(OffsetDateTime, Vec<String>)> {
     let refs = references(st, &screen.config);
     if refs.is_empty() {
+        if !problems.is_empty() {
+            return Err(Failure::invalid(problems));
+        }
         let (at, due) = st
             .store
             .apply_resolved(
@@ -502,8 +507,11 @@ pub(crate) async fn apply(
             .await?;
         return Ok((at, due));
     }
-    let files = files(st)?.clone();
-    let mut problems = Vec::new();
+    let files = match files(st) {
+        Ok(f) => f.clone(),
+        Err(_) if !problems.is_empty() => return Err(Failure::invalid(problems)),
+        Err(e) => return Err(e),
+    };
     let mut needed: Vec<Option<Needed>> = Vec::new();
     for r in &refs {
         let upload = match Uuid::parse_str(&r.asset.asset) {

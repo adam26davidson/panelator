@@ -358,10 +358,8 @@ async fn apply(
         return Err(StoreError::Stale(current.revision).into());
     }
     let problems = st.catalogue.check(None, &current.config, &row.panel);
-    if !problems.is_empty() {
-        return Err(Failure::invalid(problems));
-    }
-    let (at, due) = crate::assets::apply(&st, account, &row, &current, request.revision).await?;
+    let (at, due) =
+        crate::assets::apply(&st, account, &row, &current, request.revision, problems).await?;
     let pushed = st.relay.notify_applied(&row.public_key);
     tracing::info!(board = %row.id, %screen, revision = request.revision, pushed, "screen applied");
     crate::assets::delete_files(&st, due).await;

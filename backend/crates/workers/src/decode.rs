@@ -80,35 +80,57 @@ pub(crate) fn walk(
             let (w, h) = check_png(bytes)?;
             let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes))
                 .map_err(|e| invalid(1, format!("the PNG does not decode: {e}")))?;
-            still(format, w, h, decoder, &mut each, false)
+            still(format, w, h, decoder, &mut each)
         }
         Format::Jpeg => {
-            let decoder = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes))
+            // The header only: the size and the EXIF orientation. The pixels come from the one
+            // strict decode below.
+            let mut header = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes))
                 .map_err(|e| invalid(1, format!("the JPEG does not decode: {e}")))?;
-            let (w, h) = decoder.dimensions();
+            let (w, h) = header.dimensions();
             check_size(w, h)?;
-            strict_jpeg(bytes)?;
-            still(format, w, h, decoder, &mut each, true)
+            let orientation = header.orientation().ok();
+            let mut picture = strict_jpeg(bytes, w, h)?;
+            if let Some(o) = orientation {
+                picture.apply_orientation(o);
+            }
+            let rgba = picture.to_rgba8();
+            let (w, h) = (rgba.width(), rgba.height());
+            each(&Frame {
+                width: w,
+                height: h,
+                rgba: rgba.as_raw(),
+            });
+            Ok(Inspected {
+                format,
+                width: w,
+                height: h,
+                frames: 1,
+                delays_ms: Vec::new(),
+            })
         }
         Format::Gif => gif(bytes, first_only, &mut each),
     }
 }
 
-/// Decodes a JPEG with the strict decoder: a file cut inside a scan is refused, also when an end
-/// marker follows the cut.
-fn strict_jpeg(bytes: &[u8]) -> Result<(), Error> {
+/// Decodes a JPEG once, with the strict decoder: a file cut inside a scan is refused, also when
+/// an end marker follows the cut. Its pixels are the upload's picture, before any orientation.
+fn strict_jpeg(bytes: &[u8], w: u32, h: u32) -> Result<DynamicImage, Error> {
     let options = zune_core::options::DecoderOptions::default()
         .set_strict_mode(true)
         .set_max_width(crate::MAX_SIDE as usize)
-        .set_max_height(crate::MAX_SIDE as usize);
+        .set_max_height(crate::MAX_SIDE as usize)
+        .jpeg_set_out_colorspace(zune_core::colorspace::ColorSpace::RGBA);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(
         zune_core::bytestream::ZCursor::new(bytes),
         options,
     );
-    decoder
+    let pixels = decoder
         .decode()
-        .map(|_| ())
-        .map_err(|e| invalid(1, format!("the JPEG does not decode to its end: {e:?}")))
+        .map_err(|e| invalid(1, format!("the JPEG does not decode to its end: {e:?}")))?;
+    image::RgbaImage::from_raw(w, h, pixels)
+        .map(DynamicImage::ImageRgba8)
+        .ok_or_else(|| invalid(1, "the JPEG does not decode to its end: wrong pixel count"))
 }
 
 fn still<D: ImageDecoder>(
@@ -117,13 +139,7 @@ fn still<D: ImageDecoder>(
     h: u32,
     mut decoder: D,
     each: &mut impl FnMut(&Frame<'_>),
-    orient: bool,
 ) -> Result<Inspected, Error> {
-    let orientation = if orient {
-        decoder.orientation().ok()
-    } else {
-        None
-    };
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(crate::MAX_SIDE);
     limits.max_image_height = Some(crate::MAX_SIDE);
@@ -131,11 +147,8 @@ fn still<D: ImageDecoder>(
     decoder
         .set_limits(limits)
         .map_err(|e| invalid(2, format!("the picture is over the size limits: {e}")))?;
-    let mut picture = DynamicImage::from_decoder(decoder)
+    let picture = DynamicImage::from_decoder(decoder)
         .map_err(|e| invalid(1, format!("the picture does not decode to its end: {e}")))?;
-    if let Some(o) = orientation {
-        picture.apply_orientation(o);
-    }
     let rgba = picture.to_rgba8();
     let (w, h) = if (rgba.width(), rgba.height()) == (w, h) {
         (w, h)

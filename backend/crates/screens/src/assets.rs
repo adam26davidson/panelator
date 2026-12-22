@@ -282,6 +282,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        self.commit_error()?;
         Ok(r.into())
     }
 
@@ -396,12 +397,22 @@ impl Store {
     /// # Errors
     /// The database's failure.
     pub async fn applied_frames(&self, board: Uuid) -> Result<Vec<FramesRow>> {
+        let mut conn = self.pool.acquire().await?;
+        Self::applied_frames_on(&mut conn, board).await
+    }
+
+    /// [`Self::applied_frames`] on a connection the caller holds, so that it can read in the
+    /// transaction that read the resolved config.
+    pub(crate) async fn applied_frames_on(
+        conn: &mut sqlx::PgConnection,
+        board: Uuid,
+    ) -> Result<Vec<FramesRow>> {
         let rows = sqlx::query!(
             "SELECT name, asset_id, width, height, frames, bytes, sha256, key
              FROM applied_frames WHERE board_id = $1 ORDER BY position",
             board
         )
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *conn)
         .await?;
         Ok(rows
             .into_iter()
@@ -559,6 +570,7 @@ impl Store {
         }
         let keys = own_keys(&mut tx).await?;
         tx.commit().await?;
+        self.commit_error()?;
         Ok((applied, keys))
     }
 }
