@@ -102,6 +102,32 @@
     "resume_fallback": {
       "type": "string"
     },
+    "rate_limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "five_hour", "seven_day"],
+      "properties": {
+        "at": { "type": ["string", "null"] },
+        "five_hour": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["utilization", "resets_at"],
+      "properties": {
+        "utilization": { "type": "number", "minimum": 0 },
+        "resets_at": { "type": "string" }
+      }
+    },
+        "seven_day": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["utilization", "resets_at"],
+      "properties": {
+        "utilization": { "type": "number", "minimum": 0 },
+        "resets_at": { "type": "string" }
+      }
+    }
+      }
+    },
     "cost_estimated": {
       "const": true
     },

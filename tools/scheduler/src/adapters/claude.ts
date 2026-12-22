@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { DISK_FULL } from "../chain/transient.ts";
 import { CLAUDE_PRICES } from "./prices.ts";
-import type { Adapter, ApiRetries, Command, Judgement, StageRun, TimeoutDiagnosis, Usage } from "./types.ts";
+import type { Adapter, ApiRetries, Command, Judgement, RateLimits, RateLimitWindow, StageRun, TimeoutDiagnosis, Usage } from "./types.ts";
 
 type Rec = Record<string, unknown>;
 const rec = (e: unknown): Rec => (typeof e === "object" && e !== null ? (e as Rec) : {});
@@ -177,7 +177,41 @@ function estimate(msgs: Iterable<MessageUsage>): { cost: number | null; tokens: 
   return { cost, tokens, turns };
 }
 
+function rateWindow(v: unknown): RateLimitWindow | null {
+  const w = rec(v);
+  const u = w.utilization, r = w.resetsAt;
+  if (typeof u !== "number" || !Number.isFinite(u) || u < 0) return null;
+  if (typeof r !== "number" || !Number.isFinite(r) || r <= 0) return null;
+  const d = new Date(r * 1000);
+  if (Number.isNaN(d.getTime())) return null;
+  return { utilization: u, resets_at: d.toISOString() };
+}
+
+/** Spec 373 AC-1: the last `rate_limit_event` that carries `unifiedWindows`. */
+function claudeRateLimits(events: unknown[]): { rate_limits?: RateLimits } {
+  let last: Record<string, unknown> | null = null;
+  for (const e of events.map(rec)) {
+    if (e.type !== "rate_limit_event") continue;
+    const w = rec(e.rate_limit_info).unifiedWindows;
+    if (w !== null && typeof w === "object" && !Array.isArray(w)) last = e;
+  }
+  if (!last) return {};
+  const w = rec(rec(last.rate_limit_info).unifiedWindows);
+  const five_hour = rateWindow(w.five_hour), seven_day = rateWindow(w.seven_day);
+  if (!five_hour && !seven_day) return {};
+  let at: string | null = null;
+  if (typeof last.written_at === "string") {
+    const d = new Date(last.written_at);
+    if (!Number.isNaN(d.getTime())) at = d.toISOString();
+  }
+  return { rate_limits: { at, five_hour, seven_day } };
+}
+
 function usage(events: unknown[]): Usage {
+  return { ...usageBase(events), ...claudeRateLimits(events) };
+}
+
+function usageBase(events: unknown[]): Usage {
   const assistants = events.map(rec).filter((e) => e.type === "assistant");
   const tool_calls = assistants.reduce((n, e) => {
     const content = (rec(e.message).content as unknown[] | undefined) ?? [];

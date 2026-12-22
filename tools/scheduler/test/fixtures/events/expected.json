@@ -801,6 +801,38 @@
     "value": null,
     "n": 0
    }
+  ],
+  "maintainer_contacts_per_week": [
+   {
+    "bucket": "2026-09-14",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-09-21",
+    "value": 2,
+    "n": 2
+   },
+   {
+    "bucket": "2026-09-28",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-05",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-12",
+    "value": null,
+    "n": 0
+   },
+   {
+    "bucket": "2026-10-19",
+    "value": null,
+    "n": 0
+   }
   ]
  }
 }

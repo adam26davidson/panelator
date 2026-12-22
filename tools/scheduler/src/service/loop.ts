@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
-import { headroomHeldNow, quotaParams, quotaSummary } from "../quota/book.ts";
+import { headroomHeldNow, quotaParams, quotaSummary, reportQuotaDrift } from "../quota/book.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
@@ -1506,6 +1506,9 @@ export class Scheduler {
           info.board = await boardTick({ paths: d.paths, repo: d.cfg.repo, now: d.now, notifier: d.notifier, log: (rec) => d.serviceLog.write(rec) })
             .catch((e: Error) => { info.errors.push(`board: ${e.message}`); return undefined; });
         }
+        // Spec 373 AC-6: a window whose spend was corrected from the account's report, told once.
+        await reportQuotaDrift(d.paths, { notifier: d.notifier, log: (rec) => d.serviceLog.write(rec) })
+          .catch((e: Error) => { info.errors.push(`quota drift: ${e.message}`); });
         d.serviceLog.tick({ ...info, active: [...this.#active.keys()], ...(quota ? { quota } : {}), ...(hostSummary ? { host: hostSummary } : {}) });
       } finally {
         steps.end();

@@ -274,7 +274,7 @@ module reads through `layer_width` and `layer_height`. *The instant* is
     property's `default` equals the default the widget uses: a test of the
     clock crate checks this.
 
-- AC-10. **A module against its manifest.** The test host gains
+- AC-10. Amended by [374-abi-widget-storage-and-logs](../374-abi-widget-storage-and-logs/spec.md) AC-9: the command also checks `storage_bytes`. **A module against its manifest.** The test host gains
   `panelator-test-host manifest <manifest.json> <module.wasm>`. Given a
   module that loads, when it runs, then it exits 0 when the manifest's `abi`
   is the version `pn_abi_version` states, its `update_hz` equals

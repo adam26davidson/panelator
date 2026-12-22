@@ -364,6 +364,43 @@
         ]
       }
     },
+    "maintainer_contacts_by_week": {
+      "type": "array",
+      "description": "Spec 372: per week of the metrics report's range, in ascending bucket order, the recorded maintainer.contact events whose channel is not log.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The recorded non-log maintainer.contact events of the bucket; the sum of the by_label counts."
+          },
+          "by_label": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "The recorded non-log maintainer.contact events of the bucket with this exact label."
+                }
+              },
+              "required": ["label", "count"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["bucket", "count", "by_label"],
+        "additionalProperties": false
+      }
+    },
     "metric_definitions": {
       "type": "array"
     },
@@ -392,5 +429,19 @@
     "tick_gaps",
     "idle_windows"
   ],
+  "if": {
+    "properties": {
+      "agent": {
+        "const": "charter-reflection"
+      }
+    },
+    "required": ["agent"]
+  },
+  "then": {
+    "properties": {
+      "maintainer_contacts_by_week": true
+    },
+    "required": ["maintainer_contacts_by_week"]
+  },
   "additionalProperties": false
 }

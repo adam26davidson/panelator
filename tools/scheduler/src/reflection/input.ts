@@ -8,7 +8,7 @@ import { openIndex } from "../events/index.ts";
 import { readTickGaps } from "../events/tick-gaps.ts";
 import { designTreeReport } from "../gates/index.ts";
 import type { GitHubClient } from "../github/client.ts";
-import { computeMetrics, recordSnapshot, weekStart } from "../metrics/compute.ts";
+import { computeMetrics, recordSnapshot, weekStart, weeksBetween } from "../metrics/compute.ts";
 import type { MetricDefinition } from "../metrics/definitions.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import { parseSpec } from "../spec/parse.ts";
@@ -146,6 +146,18 @@ export function groupContacts(db: DatabaseSync, from: string, to: string) {
     groups.set(key, g);
   }
   return [...groups.values()];
+}
+
+/**
+ * Spec 372 AC-3: per week of the metrics report's range, the recorded non-log maintainer contacts and their count per exact label.
+ * The selection and the bucket are those of agents/metrics/maintainer_contacts_per_week.yaml. A record with no label counts under "".
+ */
+export function contactsByWeek(db: DatabaseSync, from: Date, to: Date) {
+  const found = db.prepare(`SELECT date(at, 'weekday 0', '-6 days') AS bucket, coalesce(json_extract(payload, '$.label'), '') AS label, count(*) AS count FROM events WHERE kind = 'maintainer.contact' AND coalesce(json_extract(payload, '$.channel'), '') <> 'log' AND at >= :from AND at < :to GROUP BY bucket, label ORDER BY bucket, label`).all({ from: from.toISOString(), to: to.toISOString() }) as { bucket: string; label: string; count: number }[];
+  return weeksBetween(from, to).map((bucket) => {
+    const by_label = found.filter((r) => r.bucket === bucket).map((r) => ({ label: r.label, count: r.count }));
+    return { bucket, count: by_label.reduce((n, l) => n + l.count, 0), by_label };
+  });
 }
 
 /** Per month: questions sent, answered, decided by the agent, and the median hours from sent to answered. */
@@ -293,7 +305,8 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
   const db = openIndex(d.paths, { readOnly: true });
   try {
     const f = from.toISOString(), t = now.toISOString();
-    const metrics = computeMetrics(db, d.metrics, { from: new Date(from.getTime() - HISTORY_WEEKS * 7 * DAY), to: now, today: now });
+    const metricsFrom = new Date(from.getTime() - HISTORY_WEEKS * 7 * DAY);
+    const metrics = computeMetrics(db, d.metrics, { from: metricsFrom, to: now, today: now });
     await recordSnapshot(d.paths, metrics, { agent: def.name, run_id: runId });
     const byKind: Record<string, number> = {}, byWeek: Record<string, Record<string, number>> = {};
     for (const r of db.prepare("SELECT kind, at FROM events WHERE at >= ? AND at < ?").all(f, t) as { kind: string; at: string }[]) {
@@ -337,6 +350,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       input.console = view;
       input.console_available = Boolean(d.console?.url && d.console.clientId && view?.last_check_ok === true);
       input.maintainer_contacts = groupContacts(db, f, t);
+      input.maintainer_contacts_by_week = contactsByWeek(db, metricsFrom, now);
     }
     if (def.name === "meta-reflection") {
       const since = new Date(now.getTime() - HISTORY_DAYS * DAY).toISOString();

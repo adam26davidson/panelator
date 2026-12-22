@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fakeAdapter } from "../src/adapters/fake.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
-import { claudeTimeoutDiagnosis } from "../src/adapters/claude.ts";
+import { claudeAdapter, claudeTimeoutDiagnosis } from "../src/adapters/claude.ts";
 import { validate } from "../src/schema/validate.ts";
 import { spawnBounded } from "../src/runner/process.ts";
 import { PriorityHold, freshRequest, lastJsonObject, runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
@@ -344,6 +344,19 @@ describe("runStage", () => {
     expect(out.neverStarted).toBe(true);
     expect(typeof outcome.spawnError).toBe("string");
     expect(outcome.spawnError.length).toBeGreaterThan(0);
+  });
+  it("carries the last utilisation report in the usage record and the run.ended event (spec 373 AC-2)", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan, stream: "claude-rate-limits.jsonl" });
+    await ensureStateDirs(paths);
+    const out = await runStage({ ...ctx, adapter: { ...ctx.adapter, usage: claudeAdapter.usage } }, req);
+    const want = {
+      at: "2026-12-22T17:01:22.577Z",
+      five_hour: { utilization: 0.31, resets_at: "2026-12-22T18:00:00.000Z" },
+      seven_day: { utilization: 0.09, resets_at: "2026-12-24T10:00:00.000Z" },
+    };
+    expect(JSON.parse(readFileSync(join(paths.usage, `${out.runId}.json`), "utf8")).rate_limits).toEqual(want);
+    const ended = readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l)).find((e) => e.kind === "run.ended");
+    expect(ended.payload.rate_limits).toEqual(want);
   });
   it("stops the run at max_turns and records bounds, ignoring any result (AC-23)", async () => {
     const { paths, ctx, req } = setup({ result: goodPlan, sleepMs: 2000, stream: "pi-tool-calls.jsonl", turnEndType: "turn_end" });

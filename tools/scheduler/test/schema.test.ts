@@ -149,6 +149,29 @@ describe("result schemas", () => {
     expect(ok.ok).toBe(true);
   });
 
+  describe("rate_limits (spec 373 AC-2)", () => {
+    const base = {
+      run_id: "r1", issue: 1, stage: "plan", attempt: 1, outcome: "ok", harness: "claude", model: "claude-fable-5-2",
+      cost_usd: 0.1, input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0,
+      turns: 1, tool_calls: 0, wall_seconds: 2.5, started_at: "2026-10-12T00:00:00Z", ended_at: "2026-10-12T00:00:02Z",
+      events_path: "runs/r1/events.jsonl",
+    };
+    const w = { utilization: 0.31, resets_at: "2026-12-22T18:00:00.000Z" };
+    const ok = (rate_limits: unknown) => validate("usage-record", { ...base, rate_limits }).ok;
+    it("admits the report, null windows, and no report", () => {
+      expect(validate("usage-record", base).ok).toBe(true);
+      expect(ok({ at: "2026-12-22T17:01:22.577Z", five_hour: w, seven_day: w })).toBe(true);
+      expect(ok({ at: null, five_hour: null, seven_day: null })).toBe(true);
+    });
+    it("rejects other keys, a negative utilisation and a missing reset", () => {
+      expect(ok({ at: null, five_hour: w, seven_day: null, extra: 1 })).toBe(false);
+      expect(ok({ at: null, five_hour: { ...w, extra: 1 }, seven_day: null })).toBe(false);
+      expect(ok({ at: null, five_hour: { ...w, utilization: -0.1 }, seven_day: null })).toBe(false);
+      expect(ok({ at: null, five_hour: { utilization: 0.1 }, seven_day: null })).toBe(false);
+      expect(ok({ five_hour: w, seven_day: null })).toBe(false);
+    });
+  });
+
   it("accepts chain and standing agent names in usage records (008 AC-3)", () => {
     const rec = (stage: string) => validate("usage-record", {
       run_id: "r1", issue: 1, stage, attempt: 1, outcome: "ok", harness: "claude", model: "claude-fable-5-2",
