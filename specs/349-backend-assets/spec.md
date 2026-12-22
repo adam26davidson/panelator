@@ -133,7 +133,7 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   incomplete asset. The board sends one result for each asset completed or
   refused. It removes what a drop names. A name it already holds is replaced.
 
-- AC-4. **Fixtures.** The emitter writes accepted `.cbor` and `.json` pairs
+- AC-4. Amended by [376-firmware-assets](../376-firmware-assets/spec.md) AC-2: the firmware's generator leaves out no asset fixture, and its test shows that they are rows. **Fixtures.** The emitter writes accepted `.cbor` and `.json` pairs
   for the four new messages and for a hello with `assets` (one with entries,
   one with an empty list), and rejected `.cbor` fixtures for a begin whose
   `bytes` is not the product, a chunk whose `data` is text, an empty drop and

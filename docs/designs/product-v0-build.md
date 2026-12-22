@@ -310,17 +310,7 @@ changed through the backend's API.
   after: specs/348-backend-widget-reports/spec.md, simulator-fonts-animations-storage-and-logs
   class: class:product
 - `specs/349-backend-assets/spec.md` (issue #912)
-- planned: firmware-assets
-  title: Firmware: assets received over the relay, kept in LittleFS and blitted by name
-  brief: Milestone 4 (product spec 5.3, 3, 4). A hand-written decoder for asset push tested against the
-    fixtures of `backend-assets`; assets received in chunks, checked against their declared size and hash,
-    stored in LittleFS under the board's asset budget, and removed when the backend's drop names them.
-    `draw_image` blits a stored asset's frame; a missing asset draws nothing, as the ABI says. An asset
-    larger than the free space is refused with a report and the screen still applies. After a reboot with no
-    backend the image widgets still draw (the offline rule). HIL tests push an asset, reboot offline and
-    compare the frame.
-  after: specs/349-backend-assets/spec.md
-  class: class:product
+- `specs/376-firmware-assets/spec.md` (issue #913)
 - planned: web-assets-and-pickers
   title: Web app: the asset library with its budget, and the image, font and colour pickers
   brief: Milestone 4 (product spec 5.3, 7.4, 7.1). A per-board asset library: upload with progress and the
@@ -351,7 +341,7 @@ changed through the backend's API.
     the placement's size). Manifest, config JSON Schema, size constraints, golden frames, and its module in
     the firmware image. The spike's image module stays a test module. Its UI design covers the widget with a
     still and with a gif at its default and minimum sizes.
-  after: firmware-assets, web-assets-and-pickers, simulator-fonts-animations-storage-and-logs
+  after: specs/376-firmware-assets/spec.md, web-assets-and-pickers, simulator-fonts-animations-storage-and-logs
   class: class:product
 - planned: hil-text-and-image-screen
   title: End-to-end on the rig: a screen of clock, text and gif, and the load check on built-in widgets
