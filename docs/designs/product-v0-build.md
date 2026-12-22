@@ -289,17 +289,7 @@ changed through the backend's API.
     the others hold 60 Hz.
   after: specs/374-abi-widget-storage-and-logs/spec.md, specs/348-backend-widget-reports/spec.md, specs/375-firmware-fonts-and-host-animations/spec.md
   class: class:product
-- planned: simulator-fonts-animations-storage-and-logs
-  title: Simulator: the browser engine implements the fonts, host animations, key-value store and logs
-  brief: Milestone 4 (product spec 7.1, 13). The browser engine implements both ABI additions of this
-    milestone and passes their conformance scenes in Node and in Chromium with the same golden frames as the
-    test host. The store is kept per placement in the browser for the draft and never sent to the board; log
-    lines are handed to the embedding page through the engine's API. The engine applies the same per-call
-    budget rule as a count it can evaluate deterministically, or states that the browser does not emulate
-    overruns; the spec picks one and the editor says which. Showing the lines is
-    `web-widget-logs-and-errors`.
-  after: specs/374-abi-widget-storage-and-logs/spec.md
-  class: class:product
+- `specs/378-simulator-fonts-animations-storage-and-logs/spec.md` (issue #910)
 - planned: web-widget-logs-and-errors
   title: Web app: a placement's logs and a visible error when the board disabled a widget
   brief: Milestone 4 (product spec 3.2, 3.3). In the editor, a log panel for the selected placement that
@@ -307,7 +297,7 @@ changed through the backend's API.
     `backend-widget-reports`, followed live; and a visible error on the placement and on the board's entry
     in the list when the board reports a widget disabled after overruns, a trap or a failed load, with what
     the owner can do. Its UI design covers the panel and the error states at the three viewports.
-  after: specs/348-backend-widget-reports/spec.md, simulator-fonts-animations-storage-and-logs
+  after: specs/348-backend-widget-reports/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md
   class: class:product
 - `specs/349-backend-assets/spec.md` (issue #912)
 - `specs/376-firmware-assets/spec.md` (issue #913)
@@ -331,7 +321,7 @@ changed through the backend's API.
     frames, and its module in the firmware image beside the clock. Its UI design covers the widget at its
     default and minimum sizes in each font. The spec gives the widget's measured call time against the
     budget.
-  after: specs/375-firmware-fonts-and-host-animations/spec.md, simulator-fonts-animations-storage-and-logs, web-assets-and-pickers
+  after: specs/375-firmware-fonts-and-host-animations/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md, web-assets-and-pickers
   class: class:product
 - planned: builtin-image-widget
   title: Built-in widget: image or gif
@@ -341,7 +331,7 @@ changed through the backend's API.
     the placement's size). Manifest, config JSON Schema, size constraints, golden frames, and its module in
     the firmware image. The spike's image module stays a test module. Its UI design covers the widget with a
     still and with a gif at its default and minimum sizes.
-  after: specs/376-firmware-assets/spec.md, web-assets-and-pickers, simulator-fonts-animations-storage-and-logs
+  after: specs/376-firmware-assets/spec.md, web-assets-and-pickers, specs/378-simulator-fonts-animations-storage-and-logs/spec.md
   class: class:product
 - planned: hil-text-and-image-screen
   title: End-to-end on the rig: a screen of clock, text and gif, and the load check on built-in widgets

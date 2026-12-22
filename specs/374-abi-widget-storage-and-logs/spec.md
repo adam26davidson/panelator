@@ -210,7 +210,7 @@ write (AC-8).
 
 **Versions and the other hosts**
 
-- AC-10. **The other two hosts are left alone.** A scene's `abi` is `"0.1"`,
+- AC-10. Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) AC-1: the browser engine implements 0.3, its two lists name fourteen and ten scenes (AC-13, AC-14), and its import test requires twenty-three. **The other two hosts are left alone.** A scene's `abi` is `"0.1"`,
   `"0.2"` or `"0.3"`, and in the suite it equals the highest version its
   modules state, as spec 347 AC-10 has it. The four fixed lists that
   criterion names are not changed, so neither the board nor the browser
