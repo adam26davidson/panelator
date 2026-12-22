@@ -2306,7 +2306,13 @@ describe("driver: a stage that builds starts only when its volume has room (spec
 describe("driveChain: a next invocation held on priority inside a drive (spec 370 AC-2, AC-6)", () => {
   it("runs the plan, yields before the implement run with budgets unchanged, and finishes the chain once released; the ordinary control runs straight through", async () => {
     const control = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
-    expect((await driveChain(control.deps, control.claim, () => false)).state.stage).toBe("done");
+    // the matched no-hold fixture, stopped at the same pre-invocation boundary after the plan's transition
+    const stoppedControl = await driveChain(control.deps, control.claim, () => control.adapter.ran.length >= 1);
+    expect(stoppedControl.state.stage).toBe("implement");
+    // every counter and flag of the chain state (not its shas or ids): attempt, fixes, failure/retry/rescue/replan/revision budgets
+    const budget = (st: object) => Object.fromEntries(Object.entries(st).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || v === null).sort(([a], [b]) => a.localeCompare(b)));
+    const controlFinal = await driveChain(control.deps, (await readClaim(control.paths, 7))!, () => false);
+    expect(controlFinal.state.stage).toBe("done");
 
     const t = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
     let holding = true;
@@ -2318,7 +2324,7 @@ describe("driveChain: a next invocation held on priority inside a drive (spec 37
     expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
     expect(yielded.state.stage).toBe("implement");
     expect(yielded.priority_hold).toMatchObject({ reason: "launch-order" });
-    const attempt = yielded.state.attempt;
+    expect(budget(yielded.state)).toEqual(budget(stoppedControl.state));
     expect(yielded.state.chainFailures ?? null).toBeNull();
     // only the plan run exists: the held implement run has no directory and no usage record
     expect(readdirSync(t.paths.runs).filter((d) => d.startsWith("7-implement-"))).toEqual([]);
@@ -2328,7 +2334,7 @@ describe("driveChain: a next invocation held on priority inside a drive (spec 37
     const final = await driveChain(t.deps, (await readClaim(t.paths, 7))!, () => false);
     expect(final.state.stage).toBe("done");
     expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
-    expect(final.state.attempt).toBeGreaterThanOrEqual(attempt);
+    expect(budget(final.state)).toEqual(budget(controlFinal.state));
     expect(final.priority_hold).toBeUndefined();
   }, 60_000);
 });
