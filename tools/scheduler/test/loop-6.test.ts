@@ -936,3 +936,53 @@ describe("Scheduler.tick console step (spec 051 AC-1, AC-3)", () => {
     await h.s.tick();
   }, 60000);
 });
+
+describe("Scheduler.tick: pipeline-stopping restart and liveness cases (spec 370 AC-2, AC-6, AC-7)", () => {
+  const STOP = "stops-pipeline";
+  const claimAt = (h: Harness, n: number, over: Record<string, unknown> = {}) =>
+    writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "implement" }, worktree: join(h.pair.worktrees, `issue-${n}`), started_at: "2026-10-12T11:00:00Z", last_activity_at: h.deps.now().toISOString(), run_id: null, ...over });
+
+  it("on the first tick of a fresh process with full slots, a labelled claim is read before the ordinary one is launched (AC-2, AC-7)", async () => {
+    const run = async (label: boolean) => {
+      const order: number[] = [];
+      const labels = ["validated", "class:product", ...(label ? [STOP] : [])];
+      const h = await setup(routes([issue(3, labels)], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])] }), 1, async (_d, claim) => { order.push(claim.issue); return claim; });
+      await claimAt(h, 2, { started_at: "2026-10-12T10:00:00Z" });
+      await claimAt(h, 3);
+      // a restart: a second scheduler over the same state, with no label snapshot of its own
+      const fresh = h.watch(new Scheduler(h.deps, { driveChain: async (_d, claim) => { order.push(claim.issue); return claim; } }));
+      await fresh.tick();
+      await settled(fresh);
+      return order;
+    };
+    expect((await run(false))[0]).toBe(2);
+    expect((await run(true))[0]).toBe(3);
+  }, 60_000);
+
+  it("serves a ready stopper claim before an ordinary pending-answer claim, which otherwise has priority (AC-2)", async () => {
+    const run = async (label: boolean) => {
+      const order: number[] = [];
+      const h = await setup(routes([issue(2, ["validated", "class:product", ...(label ? [STOP] : [])])], { 2: ["validated", "in-progress", ...(label ? [STOP] : [])] }), 1, async (_d, claim) => { order.push(claim.issue); return claim; });
+      await claimAt(h, 2);
+      await claimAt(h, 3, { pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 5 } });
+      await h.s.tick();
+      await settled(h.s);
+      return order;
+    };
+    expect((await run(false))[0]).toBe(3);
+    expect((await run(true))[0]).toBe(2);
+  }, 60_000);
+
+  it("a claim held behind a stopper past liveness_hours is not expired across a restart; an unheld idle claim still is (AC-6)", async () => {
+    const h = await setup(routes([issue(3, ["validated", "class:product", STOP])], { 3: ["validated", "in-progress", STOP], 2: ["validated", "in-progress"], 4: ["validated", "in-progress"] }), 1, async (_d, claim) => { await new Promise(() => {}); return claim; });
+    const old = "2026-10-12T05:00:00Z";
+    await claimAt(h, 3, { started_at: "2026-10-12T04:00:00Z" });
+    await claimAt(h, 2, { started_at: old, last_activity_at: old, priority_hold: { held_since: old, reason: "launch-order", accumulated_ms: 0 } });
+    await claimAt(h, 4, { started_at: old, last_activity_at: old });
+    const restarted = h.watch(new Scheduler(h.deps, { driveChain: async (_d, claim) => { await new Promise(() => {}); return claim; } }));
+    const t = await restarted.tick();
+    expect(t.released).toContain(4);
+    expect(t.released).not.toContain(2);
+    expect((await readClaim(h.paths, 2))?.priority_hold?.held_since).toBe(old);
+  }, 30_000);
+});
