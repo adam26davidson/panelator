@@ -58,7 +58,7 @@ draw calls write (AC-4).
 
 **The document**
 
-- AC-1. **Version 0.2.** Given the document, then it states version 0.2
+- AC-1. Amended by [374-abi-widget-storage-and-logs](../374-abi-widget-storage-and-logs/spec.md) AC-1: the version is 0.3, the table has twenty-three functions and the list is "Not in 0.3". **Version 0.2.** Given the document, then it states version 0.2
   (`0x00000002`), and it says under the headings it has: the two fonts
   (AC-2, AC-3), the content (AC-4), the scroll (AC-5), the fade (AC-6), the
   composition (AC-7) and how a module of an older minor is served (AC-8). The
@@ -206,7 +206,7 @@ draw calls write (AC-4).
   both versions. Given a module that states 0.1, then fonts 3 and 4 are
   unknown to it: they draw nothing and return -1. A module that states 0.1
   otherwise runs as before.
-- AC-9. **The SDK.** The `Widget` trait gains `const ABI: Abi`, by default
+- AC-9. Amended by [374-abi-widget-storage-and-logs](../374-abi-widget-storage-and-logs/spec.md) AC-11: `Abi` has a third value, `Abi::V0_3`. **The SDK.** The `Widget` trait gains `const ABI: Abi`, by default
   `Abi::V0_1`; `Abi::V0_2` is the other value, and `pn_abi_version` returns
   it. So a rebuilt clock still states 0.1. The crate offers
   `layer::set_content_size(w, h)` (a `Result`), `layer::scroll(vx, vy)`,
@@ -226,7 +226,7 @@ draw calls write (AC-4).
   *(agent's call: patterns that name every font keep the match exhaustive, so
   a later font is again a compile error there, where a wildcard arm or
   `#[non_exhaustive]` would hide it)*.
-- AC-10. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: the board implements 0.2, its two lists name the eleven scenes, and its import test requires nineteen (AC-1). **The other two hosts are left alone.** A scene's `abi` is `"0.1"`
+- AC-10. Amended by [374-abi-widget-storage-and-logs](../374-abi-widget-storage-and-logs/spec.md) AC-10: a scene's `abi` may also be `"0.3"`. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: the board implements 0.2, its two lists name the eleven scenes, and its import test requires nineteen (AC-1). **The other two hosts are left alone.** A scene's `abi` is `"0.1"`
   or `"0.2"`, the lowest version a host needs to run it, and a host refuses a
   scene of a later version. In the suite it equals the highest version its
   modules state, which a test checks. The board and the browser engine name
@@ -248,7 +248,7 @@ draw calls write (AC-4).
   content size, draws the config's `text` in Unifont and a one-pixel border
   around the content, and asks for the config's scroll and fade; in the update
   at tick 60 it asks for the config's second scroll and fade, where given.
-- AC-12. **Three scenes**, `abi` `"0.2"`, each with golden frames in both
+- AC-12. Amended by [374-abi-widget-storage-and-logs](../374-abi-widget-storage-and-logs/spec.md) AC-14: the suite and the document's list have fourteen scenes. **Three scenes**, `abi` `"0.2"`, each with golden frames in both
   forms of spec 107 AC-12, on a 128 by 64 panel:
 
   | Scene | What it shows | Captured ticks |
