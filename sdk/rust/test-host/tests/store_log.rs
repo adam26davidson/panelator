@@ -4,6 +4,7 @@ mod common;
 
 use common::Wat;
 use panelator_test_host::host::{Instance, KvStore, Setup};
+use std::fmt::Write as _;
 
 const IMPORTS: &str = r#"
 (import "panelator" "kv_get" (func $kv_get (param i32 i32 i32 i32) (result i32)))
@@ -16,11 +17,13 @@ const IMPORTS: &str = r#"
 /// Memory: `k` at 0, `a b` at 8, a 33-byte key at 16, `panelator` at 64, a text of 0x41 at 100,
 /// bytes that are not UTF-8 at 2000, text `a\tb\nc\x7f` at 2010, a buffer at 4096.
 fn module(calls: &[&str], update: &str) -> Vec<u8> {
-    let init: String = calls
-        .iter()
-        .enumerate()
-        .map(|(i, c)| format!("(call $draw_pixel (i32.const {i}) (i32.const 0) {c}) "))
-        .collect();
+    let mut init = String::new();
+    for (i, c) in calls.iter().enumerate() {
+        let _ = write!(
+            init,
+            "(call $draw_pixel (i32.const {i}) (i32.const 0) {c}) "
+        );
+    }
     Wat {
         version: 3,
         hz: 60,
@@ -107,7 +110,7 @@ fn the_range_rule_traps_for_every_range_of_the_four_functions() {
     let past = 65536;
     for call in [
         format!("(call $kv_get (i32.const {past}) (i32.const 1) (i32.const 0) (i32.const 0))"),
-        format!("(call $kv_get (i32.const 0) (i32.const -1) (i32.const 0) (i32.const 0))"),
+        "(call $kv_get (i32.const 0) (i32.const -1) (i32.const 0) (i32.const 0))".to_string(),
         format!("(call $kv_get (i32.const 0) (i32.const 1) (i32.const {past}) (i32.const 1))"),
         "(call $kv_get (i32.const 0) (i32.const 1) (i32.const 0) (i32.const -1))".into(),
         // the whole buffer, not the bytes copied: the key has no entry
@@ -342,9 +345,7 @@ fn a_refused_or_dropped_call_takes_nothing_and_the_allowance_stops_at_16() {
     let w = Wat {
         version: 3,
         imports: IMPORTS.into(),
-        update: (0..17)
-            .map(|_| format!("(drop {})", logc(1, 0, 0)))
-            .collect(),
+        update: format!("(drop {})", logc(1, 0, 0)).repeat(17),
         ..Wat::default()
     };
     let mut i = Instance::new(&w.bytes(), setup(KvStore::new())).unwrap();
@@ -357,9 +358,7 @@ fn a_refused_or_dropped_call_takes_nothing_and_the_allowance_stops_at_16() {
 
 #[test]
 fn the_allowance_of_ac_8_gives_its_table() {
-    let calls: String = (0..4)
-        .map(|_| format!("(drop {})", logc(1, 0, 0)))
-        .collect();
+    let calls: String = format!("(drop {})", logc(1, 0, 0)).repeat(4);
     let w = Wat {
         version: 3,
         hz: 60,

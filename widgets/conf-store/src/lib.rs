@@ -257,7 +257,9 @@ panelator_widget::widget!(ConfStore);
 mod tests {
     use super::*;
 
-    fn cells(columns: i32, ns: &[i32]) -> Vec<((i32, i32), Option<(i32, i32)>)> {
+    type Placed = ((i32, i32), Option<(i32, i32)>);
+
+    fn cells(columns: i32, ns: &[i32]) -> Vec<Placed> {
         let mut c = Cursor {
             columns,
             col: 0,

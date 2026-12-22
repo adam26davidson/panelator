@@ -411,6 +411,10 @@ pub fn run(scene: &Scene, load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
     run_from(scene, load, fuel, None)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "loading, initialising and stepping are one run, as in `run` of spec 107"
+)]
 /// Like [`run`], starting each placement from `stores[i]` when given (the suite's restart: the
 /// stores an earlier run handed back), else from the scene's `store`.
 pub fn run_from(

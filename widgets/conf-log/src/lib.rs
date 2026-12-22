@@ -39,13 +39,14 @@ pub fn decimal(v: u64, buf: &mut [u8; 20]) -> &str {
 
 /// The text `<tick>.<i>` in `buf`.
 #[must_use]
-pub fn line_text(tick: u64, i: u32, buf: &mut [u8; 44]) -> &str {
-    let (mut a, mut b) = ([0u8; 20], [0u8; 20]);
-    let (t, i) = (decimal(tick, &mut a), decimal(u64::from(i), &mut b));
-    let n = t.len() + 1 + i.len();
-    buf[..t.len()].copy_from_slice(t.as_bytes());
-    buf[t.len()] = b'.';
-    buf[t.len() + 1..n].copy_from_slice(i.as_bytes());
+pub fn line_text(tick: u64, index: u32, buf: &mut [u8; 44]) -> &str {
+    let (mut first, mut second) = ([0u8; 20], [0u8; 20]);
+    let tick = decimal(tick, &mut first);
+    let index = decimal(u64::from(index), &mut second);
+    let n = tick.len() + 1 + index.len();
+    buf[..tick.len()].copy_from_slice(tick.as_bytes());
+    buf[tick.len()] = b'.';
+    buf[tick.len() + 1..n].copy_from_slice(index.as_bytes());
     core::str::from_utf8(&buf[..n]).unwrap_or("")
 }
 

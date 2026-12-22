@@ -887,7 +887,7 @@ impl Instance {
     /// of 60 after tick 0 (AC-8 of spec 374). Call it for every placement at every tick.
     pub fn begin_tick(&mut self, tick: u64) {
         let st = self.store.data_mut();
-        if tick > 0 && tick % 60 == 0 && st.allowance < abi::LOG_ALLOWANCE {
+        if tick > 0 && tick.is_multiple_of(60) && st.allowance < abi::LOG_ALLOWANCE {
             st.allowance += 1;
         }
     }
