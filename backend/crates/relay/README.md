@@ -163,6 +163,8 @@ prints the option on stderr and exits with status 2 without listening.
 | `--time-start-ms <n>` | with `--time`: the `unix_ms` at the stub's start, 0 to 9007199254740991; it runs on with the stub's monotonic time | the host's clock | `PANELATOR_STUB_TIME_START_MS` |
 | `--time-zone <name>` | with `--time`: the zone name sent (1 to 64 bytes of `A-Za-z0-9/_+-`) | `UTC` | `PANELATOR_STUB_TIME_ZONE` |
 | `--time-rule <rule>` | with `--time`: the POSIX TZ rule sent (1 to 64 bytes, each 0x21 to 0x7e) | `UTC0` | `PANELATOR_STUB_TIME_RULE` |
+| `--push-asset <name>:<w>x<h>x<frames>:<file>` | up to 32 times: an asset of raw RGB frames sent to a board whose hello lists assets and not this one (spec 376 AC-17) | none | none |
+| `--drop-asset <name>` | up to 64 times: a name dropped from a board whose hello lists it (spec 376 AC-17) | none | none |
 | `--log-level <l>` | trace, debug, info, warn, error | info | `PANELATOR_STUB_LOG_LEVEL` |
 
 `--push-screen` is read once at start, validated, converted with `BoardScreen::from_screen_config` and encoded by
@@ -205,6 +207,8 @@ is 2, unless `--force`.
 0 after a signalled stop or a finished `gen-cert`; 2 for a configuration or file error before
 listening; 1 for a failure while running.
 
+With `--push-asset` or `--drop-asset` (spec 376 AC-17), a hello that carries `assets` is answered, before any other frame the stub sends after a hello (the push, `time`, the filler), with one `asset_drop` of the `--drop-asset` names the hello lists (none: no message), then, for each `--push-asset` the hello does not list, in the order given, an `asset_begin` and `asset_chunk`s of at most 16384 bytes from offset 0, encoded by the wire crate (the SHA-256 is canonical base64url). A result other than `stored` for the asset being sent ends its remaining chunks; the stub waits 100 ms after a begin for such a result before the chunks go, then the next asset follows. A hello without `assets` gets no asset message. The reader is never blocked by the sending, so pings and shutdown keep working. A name outside `^[a-z0-9][a-z0-9-]{0,63}$`, a width or height outside 1 to 4096, frames outside 1 to 512, a product above 3000000, a file whose length is not `width * height * 3 * frames`, an unreadable file, a name given twice or more options than the limits name each exits 2 naming the option, without listening.
+
 ### Events on stdout
 
 stdout carries only events, one JSON object per line, flushed when written, each with `event` and `ts`
@@ -223,6 +227,10 @@ until the peer's close, the end of the TCP connection or one second (`close_wait
 - `hello`: `conn`, `firmware_version`, `panel` (`width`, `height`), `bytes`: a connection's first binary frame
   decoded with `decode_board_message` as a hello (with or without `--push-screen`; any other first frame prints
   nothing).
+  The `hello` event also carries `assets` (`name`, `bytes` of each entry the hello lists) when the hello had them, and omits it otherwise.
+- `drop`: `conn`, `names`: the `asset_drop` sent (spec 376 AC-17).
+- `asset`: `conn`, `name`, `bytes`: an asset's last chunk was sent (not printed when a refusal ended its chunks).
+- `asset_result`: `conn`, `name`, `result` (`stored`, `no_space`, `corrupt` or `failed`): each result the board sent for an asset.
 - `push`: `conn`, `bytes`, `sha256`: the screen of `--push-screen` was sent after a hello.
 - `time` (only with `--time`): `conn`, `unix_ms`, `timezone`, `rule`, `bytes`: the `time` message was sent after a hello.
 - `auth` (only with `--challenge`): `conn`, `key_sha256` (SHA-256 of the board's 65-byte public key, 64 hex digits), `valid` (whether the signature verified over the nonce).
