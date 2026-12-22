@@ -385,3 +385,73 @@ describe("an answered ordinary continuation does not spawn before a preparing st
     expect((await run(false)).map((a) => a.split(":")[0]).sort()).toEqual(["7", "8"]);
   }, 60_000);
 });
+
+// Spec 370 AC-8 I-5: a claim held behind a stopper keeps its place past liveness_hours and across a scheduler restart. The
+// production Scheduler and coordinator write the hold; the second Scheduler is built over the same state and claims.
+describe("a persisted hold survives liveness and a restart (spec 370 AC-8 I-5; Scheduler-wired)", () => {
+  const BASE = ["validated", "in-progress", "class:product"];
+  const HOUR = 3_600_000;
+  it("keeps the held claim past liveness_hours across a restart, then launches it when protection ends", async () => {
+    const { Scheduler } = await import("../src/service/loop.ts");
+    const labels8 = [...BASE, STOP];
+    const list = [issue(7, BASE), issue(8, labels8)];
+    const h = await setup(routes(list, { 7: BASE, 8: labels8 }), 2, oneStep);
+    acks.length = 0;
+    steps = 1;
+    const gate = barriers();
+    gate.close(8);
+    h.deps.adapterFor = () => scriptedAdapter({ plan: [plan, plan, plan] });
+    h.deps.freeSpace = async (path: string) => { await gate.wait(Number(/issue-(\d+)/.exec(path)?.[1])); return { bytes: 20 * 2 ** 30, inodes: 1e6 }; };
+    const t0 = h.deps.now();
+    for (const n of [7, 8]) {
+      const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, n);
+      await writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "plan" }, worktree: wt.path, started_at: `2026-10-12T1${n === 8 ? 1 : 0}:00:00Z`, last_activity_at: t0.toISOString(), run_id: null });
+    }
+    const claim7 = async () => (await listClaims(h.paths)).find((c) => c.issue === 7);
+    // first scheduler: the stopper is preparing; the real loop and driver hold the ordinary claim and record the hold
+    await h.s.tick();
+    await waitFor({ "the stopper is preparing": () => gate.reached(8), "the ordinary claim's hold is recorded": async () => (await claim7())?.priority_hold?.held_since != null });
+    const before = (await claim7())!;
+    expect(before.priority_hold).toMatchObject({ reason: "launch-order" });
+    // quiesce: the stopper's launch completes, the first scheduler has no run left
+    gate.release(8);
+    await waitFor({ "the stopper's child spawned": () => acks.includes("8:plan") });
+    await settled(h.s);
+    expect(acks.filter((a) => a.startsWith("7:"))).toEqual([]);
+    // well past liveness_hours: the stopper (the live protected chain) is touched, the held claim is not
+    h.setNow(new Date(t0.getTime() + 5 * HOUR));
+    const stopper = (await listClaims(h.paths)).find((c) => c.issue === 8)!;
+    await writeClaim(h.paths, { ...stopper, last_activity_at: h.deps.now().toISOString() });
+    // restart: a new Scheduler over the same state; the stopper's drive stays preparing (never spawns), the ordinary one is real
+    let releaseStopper!: () => void;
+    const hung = new Promise<void>((r) => { releaseStopper = r; });
+    const s2 = h.watch(new Scheduler(h.deps, { driveChain: async (d, claim, stop) => (claim.issue === 8 ? (await hung, claim) : oneStep(d, claim, stop)) }));
+    await s2.tick();
+    const after = (await claim7())!;
+    expect(after).toBeDefined(); // not expired by liveness
+    expect(after.last_activity_at).toBe(before.last_activity_at); // no fake activity
+    expect(after.priority_hold?.held_since).toBe(before.priority_hold?.held_since);
+    expect(acks.filter((a) => a.startsWith("7:"))).toEqual([]);
+    // protection ends: the label goes, and the held invocation starts at the next tick
+    (list[1] as { labels: unknown[] }).labels = list[1].labels.filter((l: { name: string }) => l.name !== STOP);
+    releaseStopper();
+    await settled(s2);
+    await s2.tick();
+    await waitFor({ "the held ordinary child spawned": () => acks.includes("7:plan") });
+    await settled(s2);
+    expect((await claim7())?.priority_hold?.held_since ?? null).toBeNull();
+  }, 60_000);
+
+  it("ordinary control: without a stopper the same idle claim is released by liveness", async () => {
+    const h = await setup(routes([issue(7, BASE)], { 7: BASE }), 2, oneStep);
+    const t0 = h.deps.now();
+    const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, 7);
+    await writeClaim(h.paths, { issue: 7, state: { ...initialChainState(7), stage: "plan" }, worktree: wt.path, started_at: t0.toISOString(), last_activity_at: t0.toISOString(), run_id: null });
+    h.setNow(new Date(t0.getTime() + 5 * HOUR));
+    h.allowErrors(/.*/);
+    h.deps.adapterFor = () => scriptedAdapter({ plan: [plan] });
+    await h.s.tick();
+    await settled(h.s);
+    expect((await listClaims(h.paths)).find((c) => c.issue === 7)).toBeUndefined();
+  }, 60_000);
+});
