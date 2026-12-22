@@ -268,13 +268,13 @@ describe("the charter and the maintainer's recorded decisions are protected (AC-
   });
   it("has the spec review refuse a spec that plans to change the charter, a protected decision or their enforcement (final review C1c)", () => {
     const spec = resolveProfile(agentsDir, "spec").reviewCriteria!;
-    expect(spec).toMatch(/plans no change to `docs\/charter\.md`, to a protected maintainer decision without a\s+verified maintainer answer, or to how either is enforced/);
     const flat = spec.replace(/\s+/g, " ");
     const start = flat.indexOf("7. The spec plans no change");
     const end = flat.indexOf(" 8. When the PR adds or changes");
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
     const c7 = flat.slice(start, end);
+    expect(c7).toContain("The spec plans no change to `docs/charter.md`, to a protected maintainer decision without a verified maintainer answer, or to how either is enforced: the sensitive paths, the security review criteria and instructions,");
     expect(c7).toContain("whatever decides that a sensitive diff gets the security review, that both reviews must approve, and that a sensitive path must be listed in the spec");
     expect(c7).toContain("The protected decisions are those of security criterion 7");
     expect(c7).toContain("a verified answer is one the review input's cited-answers list marks verified");
