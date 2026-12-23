@@ -7,6 +7,7 @@ import {
   Fact,
   FactList,
   FailedState,
+  NotFoundState,
   PageHeading,
   ReadingColumn,
   SectionHeading,
@@ -60,22 +61,7 @@ function Details({ board, refreshError }: { board: Board; refreshError?: string 
 
 /** A board's settings page in its states (spec 241 AC-10, section 7). */
 export function BoardSettingsView({ view, onReload }: { view: SettingsState; onReload: () => void }) {
-  if (view.state === "not-found")
-    return (
-      <ReadingColumn>
-        <PageHeading
-          eyebrow="Not found"
-          tone="danger"
-          title="This board is not in your account"
-          lead="It may have been factory reset, or the address is wrong. Your boards are listed on the boards page."
-        />
-        <div className="flex flex-col tablet:flex-row">
-          <ButtonLink variant="primary" to="/boards">
-            All boards
-          </ButtonLink>
-        </div>
-      </ReadingColumn>
-    );
+  if (view.state === "not-found") return <NotFoundState />;
   if (view.state === "failed" || view.state === "loading")
     return (
       <ReadingColumn>

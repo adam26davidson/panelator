@@ -25,3 +25,17 @@ export const Ready: StoryObj<typeof meta> = { args: { initialTyped: "kitchen" } 
 export const Failed: StoryObj<typeof meta> = {
   args: { initialTyped: "kitchen", error: <p>unreachable: 502 Bad Gateway</p> },
 };
+
+/** Spec 379: without `label`, `expected` and `matches` the dialog has no field and its button is ready at once. */
+export const Plain: StoryObj<typeof meta> = {
+  args: {
+    title: "Delete family-photo?",
+    children: <p>A saved screen that names this image will show nothing in its place.</p>,
+    label: undefined,
+    expected: undefined,
+    matches: undefined,
+    confirmLabel: "Delete image",
+    busyLabel: "Deleting…",
+    initialTyped: undefined,
+  },
+};
