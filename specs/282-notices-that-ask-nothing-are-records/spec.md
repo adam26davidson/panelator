@@ -131,7 +131,7 @@ maintainer everything the weekly one does.
   `block.started` and the loop `block.ended` as spec 229 says. Given a chain
   runs end to end through a block and its end (spec 060 AC-10's test), then
   the notifier received no notification for it.
-- AC-2. **The snapshot carries the blocked issues.** `buildConsoleState`
+- AC-2. Amended by [390-chain-blocks-on-issues](../390-chain-blocks-on-issues/spec.md) AC-3: a record whose condition is `issues` gets no entry. **The snapshot carries the blocked issues.** `buildConsoleState`
   returns `blocked`, one entry for each record `listBlocked` returns, ordered
   by `since`, oldest first: `{ issue, title, track, pr, since, kind,
   waits_on, blocks }` and, when the record carries `ended`, `ended_at`.
