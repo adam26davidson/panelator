@@ -195,7 +195,7 @@ describe("profiles", () => {
   it("AGENTS.md names every session without a shell (spec 046 AC-3)", () => {
     const sentence = agentsMdSentences().find((s) => s.includes("without a shell"));
     expect(sentence).toBeDefined();
-    for (const phrase of ["plan", "review", "question-check", "conversation turn", "standing agent"]) expect(sentence).toContain(phrase);
+    for (const phrase of ["plan", "review", "question-check", "no-change-check", "conversation turn", "standing agent"]) expect(sentence).toContain(phrase);
   });
   it("throws on an unknown profile", () => {
     expect(() => resolveProfile(agentsDir, "nope")).toThrow(/unknown profile/);

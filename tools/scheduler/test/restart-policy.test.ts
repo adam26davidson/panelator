@@ -105,7 +105,7 @@ describe("RestartPolicy (spec 345 AC-2 to AC-6, AC-9)", () => {
     ["verify", {}, true, false], ["merge", {}, true, false], ["review", {}, true, false],
     ["review", { rescueRun: true }, true, false], ["review", { conversation: {} }, false, true],
     ["claimed", {}, false, false], ["spec", {}, false, true], ["design", {}, false, true], ["plan", {}, false, true],
-    ["implement", {}, false, true], ["fix", { rescueRun: true }, false, true], ["question-check", {}, false, true],
+    ["implement", {}, false, true], ["fix", { rescueRun: true }, false, true], ["question-check", {}, false, true], ["no-change-check", {}, false, true],
     ["waiting", { resumeStage: "review" }, true, false], ["waiting", { resumeStage: "fix" }, false, false],
     ["done", {}, true, false],
   ] as const)("%s %o: serving %s, writing %s", (stage, over, servingIt, writing) => {

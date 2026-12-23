@@ -29,7 +29,7 @@
     }
   },
   "allOf": [
-    { "if": { "properties": { "ground": { "const": "closing_condition" } }, "required": ["ground"] }, "then": { "required": ["issue_quote"] } },
-    { "if": { "properties": { "ground": { "const": "on_main" } }, "required": ["ground"] }, "then": { "not": { "required": ["issue_quote"] } } }
+    { "if": { "properties": { "ground": { "const": "closing_condition" } }, "required": ["ground"] }, "then": { "required": ["issue_quote"], "properties": { "issue_quote": true } } },
+    { "if": { "properties": { "ground": { "const": "on_main" } }, "required": ["ground"] }, "then": { "not": { "required": ["issue_quote"] }, "properties": { "issue_quote": true } } }
   ]
 }
