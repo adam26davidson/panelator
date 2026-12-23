@@ -71,8 +71,9 @@ export interface QuotaParams {
   modelFallbackModel: string;
   planWindows: boolean;
   sessionWindowMs: number;
+  openaiUsageIntervalMs?: number;
 }
-export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-5", planWindows: true, sessionWindowMs: 5 * 3_600_000 };
+export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-5", planWindows: true, sessionWindowMs: 5 * 3_600_000, openaiUsageIntervalMs: 5 * 60_000 };
 
 /** The quota parameters from the store; a store without them (older state, tests) gives the defaults. */
 export async function quotaParams(store?: ParameterStore): Promise<QuotaParams> {
@@ -89,6 +90,7 @@ export async function quotaParams(store?: ParameterStore): Promise<QuotaParams> 
     modelFallbackModel: await read("quota.model_limit_fallback_model", DEFAULT_QUOTA_PARAMS.modelFallbackModel),
     planWindows: await read("quota.plan_windows", DEFAULT_QUOTA_PARAMS.planWindows),
     sessionWindowMs: parseDuration(await read("quota.session_window", "5h")),
+    openaiUsageIntervalMs: parseDuration(await read("quota.openai_usage_interval", "5m")),
   };
 }
 
