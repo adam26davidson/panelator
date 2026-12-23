@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDroppedWork, branchOf, checkFailureEntry, FAILURE_MARKER, HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES, initialChainState, ledgerOf, MAX_CHAIN_ERRORS, MAX_DECIDE_RETURNS, MAX_REPLANS, MAX_RESCUES,
-  MAX_BLOCKS, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, MAX_UNMOVED_REFUSALS, PENDING_WAIT_S, type LedgerCounts,
+  MAX_BLOCKS, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, MAX_UNMOVED_REFUSALS, PENDING_WAIT_S, isDraftRefusal, type LedgerCounts,
 } from "../src/chain/machine.ts";
 import type { Action, ChainEvent, ChainStage, ChainState } from "../src/chain/types.ts";
 import { MAX_CONFLICT_ROUNDS, MAX_FIXES, REPLAN_FIXES, RESCUE_FIXES, SPEC_REVISION_FIXES } from "../src/gates/index.ts";
@@ -1368,6 +1368,8 @@ describe("chain: every event in every stage (AC-27)", () => {
     { type: "head_moved", head_sha: "e".repeat(40) },
     { type: "refusal_rebased", before: "b".repeat(40), after: "b".repeat(40), main_sha: "m", at: AT },
     { type: "refusal_poll", head_sha: "b".repeat(40), main_sha: "m", mergeable_state: "dirty", merged: false, at: AT },
+    { type: "readiness_failed", repository: "o/r", pr: 3, operation: "markPullRequestReadyForReview", failure: "denied" },
+    { type: "draft_cleared" },
     { type: "rebase_conflict", detail: "CONFLICT a.ts" },
     { type: "conflict_gone" },
     answered(),
@@ -1381,6 +1383,8 @@ describe("chain: every event in every stage (AC-27)", () => {
     switch (e.type) {
       case "refusal_rebased": return stage === "verify" && state.refusal?.phase === "recovering";
       case "refusal_poll": return stage === "verify" && state.refusal?.phase === "waiting";
+      case "readiness_failed": return stage === "verify" || stage === "merge";
+      case "draft_cleared": return stage === "verify";
       case "start": return stage === "claimed" || stage === "waiting";
       case "stage_ok":
       case "stage_failed": return e.stage === stage;
@@ -3373,5 +3377,67 @@ describe("spec 352 AC-5 with spec 353: a review that sends the spec back keeps n
     expect(r.state.stage).toBe("spec");
     expect(r.state.approvals).toBeNull();
     expect(r.state.refusal).toBeNull();
+  });
+});
+
+describe("spec 387: a draft PR is made ready, not polled or rescued", () => {
+  const H = "b".repeat(40);
+  const green = (sensitive: boolean): ChainEvent => ({ type: "checks", status: "green", sensitive, at: AT });
+  const reviewed = (security: boolean): ChainEvent => ({ type: "stage_ok", stage: "review", result: approve, security, sensitive: security });
+  const failed: ChainEvent = { type: "readiness_failed", repository: "o/r", pr: 3, operation: "markPullRequestReadyForReview", failure: "Resource not accessible by integration" };
+  const draftEpisode = (phase: "recovering" | "waiting" | "retry", over: Partial<NonNullable<ChainState["refusal"]>> = {}) => ({ phase, pr: 3, head_sha: H, main_sha: "m", mergeable_state: "clean", detail: "Pull Request is still a draft", count: 1, since: AT, next_poll_at: plusH(1), ...over });
+  const approvals = (sensitive: boolean) => ({ pr: 3, head_sha: H, normal: true, security: sensitive });
+
+  it("recognizes GitHub's draft refusal only", () => {
+    for (const m of ["Pull Request is still a draft", "pull request is still a draft.", "  Pull  Request is still a draft!  "]) expect(isDraftRefusal(m)).toBe(true);
+    for (const m of ["Pull Request is not mergeable", "Required status check is expected. This is a draft", "draft", "", null, undefined]) expect(isDraftRefusal(m)).toBe(false);
+  });
+
+  it.each(["verify", "merge"] as const)("a readiness failure in %s goes to the question check as a verify question, spending nothing", (stage) => {
+    const s = at(stage, { plan, pr: pr3, fixes: 1, conflictRounds: 1, decideReturns: 1, attempt: 2, approvals: approvals(false), refusal: draftEpisode("retry") });
+    const r = transition(s, failed);
+    expect(r.actions).toEqual([{ type: "run_stage", stage: "question-check", attempt: 1 }]);
+    expect(r.state).toMatchObject({ stage: "question-check", askingStage: "verify", askingAttempt: null, pr: pr3, fixes: 1, conflictRounds: 1, decideReturns: 1, refusal: null, approvals: null, pendingSince: null });
+    expect(r.state.question).toMatchObject({ kind: "capability" });
+    expect(r.state.question?.question).toContain("o/r");
+    expect(r.state.question?.question).toContain("#3");
+    expect(r.state.question?.question).toContain("markPullRequestReadyForReview");
+    expect(r.state.question?.question).toContain("Resource not accessible by integration");
+    expect(r.state.question?.options.map((o) => o.label)).toEqual(["PR marked ready", "App can mark it ready again"]);
+    expect(JSON.stringify(r.state.question)).not.toMatch(/personal token|disable protection/i);
+    expect(r.state.history.at(-1)).toContain("markPullRequestReadyForReview");
+  });
+
+  it.each([false, true])("send, answered, then a green result runs the reviews again (sensitive %s)", (sensitive) => {
+    const asked = transition(at("verify", { plan, pr: pr3, approvals: approvals(sensitive) }), failed).state;
+    const paused = transition(asked, checkSays("send"));
+    expect(paused.state.stage).toBe("paused");
+    const back = transition(paused.state, answered("PR marked ready", 9));
+    expect(back.state).toMatchObject({ stage: "verify", pr: pr3 });
+    expect(back.actions.map((a) => a.type)).toContain("verify");
+    const g = transition(back.state, green(sensitive));
+    expect(g.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1 }]);
+    const second = transition(g.state, reviewed(false));
+    if (sensitive) expect(second.actions[0]).toMatchObject({ type: "run_stage", stage: "review", profile: "security" });
+    else expect(second.state.stage).toBe("merge");
+  });
+
+  it("decide_yourself and incomplete verdicts go to the existing fix ladder", () => {
+    const asked = transition(at("verify", { plan, pr: pr3 }), failed).state;
+    const d = transition(asked, checkSays("decide_yourself", "look at it"));
+    expect(d.actions.some((a) => a.type === "run_stage" && a.stage === "fix")).toBe(true);
+    const i = transition(asked, { type: "stage_ok", stage: "question-check", result: { verdict: "incomplete", reasoning: "r" } });
+    expect(i.state.stage).not.toBe("paused");
+  });
+
+  it.each(["recovering", "waiting", "retry"] as const)("a draft episode in phase %s is cleared with no poll, fix or budget, then the reviews run again", (phase) => {
+    for (const sensitive of [false, true]) {
+      const s = at("verify", { plan, pr: pr3, sensitive, approvals: approvals(sensitive), refusal: draftEpisode(phase), rescues: 0, conflictRounds: 0 });
+      const r = transition(s, { type: "draft_cleared" });
+      expect(r.actions).toEqual([{ type: "verify" }]);
+      expect(r.state).toMatchObject({ stage: "verify", refusal: null, approvals: null, rescues: 0, conflictRounds: 0, fixes: 0, pendingSince: null });
+      const g = transition(r.state, green(sensitive));
+      expect(g.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1 }]);
+    }
   });
 });
