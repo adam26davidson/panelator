@@ -471,6 +471,16 @@
         "checkRerun": {
           "type": ["string", "null"]
         },
+        "mainRetest": {
+          "description": "Spec 398 AC-3: main's head whose run was re-run for a stale result (null when only waiting) and when the wait began.",
+          "type": ["object", "null"],
+          "required": ["asked", "since"],
+          "additionalProperties": false,
+          "properties": {
+            "asked": { "type": ["string", "null"] },
+            "since": { "type": "string" }
+          }
+        },
         "unchangedWithoutVerdict": {
           "type": "boolean"
         },
