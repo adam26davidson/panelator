@@ -69,6 +69,8 @@ as not run, never described as done. When the work above names an open pull requ
 branch, push to it and report its number rather than opening a second one. Write the JSON result to {{result_path}}:
 { "pr_number": <n>, "head_sha": "<40 hex>", "tasks_done": ["T1", ...], "findings": [] }
 
+Never open or leave the pull request as a draft: create it without the draft flag, and if your existing pull request is a draft, mark it ready (`gh pr ready <number>`) before you return a completed result. This holds for an investigation checkpoint before a question and for work resumed after a maintainer's answer or a usage limit. A question may leave committed and pushed work with no pull request; it is never a reason to open a draft.
+
 **Time and waiting.** This run is stopped at the time in the environment
 variable `PANELATOR_STAGE_DEADLINE` (UTC), and a stopped run's result is
 lost: read it, and the time now with `date -u`, when you start. Before a
