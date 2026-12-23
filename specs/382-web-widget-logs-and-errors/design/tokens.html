@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Spec 382: tokens added</title>
+    <style>
+      :root {
+        --color-bg: #0e1116;
+        --color-surface: #161b22;
+        --color-text: #e9edf2;
+        --color-muted: #a7b1be;
+        --color-border: #2b3340;
+        /* added by spec 382 */
+        --size-log: 264px;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+      h1 { font-size: 28px; line-height: 1.2; }
+      p, td, th { font-size: 16px; }
+      table { border-collapse: collapse; }
+      th, td { border-bottom: 1px solid var(--color-border); padding: 8px 16px 8px 0; text-align: left; vertical-align: top; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .muted { color: var(--color-muted); }
+      .log { max-height: var(--size-log); width: 320px; overflow-y: auto; border: 1px solid var(--color-border); border-radius: 6px; padding: 8px 12px; font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </head>
+  <body>
+    <h1>Spec 382: tokens added</h1>
+    <p class="muted">
+      This design uses the app's token set (<code>web/src/app/styles.css</code>) as the landed designs of specs 230,
+      241, 249, 378 and 379 leave it, and adds one size. No colour, type size, spacing step, radius or breakpoint is
+      added or changed.
+    </p>
+    <table>
+      <tr><th>Token</th><th>Value</th><th>Use</th></tr>
+      <tr>
+        <td><code>--size-log</code> (utility <code>max-h-log</code>)</td>
+        <td>264px</td>
+        <td>
+          The most a source's list of lines is tall in the log panel before it scrolls on its own: eleven lines of
+          14px text at the 1.55 line height, the 4px between them and the list's 8px padding.
+        </td>
+      </tr>
+    </table>
+    <p class="muted">A list at that height:</p>
+    <div class="log">
+      10:04:01 debug frame 1 is 3 ms late<br />10:05:08 debug frame 2 is 4 ms late<br />10:06:15 debug frame 3 is 5
+      ms late<br />10:07:22 debug frame 4 is 2 ms late<br />10:08:29 warn&nbsp; frame 5 is 36 ms late<br />10:09:36
+      debug frame 6 is 4 ms late<br />10:10:43 debug frame 7 is 5 ms late<br />10:11:50 debug frame 8 is 2 ms late<br />10:12:57
+      debug frame 9 is 3 ms late<br />10:14:04 warn&nbsp; frame 10 is 41 ms late<br />10:15:11 debug frame 11 is 5 ms
+      late<br />10:16:18 debug frame 12 is 2 ms late<br />10:17:25 debug frame 13 is 3 ms late
+    </div>
+  </body>
+</html>

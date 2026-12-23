@@ -47,6 +47,11 @@ function expectConfigError(r: ReturnType<typeof run>): string {
 }
 
 describe("bin/scheduler.ts configuration errors", () => {
+  it('inherits the unavailable Codex stand-in in real scheduler subprocess environments', () => {
+    const r = spawnSync('codex', ['app-server'], { env: { ...process.env }, encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stdout + r.stderr).toBe('');
+  });
   it("AC-1: a bad standing definition exits 78", () => {
     const r = run((a) => {
       const f = join(a, "standing", "findings-filer.md");

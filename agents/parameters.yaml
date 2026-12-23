@@ -45,6 +45,13 @@
   default: true
   mode: auto
   description: Defer a strong-tier Claude stage when its estimated cost would likely exceed what the session window has left; the deferred stage runs on its fallback when it has one that is not limited, and otherwise waits for the window's end (spec 013, spec 306).
+- name: quota.openai_usage_interval
+  type: duration
+  default: 5m
+  min: 1m
+  max: 30m
+  mode: auto
+  description: Refresh OpenAI subscription usage through the read-only Codex app-server on ordinary writable ticks (spec 381).
 - name: quota.session_window
   type: duration
   default: 5h

@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
-import { headroomHeldNow, quotaParams, quotaSummary, reportQuotaDrift } from "../quota/book.ts";
+import { headroomHeldNow, quotaParams, quotaSummary, reportQuotaDrift, refreshOpenAIUsage } from "../quota/book.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
@@ -1063,6 +1063,7 @@ export class Scheduler {
       if(d.registry && d.parameters)await this.#initializeAgents();
       // Spec 100 AC-3, AC-4: a paused host waits; the tick that finds the probe passing goes on with its ordinary work.
       if (host.paused && !(await host.probeIfDue())) return await this.#pausedTick(info, steps);
+      await refreshOpenAIUsage(d.paths, { mode: 'tick', reader: d.openaiReader, now: d.now, log: r => d.serviceLog.write(r), intervalMs: (await quotaParams(d.parameters)).openaiUsageIntervalMs });
       await this.#flushNotices();
       const token = await readToken(d.paths).catch(() => null);
       if (token && new Date(token.expires_at).getTime() - d.now().getTime() < TOKEN_REFRESH_MARGIN_MS) await this.#refreshToken();

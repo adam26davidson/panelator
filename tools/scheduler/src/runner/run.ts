@@ -42,6 +42,8 @@ export interface RunnerContext {
   gitIdentity?: { name: string; email: string };
   /** Spec 013 AC-8: `quota.session_window`; the default when unset. */
   sessionWindowMs?: number;
+  openaiReader?: import('../quota/openai-reader.ts').OpenAIReader;
+  log?: (rec: Record<string, unknown>) => void;
   /** Spec 370: the pipeline-priority admission; without it a run is never held. */
   priority?: PriorityAdmission;
   /** Spec 370 AC-5: the extra headroom gate for the runner-owned fresh run after a failed resume; true when it must be held. Records the fresh run in flight on admit. */
@@ -363,10 +365,10 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
   // Spec 013 AC-4, AC-8: the quota book sees every run; a book error never fails the run.
   // Spec 344 AC-3: a provider-wide limit is keyed from its message, which a truncated stream's reason is not.
   const limitReason = (judgement as PiJudgement).limitMessage ?? judgement.reason;
-  const limit = await observeRun(ctx.paths, { ...usage, harness: quotaHarness }, { ...judgement, reason: limitReason }, endedAt, ctx.sessionWindowMs, { what }).catch(() => null);
+  const limit = await observeRun(ctx.paths, { ...usage, harness: quotaHarness }, { ...judgement, reason: limitReason }, endedAt, ctx.sessionWindowMs, { what, reader: ctx.openaiReader, now: ctx.now, log: ctx.log }).catch(() => null);
   // Spec 260 AC-8: every limit a run hits is an event.
   if (limit) {
-    await record(ctx.paths, "quota.limit", endedAt, { key: limit.key, scope: limit.scope, resets_at: limit.resets_at, source: limit.source, stage: req.def.name, model },
+    await record(ctx.paths, "quota.limit", endedAt, { key: limit.key, scope: limit.scope, resets_at: limit.resets_at, source: limit.source, stage: req.def.name, model, ...limit.openai_report },
       { run_id: runId, ...(req.def.kind === 'standing' ? { agent: req.def.name } : { issue: req.issue }) }).catch(() => {});
   }
 

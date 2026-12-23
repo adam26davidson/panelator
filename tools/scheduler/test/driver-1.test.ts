@@ -390,6 +390,45 @@ describe("driver: quota (spec 013)", () => {
     return { ...t, adapter, logs, setNow: (v: string) => { clock = new Date(v); } };
   }
 
+  function fullFigures(now:Date){return {ok:true as const,reading:{at:now.toISOString(),five_hour:{usedPercent:100,windowDurationMins:300 as const,resetsAt:Math.floor(now.getTime()/1000)+3600},seven_day:{usedPercent:10,windowDurationMins:10080 as const,resetsAt:Math.floor(now.getTime()/1000)+86400}}};}
+  it('381: full OpenAI primary waits without a run or counters spent',async()=>{
+    const w=await world({},'2026-10-29T02:58:53Z');let reads=0;
+    w.deps.stages.plan={...w.deps.stages.plan,harness:'pi',model:'openai/gpt-6.3-astra',fallback:undefined};
+    w.deps.openaiReader=async()=>{reads++;return fullFigures(w.deps.now());};
+    const c=at(w.claim,{stage:'plan',attempt:2,rescues:1});const r=await step(w.deps,c);
+    expect(reads).toBe(1);expect(w.adapter.ran).toEqual([]);expect(readdirSync(w.paths.usage)).toEqual([]);
+    expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2,rescues:1,postponedUntil:'2026-10-29T03:58:53.000Z'});
+  },30000);
+  it('381: an OpenAI forecast wait uses existing deferral diagnostics without a run or actual limit',async()=>{
+    const w=await world({},'2026-10-29T02:58:53Z'),model='openai/gpt-6.3-astra',now=w.deps.now();
+    w.deps.stages.plan={...w.deps.stages.plan,harness:'pi',model,fallback:undefined};
+    const f=fullFigures(now);f.reading.five_hour.usedPercent=98;
+    const samples=Array.from({length:5},(_,i)=>({duration:300,model:null,earlier:new Date(now.getTime()-(6-i)*60000).toISOString(),later:new Date(now.getTime()-(5-i)*60000).toISOString(),resetsAt:f.reading.five_hour.resetsAt,points:2,usd:1,runs:1,rate:2}));
+    writeFileSync(w.paths.quota,JSON.stringify({seeded:true,limits:{},backoff:{},costs:{[`plan|${model}`]:[2]},openai_usage:{reading:f.reading,samples,source:'usable'}}));
+    const r=await step(w.deps,at(w.claim,{stage:'plan',attempt:2}));expect(w.adapter.ran).toEqual([]);expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2});
+    expect(w.logs.filter(l=>l.kind==='quota-defer')).toMatchObject([{key:'pi:openai',estimate:2,windows:[{projection:102}]}]);expect(JSON.parse(readFileSync(w.paths.quota,'utf8')).limits).toEqual({});
+  },30000);
+  it('381: an owed OpenAI fallback is checked again after a hold and waits without consuming its continuation',async()=>{
+    const w=await world({'openai/gpt-6.3-astra':[plan]},'2026-10-29T02:58:53Z');
+    const c=at(w.claim,{stage:'plan',attempt:2});c.pending_invocation={kind:'fallback',stage:'plan',attempt:2,head:'',run_id:'owed',model:'openai/gpt-6.3-astra',harness:'pi',reason:'limited primary'};
+    w.deps.openaiReader=async()=>fullFigures(w.deps.now());await writeClaim(w.paths,c);
+    const r=await step(w.deps,c);expect(w.adapter.ran).toEqual([]);expect(r.claim.pending_invocation).toEqual(c.pending_invocation);expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2});
+    w.setNow('2026-10-29T04:00:00Z');w.deps.openaiReader=async()=>{const f=fullFigures(w.deps.now());f.reading.five_hour.usedPercent=10;return f;};
+    const ready=await step(w.deps,r.claim);expect(ready.claim.pending_invocation).toEqual(c.pending_invocation);
+    const next=await step(w.deps,ready.claim);expect(w.adapter.ran).toEqual(['plan:openai/gpt-6.3-astra']);expect(next.claim.pending_invocation).toBeUndefined();
+  },30000);
+  it('381: a fresh in-step Astra route is checked before retry selection and full figures choose Opus instead',async()=>{
+    const w=await world({'claude-fable-5-2':[FABLE],'claude-opus-5-5':[plan]},'2026-10-29T02:58:53Z');let reads=0;
+    w.deps.openaiReader=async()=>{reads++;return fullFigures(w.deps.now());};
+    const r=await step(w.deps,at(w.claim,{stage:'plan'}));
+    expect(reads).toBe(1);expect(w.adapter.ran).toEqual(['plan:claude-fable-5-2','plan:claude-opus-5-5']);expect(r.claim.state.stage).toBe('implement');
+  },30000);
+  it('381: a standard in-step fallback waits on full figures, without spending a failed attempt',async()=>{
+    const w=await world({'claude-sonnet-5-5':[SESSION]},'2026-10-29T02:58:53Z');let reads=0;
+    w.deps.openaiReader=async()=>{reads++;return fullFigures(w.deps.now());};
+    const r=await step(w.deps,at(w.claim,{stage:'implement',attempt:2}));
+    expect(reads).toBe(1);expect(w.adapter.ran).toEqual(['implement:claude-sonnet-5-5']);expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2,postponedUntil:'2026-10-29T03:58:53.000Z'});
+  },30000);
   async function withoutPlanFallback(answers: Record<string, unknown[]>, now: string) {
     const w = await world(answers, now);
     delete w.deps.stages.plan.fallback;

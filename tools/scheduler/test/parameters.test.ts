@@ -10,6 +10,20 @@ import {registryActionsCheck} from '../src/actions/index.ts';
 import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import {ParameterStore, ParameterLockedError} from '../src/parameters/store.ts';
 import {setParameterModeCommand} from '../src/parameters/command.ts';
+import {quotaParams} from '../src/quota/book.ts';
+it('381 AC-4: OpenAI read interval defaults, inclusive range and persisted override', async () => {
+ const paths=statePaths(await mkdtemp(join(tmpdir(),'openai-params-')));await ensureStateDirs(paths);
+ const defs=loadParameterDefinitions('agents/parameters.yaml',{slots:1},{});
+ expect(defs['quota.openai_usage_interval']).toMatchObject({type:'duration',default:'5m',min:'1m',max:'30m',mode:'auto'});
+ expect((await quotaParams()).openaiUsageIntervalMs).toBe(300_000);
+ const store=new ParameterStore(paths,defs);
+ expect((await quotaParams(store)).openaiUsageIntervalMs).toBe(300_000);
+ for(const value of ['0m','31m'])await expect(store.setParameter('quota.openai_usage_interval',value,'test')).rejects.toThrow();
+ for(const value of ['1m','30m','7m'])await store.setParameter('quota.openai_usage_interval',value,'test');
+ expect((await quotaParams(new ParameterStore(paths,defs))).openaiUsageIntervalMs).toBe(420_000);
+ const older={...defs};delete older['quota.openai_usage_interval'];
+ expect((await quotaParams(new ParameterStore(paths,older))).openaiUsageIntervalMs).toBe(300_000);
+});
 it('enforces locks, maintainer-only modes, types and ranges, persists history', async () => {
  const paths=statePaths(await mkdtemp(join(tmpdir(),'params-'))); await ensureStateDirs(paths);
  const defs=loadParameterDefinitions('agents/parameters.yaml',{slots:2},{}); const store=new ParameterStore(paths,defs);

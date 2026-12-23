@@ -457,7 +457,7 @@ describe("the pi prompt on stdin (spec 344 AC-1)", () => {
 });
 
 describe("ChatGPT's limit on a pi stream cut before agent_end (spec 344 AC-3)", () => {
-  it("records the subscription-wide limit and keeps the run's reason", async () => {
+  it.each([false,true])("records the subscription-wide limit and keeps the run's reason (reported=%s)", async (reported) => {
     const { paths, ctx, req, root } = setup({});
     const lines = readFileSync(join(import.meta.dirname, "fixtures", "streams", "pi-subscription-limit.jsonl"), "utf8").split("\n").slice(0, 2);
     const eventsFile = join(root, "pi-events.jsonl");
@@ -465,9 +465,16 @@ describe("ChatGPT's limit on a pi stream cut before agent_end (spec 344 AC-3)", 
     ctx.adapter = { ...piAdapter, buildCommand: (run) => ({ argv: [process.execPath, script, eventsFile, run.resultPath, "1", "0"], env: {} }) };
     req.def = { ...planDef, harness: "pi", model: "openai/gpt-6.3-astra" };
     await ensureStateDirs(paths);
+    let reads=0;
+    ctx.openaiReader=async()=>{reads++;const now=ctx.now!();return reported?{ok:true,reading:{at:now.toISOString(),five_hour:{usedPercent:100,windowDurationMins:300,resetsAt:Math.floor(now.getTime()/1000)+3600},seven_day:{usedPercent:10,windowDurationMins:10080,resetsAt:Math.floor(now.getTime()/1000)+86400}}}:{ok:false,reason:'spawn'};};
     const out = await runStage(ctx, req);
+    expect(reads).toBe(1);
     expect([out.outcome, out.reason]).toEqual(["failed", "no agent_end event"]);
-    expect(out.limit).toMatchObject({ key: "pi:openai", reason: expect.stringContaining("Subscription Sharing usage limit") });
+    expect(out.limit).toMatchObject({ key: "pi:openai", source:reported?'stated':'backoff' });
+    if(!reported)expect(out.limit?.reason).toContain('Subscription Sharing usage limit');
+    else expect(out.limit?.openai_report?.windows).toHaveLength(1);
+    const events=readFileSync(join(paths.events,`${out.usage.ended_at.slice(0,7)}.jsonl`),'utf8').trim().split('\n').map(l=>JSON.parse(l));
+    expect(events.filter(e=>e.kind==='quota.limit')).toHaveLength(1);
   });
 });
 
