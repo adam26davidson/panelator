@@ -137,7 +137,7 @@ is closed and does not carry `abandoned` (spec 031's `isDone`, unchanged).
   loaded; `recordedIssue` and `dead` are unchanged. Given the fixture of AC-1
   on disk with `x` open, then the report gives the planned child `a` of `D`
   `done: false` although #10 is closed.
-- AC-4. **The split instructions.** The paragraph "A split." of
+- AC-4. Amended by [388-split-form-follows-the-parent-design](../388-split-form-follows-the-parent-design/spec.md) AC-1: these sentences are the nested form of the split; where the parent design rules a nested sub-design out for its children the paragraph gives a flat form, with sibling planned bullets and no sub-design bullet. **The split instructions.** The paragraph "A split." of
   `agents/stages/spec.md` says, beside what it says today: the sub-design's
   file bullet `` - `docs/designs/<slug>.md` (issue #<n>) `` replaces the
   issue's planned bullet in the parent's `## Children` (when the issue came
