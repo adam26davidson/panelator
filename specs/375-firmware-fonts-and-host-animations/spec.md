@@ -246,7 +246,7 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
 
 **Conformance on the board**
 
-- AC-10. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10, applying once 384 is built: `SCENES` and `tools/hil/board.json` then hold ten scenes (the eight, then `image-default` and `image-minimum`), so the counts here (eleven, fourteen, 62 ticks, `scenes=11 frames=62`) are those of the scenes found plus the three. **The eleven scenes.** `SCENES` of `firmware/scripts/gen_tables.py`
+- AC-10. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10, applying once 384 is built: `SCENES` and `tools/hil/board.json` then hold ten scenes (the eight, then `image-default` and `image-minimum`), so the counts here (eleven, 62 ticks, `scenes=11 frames=62`) are those of the scenes found plus the three, and the `conformance` timeout is the one 384 leaves. **The eleven scenes.** `SCENES` of `firmware/scripts/gen_tables.py`
   and `expected.runtime.scenes` of `tools/hil/board.json` name the eleven
   scenes of the suite: the eight they hold, in their order, then
   `conf-fonts`, `conf-scroll` and `conf-fade`. The generator accepts a scene

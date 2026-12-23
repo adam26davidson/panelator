@@ -14,7 +14,7 @@ built, so their marks are plain and this spec's build carries out the amended
 text. Spec 375 is not built: this spec's build adds the two scenes to `SCENES`
 and `tools/hil/board.json`, and 375's build then counts the scenes it finds
 (the ten of 384 plus its three) and updates the counts its AC-10 states.
-Class: product. Domain: widget (no sensitive path: section 4).
+Class: product. Domain: widget (one sensitive path, `tools/hil/board.json`: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
 sections 4 ("One ABI, three hosts"; "Geometry is configuration"; "Checks
