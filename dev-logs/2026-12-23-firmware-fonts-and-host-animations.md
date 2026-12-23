@@ -10,9 +10,9 @@ The board runs one job at a time. When this file was written:
 | `hil` | `spike`, interp | https://github.com/adam26davidson/panelator/actions/runs/51242927700 | `success` | pass |
 | `hil-interp-host-still` | `host-still`, interp | https://github.com/adam26davidson/panelator/actions/runs/51242997902 | not reported | not reported |
 | `hil-interp-host-scroll` | `host-scroll`, interp | https://github.com/adam26davidson/panelator/actions/runs/51243010599 | not reported | not reported |
-| `hil-aot` | `spike`, aot | https://github.com/adam26davidson/panelator/actions/runs/51243023097 | not reported | not reported |
+| `hil-aot` | `spike`, aot | https://github.com/adam26davidson/panelator/actions/runs/51243023097 | `success` | pass |
 
-A check that had not reported is not described below, and no table of record holds a number from it: `hil-interp-host-still`, `hil-interp-host-scroll`, `hil-aot`. Until both measurement runs and the `hil` check of this commit have
+A check that had not reported is not described below, and no table of record holds a number from it: `hil-interp-host-still`, `hil-interp-host-scroll`. Until both measurement runs and the `hil` check of this commit have
 passed, AC-13's tables are not complete and AC-14's gates are not decided.
 
 No panel was attached (hardware/status.yaml: USB only, no carrier, no panel). Every run reads the console and
@@ -53,6 +53,40 @@ panelator status sha=3500c978fd63606a79bdcccc9c37641840e1f9e7 uptime_s=228 reset
 panelator calls i=0 module=spike-image hz=30 calls=6660 us_avg=3024 us_max=4417 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
 panelator calls i=1 module=spike-clock hz=1 calls=223 us_avg=2814 us_max=3658 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
 panelator calls i=2 module=spike-scroll hz=60 calls=13320 us_avg=755 us_max=1323 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+```
+
+## The run `hil-aot` (scene `spike`, AOT; spec 375 section 5)
+
+URL: https://github.com/adam26davidson/panelator/runs/158293976643, check `hil-aot`, commit 3500c978fd63606a79bdcccc9c37641840e1f9e7, conclusion `success`.
+
+30 of 30 tests passed.
+
+```text
+panelator runtime wamr=2.4.6 mode=aot mem=psram budget_us=5500 placements=3
+panelator conformance scenes=11 frames=62 errors=0 ms=4651
+```
+
+The `spike-load` message (test status `pass`):
+
+```text
+spike-load: pass (spike-load mode=aot scene=spike budget_us=5500 window_s=122 pass=true fps min=59.85 max=60.17 rise late=0 overruns=0 rx=2433 tx=608 max frame_us_max=12630 frame_us_avg=6990 widgets_us_max=7364 compose_us_max=2445 present_us_max=10378 min free_heap=6778163 free_psram=6756596 i=0 module=spike-image hz=30 calls=3651 us_avg_max=2890 us_max=4212 i=1 module=spike-clock hz=1 calls=121 us_avg_max=3029 us_max=3674 i=2 module=spike-scroll hz=60 calls=7301 us_avg_max=665 us_max=1344
+```
+
+Three status lines with their calls lines:
+
+```text
+panelator status sha=3500c978fd63606a79bdcccc9c37641840e1f9e7 uptime_s=117 resets=0 free_heap=6779703 free_psram=6758136 frames=6699 late=20 fps=59.96 frame_us_max=11475 frame_us_avg=6928 widgets_us_max=6982 compose_us_max=2254 overruns=0 stopped=0 present_us_max=7830 flip_us_max=15600 net=up connects=3 rx=441 rx_bytes=452907 rx_malformed=0 tx=261 tx_bytes=17226 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=441 setup=none msg_refused=0 clock=unset unix_s=117 utc_offset_s=0 relay_send_us_max=6147 relay_read_us_max=8388
+panelator calls i=0 module=spike-image hz=30 calls=3353 us_avg=2900 us_max=4088 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=113 us_avg=2503 us_max=2942 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=6703 us_avg=641 us_max=1213 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=3500c978fd63606a79bdcccc9c37641840e1f9e7 uptime_s=178 resets=0 free_heap=6781699 free_psram=6760132 frames=10350 late=20 fps=60.00 frame_us_max=12168 frame_us_avg=6840 widgets_us_max=6647 compose_us_max=2283 overruns=0 stopped=0 present_us_max=9960 flip_us_max=15620 net=up connects=3 rx=1658 rx_bytes=1702766 rx_malformed=0 tx=565 tx_bytes=37290 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=1658 setup=none msg_refused=0 clock=unset unix_s=178 utc_offset_s=0 relay_send_us_max=5666 relay_read_us_max=8927
+panelator calls i=0 module=spike-image hz=30 calls=5178 us_avg=2868 us_max=4165 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=173 us_avg=2650 us_max=3065 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=10354 us_avg=649 us_max=1312 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=3500c978fd63606a79bdcccc9c37641840e1f9e7 uptime_s=239 resets=0 free_heap=6781735 free_psram=6760132 frames=14000 late=20 fps=59.97 frame_us_max=11214 frame_us_avg=6940 widgets_us_max=6843 compose_us_max=2316 overruns=0 stopped=0 present_us_max=8564 flip_us_max=15624 net=up connects=3 rx=2874 rx_bytes=2951598 rx_malformed=0 tx=869 tx_bytes=57354 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=2874 setup=none msg_refused=0 clock=unset unix_s=239 utc_offset_s=0 relay_send_us_max=5586 relay_read_us_max=8014
+panelator calls i=0 module=spike-image hz=30 calls=7004 us_avg=2869 us_max=4009 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=234 us_avg=2891 us_max=3042 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=14004 us_avg=657 us_max=1233 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
 ```
 
 ## The two tables of AC-13 (partial)
@@ -112,6 +146,7 @@ dump and the portal's diagnostic lines), against the 5 MB (0x500000 bytes) `fact
 ## The conformance run (AC-10)
 
 - `hil`: `panelator conformance scenes=11 frames=62 errors=0 ms=5673`, `golden-frames` pass
+- `hil-aot`: `panelator conformance scenes=11 frames=62 errors=0 ms=4651`, `golden-frames` pass
 
 The `conformance` timeout of `tools/hil/board.json` is 120 s. An earlier head, b9040aed, composed every tick
 of the conformance run and printed `ms=9193`; composing only the captured ticks gives the times above.
