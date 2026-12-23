@@ -81,7 +81,8 @@ log::info("started").ok();
 
 Config is read as bytes and looked up by key: `config::read(&mut buf)` fills `buf`, then
 `config::str(&buf[..n], "text", &mut out)`, `config::i64(doc, key)` and `config::bool(doc, key)`, `config::ints(doc, key, &mut out)` (an array of integers) and
-`config::pairs(doc, key, &mut out)` (an array of integer pairs).
+`config::pairs(doc, key, &mut out)` (an array of integer pairs) and
+`config::object(doc, key)` (the bytes of a member that is an object, a document the other readers take).
 Images are blitted by name (`image::blit`); the module never holds the bytes.
 
 `SIZE` is the declared size; a placement's layer may have any size the widget's manifest allows,

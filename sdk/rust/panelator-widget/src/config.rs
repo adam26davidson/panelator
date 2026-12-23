@@ -39,6 +39,19 @@ pub fn i64(doc: &[u8], key: &str) -> Option<i64> {
     int_at(doc, find(doc, key)?).map(|(v, _)| v)
 }
 
+/// The object member `key` of the object `doc`: its bytes from `{` to the matching `}`, a
+/// document the other readers take. `None` when the key is missing, the member is not an object
+/// or the document is malformed.
+#[must_use]
+pub fn object<'a>(doc: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    let at = find(doc, key)?;
+    if doc.get(at) != Some(&b'{') {
+        return None;
+    }
+    let end = skip_value(doc, at)?;
+    doc.get(at..end)
+}
+
 /// The integer starting at `at`, and the index after it. It must be followed by a delimiter.
 fn int_at(doc: &[u8], at: usize) -> Option<(i64, usize)> {
     let mut i = at;
@@ -316,6 +329,45 @@ fn find(doc: &[u8], key: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_returns_a_member_that_is_an_object() {
+        let doc = br#"{"a": 1, "image": {"name": "x", "n": 2}, "z": 3}"#;
+        let o = object(doc, "image").unwrap();
+        assert_eq!(o, br#"{"name": "x", "n": 2}"#);
+        let mut out = [0u8; 8];
+        assert_eq!(str(o, "name", &mut out), Some("x"));
+        assert_eq!(i64(o, "n"), Some(2));
+        assert_eq!(object(b"{\"o\":{}}", "o"), Some(&b"{}"[..]));
+    }
+
+    #[test]
+    fn object_holding_objects_and_arrays() {
+        let doc = br#"{"o":{"a":[1,{"b":[2]}],"c":{"d":{}}},"e":1}"#;
+        assert_eq!(
+            object(doc, "o"),
+            Some(&br#"{"a":[1,{"b":[2]}],"c":{"d":{}}}"#[..])
+        );
+    }
+
+    #[test]
+    fn object_ignores_braces_in_strings() {
+        let doc = br#"{"o":{"s":"}\"}{","t":1},"u":2}"#;
+        let o = object(doc, "o").unwrap();
+        assert_eq!(o, br#"{"s":"}\"}{","t":1}"#);
+        assert_eq!(i64(o, "t"), Some(1));
+    }
+
+    #[test]
+    fn object_is_none_for_other_types_missing_keys_and_truncation() {
+        assert_eq!(object(br#"{"o":[1]}"#, "o"), None);
+        assert_eq!(object(br#"{"o":"{}"}"#, "o"), None);
+        assert_eq!(object(br#"{"o":1}"#, "o"), None);
+        assert_eq!(object(br#"{"o":{}}"#, "p"), None);
+        assert_eq!(object(br#"{"o":{"a":1"#, "o"), None);
+        assert_eq!(object(b"", "o"), None);
+        assert_eq!(object(b"[]", "o"), None);
+    }
 
     #[test]
     fn reads_top_level_members_of_each_type() {
