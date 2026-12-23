@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -99,11 +99,19 @@ describe("end to end: an issue that needs no change (spec 393)", () => {
   it("4: the claiming stage's commit is still on its branch while the check judges, and a refusal loses none of it", async () => {
     let w!: ChainWorld;
     let sha = "";
-    const seen: { onBranch?: string; head?: string } = {};
+    const seen: { onBranch?: string; head?: string; rerunBranch?: string; rerunHead?: string } = {};
     w = await chainWorld({
       files: repoFiles(), issueBody: BODY,
       results: {
-        spec: [(run: StageRun) => { sha = w.push(run, { "only-on-branch.txt": "x\n" }, "branch only"); return claim(); }],
+        spec: [
+          (run: StageRun) => { sha = w.push(run, { "only-on-branch.txt": "x\n" }, "branch only"); return claim(); },
+          (run: StageRun) => {
+            seen.rerunBranch = git(run.worktree, "rev-parse", "spec-7").trim();
+            seen.rerunHead = git(run.worktree, "rev-parse", "HEAD").trim();
+            return claim();
+          },
+          claim(),
+        ],
         "no-change-check": [(_run: StageRun) => {
           const claimTree = join(w.paths.worktrees, "issue-7");
           seen.onBranch = git(claimTree, "rev-parse", "spec-7").trim();
@@ -113,9 +121,29 @@ describe("end to end: an issue that needs no change (spec 393)", () => {
       },
     });
     await w.tick();
-    expect(seen).toEqual({ onBranch: sha, head: sha });
+    expect(seen).toEqual({ onBranch: sha, head: sha, rerunBranch: sha, rerunHead: sha });
     expect(w.adapter.ran.slice(0, 3)).toEqual(["spec", "no-change-check", "spec"]);
-    // The rerun's ordinary preparation saved the commit as a patch.
-    expect(readdirSync(w.paths.patches).some((f) => f.startsWith("7-") && f.includes("-commits"))).toBe(true);
+    // The rerun saw the commit on spec-7 and at HEAD: the claim kept it as held work, so the ordinary preparation did not reset the branch.
+  }, 120_000);
+
+  it("5: the check's input carries each merged pull request's number, title and changed paths, and the chain's history", async () => {
+    let w!: ChainWorld;
+    w = await chainWorld({
+      files: repoFiles(), issueBody: BODY,
+      results: {
+        spec: [claim({ evidence: [{ path: "missing.txt", shows: "x" }] }), claim({ merged_prs: [978] }), claim()],
+        "no-change-check": [{ verdict: "refuse", reasoning: "look again", findings: [] }],
+      },
+    });
+    w.prs.set(978, { number: 978, head: "spec-440", sha: "a".repeat(40), body: "", state: "closed", merged: true, title: "Spec 217: choose another peer" });
+    w.addedByPr.set(978, ["specs/217-x/spec.md", "docs/designs/peer.md"]);
+    await w.tick();
+    const input = runsOf(w, "no-change-check")[0].input as unknown as Record<string, unknown>;
+    expect(String(input.merged_prs)).toContain("#978 Spec 217: choose another peer");
+    expect(String(input.merged_prs)).toContain("  specs/217-x/spec.md");
+    expect(String(input.merged_prs)).toContain("  docs/designs/peer.md");
+    expect(String(input.no_change_claim)).toContain("978");
+    expect(String(input.history)).toContain("spec attempt 1 failed: result: no_change evidence not on main: missing.txt");
+    expect(w.adapter.ran.slice(0, 4)).toEqual(["spec", "spec", "no-change-check", "spec"]);
   }, 120_000);
 });

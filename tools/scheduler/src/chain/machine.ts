@@ -704,8 +704,9 @@ function toSpecChange(state: ChainState, event: Extract<StageOk, { stage: "revie
 const findingList = (findings: ReviewFinding[]) => findings.map((f, i) => `${i}. [${f.criterion}] ${f.file}:${f.line} ${f.scenario}`).join("\n");
 
 /** Spec 393 AC-3: the claim is kept with the stage, its attempt and its mode, and the check runs; nothing is written on the issue. */
-function claimNoChange(state: ChainState, by: "spec" | "plan", claim: NoChangeClaim): Step {
-  return run(state, "no-change-check", {}, { noChange: { claim, by, attempt: state.attempt, mode: by === "spec" ? state.specMode : null } });
+function claimNoChange(state: ChainState, by: "spec" | "plan", claim: NoChangeClaim, head: string | undefined): Step {
+  // The claiming run's head is held work for its branch, as for a question, so that a refusal's rerun keeps it (AC-4).
+  return run(state, "no-change-check", {}, { ...heldPatch(state, by, head), noChange: { claim, by, attempt: state.attempt, mode: by === "spec" ? state.specMode : null } });
 }
 
 /** Spec 393 AC-6: the claim is refused; the claiming stage runs again with the same input, its attempt as before the claim, and no count touched. */
@@ -721,7 +722,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
   switch (event.stage) {
     case "plan": {
       // Spec 393 AC-3: a claim keeps the stage's state as it is: nothing is settled or spent, since a refusal runs the stage again.
-      if ("verdict" in event.result && event.result.verdict === "no_change") return claimNoChange(state, "plan", event.result.no_change);
+      if ("verdict" in event.result && event.result.verdict === "no_change") return claimNoChange(state, "plan", event.result.no_change, event.head);
       if ("escalation" in event.result && event.result.escalation) return ask(state, "plan", event.result.escalation, event.head);
       const s = settle(state, "plan");
       const result = event.result as PlanResult;
@@ -828,7 +829,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       const r = event.result;
       if (r.verdict === "no_change") {
         if (!r.no_change) throw new Error(`spec no_change without a claim (issue ${state.issue})`);
-        return claimNoChange(state, "spec", r.no_change);
+        return claimNoChange(state, "spec", r.no_change, event.head);
       }
       if (r.verdict === "question") {
         if (!r.question) throw new Error(`spec question without a question object (issue ${state.issue})`);

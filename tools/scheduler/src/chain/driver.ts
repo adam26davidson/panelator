@@ -1297,7 +1297,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       deps.log({ kind: "stage-result-kept", issue: claim.issue, stage, run_id: kept.run_id });
       const issue = await fetchIssue(deps, claim.issue);
       const specText = specOnMain(deps.repoDir, specPathFromIssueBody(issue.body));
-      return stageEvent(deps, claim, stage, kept.result, { runId: kept.run_id, issueBody: issue.body, specText, sensitiveGlobs, start: kept.start, security: kept.security, sensitive: kept.sensitive });
+      return stageEvent(deps, claim, stage, kept.result, { runId: kept.run_id, issueBody: issue.body, specText, sensitiveGlobs, start: kept.start, security: kept.security, sensitive: kept.sensitive, ...(kept.model === undefined ? {} : { model: kept.model }) });
     }
     // Another stage's or attempt's: the next claim write drops it.
     delete claim.stageRun;
@@ -1893,7 +1893,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
 
   // Spec 015 AC-10: on disk before the result is checked, so a throw from here on checks it again rather than running again.
   // Spec 124 AC-4: the same write takes the run and ends the asking session; a write that fails leaves it on disk.
-  const stageRun = { stage, attempt, run_id: out.runId, result: out.result, start, security, sensitive };
+  const stageRun = { stage, attempt, run_id: out.runId, result: out.result, start, security, sensitive, model: out.usage.model };
   await writeClaim(deps.paths, { ...claim, state: { ...state, resumeSession: null }, stageRun, last_activity_at: deps.now().toISOString() });
   state.resumeSession = null;
   claim.stageRun = stageRun;
@@ -2171,7 +2171,8 @@ async function noChangeEvent(deps: DriverDeps, claim: Claim, by: "spec" | "plan"
     },
   });
   if (bad) return { type: "stage_failed", stage: by, reason: bad };
-  return { type: "stage_ok", stage: by, result: (whole ?? { verdict: "no_change", no_change: noChange }) as never };
+  const head = await holdWork(deps, claim, by);
+  return { type: "stage_ok", stage: by, result: (whole ?? { verdict: "no_change", no_change: noChange }) as never, head };
 }
 
 /** Spec 029 AC-2: the checks on a design stage result, in order, then the design PR's scope. */

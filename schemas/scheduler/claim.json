@@ -992,6 +992,7 @@
         "start": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
         "security": { "type": "boolean" },
         "sensitive": { "type": "boolean" },
+        "model": { "type": "string", "minLength": 1 },
         "held": {
           "type": "object",
           "additionalProperties": false,
