@@ -10,7 +10,7 @@ const types = (cell: string): string[] => [...cell.matchAll(/(\w+): (i32|i64)/g)
 
 describe("the import table", () => {
   it("equals the names and signatures of docs/widget-abi.md", () => {
-    const table: Record<string, { params: string[]; results: string[] }> = {};
+    const table: Record<string, { since: number; params: string[]; results: string[] }> = {};
     for (const line of doc.split("\n")) {
       const cells = line.split("|").map((c) => c.trim());
       if (cells[1] !== "`panelator`") continue;
