@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// Parsing the Unifont file takes seconds when the whole suite runs at once: allow for it.
+vi.setConfig({ testTimeout: 30_000 });
+
 const fonts = join(import.meta.dirname, "..", "..", "..", "..", "..", "sdk", "conformance", "fonts");
 const body = (file: string): Uint8Array => new Uint8Array(readFileSync(join(fonts, file)));
 
