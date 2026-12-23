@@ -812,6 +812,16 @@ describe("{{pr_body}} (spec 080)", () => {
   });
 });
 
+describe("review tree input (spec 401 AC-5)", () => {
+  const base = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
+  it("defaults to (none) and renders the context in one pass", () => {
+    expect(renderPrompt("<{{review_tree}}>", base)).toBe("<(none)>");
+    const review_tree = "Review worktree HEAD: {{spec}} / {{pr}} / {{review_tree}}";
+    expect(renderPrompt("<{{review_tree}}>", { ...base, review_tree })).toBe(`<${review_tree}>`);
+    expect(renderPrompt("{{review_tree}}", { ...base, review_tree: "Review tree" })).not.toContain("{{");
+  });
+});
+
 describe("the pull request's diff (spec 300)", () => {
   const base = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
   const render = (over: Partial<Parameters<typeof renderPrompt>[1]>) => renderPrompt("<{{pr_files}}|{{pr_diff_path}}>", { ...base, ...over });

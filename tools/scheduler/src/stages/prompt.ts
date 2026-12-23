@@ -37,6 +37,8 @@ export interface StageInput {
   /** Spec 300 AC-5: a review's changed files (`git diff --name-status`), and the file the runner wrote the diff to. */
   pr_files?: string;
   pr_diff_path?: string;
+  /** Spec 401: the bound PR, readable worktree and comparison main of this review's artifacts. */
+  review_tree?: string;
   /** Spec 305 AC-1: the plan's list of the paths the spec's section 4 names, as the scope gate reads them. */
   listed_paths?: string;
   /** Spec 391 AC-2: only a plan receives the open issues that may carry its prerequisites. */
@@ -110,6 +112,7 @@ export function renderPrompt(template: string, input: StageInput): string {
     spec_change: input.spec_change ?? NONE,
     pr_files: input.pr_files?.trim() ? input.pr_files.replace(/\n+$/, "") : NONE,
     pr_diff_path: input.pr_diff_path ?? NONE,
+    review_tree: input.review_tree ?? NONE,
     listed_paths: input.listed_paths ?? NONE,
     open_issues: input.open_issues ?? NONE,
     sensitive_globs: input.sensitive_globs ?? NONE,
