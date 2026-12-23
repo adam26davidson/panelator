@@ -2,7 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "blocked.json",
   "type": "object",
-  "required": ["issue", "state", "worktree", "since", "condition", "pr"],
+  "required": ["issue", "state", "worktree", "since", "condition"],
+  "if": { "type": "object", "properties": { "condition": { "type": "object", "properties": { "kind": { "const": "issues" } } } } },
+  "else": { "type": "object", "required": ["pr"], "properties": { "pr": { "type": "object" } } },
   "additionalProperties": false,
   "properties": {
     "issue": { "type": "integer", "minimum": 1 },
@@ -28,6 +30,12 @@
               "required": ["kind", "main_sha"],
               "additionalProperties": false,
               "properties": { "kind": { "const": "board" }, "main_sha": { "type": "string" } }
+            },
+            {
+              "type": "object",
+              "required": ["kind", "issues", "main_sha"],
+              "additionalProperties": false,
+              "properties": { "kind": { "const": "issues" }, "issues": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } }, "main_sha": { "type": "string" } }
             }
           ]
         },
@@ -41,7 +49,7 @@
       "type": "object",
       "required": ["at", "main_sha"],
       "additionalProperties": false,
-      "properties": { "at": { "type": "string" }, "main_sha": { "type": "string" }, "by": { "const": "age" } },
+      "properties": { "at": { "type": "string" }, "main_sha": { "type": "string" }, "by": { "enum": ["age", "abandoned"] }, "abandoned": { "type": "array", "items": { "type": "integer", "minimum": 1 } } },
       "description": "Spec 229 AC-3: when the condition first held."
     },
     "checked_sha": { "type": ["string", "null"] },
