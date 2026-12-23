@@ -298,6 +298,17 @@ describe("scoped security review after main update (spec 403)", () => {
       expect(sec.re_review).not.toContain('"criterion":"AC-1"');
     }
   }, 60_000);
+  it("a replay cannot skip a scoped security check after the live record was removed", async () => {
+    const w = await world(() => ({}), [{ "agents/note.md": "1\n" }, { "agents/note.md": "2\n" }]);
+    const c = w.claim({ securityPass: true }, w.rec());
+    const record = w.rec({ profile: "security", verdict: "approve", findings_on_pr: [], criteria: [E("AC-9")] });
+    c.stageRun = { stage: "review", attempt: 1, run_id: "kept-security", start: w.sha, security: true, sensitive: true, result: res([]),
+      review_handoff: { record, review: { handed: true, text: "handed", from_run_id: record.run_id, reviewed_head: record.head_sha, head: w.sha, paths: [], diff_chars: 0, criteria: 1, may_carry: 1, decisions: [{ criterion: "AC-9", may_carry: true, evidence: ["a.txt:1"] }] } } };
+    const r = await w.run(c);
+    expect(w.adapter.ran).toHaveLength(0);
+    expect(r.claim.state.history.join("\n")).toContain("review: re-review leaves out AC-9");
+    expect(r.claim.security_review_record).toBeUndefined();
+  }, 60_000);
   it("keeps a valid security record and deletes it when a later security result has no criteria", async () => {
     const w = await world(() => ({ review: [res([E("AC-9")]), res(undefined)] }), [{ "agents/note.md": "1\n" }, { "agents/note.md": "2\n" }]);
     const c = w.claim({ securityPass: true }, w.rec());

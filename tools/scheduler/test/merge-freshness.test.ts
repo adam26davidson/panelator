@@ -31,6 +31,19 @@ describe("spec 403 merge freshness", () => {
     expect((await mergeMain(w.path, next, bot)).ok).toBe(true);
     expect(git(w.path, "show", "-s", "--format=%P").trim()).toBe(`${after} ${next}`);
   });
+  it.each([[60, true], [23, false], [20, false]] as const)("compares stable patch IDs for a main change at line %s", async (line, unchanged) => {
+    const { repo, worktrees } = repoPair();
+    const content = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`);
+    const base = commit(repo, "shared.txt", content.join("\n") + "\n"); git(repo, "push", "-q", "origin", "main");
+    const w = await ensureWorktree(repo, worktrees, 1);
+    const own = [...content]; own[19] = "PR's change";
+    const head = commit(w.path, "shared.txt", own.join("\n") + "\n");
+    const incoming = [...content]; incoming[line - 1] = line === 20 ? "PR's change" : "main's change";
+    const main = commit(repo, "shared.txt", incoming.join("\n") + "\n");
+    expect((await mergeMain(w.path, main, bot)).ok).toBe(true);
+    const after = git(w.path, "rev-parse", "HEAD").trim();
+    expect(await patchUnchanged(w.path, base, head, main, after, false)).toBe(unchanged);
+  });
   it("aborts a conflict back to the original head and reports git's output", async () => {
     const { repo, worktrees } = repoPair();
     commit(repo, "conflict", "base\n"); git(repo, "push", "-q", "origin", "main");

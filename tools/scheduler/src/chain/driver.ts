@@ -1724,7 +1724,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       input.re_review = rr.text;
       reviewHandoff = { record, review: rr };
       deps.log({ kind: "review-record", issue: claim.issue, security, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars, criteria: rr.criteria, may_carry: rr.may_carry });
-    } else if (rr) deps.log({ kind: "review-record", issue: claim.issue, security, handed: false, reason: rr.reason });
+    } else if (rr && !rr.handed) deps.log({ kind: "review-record", issue: claim.issue, security, handed: false, reason: rr.reason });
   }
   // Spec 205 AC-2 to AC-4: every run of a resumed step carries the note (a resumed run, a turn, a fresh fallback run).
   if (resumeTree !== undefined) input.resume_tree = resumeTree;
@@ -2113,8 +2113,8 @@ async function reReviewHanded(deps: DriverDeps, claim: Claim, result: ReviewResu
 }
 
 /**
- * Spec 228 AC-3, AC-7: on the normal pass, refuse a re-review that narrows the judgement, else keep (or drop) the record on
- * the claim. Returns the refusal's reason, or null. The security pass leaves the record as it is.
+ * Spec 228 / 403: refuse a handed re-review that narrows the judgement, else
+ * keep (or drop) this pass's record independently. Returns the refusal's reason, or null.
  */
 async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewResult, runId: string, security: boolean): Promise<string | null> {
   const state = claim.state;

@@ -1383,6 +1383,8 @@ describe("chain: every event in every stage (AC-27)", () => {
     { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: AT },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"], conflicts: true },
+    { type: "main_update", before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true },
+    { type: "verify_scope_failed", scope: { ok: false, violations: ["outside.ts"] } },
     { type: "merge_result", status: "merged" },
     { type: "merge_result", status: "merged", specGate: { ok: true } },
     { type: "merge_result", status: "merged", specGate: { ok: false, gate: "spec-present", reason: "no Parent" } },
@@ -1411,6 +1413,8 @@ describe("chain: every event in every stage (AC-27)", () => {
       case "start": return stage === "claimed" || stage === "waiting";
       case "stage_ok":
       case "stage_failed": return e.stage === stage;
+      case "verify_scope_failed": return stage === "verify";
+      case "main_update": return stage === "merge" && state.pr?.head_sha === e.before;
       case "checks": return stage === "verify";
       case "merge_result": return stage === "merge";
       // Spec 352 AC-5: a sync in verify or before a review can see it too.

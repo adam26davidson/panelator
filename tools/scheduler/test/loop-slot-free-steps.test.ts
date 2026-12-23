@@ -216,6 +216,31 @@ describe("a merge claim advances while every slot is held (spec 346 AC-2, AC-6)"
     expect(await w.stage(7)).not.toBe("merge");
   }, 60_000);
 
+  it("updates a stale spec head without an agent slot and returns it to verify (spec 403)", async () => {
+    let head = "";
+    const w = await world(1, { extra: ghRoutes("", { prs: { 12: { headRef: "spec-7", head: () => head } } }).filter((r) => r.method !== "POST" || !String(r.path).includes("graphql")) });
+    await readyClaim(w, 1);
+    await w.s.tick();
+    await settled(w.s, 1);
+    const wt = await ensureWorktree(w.pair.repo, w.pair.worktrees, 7);
+    git(wt.path, "checkout", "-qb", "spec-7");
+    head = commitIn(wt.path, { "specs/010-thing/notes.md": "notes\n" }, "spec work");
+    git(wt.path, "push", "-qu", "origin", "spec-7");
+    const main = commitIn(w.pair.repo, { "tools/rules.ts": "main changes\n" });
+    git(w.pair.repo, "push", "-q", "origin", "main");
+    await writeClaim(w.paths, {
+      issue: 7, state: { ...initialChainState(7), stage: "merge", track: "spec", pr: { number: 12, head_sha: head } }, worktree: wt.path,
+      started_at: w.deps.now().toISOString(), last_activity_at: w.deps.now().toISOString(), run_id: null,
+    });
+    await w.s.tick();
+    const c = (await readClaim(w.paths, 7))!;
+    expect(c.state).toMatchObject({ stage: "verify", track: "spec", mainUpdate: null });
+    expect(c.state.pr!.head_sha).not.toBe(head);
+    expect(git(wt.path, "show", "-s", "--format=%P").trim()).toBe(`${head} ${main}`);
+    expect(w.gh.calls.filter((r) => r.method === "PUT" && r.url.includes("/pulls/12/merge"))).toHaveLength(0);
+    expect(w.s.active).toBe(1);
+    expect(w.log.grants).toEqual(["chain:1"]);
+  }, 60_000);
   it("saves the plan stage after a spec PR merges, with no agent run", async () => {
     let head = "";
     const w = await world(1, { extra: ghRoutes("", { prs: { 12: { headRef: "spec-7", head: () => head } } }).filter((r) => r.method !== "POST" || !String(r.path).includes("graphql")) });
@@ -226,8 +251,6 @@ describe("a merge claim advances while every slot is held (spec 346 AC-2, AC-6)"
     git(wt.path, "checkout", "-q", "-b", "spec-7");
     head = commitIn(wt.path, { "specs/010-thing/notes.md": "notes\n" }, "spec work");
     git(wt.path, "push", "-q", "-u", "origin", "spec-7");
-    commitIn(w.pair.repo, { "specs/010-thing/notes.md": "notes\n" }, "spec PR (squash)");
-    git(w.pair.repo, "push", "-q", "origin", "main");
     await writeClaim(w.paths, {
       issue: 7, state: { ...initialChainState(7), stage: "merge", track: "spec", pr: { number: 12, head_sha: head } }, worktree: wt.path,
       started_at: w.deps.now().toISOString(), last_activity_at: w.deps.now().toISOString(), run_id: null,
