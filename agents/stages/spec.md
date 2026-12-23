@@ -196,17 +196,48 @@ before the implementation exists, so the check refuses a spec bullet that a sibl
 `after:` names and that lacks it.
 
 **A split.** When the work of the issue turns out to be several parts that each need their
-own spec, do not write one large spec. In the one spec PR, write the sub-design under
-`docs/designs/` with its planned children (at least two), a `README.md` in the spec's
-directory (the path of the issue's `Spec:` line) that points to the sub-design, and an ADR
-under `docs/decisions/` when the split is itself a decision (an ADR you add is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run (take no other)). List the sub-design in its
-parent's `## Children` as `` - `docs/designs/<slug>.md` (issue #<n>) ``, keeping this issue's
+own spec, do not write one large spec. A split takes one of two forms, and the parent design
+(the design the spec would name on its `Parent:` line) says which. Read what the parent says
+about a child that is larger than one chain before you write either. The form is nested
+unless the parent is a file under `docs/designs/` whose own text rules a nested sub-design
+out for its children, as section 4 of `docs/designs/product-v0-build.md` does, and then it is
+flat. A child of a top design always splits nested.
+
+Both forms are written in the one spec PR, with a `README.md` and no `spec.md` in the spec's
+directory (the path of the issue's `Spec:` line), and with an ADR under `docs/decisions/`
+when the split is itself a decision (an ADR you add is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run (take no other)).
+
+The nested form. Write the sub-design under `docs/designs/` with its planned children (at
+least two); the `README.md` points to the sub-design. List the sub-design in its parent's
+`## Children` as `` - `docs/designs/<slug>.md` (issue #<n>) ``, keeping this issue's
 number; when the issue came from a planned bullet, that file bullet replaces it. In the same
 PR, rewrite every sibling `after:` that names the split child to the sub-design's path. Such
 siblings stay blocked until every child of the sub-design is done: the scheduler judges a
 split child by its sub-design's children, and the issue number on the bullet is what links
-them. When that PR merges the scheduler files the children and closes
-this issue; the work continues in the children's issues.
+them.
+
+The flat form.
+1. Write no sub-design.
+2. In the parent design's `## Children`, replace this issue's bullet (a planned bullet, or
+   the file bullet of a spec the split withdraws, whose `spec.md` the PR deletes) with at
+   least two planned bullets, its siblings; when the issue came from no bullet of that
+   design, add them.
+3. Each new bullet has its `title:` and `brief:` and its own `after:`; a new bullet that
+   needs what the replaced bullet waited on repeats that `after:`, and a bullet without one
+   is filed unblocked.
+4. No new bullet records this issue's number: this issue closes when the PR merges, and a
+   bullet that records a closed issue is judged done and is not filed.
+5. In the same PR, rewrite every sibling `after:` that names the split child, by its slug or
+   by its spec's path, to the slugs of the new bullets that sibling waits on (all of them
+   when it waited on the whole); the design-tree check fails while one still names the
+   replaced bullet.
+6. Bring the rest of the parent design in line where it names the child (a table of the
+   breakdown, a section of rules).
+7. The `README.md` names the parent design and the new bullets' slugs.
+8. Siblings then wait on the new children's own issues.
+
+When that PR merges the scheduler files the children and closes this issue; the work
+continues in the children's issues.
 
 **Recording a maintainer answer.** Whenever a maintainer answer is present (in any mode),
 write it where it belongs: a product answer into `docs/product-spec.md` or the top design
