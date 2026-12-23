@@ -138,7 +138,7 @@ A module that recurses too deep traps, and its placement is in error `trap`. In 
 
 ### Conformance at boot
 
-With `PANELATOR_CONFORMANCE` (default on; to turn it off, set `CONFIG_PANELATOR_CONFORMANCE=n` in `sdkconfig.defaults`) the board runs the eight scenes of the suite (the spike's four and the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`) off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
+With `PANELATOR_CONFORMANCE` (default on; to turn it off, set `CONFIG_PANELATOR_CONFORMANCE=n` in `sdkconfig.defaults`) the board runs the eight scenes of the suite (the spike's four and the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`) off-screen before the content loop, with a 1 s guard on each call (every tick is stepped, only a captured tick is composed), prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
 
 ## Networking (spec 182)
 
