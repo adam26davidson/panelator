@@ -3,6 +3,7 @@
  * request, and the check that the re-review kept every criterion the record names.
  */
 import type { ReviewRecord } from "../state/claims.ts";
+import type { MainUpdate } from "./types.ts";
 import type { CriterionEntry, ReviewResult } from "../types.ts";
 
 /** Spec 228 AC-5: a diff since longer than this is not handed. */
@@ -76,6 +77,72 @@ export async function prepareReReview(git: Git, i: HandInput): Promise<ReReview>
     `Diff since the reviewed head:\n${diff.trim() ? diff : "(empty)"}`,
   ].join("\n\n");
   return { handed: true, text, from_run_id: rec.run_id, reviewed_head: rec.head_sha, head: i.head, paths, diff_chars: diff.length, decisions, criteria: decisions.length, may_carry: decisions.filter((d) => d.may_carry).length };
+}
+
+/** Spec 403: the two passes use the same eligibility and presentation rules, but
+ * callers supply only the current pass's record and profile.
+ */
+export interface ReviewPreparationInput extends HandInput {
+  security: boolean;
+  mainUpdate?: MainUpdate | null;
+  specPath: string | null;
+}
+export interface ReviewPreparation {
+  main_update?: string;
+  mode?: "scoped" | "full";
+  reason?: string | null;
+  re_review: ReReview | null;
+}
+export const MAX_MAIN_CHANGE_CHARS = 20_000;
+
+function cutMainLists(text: string): { text: string; cut: boolean } {
+  if (text.length <= MAX_MAIN_CHANGE_CHARS) return { text, cut: false };
+  const all = text.split("\n");
+  const kept: string[] = [];
+  let length = 0;
+  for (const line of all) {
+    const suffix = `\n(${all.length - kept.length} lines omitted)`;
+    if (length + line.length + 1 + suffix.length > MAX_MAIN_CHANGE_CHARS) break;
+    kept.push(line); length += line.length + 1;
+  }
+  return { text: `${kept.join("\n")}\n(${all.length - kept.length} lines omitted)`, cut: true };
+}
+
+export async function prepareReview(git: Git, i: ReviewPreparationInput): Promise<ReviewPreparation> {
+  const u = i.mainUpdate;
+  if (!u || u.pr !== i.pr || u.head !== i.head) {
+    return { re_review: i.security ? null : await prepareReReview(git, i) };
+  }
+  // Read paths independently of the presentation, including both sides of renames.
+  // Failures propagate rather than silently dropping the handoff or its validation.
+  const paths = lines(await git("diff", "--no-renames", "--name-only", "-z", u.base, u.main_sha, "--"));
+  const commits = await git("log", "--first-parent", "--format=%h %s", `${u.base}..${u.main_sha}`);
+  const status = await git("diff", "--name-status", u.base, u.main_sha, "--");
+  const lists = cutMainLists(`Main commits (first parent):\n${commits.trimEnd() || "(none)"}\nMain paths:\n${status.trimEnd() || "(none)"}`);
+  let reason: string | null = i.rescue ? "rescue"
+    : !u.patch_unchanged ? "patch changed"
+    : paths.some((p) => p.startsWith("agents/") || p === "AGENTS.md" || p === i.specPath) ? "rules changed on main"
+    : lists.cut ? "main change too long"
+    : !i.record || i.record.pr !== i.pr || i.record.profile !== i.profile ||
+      i.record.head_sha !== u.approved_head || i.record.verdict !== "approve" ? "no approved record"
+    : null;
+  let rr: ReReview | null = null;
+  if (reason === null) {
+    rr = await prepareReReview(git, i);
+    if (!rr.handed) reason = rr.reason;
+  }
+  const mode = reason === null ? "scoped" : "full";
+  // Full normal reviews retain the ordinary re-review rules; security gets no
+  // record at all outside this narrowly scoped scheduler-owned update.
+  if (mode === "full") rr = i.security ? null : await prepareReReview(git, i);
+  const main_update = [
+    `This pull request was approved on ${u.approved_head} by the ${u.security ? "normal and security reviews" : "normal review"}.`,
+    `The head then moved only through the scheduler's own merge of main at ${u.main_sha}, giving current head ${u.head}. No fix and no other push came between.`,
+    `The pull request's own patch is ${u.patch_unchanged ? "unchanged" : "changed"} (computed using stable patch IDs).`,
+    lists.text,
+    `Mode: ${mode}${reason === null ? "" : ` (${reason})`}`,
+  ].join("\n\n");
+  return { main_update, mode, reason, re_review: rr };
 }
 
 /** The path an evidence string names: `<path>:<line>` and `<path>:<first>-<last>` lose their line part. */
