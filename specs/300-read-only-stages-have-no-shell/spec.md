@@ -164,7 +164,7 @@ is not a conversation turn, then the arguments hold no `--tools`, and
 `--allowedTools` is what it is today (the profile's tools, or
 `Read,Glob,Grep` without a profile, plus the result-file rule).
 
-AC-3. **One rule decides both flags.** The adapter decides once whether a
+AC-3. Amended by [393-no-change-result-closes-an-overtaken-issue](../393-no-change-result-closes-an-overtaken-issue/spec.md) AC-4: the no-change-check stage is also read-only. **One rule decides both flags.** The adapter decides once whether a
 run is read-only (a conversation turn, or one of the three stages) and takes
 the `--tools` value of AC-1 from one constant, used for the stages and for
 conversation turns alike. The standing agent's `--tools Read,Glob,Grep` in

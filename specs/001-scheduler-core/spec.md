@@ -270,6 +270,8 @@ stage definitions, so a prompt cannot change them.
 
 ## 6. Stages
 
+> Amended by [393-no-change-result-closes-an-overtaken-issue](../393-no-change-result-closes-an-overtaken-issue/spec.md) AC-1: the plan result's verdict may also be no_change, carrying a no_change claim and no domain, tasks or questions.
+
 > Amended by [391-plan-waiting-result](../391-plan-waiting-result/spec.md) AC-1: the plan result's verdict may also be waiting, with waits_for and reason and without domain or tasks.
 
 > Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-5: the plan result's verdict may also be spec_first, with a reason, on an issue on the correction track.

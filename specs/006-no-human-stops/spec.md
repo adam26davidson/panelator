@@ -489,7 +489,7 @@ AC-10 second sentence, AC-13)
   receives `needs-design-stage` with a comment that spec E will provide the
   design stage. It is not claimed. The label is applied once, with no repeat
   notification on later polls. Spec E removes it (section 2).
-- AC-21. Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: in write mode on an issue without a Spec: line the verdict may also be correction, naming a landed spec, and the scheduler then appends the Spec: and Track: correction lines and runs plan with no spec PR. Amended by [071-spec-pr-moves-its-spec](../071-spec-pr-moves-its-spec/spec.md) AC-3: on the spec track a spec or fix result may name a spec_path other than the issue's Spec: line while the spec is not on main, and the scheduler then checks the move and rewrites the line. Amended by [065-scheduler-reserves-spec-and-adr-numbers](../065-scheduler-reserves-spec-and-adr-numbers/spec.md) AC-3: before the Spec: line is appended, the number of spec_path must be the one the scheduler reserved and no numbered path the PR adds may be held by main, another open PR or another claim; otherwise the result is a failed run. **The spec stage's contract.** Its result validates against
+- AC-21. Amended by [393-no-change-result-closes-an-overtaken-issue](../393-no-change-result-closes-an-overtaken-issue/spec.md) AC-1: the verdict may also be no_change, a claim that the issue needs no change, returned with no pull request and checked as AC-3 and AC-4 there say. Amended by [200-correction-track-one-pr](../200-correction-track-one-pr/spec.md) AC-3: in write mode on an issue without a Spec: line the verdict may also be correction, naming a landed spec, and the scheduler then appends the Spec: and Track: correction lines and runs plan with no spec PR. Amended by [071-spec-pr-moves-its-spec](../071-spec-pr-moves-its-spec/spec.md) AC-3: on the spec track a spec or fix result may name a spec_path other than the issue's Spec: line while the spec is not on main, and the scheduler then checks the move and rewrites the line. Amended by [065-scheduler-reserves-spec-and-adr-numbers](../065-scheduler-reserves-spec-and-adr-numbers/spec.md) AC-3: before the Spec: line is appended, the number of spec_path must be the one the scheduler reserved and no numbered path the PR adds may be held by main, another open PR or another claim; otherwise the result is a failed run. **The spec stage's contract.** Its result validates against
   `spec-result`:
   - `verdict`: `revised` or `question`;
   - `spec_path`, `pr_number` and `head_sha`, required for `revised`;
@@ -621,6 +621,8 @@ AC-10 second sentence, AC-13)
   - a spec PR that touches the charter, never merged (AC-22).
 
 ## 4. Chain changes
+
+> Amended by [393-no-change-result-closes-an-overtaken-issue](../393-no-change-result-closes-an-overtaken-issue/spec.md) AC-3 to AC-6: a row "spec or plan | `no_change`, checks pass" runs the no-change-check stage; its `confirm` comments on and closes the issue and ends the chain done, and its `refuse` returns the chain to the stage that claimed, once per chain.
 
 > Amended by [353-spec-change-escalation-keeps-the-pr](../353-spec-change-escalation-keeps-the-pr/spec.md) AC-2 to AC-8: a row "review | `escalate`, kind `other`, with `spec_change`, issue track, spec revision unspent" parks the issue PR and enters spec (`revise`) before the kind `other` row, and with that spec change owed a merged spec or design PR restores the parked PR at plan, whose `ready` enters fix.
 

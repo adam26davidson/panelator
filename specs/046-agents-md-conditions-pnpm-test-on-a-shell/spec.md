@@ -95,7 +95,7 @@ shell does instead.
 
 ## 3. Acceptance criteria
 
-AC-1. Given `AGENTS.md`, when it is read, then its instruction to run the
+AC-1. Amended by [393-no-change-result-closes-an-overtaken-issue](../393-no-change-result-closes-an-overtaken-issue/spec.md) AC-8: the sentence also names the no-change-check stage. Given `AGENTS.md`, when it is read, then its instruction to run the
 suite is conditioned on the session having a shell, and it tells a session
 without one what to do instead. The text reads, in place of the first
 sentence of the current second paragraph (line 5, "Run `pnpm test` from the
@@ -129,7 +129,7 @@ instruction to run it and is not examined. This is a guard test: an edit
 that reintroduces an unconditional instruction fails it, and an edit that
 drops the instruction altogether fails it too.
 
-AC-3. Given the same file, when the sentence that names the sessions
+AC-3. Amended by [393-no-change-result-closes-an-overtaken-issue](../393-no-change-result-closes-an-overtaken-issue/spec.md) AC-4 and AC-8: the no-change-check stage is also read-only and named in the sentence. Given the same file, when the sentence that names the sessions
 without a shell is examined, then it names `plan`, `review` and
 `question-check` (the stages the claude adapter's I5 rule and the pi
 adapter's `READ_ONLY_STAGES` make read-only), and a `conversation turn` and
