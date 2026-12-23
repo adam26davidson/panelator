@@ -372,7 +372,11 @@ describe("the link of a run, and outcome rig (spec 276 AC-2, AC-6, AC-7)", () =>
     const asked: number[] = [];
     r.deps.network!.probe = probeFor(r, asked);
     r.deps.network!.hostKind = () => "wifi";
-    r.deps.tests = [{ name: "before", run: async () => { await new Promise((ok) => setTimeout(ok, 0)); return { status: "pass" }; } }, sampling(3500)];
+    r.deps.tests = [{ name: "before", run: async (board) => {
+      const line = await board.waitForLine(/^panelator wifi state=up /, 15_000);
+      expect(line).toBe("panelator wifi state=up ip=192.168.7.31 rssi=-51");
+      return { status: "pass" };
+    } }, sampling(3500)];
     const res = await runHil(input(), r.deps);
     expect(asked).toHaveLength(4);
     expect(asked.slice(1).map((t, i) => t - asked[i]!)).toEqual([1000, 1000, 1000]);

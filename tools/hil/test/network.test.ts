@@ -557,7 +557,7 @@ describe("a degraded link (spec 276 AC-4, AC-5, AC-9)", () => {
       const at: number[] = [];
       sigterm(relay, clock, at);
       // The link retransmits until D and is quiet after; the close comes after a silence.
-      const D = 20_500;
+      const D = 21_600;
       const lines = boot({ ...spaced, close: [gap(22_000), closed()] });
       const probe = probeOf((ms) => ({ retrans: Math.min(ms, D) * 0.1 }));
       const outcomes = await run(lines, relay, {}, suite, { probe, clock, cfg: withLink(40) });
@@ -572,11 +572,19 @@ describe("a degraded link (spec 276 AC-4, AC-5, AC-9)", () => {
       const at: number[] = [];
       sigterm(relay, clock, at);
       const lines = boot({ ...spaced, close: [gap(10_000), closed()] });
-      const outcomes = await run(lines, relay, {}, suite, { probe: slow, clock, cfg: withLink(4) });
+      let reconnectStart = 0;
+      const timedSuite = suite.map((test) => test.name !== "relay-reconnect" ? test : {
+        ...test,
+        run: async (board: LiveBoard) => {
+          reconnectStart = clock.t - BASE;
+          return test.run(board);
+        },
+      });
+      const outcomes = await run(lines, relay, {}, timedSuite, { probe: slow, clock, cfg: withLink(4) });
       expect(reconnect(outcomes)).toMatchObject({ status: "pass" });
-      // The traffic ends about 5 s in; the wait lasts the 4 s of the bound.
-      expect(at[0]).toBeGreaterThanOrEqual(9000);
-      expect(at[0]).toBeLessThan(12_000);
+      // Measure the unchanged four-second bound from reconnect, not from a conformance boot of variable length.
+      expect(at[0]! - reconnectStart).toBeGreaterThanOrEqual(4000);
+      expect(at[0]! - reconnectStart).toBeLessThan(5000);
     });
 
     it("fails with cause link when no announced close came on a degraded link", async () => {
