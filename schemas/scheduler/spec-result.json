@@ -16,7 +16,9 @@
             "correction"
           ]
         },
-        "spec_path": { "$ref": "spec-path.json" },
+        "spec_path": {
+          "$ref": "spec-path.json"
+        },
         "pr_number": {
           "type": "integer",
           "minimum": 1
@@ -78,8 +80,16 @@
             ],
             "not": {
               "anyOf": [
-                { "required": ["pr_number"] },
-                { "required": ["head_sha"] }
+                {
+                  "required": [
+                    "pr_number"
+                  ]
+                },
+                {
+                  "required": [
+                    "head_sha"
+                  ]
+                }
               ]
             }
           }
@@ -105,6 +115,29 @@
           }
         }
       ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "no_change"
+      ],
+      "properties": {
+        "verdict": {
+          "const": "no_change"
+        },
+        "no_change": {
+          "$ref": "no-change.json"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Side-channel finding records; validated when queued, never a reason to fail the stage."
+        }
+      }
     },
     {
       "type": "object",

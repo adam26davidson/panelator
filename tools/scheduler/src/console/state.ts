@@ -91,7 +91,7 @@ async function questions(ctx: ConsoleStateContext) {
 }
 
 /** The chain stages at work; a claim at any other stage (waiting, paused, blocked, done, released, abandoned) is not running. */
-const WORKING = new Set(["claimed", "plan", "implement", "verify", "review", "fix", "merge", "spec", "design", "question-check"]);
+const WORKING = new Set(["claimed", "plan", "implement", "verify", "review", "fix", "merge", "spec", "design", "question-check", "no-change-check"]);
 
 type Transition = { at: string; from: string; to: string };
 type Status = "done" | "running" | "pending" | "failed";

@@ -43,6 +43,11 @@ export interface StageInput {
   sensitive_globs?: string;
   /** Spec 307 AC-1: the spec's list of the paths and specs its issue cites that exist. */
   cited_paths?: string;
+  /** Spec 393 AC-4: the no-change check's claim and the stage that made it, and the pull requests the claim names. */
+  no_change_claim?: string;
+  merged_prs?: string;
+  /** Spec 393: the stage whose claim the check judges (`spec` or `plan`). */
+  claim_stage?: string;
   /** Spec 175 AC-3: the accounts this run may `@`-mention. */
   mention_accounts: string;
   result_path: string;
@@ -106,6 +111,9 @@ export function renderPrompt(template: string, input: StageInput): string {
     open_issues: input.open_issues ?? NONE,
     sensitive_globs: input.sensitive_globs ?? NONE,
     cited_paths: input.cited_paths ?? NONE,
+    no_change_claim: input.no_change_claim ?? NONE,
+    merged_prs: input.merged_prs ?? NONE,
+    claim_stage: input.claim_stage ?? NONE,
     result_path: input.result_path,
     profile_instructions: input.profile_instructions,
   };

@@ -3,7 +3,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { effectiveState, remainingInvocations, reservationFor, type Route } from "../src/quota/pipeline-reservation.ts";
 
 const def = (name: string, model = "claude-opus-5-5", extra = {}) => ({ name, kind: "agent", harness: "claude", model, tier: "strong", ...extra }) as never;
-const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix", "question-check"].map((n) => [n, def(n)])) as never;
+const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix", "question-check", "no-change-check"].map((n) => [n, def(n)])) as never;
 const same: Route = (r) => ({ model: r.model, harness: r.harness });
 const st = (patch: Record<string, unknown> = {}, specProblem: string | null = null, designProblem: string | null = null) => ({ ...initialChainState(884, specProblem, null, designProblem), ...patch }) as never;
 const list = (state: never, running = false, route: Route = same) =>
@@ -130,6 +130,7 @@ describe("reservationFor (spec 370 AC-4, AC-5)", () => {
   });
   it("inventories a current question check, and applies a persisted answered or unblocked event", () => {
     expect(list(st({ stage: "question-check" }))).toEqual(["question-check"]);
+    expect(list(st({ stage: "no-change-check" }))).toEqual(["no-change-check"]);
     const q = { stage: "paused", askingStage: "plan", question: {} };
     const inv = (state: never, ev: { type: string } | null) => remainingInvocations({ state, running: false, stages, rescueModel: "m", route: same, pendingEvent: ev }).map((i) => i.stage);
     expect(inv(st(q), null)).toEqual([]);

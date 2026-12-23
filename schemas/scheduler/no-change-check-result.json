@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "no-change-check-result.json",
+  "type": "object",
+  "required": ["verdict", "reasoning"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "enum": ["confirm", "refuse"] },
+    "reasoning": { "type": "string", "minLength": 1 },
+    "findings": {
+      "type": "array",
+      "items": { "type": "object" },
+      "description": "Side-channel finding records; each is validated against finding.json when queued, never a reason to fail the stage."
+    }
+  }
+}

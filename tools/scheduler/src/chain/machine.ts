@@ -1,5 +1,6 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
-import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, ReviewFinding, SpecMode } from "../types.ts";
+import { noChangeComment } from "./no-change.ts";
+import type { NoChangeClaim, Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, ReviewFinding, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
 import { describeWait, type Action, type BlockCondition, type ChainEvent, type ChainStage, type ChainState, type ClosedWork, type DroppedWork, type Refusal } from "./types.ts";
 
@@ -169,10 +170,10 @@ export function branchOf(state: Pick<ChainState, "issue" | "track">): string {
 
 type Step = { state: ChainState; actions: Action[] };
 /** A stage whose bound can be hit: the question check maps to the asking stage and verify to fix. */
-type Stuck = Exclude<AgentStageName, "question-check">;
+type Stuck = Exclude<AgentStageName, "question-check" | "no-change-check">;
 type StageOk = Extract<ChainEvent, { type: "stage_ok" }>;
 
-const POSTPONABLE: ChainStage[] = ["plan", "implement", "review", "fix", "spec", "design", "question-check"];
+const POSTPONABLE: ChainStage[] = ["plan", "implement", "review", "fix", "spec", "design", "question-check", "no-change-check"];
 
 function invalid(state: ChainState, event: ChainEvent): never {
   throw new Error(`invalid event ${event.type} in stage ${state.stage} (issue ${state.issue})`);
@@ -702,10 +703,27 @@ function toSpecChange(state: ChainState, event: Extract<StageOk, { stage: "revie
 
 const findingList = (findings: ReviewFinding[]) => findings.map((f, i) => `${i}. [${f.criterion}] ${f.file}:${f.line} ${f.scenario}`).join("\n");
 
+/** Spec 393 AC-3: the claim is kept with the stage, its attempt and its mode, and the check runs; nothing is written on the issue. */
+function claimNoChange(state: ChainState, by: "spec" | "plan", claim: NoChangeClaim, head: string | undefined): Step {
+  // The claiming run's head is held work for its branch, as for a question, so that a refusal's rerun keeps it (AC-4).
+  return run(state, "no-change-check", {}, { ...heldPatch(state, by, head), noChange: { claim, by, attempt: state.attempt, mode: by === "spec" ? state.specMode : null } });
+}
+
+/** Spec 393 AC-6: the claim is refused; the claiming stage runs again with the same input, its attempt as before the claim, and no count touched. */
+function refuseNoChange(state: ChainState, reasoning: string): Step {
+  const kept = state.noChange!;
+  const s = note({ ...state, noChange: null, noChangeRefused: true }, `no-change check refused: ${reasoning}`);
+  const log: Action = { type: "no_change_log", by: kept.by, ground: kept.claim.ground, outcome: "refused" };
+  const next = kept.by === "spec" ? toSpec(s, kept.mode ?? "write", { attempt: kept.attempt }) : run(s, "plan", {}, { attempt: kept.attempt });
+  return { state: next.state, actions: [log, ...next.actions] };
+}
+
 function stageOk(state: ChainState, event: StageOk): Step {
   switch (event.stage) {
     case "plan": {
-      if (event.result.escalation) return ask(state, "plan", event.result.escalation, event.head);
+      // Spec 393 AC-3: a claim keeps the stage's state as it is: nothing is settled or spent, since a refusal runs the stage again.
+      if ("verdict" in event.result && event.result.verdict === "no_change") return claimNoChange(state, "plan", event.result.no_change, event.head);
+      if ("escalation" in event.result && event.result.escalation) return ask(state, "plan", event.result.escalation, event.head);
       const s = settle(state, "plan");
       const result = event.result as PlanResult;
       if (result.verdict === "waiting") {
@@ -809,6 +827,10 @@ function stageOk(state: ChainState, event: StageOk): Step {
     }
     case "spec": {
       const r = event.result;
+      if (r.verdict === "no_change") {
+        if (!r.no_change) throw new Error(`spec no_change without a claim (issue ${state.issue})`);
+        return claimNoChange(state, "spec", r.no_change, event.head);
+      }
       if (r.verdict === "question") {
         if (!r.question) throw new Error(`spec question without a question object (issue ${state.issue})`);
         if (r.question.kind !== "other") return ask(state, "spec", r.question, event.head);
@@ -849,6 +871,23 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (scope.ok) return { state: { ...done, stage: "verify" }, actions: [{ type: "verify" }] };
       const text = `Diff touches files outside the design PR's scope:\n${violationList(scope.violations)}`;
       return toFix(note(done, text), text, { scopeViolations: 1 });
+    }
+    case "no-change-check": {
+      const kept = state.noChange;
+      if (!kept) throw new Error(`no-change check without a claim (issue ${state.issue})`);
+      if (event.result.verdict === "refuse") return refuseNoChange(state, event.result.reasoning);
+      // AC-5: the chain's own branch on origin, the comment and the close, the label, the end; held work is dropped and the numbers released.
+      const branch = branchOf(state);
+      return {
+        state: { ...state, stage: "done", noChange: null, pr: null, parkedPr: null, specChange: null, heldWork: [], reserved: { spec: null, adr: null } },
+        actions: [
+          { type: "delete_remote_branch", branch },
+          { type: "close_issue", comment: noChangeComment(kept.claim, kept.by, event.result.reasoning, event.model) },
+          { type: "label", add: [], remove: [CLAIM_LABEL] },
+          { type: "no_change_log", by: kept.by, ground: kept.claim.ground, outcome: "confirmed" },
+          { type: "done" },
+        ],
+      };
     }
     case "question-check": {
       const { question, askingStage } = state;
@@ -1319,6 +1358,7 @@ function releaseClaim(state: ChainState, why: string, text: string, gate: string
 export function stuckOf(s: ChainState): Stuck {
   const stage = s.stage === "waiting" ? s.resumeStage : s.stage;
   if (stage === "question-check") return s.askingStage && s.askingStage !== "verify" ? s.askingStage : "fix";
+  if (stage === "no-change-check") return s.noChange?.by ?? "plan";
   if (stage === "plan" || stage === "implement" || stage === "review" || stage === "fix" || stage === "spec" || stage === "design") return stage;
   return s.stage === "claimed" ? "plan" : "fix";
 }
@@ -1377,7 +1417,7 @@ function routed(state:ChainState,event:ChainEvent,bounds:Bounds):Step {
   }
  }
  // Issue #663: a postponed run failed nothing and spent nothing; the answer stays in the state for the run after the wait.
- if(state.answer&&(event.type==='stage_ok'||event.type==='stage_failed')&&!(event.type==='stage_failed'&&event.postpone)&&!(event.type==='stage_ok'&&'escalation' in event.result&&event.result.escalation)&&!next.actions.some(a=>a.type==='pause')&&next.state.stage!=='question-check'){
+ if(state.answer&&(event.type==='stage_ok'||event.type==='stage_failed')&&!(event.type==='stage_failed'&&event.postpone)&&!(event.type==='stage_ok'&&'escalation' in event.result&&event.result.escalation)&&!next.actions.some(a=>a.type==='pause')&&next.state.stage!=='question-check'&&event.stage!=='no-change-check'&&!(event.type==='stage_ok'&&(event.result as {verdict?:string}).verdict==='no_change')){
   const result=event.type==='stage_ok'?event.result as unknown as {pr_number?:number}:null;
   const text=event.type==='stage_failed'?`The ${event.stage} run failed; the chain retries`:event.stage==='spec'&&result?.pr_number?`Done: recorded in PR #${result.pr_number}`:'Done: continuing with your answer';
   next.actions.unshift({type:'thread_reply',text});
@@ -1425,7 +1465,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     }
     const s = note(failed, `${event.stage} attempt ${state.attempt} failed: ${event.reason}`);
     // Spec 169 AC-1: a first wall-clock timeout runs the same stage again, before any rule that counts the failure.
-    if (event.timeout && s.timeoutRetries < MAX_TIMEOUT_RETRIES) {
+    // Spec 393 AC-4: a timeout of the no-change check is one of its two failed runs, not an uncounted rerun.
+    if (event.timeout && event.stage !== "no-change-check" && s.timeoutRetries < MAX_TIMEOUT_RETRIES) {
       const again = note(s, `${event.stage} attempt ${state.attempt}: stage timeout, run again without counting it`);
       return rerun(again, event.stage, s.pendingFixInput ?? event.reason, { attempt: s.attempt, timeoutRetries: s.timeoutRetries + 1 });
     }
@@ -1433,7 +1474,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     if (event.stage === "fix" && (s.conflictPending || s.conflictRound)) {
       return conflictRetry({ ...s, conflictRounds: s.conflictRounds + 1 }, `conflict fix failed: ${event.reason}`, s.pendingFixInput ?? event.reason);
     }
-    if (s.rescueRun && event.stage !== "question-check") return escalate(s, event.stage, `rescue run failed: ${event.reason}`, s.pendingFixInput ?? event.reason);
+    if (s.rescueRun && event.stage !== "question-check" && event.stage !== "no-change-check") return escalate(s, event.stage, `rescue run failed: ${event.reason}`, s.pendingFixInput ?? event.reason);
     switch (s.stage) {
       case "plan":
         if (s.planFailures === 0) return run(s, "plan", {}, { planFailures: 1, attempt: 2 });
@@ -1452,6 +1493,11 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       case "design":
         if (s.attempt === 1) return toDesign(s, { attempt: 2 });
         return escalate(s, "design", `failed twice: ${event.reason}`);
+      case "no-change-check": {
+        // Spec 393 AC-4: a failed run is run once more; a second failure is a refusal.
+        if (s.attempt === 1) return run(s, "no-change-check", {}, { attempt: 2 });
+        return refuseNoChange(s, `the no-change check did not complete: ${event.reason}`);
+      }
       case "question-check": {
         if (!s.askingStage) throw new Error(`question check without an asking stage (issue ${state.issue})`);
         if (s.attempt === 1) return run(s, "question-check", {}, { attempt: 2 });

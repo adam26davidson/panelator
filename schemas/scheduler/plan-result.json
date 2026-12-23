@@ -5,18 +5,32 @@
     {
       "type": "object",
       "additionalProperties": false,
-      "required": ["verdict", "waits_for", "reason"],
+      "required": [
+        "verdict",
+        "waits_for",
+        "reason"
+      ],
       "properties": {
-        "verdict": { "const": "waiting" },
+        "verdict": {
+          "const": "waiting"
+        },
         "waits_for": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "integer", "minimum": 1 }
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
         },
-        "reason": { "type": "string", "minLength": 1 },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
         "findings": {
           "type": "array",
-          "items": { "type": "object" },
+          "items": {
+            "type": "object"
+          },
           "description": "Side-channel finding records; validated when queued, never a reason to fail the stage."
         }
       }
@@ -186,6 +200,29 @@
           }
         }
       ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "no_change"
+      ],
+      "properties": {
+        "verdict": {
+          "const": "no_change"
+        },
+        "no_change": {
+          "$ref": "no-change.json"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Side-channel finding records; validated when queued, never a reason to fail the stage."
+        }
+      }
     },
     {
       "type": "object",

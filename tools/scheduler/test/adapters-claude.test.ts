@@ -70,10 +70,10 @@ describe("claudeAdapter.buildCommand (AC-18)", () => {
     const impl = claudeAdapter.buildCommand({ ...run, stage: "fix", profile: backend }).argv;
     expect(impl[impl.indexOf("--allowedTools") + 1]).toBe("Read,Edit,Write,Bash,Glob,Grep,Edit(//tmp/r.json)");
   });
-  it("gives the question check read-only tools, with a profile or without (spec 006)", () => {
+  it("gives the question check and the no-change check read-only tools, with a profile or without (spec 006, spec 393 AC-4)", () => {
     const backend = { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Edit", "Write", "Bash"] };
-    for (const profile of [backend, null]) {
-      const { argv } = claudeAdapter.buildCommand({ ...run, stage: "question-check", profile });
+    for (const [stage, profile] of [["question-check", backend], ["question-check", null], ["no-change-check", backend], ["no-change-check", null]] as const) {
+      const { argv } = claudeAdapter.buildCommand({ ...run, stage, profile });
       expect(argv[argv.indexOf("--allowedTools") + 1]).toBe("Read,Glob,Grep,Edit(//tmp/r.json)");
       expectReadOnlyTools(argv);
     }

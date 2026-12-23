@@ -70,9 +70,9 @@ describe("parseStageDefinition", () => {
 });
 
 describe("committed stage definitions", () => {
-  it("load all seven stages with the spec's tiers", () => {
+  it("load all eight stages with the spec's tiers", () => {
     const d = loadStageDefinitions(`${agentsDir}/stages`);
-    expect(Object.keys(d).sort()).toEqual(["design", "fix", "implement", "plan", "question-check", "review", "spec"]);
+    expect(Object.keys(d).sort()).toEqual(["design", "fix", "implement", "no-change-check", "plan", "question-check", "review", "spec"]);
     expect(d.plan.tier).toBe("strong");
     expect(d.review.tier).toBe("strong");
     expect(d.implement.tier).toBe("standard");
@@ -84,6 +84,30 @@ describe("committed stage definitions", () => {
   it("define the question check as an independent pi stage with a Claude fallback (AC-12, AC-26)", () => {
     const q = loadStageDefinitions(`${agentsDir}/stages`)["question-check"];
     expect(q).toMatchObject({ harness: "pi", model: "openai/gpt-6.1-sol", independent: true, fallback: "claude-fable-5-2", input: "stage-input", tier: "strong", output: "question-check-result" });
+  });
+  it("the spec and plan prompts hold the no_change result and the paragraph of spec 393 AC-2", () => {
+    for (const name of ["spec", "plan"] as const) {
+      const t = loadStageDefinitions(`${agentsDir}/stages`)[name].prompt.replace(/\s+/g, " ");
+      expect(t).toContain('{ "verdict": "no_change", "no_change": { "ground": "closing_condition" | "on_main", "reason": "...", "issue_quote": "...", "evidence": [{ "path": "...", "shows": "..." }], "merged_prs": [<n>] }, "findings": [] }');
+      expect(t.split("**An issue that needs no change.**").length - 1).toBe(1);
+      for (const p of ["`closing_condition`", "`on_main`", "There is no other ground", "that the work is hard", "that an open issue or an open pull request will do the work", "copied exactly", "names by path", "You close nothing yourself", "an independent check reads `main` and confirms or refuses it", "a second claim on the same chain fails the run", "open pull request or a maintainer's answer not yet recorded", "Abandonment is not a way to end an issue that needs no change", "or a question, in order to have the issue dropped"]) expect(t).toContain(p);
+    }
+    expect(loadStageDefinitions(`${agentsDir}/stages`).spec.prompt).toContain("commits nothing and opens no pull request");
+    expect(loadStageDefinitions(`${agentsDir}/stages`).plan.prompt).toContain("write no tasks");
+  });
+  it("define the no-change check with the question check's settings (spec 393 AC-4)", () => {
+    const d = loadStageDefinitions(`${agentsDir}/stages`);
+    const { name, prompt, output, ...q } = d["question-check"];
+    const { name: n2, prompt: p2, output: o2, ...c } = d["no-change-check"];
+    expect(n2).toBe("no-change-check");
+    expect(o2).toBe("no-change-check-result");
+    expect(c).toEqual(q);
+    expect(c.independent).toBe(true);
+  });
+  it("tells the no-change check its five conditions and to refuse on doubt (spec 393 AC-4)", () => {
+    const t = loadStageDefinitions(`${agentsDir}/stages`)["no-change-check"].prompt.replace(/\s+/g, " ");
+    for (const p of ["A doubt is a refusal", "`closing_condition`", "`on_main`", "No part of what the issue asks is left", "`## Children` records `issue: #<n>`", "(issue #<n>)", "non-grounds", "failures are no evidence", "do not stop at the claim's evidence paths", '{ "verdict": "confirm" | "refuse", "reasoning": "...", "findings": [] }']) expect(t).toContain(p);
+    expect(t).not.toContain("pnpm test");
   });
   it("define the spec stage as strong tier with the spec profile with a quota fallback (AC-21)", () => {
     const s = loadStageDefinitions(`${agentsDir}/stages`).spec;

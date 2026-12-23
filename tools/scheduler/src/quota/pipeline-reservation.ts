@@ -133,6 +133,7 @@ export function remainingSteps(input: ChainState, pendingEvent?: { type: string 
     case "merge": return afterTrack(s);
     // The question check is an unfinished agent invocation; what its outcome leads to is not known.
     case "question-check": return [{ stage: "question-check" }];
+    case "no-change-check": return [{ stage: "no-change-check" }];
     default: return [];
   }
 }

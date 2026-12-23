@@ -45,7 +45,7 @@ function buildCommand(run: ClaudeStageRun): Command {
   // I5: plan, review, the question check and every conversation turn only read, whatever the profile allows; the result
   // file is their one write. `--allowedTools` is the approval rule, not a limit on which tools exist: the boundary is
   // `--tools` (spec 300), without which the session keeps Bash and the harness runs what it classifies as read-only.
-  const readOnly = run.conversation || run.stage === "plan" || run.stage === "review" || run.stage === "question-check";
+  const readOnly = run.conversation || run.stage === "plan" || run.stage === "review" || run.stage === "question-check" || run.stage === "no-change-check";
   const tools = !readOnly && run.profile && run.profile.tools.length ? run.profile.tools : ["Read", "Glob", "Grep"];
   // Absolute-path permission rule: the // prefix replaces the leading slash (Edit(//tmp/x) means /tmp/x). Claude Code
   // matches file-path rules for Edit and Read only; an Edit rule also covers the Write tool, while a Write(path) rule

@@ -146,6 +146,8 @@ export interface StageRunRecord {
   start: string;
   security: boolean;
   sensitive: boolean;
+  /** Spec 393 AC-5: the model that ran the stage, so a kept result names it as a fresh run does. */
+  model?: string;
   /** Spec 011 AC-1: the held work this run's question already saved (its patch) and logged, so a recheck does neither again. */
   held?: { head: string; patch: string | null };
 }

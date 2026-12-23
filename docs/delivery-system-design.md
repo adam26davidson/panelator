@@ -146,6 +146,16 @@ it, and the plan stage confirms or refuses it. Review rejects a change on that
 track that adds behaviour no spec describes. Every other issue keeps the
 spec-first track. *(author's call: ADR 0025, spec 200)*
 
+**An issue that needs no change.** The spec stage or the plan stage may claim
+that an issue needs no change, on one of two grounds: the issue names a
+condition for its own closing and that condition holds on `main`, or what the
+issue asks for already holds on `main`. The stage closes nothing itself: an
+independent reviewer (section 6.3) reads `main` and confirms or refuses the
+claim. A confirmed claim closes the issue with a comment carrying the claim,
+its evidence and the reviewer's reasoning. A refused claim returns the issue to
+the stage, once per chain. Abandonment and the bounds are unchanged.
+*(author's call: ADR 0047, spec 393)*
+
 ## 5. The charter and self-modification
 
 - `docs/charter.md` is the only document agents may not change. Requests to

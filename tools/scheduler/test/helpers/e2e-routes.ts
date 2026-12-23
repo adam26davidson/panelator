@@ -165,7 +165,7 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
   return {pair,paths,registry,parameters,deps,scheduler,adapter,mock,gh,issues,closed,hooks,comments,notifications,clears,clearFails,setNow:(value:Date)=>{now=value;},/** Spec 100: what the host probe reports from now on (null: the host can work). */setProbe:(cause:string|null)=>{probeCause=cause;},/** Spec 118: what the harness probe reports from now on (null: a run can authenticate). */setHarness:(cause:string|null)=>{harnessCause=cause;},harnessProbes};
 }
 
-export interface MockPr { number: number; head: string; sha: string; body: string; state: "open" | "closed"; merged: boolean; /** Spec 297: who opened it (a hand-made PR is the maintainer's unless said) and whether its head is in another repository. */ author?: string; fork?: boolean }
+export interface MockPr { number: number; head: string; sha: string; body: string; state: "open" | "closed"; merged: boolean; /** Spec 297: who opened it (a hand-made PR is the maintainer's unless said) and whether its head is in another repository. */ author?: string; fork?: boolean; /** Spec 393: the title a pull request summary reports. */ title?: string }
 export interface MockComment { id: number; author: string; body: string; at: string }
 
 /**
@@ -328,7 +328,7 @@ export async function chainWorld(opts: {
       method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)$/, reply: (m) => {
         const pr = prs.get(Number(m[1]));
         if (!pr) return { status: 404, body: { message: "Not Found" } };
-        return { body: { number: pr.number, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: mergeableState, merged: pr.merged, state: pr.state } };
+        return { body: { number: pr.number, title: pr.title ?? `pr ${pr.number}`, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: mergeableState, merged: pr.merged, state: pr.state } };
       },
     },
     {
