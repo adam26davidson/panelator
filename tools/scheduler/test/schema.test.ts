@@ -833,3 +833,14 @@ describe("spec 390: waits and the issues condition", () => {
     expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), waits: -1 }).ok).toBe(false);
   });
 });
+
+describe("claim chain state mainRetest (spec 398 AC-5)", () => {
+  const claim = (state: unknown) => ({ issue: 7, state, worktree: "/w", started_at: "2026-12-23T00:00:00Z", last_activity_at: "2026-12-23T00:00:00Z", run_id: null });
+  it("accepts a state with mainRetest, asked or not, and one without it", () => {
+    const { mainRetest: _m, ...without } = initialChainState(7);
+    expect(validate("claim", claim(without))).toEqual({ ok: true });
+    expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: "a".repeat(40), since: "2026-12-23T00:00:00Z" } }))).toEqual({ ok: true });
+    expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: null, since: "2026-12-23T00:00:00Z" } }))).toEqual({ ok: true });
+    expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: null } })).ok).toBe(false);
+  });
+});

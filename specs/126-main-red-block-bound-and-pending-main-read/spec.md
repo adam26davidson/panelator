@@ -205,7 +205,7 @@ the summary's failed runs, and *green* otherwise (the three cases
   at the bound is counted as a fix that changed nothing (spec 060 AC-6),
   and the fix bound, the rescues and the abandonment follow as for any
   failed check.
-- AC-2. **Below the bound nothing changes.** Given the event of AC-1 with
+- AC-2. Amended by [404-main-red-blocks-implementation-pr](../404-main-red-blocks-implementation-pr/spec.md) AC-2 and AC-3: on the issue track main and blocks are read too; below the bound the chain blocks, and at the bound the fix runs with the bound's history line. **Below the bound nothing changes.** Given the event of AC-1 with
   blocks below `MAX_BLOCKS`, then the step is the block of spec 060 AC-2
   and AC-4 as on `main` today: the same history lines, the same four
   actions in the same order, `blocks` one higher. Given blocks is
