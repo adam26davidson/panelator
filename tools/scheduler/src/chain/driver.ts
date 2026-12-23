@@ -39,7 +39,7 @@ import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./c
 import { parseChildEntries, parseSpec } from "../spec/parse.ts";
 import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
-import { beginHold, listClaims, owedInvocation, removeClaim, writeClaim, type Claim, type PendingInvocation } from "../state/claims.ts";
+import { beginHold, listClaims, owedInvocation, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -74,7 +74,7 @@ import { namedEntries, namesEntry } from "./named-answers.ts";
 import { describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { containsMain, docsOnlyCanSkip, exclusivelyMerge, mergeBase, patchUnchanged } from "./merge-freshness.ts";
-import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
+import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, prepareReview, type FindingCounts } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
 
@@ -1708,13 +1708,23 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return postponed(`pr diff: ${(e as Error).message}`, undefined, false);
     }
   }
-  // Spec 228 AC-4, AC-5: a normal review of a pull request already reviewed gets the earlier record and the diff since.
-  if (stage === "review" && !security && !state.conversation && state.pr) {
-    const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "", rescue: state.rescueRun });
-    if (rr.handed) {
+  let reviewHandoff: StageRunRecord["review_handoff"] = null;
+  if (stage === "review" && !state.conversation && state.pr) {
+    const record = security ? claim.security_review_record : claim.review_record;
+    const prepared = await prepareReview((...a) => gitOut(claim.worktree, ...a), {
+      record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "",
+      rescue: state.rescueRun, security, mainUpdate: state.mainUpdate, specPath,
+    });
+    input.main_update = prepared.main_update;
+    if (prepared.mode) deps.log({ kind: "main-update-review", issue: claim.issue, pr: state.pr.number, security,
+      mode: prepared.mode, reason: prepared.reason, approved_head: state.mainUpdate!.approved_head,
+      head: state.pr.head_sha, main_sha: state.mainUpdate!.main_sha });
+    const rr = prepared.re_review;
+    if (rr?.handed && record) {
       input.re_review = rr.text;
-      deps.log({ kind: "review-record", issue: claim.issue, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars, criteria: rr.criteria, may_carry: rr.may_carry });
-    } else deps.log({ kind: "review-record", issue: claim.issue, handed: false, reason: rr.reason });
+      reviewHandoff = { record, review: rr };
+      deps.log({ kind: "review-record", issue: claim.issue, security, handed: true, from_run_id: rr.from_run_id, reviewed_head: rr.reviewed_head, head: rr.head, paths: rr.paths, diff_chars: rr.diff_chars, criteria: rr.criteria, may_carry: rr.may_carry });
+    } else if (rr) deps.log({ kind: "review-record", issue: claim.issue, security, handed: false, reason: rr.reason });
   }
   // Spec 205 AC-2 to AC-4: every run of a resumed step carries the note (a resumed run, a turn, a fresh fallback run).
   if (resumeTree !== undefined) input.resume_tree = resumeTree;
@@ -2056,7 +2066,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
 
   // Spec 015 AC-10: on disk before the result is checked, so a throw from here on checks it again rather than running again.
   // Spec 124 AC-4: the same write takes the run and ends the asking session; a write that fails leaves it on disk.
-  const stageRun = { stage, attempt, run_id: out.runId, result: out.result, start, security, sensitive, model: out.usage.model };
+  const stageRun = { stage, attempt, run_id: out.runId, result: out.result, start, security, sensitive, model: out.usage.model, ...(stage === "review" ? { review_handoff: reviewHandoff } : {}) };
   await writeClaim(deps.paths, { ...claim, state: { ...state, resumeSession: null }, stageRun, last_activity_at: deps.now().toISOString() });
   state.resumeSession = null;
   claim.stageRun = stageRun;
@@ -2064,7 +2074,8 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const r = out.result as ReviewResult;
     // Spec 234 AC-5, AC-6: against the claim's record, before keepReviewRecord replaces it.
     const rr = await reReviewHanded(deps, claim, r, security);
-    const counts: FindingCounts = rr && claim.review_record ? await countFindings((...a) => gitOut(claim.worktree, ...a), r, claim.review_record, rr) : NO_COUNTS;
+    const earlierRecord = security ? claim.security_review_record : claim.review_record;
+    const counts: FindingCounts = rr && earlierRecord ? await countFindings((...a) => gitOut(claim.worktree, ...a), r, earlierRecord, rr) : NO_COUNTS;
     await record(deps.paths, "review.result", deps.now(), {
       pr: claim.state.pr?.number ?? null, head_sha: claim.state.pr?.head_sha ?? null, verdict: r.verdict, findings: r.findings_on_pr?.length ?? 0,
       criteria_failed: [...new Set((r.findings_on_pr ?? []).map((f) => f.criterion))], independent: def.independent ?? false,
@@ -2074,17 +2085,31 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   return stageEvent(deps, claim, stage, out.result, { runId: out.runId, issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha, model: out.usage.model });
 }
 
-/** Spec 234 AC-5: the hand of the record to this normal review's run, or null when it was handed none. */
-async function reReviewHanded(deps: DriverDeps, claim: Claim, result: ReviewResult, security: boolean): Promise<Extract<Awaited<ReturnType<typeof prepareReReview>>, { handed: true }> | null> {
+/** Resolve a handed record once, or use the exact persisted handoff on a kept run. */
+async function reviewHandoffFor(deps: DriverDeps, claim: Claim, security: boolean): Promise<StageRunRecord["review_handoff"]> {
   const state = claim.state;
-  if (security || !state.pr || !("verdict" in result) || !claim.review_record) return null;
-  try {
-    const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
-    const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
-    return rr.handed ? rr : null;
-  } catch {
-    return null;
+  if (!state.pr || state.conversation) return null;
+  const saved = claim.stageRun;
+  if (saved?.stage === "review" && saved.review_handoff !== undefined) {
+    const h = saved.review_handoff;
+    if (h && (saved.security !== security || h.record.pr !== state.pr.number || h.review.head !== state.pr.head_sha)) {
+      throw new Error("review handoff does not match the bound PR head and pass");
+    }
+    return h;
   }
+  const record = security ? claim.security_review_record : claim.review_record;
+  const profile = pickProfile(deps, deps.stages.review, state, security)?.name ?? "";
+  const issue = state.mainUpdate ? await fetchIssue(deps, claim.issue) : null;
+  const prepared = await prepareReview((...a) => gitOut(claim.worktree, ...a), {
+    record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun,
+    security, mainUpdate: state.mainUpdate, specPath: issue ? specPathFromIssueBody(issue.body) : null,
+  });
+  return prepared.re_review?.handed && record ? { record, review: prepared.re_review } : null;
+}
+
+async function reReviewHanded(deps: DriverDeps, claim: Claim, result: ReviewResult, security: boolean): Promise<Extract<Awaited<ReturnType<typeof prepareReReview>>, { handed: true }> | null> {
+  if (!("verdict" in result)) return null;
+  return (await reviewHandoffFor(deps, claim, security))?.review ?? null;
 }
 
 /**
@@ -2093,14 +2118,15 @@ async function reReviewHanded(deps: DriverDeps, claim: Claim, result: ReviewResu
  */
 async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewResult, runId: string, security: boolean): Promise<string | null> {
   const state = claim.state;
-  if (security || !state.pr || !("verdict" in result)) return null;
-  const profile = pickProfile(deps, deps.stages.review, state, false)?.name ?? "";
-  const rr = await prepareReReview((...a) => gitOut(claim.worktree, ...a), { record: claim.review_record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun });
-  const previous = rr.handed && claim.review_record ? { record: claim.review_record, decisions: rr.decisions } : undefined;
+  if (!state.pr || !("verdict" in result)) return null;
+  const profile = pickProfile(deps, deps.stages.review, state, security)?.name ?? "";
+  const handoff = await reviewHandoffFor(deps, claim, security);
+  const previous = handoff ? { record: handoff.record, decisions: handoff.review.decisions } : undefined;
   const refused = previous ? (checkReReview(result, previous.record, previous.decisions) ?? checkEarlierFindings(result, previous.record)) : null;
   const next = refused === null ? buildRecord(result, { pr: state.pr.number, head_sha: state.pr.head_sha, profile, run_id: runId }, previous) : null;
-  if (next) claim.review_record = next;
-  else delete claim.review_record;
+  const field = security ? "security_review_record" : "review_record";
+  if (next) claim[field] = next;
+  else delete claim[field];
   return refused;
 }
 

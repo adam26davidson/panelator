@@ -1027,6 +1027,19 @@
         "security": { "type": "boolean" },
         "sensitive": { "type": "boolean" },
         "model": { "type": "string", "minLength": 1 },
+        "review_handoff": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "additionalProperties": false, "required": ["record", "review"],
+              "properties": {
+                "record": { "$ref": "#/properties/review_record" },
+                "review": { "type": "object", "required": ["handed", "decisions", "head", "reviewed_head"],
+                  "properties": { "handed": { "const": true }, "decisions": { "type": "array" }, "head": { "type": "string" }, "reviewed_head": { "type": "string" } }
+                }
+              }
+            }
+          ]
+        },
         "held": {
           "type": "object",
           "additionalProperties": false,

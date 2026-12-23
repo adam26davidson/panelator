@@ -136,7 +136,7 @@ describe("driver: the review record (spec 228)", () => {
     const r1 = await w.run(w.claim());
     expect(r1.claim.review_record).toMatchObject({ pr: 9, head_sha: w.sha, profile: "backend", verdict: "changes_requested", criteria: [E("AC-1")] });
     expect(r1.claim.review_record?.run_id).toMatch(/^7-review-/);
-    expect(w.handed()).toEqual([{ kind: "review-record", issue: 7, handed: false, reason: "no record" }]);
+    expect(w.handed()).toEqual([{ kind: "review-record", issue: 7, security: false, handed: false, reason: "no record" }]);
     // A result without criteria removes the record.
     const r2 = await w.run(w.claim({}, r1.claim.review_record));
     expect(r2.claim.review_record).toBeUndefined();
@@ -188,7 +188,7 @@ describe("driver: the review record (spec 228)", () => {
       const w = await world(() => ({ review: [res([E("AC-1")])] }));
       await w.run(w.claim(state, w.rec(over)));
       expect(inputOf(w.paths, "7-review-").re_review, reason).toBeUndefined();
-      expect(w.handed()[0], reason).toEqual({ kind: "review-record", issue: 7, handed: false, reason });
+      expect(w.handed()[0], reason).toEqual({ kind: "review-record", issue: 7, security: false, handed: false, reason });
     }
   }, 120_000);
 
@@ -210,7 +210,8 @@ describe("driver: the review record (spec 228)", () => {
     expect(kept?.run_id).toMatch(/^7-review-\d/);
     expect(inputOf(w.paths, "7-review-").re_review).toContain("Reviewed head:");
     const nLogs = w.handed().length;
-    await w.run(first.claim);
+    const second = await w.run(first.claim);
+    expect(second.claim.security_review_record).toMatchObject({ profile: "security", criteria: [E("AC-9", "met", [".github/x.yml:1"])] });
     const secInput = inputOf(w.paths, "7-review-");
     expect(secInput.profile_instructions).toMatch(/^Security review profile\./);
     expect(secInput.re_review).toBeUndefined();
@@ -266,5 +267,44 @@ describe("driver: the review of a returned PR is fresh (spec 353 AC-10)", () => 
     const second = await step(w.deps, first.claim);
     expect(w.adapter.ran).toHaveLength(2);
     expect(second.claim.state.stage).toBe("merge");
+  }, 60_000);
+});
+
+
+describe("scoped security review after main update (spec 403)", () => {
+  it.each([false, true])("hands separate approved evidence and checks scoped security results (kept=%s)", async (kept) => {
+    const w = await world(() => ({ review: [res([E("AC-1", "met", ["a.txt:1"], true)]), res([])] }), [{ "agents/note.md": "1\n" }, { "agents/note.md": "2\n" }]);
+    const normal = w.rec({ verdict: "approve", findings_on_pr: [], criteria: [E("AC-1")] });
+    const security = w.rec({ profile: "security", verdict: "approve", findings_on_pr: [], criteria: [E("AC-9")] });
+    // Pin an empty incoming-main change here: provenance is tested independently
+    // of the driver's merge operation, whose real two-parent merge has its own test.
+    const c = w.claim({ mainUpdate: { pr: 9, approved_head: w.reviewed, head: w.sha, base: w.reviewed, main_sha: w.reviewed, patch_unchanged: true, security: true } }, normal);
+    c.security_review_record = security;
+    const first = await w.run(c);
+    expect(first.claim.state.securityPass).toBe(true);
+    const input = inputOf(w.paths, "7-review-");
+    expect(input.main_update).toContain("Mode: scoped");
+    expect(input.re_review).toContain('"criterion":"AC-1"');
+    expect(input.re_review).not.toContain('"criterion":"AC-9"');
+    if (kept) first.claim.stageRun = { stage: "review", attempt: 1, run_id: "kept-security", start: w.sha, security: true, sensitive: true, result: res([]) };
+    const second = await w.run(first.claim);
+    expect(second.claim.security_review_record).toBeUndefined();
+    expect(second.claim.review_record?.head_sha).toBe(w.sha);
+    expect(second.claim.state.history.join("\n")).toContain("review: re-review leaves out AC-9");
+    if (!kept) {
+      const sec = inputOf(w.paths, "7-review-");
+      expect(sec.main_update).toContain("Mode: scoped");
+      expect(sec.re_review).toContain('"criterion":"AC-9"');
+      expect(sec.re_review).not.toContain('"criterion":"AC-1"');
+    }
+  }, 60_000);
+  it("keeps a valid security record and deletes it when a later security result has no criteria", async () => {
+    const w = await world(() => ({ review: [res([E("AC-9")]), res(undefined)] }), [{ "agents/note.md": "1\n" }, { "agents/note.md": "2\n" }]);
+    const c = w.claim({ securityPass: true }, w.rec());
+    const first = await w.run(c);
+    expect(first.claim.security_review_record?.criteria).toEqual([E("AC-9")]);
+    const second = await w.run({ ...first.claim, state: { ...first.claim.state, stage: "review", securityPass: true } });
+    expect(second.claim.security_review_record).toBeUndefined();
+    expect(second.claim.review_record).toEqual(c.review_record);
   }, 60_000);
 });
