@@ -104,6 +104,9 @@ static pc_net_trust_t s_trust;
 static uint32_t s_up_rate;
 static pc_read_ahead_t s_ahead;
 static uint8_t* s_ahead_buf;
+/* The hello and its list of assets, in PSRAM: the internal memory is the radio's and the portal's. */
+static uint8_t* s_hello;
+static pc_asset_inventory_entry_t* s_held;
 static pc_ws_head_t s_head; /* of the frame being read */
 static uint64_t s_step_us;  /* when the socket was last found readable, 0 when it was not */
 /* The message waiting to be stored once the render task has applied it (spec 224 AC-9). */
@@ -603,7 +606,7 @@ static bool on_message(const link_t* link, size_t length) {
       }
       return on_asset(link);
     case PC_BACKEND_FACTORY_RESET:
-      pc_asset_receive_disconnect(pn_assets_receiver());
+      pn_assets_disconnect();
       (void)wipe_all(PC_RESET_RELAY);
       esp_restart();
       break;
@@ -740,15 +743,13 @@ static bool send_hello(const link_t* link) {
   (void)snprintf(version, sizeof version, "0.0.0-dev+g%.40s", PANELATOR_COMMIT);
   const pc_panel_config_t panel = panel_config_from_build();
   /* Not on the stack: a hello with 64 assets is larger than the task's margin. */
-  static uint8_t frame[HELLO_MAX];
-  static pc_asset_inventory_entry_t entries[PC_ASSET_MAX_HELD];
-  pc_asset_inventory_t inventory = {.entries = entries, .count = 0U};
+  pc_asset_inventory_t inventory = {.entries = s_held, .count = 0U};
   if (assets_on()) {
-    inventory.count = pn_assets_inventory(entries, PC_ASSET_MAX_HELD);
+    inventory.count = pn_assets_inventory(s_held, PC_ASSET_MAX_HELD);
   }
   const size_t length =
-      pc_msg_encode_hello(version, pc_panel_fb_width(&panel), panel.height, assets_on() ? &inventory : NULL, frame, sizeof frame);
-  if (length == 0U || !send_frame(link, WS_TRANSPORT_OPCODES_BINARY, frame, length)) {
+      pc_msg_encode_hello(version, pc_panel_fb_width(&panel), panel.height, assets_on() ? &inventory : NULL, s_hello, HELLO_MAX);
+  if (length == 0U || !send_frame(link, WS_TRANSPORT_OPCODES_BINARY, s_hello, length)) {
     return false;
   }
   print(pc_format_hello(s_line, sizeof s_line, (uint32_t)length, version, pc_panel_fb_width(&panel), panel.height));
@@ -903,7 +904,7 @@ static void run_for_ever(void) {
     set_connected(true);
     print(pc_format_relay_connected(s_line, sizeof s_line, attempt, (uint32_t)((connected - start) / 1000U)));
     const ended_t ended = session(&link);
-    pc_asset_receive_disconnect(pn_assets_receiver()); /* an incomplete asset goes, with no result (spec 376 AC-8) */
+    pn_assets_disconnect(); /* an incomplete asset goes, with no result (spec 376 AC-8) */
     set_connected(false);
     link_close(&link);
     const uint64_t up_us = now_us() - connected;
@@ -949,7 +950,9 @@ static bool allocate_buffers(void) {
   s_tx_len = head_len + UP_SIZE;
   s_tx = heap_caps_malloc(s_tx_len, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   s_ahead_buf = heap_caps_malloc(AHEAD_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (s_rx == NULL || s_tx == NULL || s_ahead_buf == NULL) {
+  s_hello = heap_caps_malloc(HELLO_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  s_held = heap_caps_calloc(PC_ASSET_MAX_HELD, sizeof *s_held, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (s_rx == NULL || s_tx == NULL || s_ahead_buf == NULL || s_hello == NULL || s_held == NULL) {
     ESP_LOGE(TAG, "no memory for the relay's buffers");
     return false;
   }

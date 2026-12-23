@@ -1,6 +1,5 @@
 #include "pn_assets.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #include "console.h"
@@ -16,9 +15,14 @@ typedef struct {
   size_t count;
 } snapshot_t;
 
-static pc_asset_store_t s_store;
-static pc_asset_receiver_t s_receiver;
-static bool s_mounted;
+/* The store and the receiver, in PSRAM: the internal memory is the radio's and the portal's. NULL when the board
+ * takes no assets. */
+typedef struct {
+  pc_asset_store_t store;
+  pc_asset_receiver_t receiver;
+} state_t;
+
+static state_t* s_state;
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static snapshot_t* s_mail;    /* shared, under s_lock */
@@ -40,19 +44,25 @@ static void snapshot_free(snapshot_t* snapshot) {
   for (size_t i = 0; i < snapshot->count; i++) {
     pc_asset_release(snapshot->references[i]);
   }
-  free(snapshot);
+  heap_caps_free(snapshot);
 }
 
 void pn_assets_boot(bool mounted) {
   char line[PC_LINE_MAX];
-  s_mounted = mounted;
-  s_store = (pc_asset_store_t){.files = {STORAGE_BASE, NULL}, .allocator = {alloc_frames, free_frames}};
-  s_receiver = (pc_asset_receiver_t){.store = &s_store};
   pc_asset_boot_t boot = {0};
   if (mounted) {
-    boot = pc_asset_store_boot(&s_store);
+    s_state = heap_caps_calloc(1, sizeof *s_state, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   }
-  if (pc_format_assets_boot(line, sizeof line, mounted, s_store.count, s_store.bytes, boot.removed) > 0) {
+  if (s_state != NULL) {
+    s_state->store.files = (pc_store_t){STORAGE_BASE, NULL};
+    s_state->store.allocator = (pc_asset_allocator_t){alloc_frames, free_frames};
+    s_state->receiver.store = &s_state->store;
+    boot = pc_asset_store_boot(&s_state->store);
+  }
+  /* Without the memory for the store the board takes no assets, as with no storage. */
+  const size_t count = s_state != NULL ? s_state->store.count : 0U;
+  const uint32_t bytes = s_state != NULL ? s_state->store.bytes : 0U;
+  if (pc_format_assets_boot(line, sizeof line, s_state != NULL, count, bytes, boot.removed) > 0) {
     console_line(line);
   }
   pn_assets_publish();
@@ -60,32 +70,38 @@ void pn_assets_boot(bool mounted) {
 
 bool pn_assets_available(void) {
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
-  return s_mounted;
+  return s_state != NULL;
 #else
   return false;
 #endif
 }
 
 pc_asset_receiver_t* pn_assets_receiver(void) {
-  return &s_receiver;
+  return s_state != NULL ? &s_state->receiver : NULL;
+}
+
+void pn_assets_disconnect(void) {
+  if (s_state != NULL) {
+    pc_asset_receive_disconnect(&s_state->receiver);
+  }
 }
 
 size_t pn_assets_inventory(pc_asset_inventory_entry_t* out, size_t capacity) {
   size_t n = 0;
-  for (; n < s_store.count && n < capacity; n++) {
-    out[n].name = s_store.held[n]->metadata.name;
-    out[n].bytes = s_store.held[n]->metadata.bytes;
+  for (; s_state != NULL && n < s_state->store.count && n < capacity; n++) {
+    out[n].name = s_state->store.held[n]->metadata.name;
+    out[n].bytes = s_state->store.held[n]->metadata.bytes;
   }
   return n;
 }
 
 void pn_assets_publish(void) {
-  snapshot_t* snapshot = calloc(1, sizeof *snapshot);
+  snapshot_t* snapshot = heap_caps_calloc(1, sizeof *snapshot, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (snapshot == NULL) {
     return; /* the render task keeps the table it has */
   }
-  for (size_t i = 0; i < s_store.count && i < PC_ASSET_MAX_HELD; i++) {
-    pc_stored_asset_t* held = s_store.held[i];
+  for (size_t i = 0; s_state != NULL && i < s_state->store.count && i < PC_ASSET_MAX_HELD; i++) {
+    pc_stored_asset_t* held = s_state->store.held[i];
     pc_asset_retain(held);
     snapshot->references[i] = held;
     snapshot->entries[i] = (pc_asset_t){.name = held->metadata.name,

@@ -206,6 +206,11 @@ async fn send_assets(
             });
         }
     }
+    // What follows (the push, the `time`) is sent without waiting, and is lost when the queue is full: a board
+    // that refused an asset may still be reading the chunks sent before its answer. Wait until it has them all.
+    if let Ok(room) = ctl_tx.reserve_many(ctl_tx.max_capacity()).await {
+        drop(room);
+    }
 }
 
 /// Sends the configured push, when there is one, and reports it.
@@ -547,4 +552,74 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         reason,
         counts: counters.snapshot(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use panelator_wire::ASSET_CHUNK_BYTES;
+
+    /// Spec 376 AC-17 with a slow board: the refusal comes while chunks sent before it still wait in the queue,
+    /// and the sender does not end (so the push is not sent, and lost) until the writer has taken them.
+    #[tokio::test]
+    async fn the_asset_sender_ends_only_once_the_queue_is_empty() {
+        // 4096 x 40 x 1: thirty chunks.
+        let cfg = AssetConfig::new(
+            vec![("big".into(), 4096, 40, 1, vec![7; 30 * ASSET_CHUNK_BYTES])],
+            vec![],
+        )
+        .unwrap();
+        let (ctl_tx, mut ctl_rx) = mpsc::channel::<Ctl>(4);
+        let (results_tx, results_rx) = mpsc::unbounded_channel();
+        let events = EventSink::new(std::io::sink());
+        let mut sender = tokio::spawn(send_assets(
+            7,
+            cfg,
+            Vec::new(),
+            events,
+            ctl_tx.clone(),
+            results_rx,
+        ));
+        // The writer takes nothing: the begin and three chunks fill the queue.
+        timeout(Duration::from_secs(5), async {
+            while ctl_tx.capacity() > 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the queue fills");
+        results_tx
+            .send(AssetResult {
+                name: "big".into(),
+                result: AssetOutcome::NoSpace,
+            })
+            .unwrap();
+        // The writer takes one frame: the sender sees the refusal and sends no further chunk, but waits.
+        assert!(ctl_rx.recv().await.is_some());
+        assert!(
+            timeout(Duration::from_millis(300), &mut sender)
+                .await
+                .is_err(),
+            "the sender ended with frames still queued"
+        );
+        // The writer takes the rest; the sender ends once nothing is queued.
+        let mut taken = 1;
+        timeout(Duration::from_secs(5), async {
+            while !sender.is_finished() {
+                match ctl_rx.try_recv() {
+                    Ok(_) => taken += 1,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        })
+        .await
+        .expect("the sender ends once the queue is empty");
+        sender.await.unwrap();
+        assert!(ctl_rx.try_recv().is_err(), "a frame was still queued");
+        assert!(
+            taken <= 5,
+            "{taken} frames were sent, more than the begin and the chunks queued before the refusal"
+        );
+        assert!(ctl_tx.try_send(Ctl::Close(1000)).is_ok());
+    }
 }

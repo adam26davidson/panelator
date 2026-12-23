@@ -18,8 +18,10 @@ void pn_assets_boot(bool mounted);
 /* Whether the hello advertises assets: storage mounted and widget content. */
 bool pn_assets_available(void);
 
-/* The relay task's side. */
+/* The relay task's side. The receiver is NULL when assets are not available. */
 pc_asset_receiver_t* pn_assets_receiver(void);
+/* Discards an incomplete asset, at the end of a connection (spec 376 AC-8). */
+void pn_assets_disconnect(void);
 /* The held assets by byte order of name, up to capacity; returns how many. Entries borrow the store's names. */
 size_t pn_assets_inventory(pc_asset_inventory_entry_t* out, size_t capacity);
 /* Hands the held assets to the render task (replacing a table it has not yet taken). */
