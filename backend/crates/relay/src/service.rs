@@ -1239,6 +1239,112 @@ impl Writer {
 const ASSET_WINDOW_BYTES: u32 = 262_144;
 
 #[allow(clippy::too_many_lines)] // the connection's steps, in order
+/// The authenticated hello's decision, with all connected signals already installed. No pending
+/// generation ownership escapes this phase, including on reset, store failure or cancellation.
+struct Registration {
+    board: String,
+    name: Option<String>,
+    id: u64,
+    initial: Option<Applied>,
+    zone: Zone,
+    push: Arc<Push>,
+    time: Arc<Push>,
+    replaced: Arc<Notify>,
+    released: Arc<Notify>,
+    ctl_tx: mpsc::Sender<Ctl>,
+    ctl_rx: mpsc::Receiver<Ctl>,
+    first_frame: Bytes,
+}
+
+impl Relay {
+    /// `None` means reset. Called only after authentication, with a connection slot held.
+    async fn authenticated_hello(
+        &self,
+        key: &BoardKey,
+        hello: &Hello,
+    ) -> Result<Option<Registration>, StoreError> {
+        let mut pending = PendingHello::begin(self, *key);
+        let welcome = self.inner.store.hello(key, hello).await?;
+        let (board, name, initial, zone) = match welcome {
+            Welcome::Released => return Ok(None),
+            Welcome::Board {
+                id,
+                name,
+                applied,
+                zone,
+            } => (id, name, applied, zone),
+        };
+        let id = self.fresh_id();
+        let push = Arc::new(Push::default());
+        let time = Arc::new(Push::default());
+        let replaced = Arc::new(Notify::new());
+        let released = Arc::new(Notify::new());
+        let (ctl_tx, ctl_rx) = mpsc::channel(16);
+        let first_frame = {
+            // This guard is declared after `pending`, and so is dropped first on unwinding.
+            // finish disarms pending under this lock; Drop only locks on an early exit above.
+            let mut boards = self.boards();
+            let current = pending.finish(&mut boards);
+            if current.releases != pending.seen.releases {
+                return Ok(None);
+            }
+            let code = name.is_none().then(|| self.fresh_code(&boards));
+            let frame = match (&name, &code) {
+                (Some(name), _) => encode(&BackendMessage::Claimed(Claimed { name: name.clone() })),
+                (None, Some(code)) => {
+                    encode(&BackendMessage::ClaimCode(ClaimCode { code: code.clone() }))
+                }
+                (None, None) => unreachable!("an unclaimed board gets a code"),
+            };
+            if let Some(code) = &code {
+                boards.codes.insert(code.clone(), *key);
+            }
+            let earlier = boards.connected.insert(
+                *key,
+                Entry {
+                    id,
+                    push: push.clone(),
+                    time: time.clone(),
+                    replaced: replaced.clone(),
+                    released: released.clone(),
+                    ctl: ctl_tx.clone(),
+                    code,
+                    claimed: name.is_some(),
+                    released_board: false,
+                    current: None,
+                },
+            );
+            if let Some(earlier) = earlier {
+                if let Some(code) = earlier.code {
+                    boards.codes.remove(&code);
+                }
+                earlier.replaced.notify_one();
+            }
+            if current.applies != pending.seen.applies {
+                push.request();
+            }
+            if current.timezones != pending.seen.timezones {
+                time.request();
+            }
+            Bytes::from(frame)
+        };
+        Ok(Some(Registration {
+            board,
+            name,
+            id,
+            initial,
+            zone,
+            push,
+            time,
+            replaced,
+            released,
+            ctl_tx,
+            ctl_rx,
+            first_frame,
+        }))
+    }
+}
+
 async fn run(relay: Relay, mut socket: WebSocket) {
     let cfg = relay.inner.cfg;
     let mut stop = relay.inner.stop.subscribe();
@@ -1280,31 +1386,27 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     let Some(key) = verify_auth(&auth, &nonce) else {
         return close_now(socket, CLOSE_BAD_SIGNATURE, cfg.close_grace).await;
     };
-    let (seen, seen_releases, seen_tz) = {
-        let boards = relay.boards();
-        (
-            boards.applies.get(&key).copied().unwrap_or(0),
-            boards.releases.get(&key).copied().unwrap_or(0),
-            boards.timezones.get(&key).copied().unwrap_or(0),
-        )
-    };
-    let welcome = match relay.inner.store.hello(&key, &hello).await {
-        Ok(welcome) => welcome,
+    let Registration {
+        board,
+        name,
+        id,
+        initial,
+        zone,
+        push,
+        time,
+        replaced,
+        released,
+        ctl_tx,
+        ctl_rx,
+        first_frame,
+    } = match relay.authenticated_hello(&key, &hello).await {
+        Ok(Some(registration)) => registration,
+        Ok(None) => return send_reset(&relay, &key, socket, cfg.close_grace).await,
         Err(e) => {
             tracing::warn!("recording a hello failed: {e}");
             return close_now(socket, 1011, cfg.close_grace).await;
         }
     };
-    let (board, name, initial, zone) = match welcome {
-        Welcome::Released => return send_reset(&relay, &key, socket, cfg.close_grace).await,
-        Welcome::Board {
-            id,
-            name,
-            applied,
-            zone,
-        } => (id, name, applied, zone),
-    };
-    let id = relay.fresh_id();
     let assets = (name.is_some() && hello.assets.is_some()).then(|| {
         let mut state = AssetState::default();
         for held in hello.assets.iter().flatten() {
@@ -1312,61 +1414,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         }
         Arc::new(Mutex::new(state))
     });
-    let push = Arc::new(Push::default());
-    let time = Arc::new(Push::default());
-    let replaced = Arc::new(Notify::new());
-    let released = Arc::new(Notify::new());
     let store_failed = Arc::new(Notify::new());
-    let (ctl_tx, ctl_rx) = mpsc::channel(16);
-    let registered = {
-        let mut boards = relay.boards();
-        if boards.releases.get(&key).copied().unwrap_or(0) == seen_releases {
-            let code = name.is_none().then(|| relay.fresh_code(&boards));
-            let frame = match (&name, &code) {
-                (Some(name), _) => encode(&BackendMessage::Claimed(Claimed { name: name.clone() })),
-                (None, Some(code)) => {
-                    encode(&BackendMessage::ClaimCode(ClaimCode { code: code.clone() }))
-                }
-                (None, None) => unreachable!("an unclaimed board gets a code"),
-            };
-            if let Some(code) = &code {
-                boards.codes.insert(code.clone(), key);
-            }
-            let earlier = boards.connected.insert(
-                key,
-                Entry {
-                    id,
-                    push: push.clone(),
-                    time: time.clone(),
-                    replaced: replaced.clone(),
-                    released: released.clone(),
-                    ctl: ctl_tx.clone(),
-                    code,
-                    claimed: name.is_some(),
-                    released_board: false,
-                    current: None,
-                },
-            );
-            if let Some(earlier) = earlier {
-                if let Some(code) = earlier.code {
-                    boards.codes.remove(&code);
-                }
-                earlier.replaced.notify_one();
-            }
-            if boards.applies.get(&key).copied().unwrap_or(0) != seen {
-                push.request();
-            }
-            if boards.timezones.get(&key).copied().unwrap_or(0) != seen_tz {
-                time.request();
-            }
-            Some(Bytes::from(frame))
-        } else {
-            None
-        }
-    };
-    let Some(first_frame) = registered else {
-        return send_reset(&relay, &key, socket, cfg.close_grace).await;
-    };
     tracing::info!(
         board = %board,
         firmware = %hello.firmware_version,
@@ -1570,7 +1618,12 @@ mod handshake_tests {
 
     impl BoardStore for GatedStore {
         fn hello<'a>(&'a self, _: &'a BoardKey, _: &'a Hello) -> BoxFuture<'a, HelloReply> {
-            let rx = self.replies.lock().unwrap().pop_front().expect("a hello gate");
+            let rx = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a hello gate");
             Box::pin(async move { rx.await.expect("the test replies") })
         }
         fn reset_sent<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<(), StoreError>> {
@@ -1579,10 +1632,19 @@ mod handshake_tests {
         fn zone<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
             unreachable!()
         }
-        fn applied<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<Option<Applied>, StoreError>> {
+        fn applied<'a>(
+            &'a self,
+            _: &'a BoardKey,
+        ) -> BoxFuture<'a, Result<Option<Applied>, StoreError>> {
             unreachable!()
         }
-        fn read_frames<'a>(&'a self, _: &'a BoardKey, _: &'a str, _: u64, _: u64) -> BoxFuture<'a, Result<Bytes, StoreError>> {
+        fn read_frames<'a>(
+            &'a self,
+            _: &'a BoardKey,
+            _: &'a str,
+            _: u64,
+            _: u64,
+        ) -> BoxFuture<'a, Result<Bytes, StoreError>> {
             unreachable!()
         }
     }
@@ -1601,7 +1663,10 @@ mod handshake_tests {
         Hello {
             assets: None,
             firmware_version: "test".into(),
-            panel: Panel { width: 64, height: 32 },
+            panel: Panel {
+                width: 64,
+                height: 32,
+            },
         }
     }
 
@@ -1610,7 +1675,10 @@ mod handshake_tests {
             id: "board".into(),
             name: Some("Kitchen".into()),
             applied: None,
-            zone: Zone { timezone: "UTC".into(), rule: "UTC0".into() },
+            zone: Zone {
+                timezone: "UTC".into(),
+                rule: "UTC0".into(),
+            },
         })
     }
 
@@ -1645,13 +1713,25 @@ mod handshake_tests {
                 let boards = relay.boards();
                 assert_eq!(boards.handshakes.len(), 1);
                 assert_eq!(boards.handshakes[&key].owners, 1);
-                assert_eq!(boards.handshakes[&key].generations, Generations { applies: 1, releases: 1, timezones: 1 });
-                assert!(boards.handshakes.capacity() <= 7, "only one simultaneous key");
+                assert_eq!(
+                    boards.handshakes[&key].generations,
+                    Generations {
+                        applies: 1,
+                        releases: 1,
+                        timezones: 1
+                    }
+                );
+                assert!(
+                    boards.handshakes.capacity() <= 7,
+                    "only one simultaneous key"
+                );
             }
             drop(owner);
             assert!(relay.boards().handshakes.is_empty());
         }
-        let active: Vec<_> = (5000..5003).map(|n| PendingHello::begin(&relay, key(n))).collect();
+        let active: Vec<_> = (5000..5003)
+            .map(|n| PendingHello::begin(&relay, key(n)))
+            .collect();
         let capacity = {
             let extra = PendingHello::begin(&relay, key(6000));
             let capacity = relay.boards().handshakes.capacity();
@@ -1670,7 +1750,12 @@ mod handshake_tests {
             drop(second);
             let boards = relay.boards();
             assert_eq!(boards.handshakes.len(), 3);
-            assert!(boards.handshakes.keys().all(|k| (5000..5003).any(|n| *k == key(n))));
+            assert!(
+                boards
+                    .handshakes
+                    .keys()
+                    .all(|k| (5000..5003).any(|n| *k == key(n)))
+            );
             assert_eq!(boards.handshakes.capacity(), capacity);
         }
         drop(active);
@@ -1698,11 +1783,13 @@ mod handshake_tests {
                 if exit == "race" {
                     assert!(!relay.release(&k));
                 }
-                reply.send(match exit {
-                    "error" => Err(StoreError("failed hello".into())),
-                    "released" => Ok(Welcome::Released),
-                    _ => welcome(),
-                }).unwrap();
+                reply
+                    .send(match exit {
+                        "error" => Err(StoreError("failed hello".into())),
+                        "released" => Ok(Welcome::Released),
+                        _ => welcome(),
+                    })
+                    .unwrap();
                 let result = phase.await;
                 match exit {
                     "registered" => assert!(result.unwrap().is_some()),
@@ -1715,7 +1802,11 @@ mod handshake_tests {
             // Reusing the key starts independently, even after a release or cancellation.
             let reply = store.gate();
             reply.send(welcome()).unwrap();
-            let registration = relay.authenticated_hello(&k, &hello).await.unwrap().unwrap();
+            let registration = relay
+                .authenticated_hello(&k, &hello)
+                .await
+                .unwrap()
+                .unwrap();
             assert!(!registration.push.wanted.load(Ordering::SeqCst));
             assert!(!registration.time.wanted.load(Ordering::SeqCst));
             assert!(relay.boards().handshakes.is_empty());
@@ -1785,11 +1876,17 @@ mod handshake_tests {
             if cancel_old {
                 drop(old);
                 new_reply.send(welcome()).unwrap();
-                assert!(new.await.unwrap().is_some(), "new snapshot is after release");
+                assert!(
+                    new.await.unwrap().is_some(),
+                    "new snapshot is after release"
+                );
             } else {
                 drop(new);
                 old_reply.send(welcome()).unwrap();
-                assert!(old.await.unwrap().is_none(), "old snapshot must still see release");
+                assert!(
+                    old.await.unwrap().is_none(),
+                    "old snapshot must still see release"
+                );
             }
             assert!(relay.boards().handshakes.is_empty());
         }
