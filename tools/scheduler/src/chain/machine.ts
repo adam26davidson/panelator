@@ -1005,6 +1005,34 @@ function neverReported(pr: number, names: string): Question {
   };
 }
 
+/** Spec 387 AC-3: GitHub's draft refusal, ignoring case, whitespace and terminal punctuation; a message that merely contains "draft" does not match. */
+export function isDraftRefusal(message: string | null | undefined): boolean {
+  return (message ?? "").trim().replace(/\s+/g, " ").replace(/[.!\s]+$/, "").toLowerCase() === "pull request is still a draft";
+}
+
+/** Spec 387 AC-5: the capability question a readiness failure raises; its options are actions the maintainer has done. */
+function readinessQuestion(e: Extract<ChainEvent, { type: "readiness_failed" }>): Question {
+  return {
+    kind: "capability",
+    question: `PR #${e.pr} in ${e.repository} is a draft and the scheduler could not mark it ready for review. Attempted: ${e.operation}. Failure: ${e.failure}`,
+    options: [
+      { label: "PR marked ready", cost: `you mark PR #${e.pr} ready for review in ${e.repository}; verify then rechecks it and every gate` },
+      { label: "App can mark it ready again", cost: `you restore the App's ability to mark a pull request ready for review in ${e.repository}; verify retries` },
+    ],
+    recommendation: "PR marked ready, the quickest way to carry on",
+  };
+}
+
+function readinessFailed(state: ChainState, e: Extract<ChainEvent, { type: "readiness_failed" }>): Step {
+  const noted = note({ ...state, refusal: null, approvals: null }, `PR #${e.pr} is a draft and could not be made ready: ${e.operation}: ${e.failure}`);
+  return run(noted, "question-check", {}, { question: readinessQuestion(e), askingStage: "verify", askingAttempt: null, pendingSince: null });
+}
+
+function draftCleared(state: ChainState): Step {
+  const s = note({ ...state, refusal: null, approvals: null, pendingSince: null }, "the PR was a draft and is ready for review; the draft-only refusal episode is cleared and verify runs again");
+  return { state: s, actions: [{ type: "verify" }] };
+}
+
 function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
   const checked = { ...state, sensitive: event.sensitive };
   if (event.firmwareBehind) {
@@ -1418,6 +1446,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "verify":
       if (event.type === "checks") return verifyChecks(state, event, bounds);
+      if (event.type === "readiness_failed") return readinessFailed(state, event);
+      if (event.type === "draft_cleared") return draftCleared(state);
       // Spec 352 AC-5: synchronization saw another head; it is bound, and verified, before anything else.
       if (event.type === "head_moved") return headMoved(state, event.head_sha);
       if (event.type === "refusal_rebased" && state.refusal?.phase === "recovering") return refusalRebased(state, event);
@@ -1436,6 +1466,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         return notMergeable(state, event);
       }
       if (event.type === "head_moved") return headMoved(state, event.head_sha);
+      if (event.type === "readiness_failed") return readinessFailed(state, event);
       break;
     case "paused":
       if (event.type === "answered") return answered(state, event);

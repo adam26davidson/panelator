@@ -960,3 +960,30 @@ describe("the prompts of a spec change (spec 353)", () => {
     expect(renderPrompt("[{{spec_change}}]", input)).toBe("[(none)]");
   });
 });
+
+describe("no draft pull requests (spec 387 AC-1)", () => {
+  const RULE = /never open or leave (your|the) pull request as a draft/i;
+  const WRITING = ["spec", "design", "implement", "fix"];
+  it.each(WRITING)("the %s template carries the rule and mentions gh pr ready", (stage) => {
+    const text = readFileSync(join(agentsDir, "stages", `${stage}.md`), "utf8");
+    expect(text).toMatch(RULE);
+    expect(text).toContain("gh pr ready");
+  });
+  it.each(WRITING)("the %s work-mode reply and usage-limit resume prompts carry it", (stage) => {
+    expect(renderReplyPrompt({ answer: "A", mode: "work", result_path: "/r.json", stage })).toMatch(RULE);
+    expect(renderCutResumePrompt({ stage, mode: "work", result_path: "/r.json" })).toMatch(RULE);
+  });
+  it("a conversation turn stays read-only and carries no such rule", () => {
+    for (const stage of WRITING) {
+      const text = renderReplyPrompt({ answer: "A", mode: "work", result_path: "/r.json", stage, conversation: true });
+      expect(text).not.toMatch(RULE);
+      expect(text).toContain("read only; change nothing in the worktree");
+    }
+  });
+  it("the plan and review resume prompts are unchanged", () => {
+    for (const stage of ["plan", "review"]) {
+      expect(renderReplyPrompt({ answer: "A", mode: "work", result_path: "/r.json", stage })).not.toMatch(RULE);
+      expect(renderCutResumePrompt({ stage, mode: "work", result_path: "/r.json" })).not.toMatch(RULE);
+    }
+  });
+});

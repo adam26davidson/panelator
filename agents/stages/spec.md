@@ -456,6 +456,8 @@ src/lib.rs, so write backend/crates/relay/src/lib.rs. A glob such as
 tools/scheduler/test/e2e-*.test.ts lists nothing, since the gate matches an entry only exactly
 or, when it ends in `/`, by prefix; name the files or a directory above them instead.
 
+Never open or leave the pull request as a draft: create it without the draft flag, and if your existing pull request is a draft, mark it ready (`gh pr ready <number>`) before you return a completed result. This holds for an investigation checkpoint before a question and for work resumed after a maintainer's answer or a usage limit. A question may leave committed and pushed work with no pull request; it is never a reason to open a draft.
+
 **Pull request.** Open a pull request from `spec-<issue>` into `main` with `gh pr create`,
 or, if one is already open from that branch, push to it. Its body starts with
 `Refs #<issue>`. Never use `Closes`, `Fixes` or `Resolves` (or any other closing keyword)

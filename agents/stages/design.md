@@ -118,6 +118,8 @@ present, is checked as usual.
 **Branch.** The worktree is already on branch `design-<issue>`, created from `origin/main` by the
 scheduler. Commit there and push it (`git push -u origin HEAD`). Do not create or switch branches.
 
+Never open or leave the pull request as a draft: create it without the draft flag, and if your existing pull request is a draft, mark it ready (`gh pr ready <number>`) before you return a completed result. This holds for an investigation checkpoint before a question and for work resumed after a maintainer's answer or a usage limit. A question may leave committed and pushed work with no pull request; it is never a reason to open a draft.
+
 **Pull request.** Open a pull request from `design-<issue>` into `main` with `gh pr create`, or, if one
 is already open from that branch, push to it. Its body starts with `Refs #<issue>`, then lists each
 screen with its three renders inline (markdown images). Never use `Closes`, `Fixes` or `Resolves` (or any

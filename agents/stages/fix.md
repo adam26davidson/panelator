@@ -53,6 +53,8 @@ the maintainer, for the reasons given: decide it yourself, and do not ask it aga
 the decision is a large one, write it as an ADR in `docs/decisions/` (a new file, with its
 reasoning; the file is `docs/decisions/{{adr_number}}-<slug>.md`, the number the scheduler reserved for this run); an ADR you add is always in the PR's scope.
 
+Never open or leave the pull request as a draft: create it without the draft flag, and if your existing pull request is a draft, mark it ready (`gh pr ready <number>`) before you return a completed result. This holds for an investigation checkpoint before a question and for work resumed after a maintainer's answer or a usage limit. A question may leave committed and pushed work with no pull request; it is never a reason to open a draft.
+
 **The pull request's description.** After your push has succeeded and before you write the
 result, read the pull request's description (`gh pr view <number> --json body --jq .body`) and
 bring it in line with the head you return, writing it back with
