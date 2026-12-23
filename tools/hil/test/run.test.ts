@@ -6,7 +6,7 @@ import { consoleMarker, CUT_LINE, restoredLine, restoreFailedLine, RESTORE_LOG_L
 import { readLastGood } from "../src/last-good.ts";
 import type { LinkProbe } from "../src/link.ts";
 import { deriveKind, runHil, type RunInput } from "../src/run.ts";
-import { banner, bootLines, makeBuild, MAIN_SHA, rig, SHA, status, storageLine, wifiUp } from "./fakes.ts";
+import { banner, bootLines, makeBuild, MAIN_SHA, rig, SHA, status } from "./fakes.ts";
 
 const input = (over: Partial<RunInput> = {}): RunInput => ({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild(), ...over });
 const BOARD = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0";
@@ -368,11 +368,7 @@ describe("the link of a run, and outcome rig (spec 276 AC-2, AC-6, AC-7)", () =>
   });
 
   it("samples once a second from start, and carries the summary with the host and the rssi", async () => {
-    // The wifi line sits early in the boot: each fake line costs 50 ms, and the window is 3.5 s, so a line after the 62 frame lines would come too late.
-    const boot = bootLines(SHA);
-    boot.splice(boot.indexOf(wifiUp), 1);
-    boot.splice(boot.indexOf(storageLine) + 1, 0, wifiUp);
-    const r = rig([boot]);
+    const r = rig([bootLines(SHA)]);
     const asked: number[] = [];
     r.deps.network!.probe = probeFor(r, asked);
     r.deps.network!.hostKind = () => "wifi";
