@@ -311,7 +311,9 @@ full of Unifont is 32,768 cell pixels, about 6.6 ms, which is over the 5500 µs 
 beyond about 1,700 pixels does not fit one call, and a widget draws a longer line over several
 updates. A scrolled line costs no call: the host moves it, and what remains is the composition
 that every layer pays (208 µs measured for an opaque 128 by 16 layer, about 450 µs when blended).
-Text that changes is drawn when it changes, not every tick.
+Text that changes is drawn when it changes, not every tick. What a text call in each font and a
+scrolled full-panel layer measured on the board is in
+[`sdk/widget-budget.md`](../sdk/widget-budget.md).
 
 ## Assets
 
