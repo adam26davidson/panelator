@@ -48,6 +48,10 @@ describe("the stories", () => {
         "BoardSettings.stories.tsx",
         "Account.stories.tsx",
         "TimezoneSection.stories.tsx",
+        "BoardAssets.stories.tsx",
+        "ImagesLink.stories.tsx",
+        "NotFoundState.stories.tsx",
+        "Track.stories.tsx",
       ]),
     );
   });

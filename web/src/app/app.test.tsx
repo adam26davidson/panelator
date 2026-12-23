@@ -942,3 +942,55 @@ describe("a session that ends (AC-6)", () => {
     expect(await screen.findByText("Your session ended. Sign in again.")).toBeTruthy();
   });
 });
+
+// Spec 379: the images link, the page and its guards.
+describe("the board's images (spec 379 AC-1)", () => {
+  const AURORA = {
+    id: "0b6f2c4e-8d1a-4f3b-9c7e-5a2d1e0f9b31",
+    name: "aurora",
+    width: 160,
+    height: 80,
+    frames: 100,
+    delays_ms: [100],
+    applied: true,
+    created_at: "2026-12-12T09:00:00Z",
+  };
+  const LIST = {
+    assets: [AURORA],
+    budget: { used_bytes: 1400000, board_bytes: 3500000, asset_bytes: 3000000 },
+  };
+  it("links each boards entry to its images", async () => {
+    serve({ ...BOARDS });
+    await renderApp(createAppRouter, "/boards");
+    expect((await screen.findByRole("link", { name: "Images for kitchen" })).getAttribute("href")).toBe(
+      "/boards/b1/assets",
+    );
+    expect(screen.getByRole("link", { name: "Settings for kitchen" })).toBeTruthy();
+  });
+  it("shows the page: the link back, the heading with the board's name, the budget and the list", async () => {
+    serve({ "GET /api/v0/boards/b1": json(200, BOARD), "GET /api/v0/boards/b1/assets": json(200, LIST) });
+    await renderApp(createAppRouter, "/boards/b1/assets");
+    expect(await screen.findByRole("heading", { level: 1, name: "kitchen" })).toBeTruthy();
+    expect(screen.getByText("Images")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /All boards/ }).getAttribute("href")).toBe("/boards");
+    expect(await screen.findByText("1 image")).toBeTruthy();
+    expect(screen.getByText("1.4 MB")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Upload images" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete aurora" })).toBeTruthy();
+  });
+  it("shows the not-found state and no upload for a board the account does not own", async () => {
+    serve({});
+    await renderApp(createAppRouter, "/boards/b1/assets");
+    expect(await screen.findByText("This board is not in your account")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Upload images" })).toBeNull();
+  });
+  it("sends a signed-out visit to /login and sends no other call", async () => {
+    serve({
+      "GET /api/v0/account": UNAUTH,
+      "GET /api/v0/auth/methods": json(200, { email: true, google: false, github: false }),
+    });
+    const { router } = await renderApp(createAppRouter, "/boards/b1/assets");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/login"));
+    expect(requests.filter((r) => r.path !== "/api/v0/auth/methods")).toEqual([]);
+  });
+});

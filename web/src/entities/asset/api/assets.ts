@@ -8,8 +8,9 @@ const base = (board: string) => `/api/v0/boards/${encodeURIComponent(board)}/ass
 export const assetsKey = (board: string) => ["assets", board] as const;
 
 /** The board's uploads and budget: `GET /api/v0/boards/{board}/assets`. */
-export function useAssets(board: string) {
+export function useAssets(board: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: assetsKey(board),
     retry: false,
     queryFn: () => apiRequest<AssetList>("GET", base(board)),
