@@ -3,7 +3,7 @@ import { errorCopy, NOT_IN_DRAFT, summaryHeading } from "@/entities/board";
 import type { AppliedScreen, WidgetErrorReport } from "@/shared/api";
 import { Dot } from "@/shared/ui";
 
-export const reportedAt = (iso: string) =>
+const reportedAt = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 /** What an error says: the fact, the remedy, the board's own word and when it was reported (spec 382 AC-10, AC-11). */

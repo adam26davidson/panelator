@@ -38,7 +38,7 @@ export function errorCopy(error: string, firmwareVersion?: string): ErrorCopy {
   }
 }
 
-export const plural = (n: number, one: string, many: string) => (n === 1 ? one : many.replace("<n>", String(n)));
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many.replace("<n>", String(n)));
 
 export const summaryHeading = (n: number) => plural(n, "The board stopped 1 widget", "The board stopped <n> widgets");
 export const entryLine = (n: number) => plural(n, "Stopped 1 widget", "Stopped <n> widgets");

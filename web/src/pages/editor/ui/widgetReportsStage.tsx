@@ -20,7 +20,7 @@ import { EditorScreen } from "./EditorScreen";
 // 12 Dec 2026, 09:14. No story opens a stream or runs the engine: reports and entries are fixed.
 const CLOCK = clock as unknown as WidgetManifest;
 const IMAGE = { ...CLOCK, name: "image" } as WidgetManifest;
-export const CATALOGUE = [CLOCK, IMAGE];
+const CATALOGUE = [CLOCK, IMAGE];
 
 const REF = (name: string) => ({ namespace: "panelator", name, version: "0.1.0" });
 const place = (id: string, name: string, over: Partial<Placement>): Placement => ({
@@ -41,9 +41,9 @@ export const PLACEMENTS: Placement[] = [
   place("image-2", "image", { x: 64, y: 32, z: 3 }),
 ];
 
-export const APPLIED_AT = "2026-12-12T09:14:00Z";
+const APPLIED_AT = "2026-12-12T09:14:00Z";
 const CONFIG = (placements: Placement[]): ScreenConfig => ({ panel: { width: 128, height: 64 }, placements });
-export const BOARD = (connected = true): Board => ({
+const BOARD = (connected = true): Board => ({
   id: "b1",
   name: "kitchen",
   panel: { width: 128, height: 64 },

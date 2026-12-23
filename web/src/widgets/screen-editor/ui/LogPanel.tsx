@@ -7,7 +7,7 @@ import { ErrorBody } from "./StoppedSummary";
 type Level = WidgetLogLine["level"];
 
 /** Each character from U+0000 to U+001F, and U+007F, drawn as a space (AC-7). The text is rendered as text only. */
-export function cleanText(text: string): string {
+function cleanText(text: string): string {
   return Array.from(text, (ch) => {
     const code = ch.codePointAt(0) ?? 0;
     return code <= 0x1f || code === 0x7f ? " " : ch;
