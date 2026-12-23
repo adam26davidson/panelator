@@ -16,8 +16,10 @@ sections 3 (capability questions), 4 (autonomous recovery), 5 and 6.3
 ## 1. Goal
 
 Clear the draft flag on the active chain's own PR with the scheduler's App
-installation token. Verify does this before treating checks as pending; merge
-does it before merging or immediately after GitHub's draft refusal. Draft
+installation token. Verify does this where it reads the PR: on a green check
+result, before a review or a merge is chosen, and for a required check with
+no run (AC-2). Merge does it before merging or immediately after GitHub's
+draft refusal. Draft
 status alone starts no refusal wait, rebase, fix, rescue or extra review.
 
 ### Confirmed origin of PR #1470's draft state
@@ -79,17 +81,34 @@ new credential, event kind or alternative merge mode.
   prompts carry the rule. A read-only conversation turn remains read-only:
   it must not mutate GitHub or the worktree to enforce this instruction.
 
-- AC-2. **Verify repairs readiness before waiting for checks.** Given the
-  chain has an active, bound PR, when verify runs, then it reads that PR's
-  draft flag, including when all checks are green or a required check has
-  never reported. If the open bound PR is draft, it marks that same PR ready
-  with the App installation token and confirms readiness, then continues the
-  existing verify gates in that drive. It does not interpret draft status
-  as a conflict or pending check, start a refusal episode, or launch a fix.
-  Actual pending or failing checks still take their existing routes after
-  readiness is repaired. A non-draft PR needs no ready mutation. The action
-  is limited to the claim's active PR, with its expected repository/base/head
-  branch identity; it never searches for other PRs to convert.
+- AC-2. **Verify repairs readiness where it reads the PR, and reads it only
+  on a green result or for a check with no run.** *(agent's call)* Given the
+  chain has an active, bound PR, when verify's check result is green, then
+  before it returns that result, so before a review or a merge is chosen, it
+  reads that PR once. If the PR is open and draft, it marks that same PR
+  ready with the App installation token, confirms readiness from the
+  operation's own result, and returns the green result in that drive. Given
+  the result is pending and a required check has no run, then verify takes
+  the draft flag from the one PR read spec 097 AC-1 already makes there,
+  with no second read, repairs a draft PR in the same way, and continues
+  spec 097's handling unchanged: a conflict is still rebased, and otherwise
+  the wait goes on. Given the result is pending and every required check has
+  a run, or the firmware board gate holds it, or the result is failed, then
+  verify makes no PR read (spec 097 AC-4 stands as written) and no ready
+  operation. A draft PR whose checks are failing therefore goes to its fix
+  still draft: the fix's prompt has it mark the PR ready (AC-1), and what a
+  fix leaves is repaired by the green verify that precedes every review and
+  merge, or by the merge step (AC-3). Verify does not interpret draft status
+  as a conflict or a pending check, start a refusal episode, or launch a fix
+  for it. A PR that is not draft, or that the read shows merged or closed,
+  gets no ready operation. The action is limited to the claim's active PR,
+  with its expected repository/base/head branch identity; it never searches
+  for other PRs to convert. A ready operation that fails takes AC-5; a PR
+  read that fails keeps verify's existing handling of a failed read.
+  Reason for the narrowing: a read in every verify would contradict spec 097
+  AC-4 and add a request to every tick of a pending verify, which spec 319's
+  test pins, and draft status cannot matter before the checks are green,
+  because nothing is reviewed or merged until then.
 
 - AC-3. **Merge repairs readiness and retries immediately, once.** Given
   verify and the required reviews have authorized head H of PR P, when merge
@@ -120,17 +139,34 @@ new credential, event kind or alternative merge mode.
   draft message, when the next drive resumes it, then it handles readiness
   before its old recovery rebase, next-poll deadline or six-hour ceiling,
   clears that draft-only refusal episode, and re-enters ordinary verify and
-  the required review/merge route. Existing matching approvals may be reused;
-  missing evidence causes the required reviews. It emits no `refusal_poll`
+  the required review/merge route. It emits no `refusal_poll`
   for that draft episode and spends no fix/rescue/conflict budget. Older
   non-draft refusal waits and their persisted evidence keep their behaviour.
+
+  **Reviews after a cleared episode or an answered question.** *(agent's
+  call)* This spec adds no reuse of approvals. Spec 352 AC-1's rule and its
+  condition stay as built: a green verify goes to merge without reviews only
+  while a refusal episode is recorded and the approvals cover the active PR,
+  head and sensitivity. So on the two routes that reach a green verify with
+  no episode recorded, the cleared draft-only episode above and the answered
+  readiness question of AC-5, the required reviews run again on the unchanged
+  head (both reviews on a sensitive diff), and their new approvals authorize
+  the merge. The machine does not read the claim's earlier approvals record
+  on these routes, and the claim gains no field or marker. Reason: both
+  routes are rare (a claim already waiting on a draft refusal when this
+  change is deployed, and a ready operation that failed), a repeated review
+  costs about a dollar, and widening the reuse would change when reviews are
+  skipped for every chain. The common routes repeat nothing: AC-2 repairs
+  before the first review, and AC-3 repairs and merges inside the merge
+  step, where the approvals already hold.
 
 - AC-5. **Inability to make ready is a capability question now.** Given the
   ready operation is denied, fails to establish readiness, or merge still
   gives the draft refusal after AC-3's bounded repair, when the driver has
   that result, then it routes a capability question through the existing
-  independent question check and pause mechanism, retaining the active PR,
-  head and any valid approvals. It starts no refusal/check wait and no fix
+  independent question check and pause mechanism, as a question asked by
+  verify (also when the failure was met in the merge step), retaining the
+  active PR and head. It starts no refusal/check wait and no fix
   or rescue for this readiness failure and spends no issue-failure bound.
   The question names the repository, PR, attempted operation and exact
   failure, and offers actions that resume work: the maintainer marks that
@@ -142,6 +178,20 @@ new credential, event kind or alternative merge mode.
   failures to read GitHub and host outages keep existing transient handling,
   rather than being misreported as a draft refusal. No new capability is
   requested merely to implement or test this spec.
+
+  **When the check does not send the question.** *(agent's call)* The rule
+  above (no fix, no rescue, no bound spent) covers the scheduler's own
+  routing up to the question check's verdict, and a `send` verdict with its
+  pause and answer. When the check returns the readiness question as
+  `decide_yourself`, or as an incomplete request, the existing route of
+  every question asked by verify applies unchanged: the stuck-fix ladder
+  starts a fix run with the question as its input, under that ladder's own
+  bounds, as it does for the never-reported-check question. Reason: the
+  check has then judged that the maintainer is not needed, verify has no
+  agent of its own to decide anything, and the fix stage is the agent that
+  can investigate with a shell. That fix ends the approvals of the head, as
+  any fix does, and the verify after it applies AC-2 again. This needs no
+  new route and no file beyond section 4's list.
 
 - AC-6. **Draft repair does not produce repeated refusal evidence.** Given
   a real merge PUT refuses for draft, when it is diagnosed, then its first
@@ -157,22 +207,27 @@ new credential, event kind or alternative merge mode.
   is at most one draft-message merge-refused event per PR, and no
   `refusal_poll` transition is caused by that draft refusal.
 
-- AC-7. **Regressions exercise a full drive, races and restart.** Given
-  mocked GitHub responses and real repo-pair driver tests, when the root
-  suite runs, then tests cover: draft-at-verify with green and missing
-  checks; non-draft no-op; draft-at-merge; draft API refusal in body and
+- AC-7. **Regressions exercise a full drive, races and restart.** Given mocked
+  GitHub responses and real repo-pair driver tests, when the root suite runs,
+  then tests cover: draft-at-verify with green checks and with a required
+  check that has no run; a draft PR whose checks are failed, or pending with
+  every required check having a run, with no PR read and no ready operation in
+  that verify; non-draft no-op; draft-at-merge; draft API refusal in body and
   handled HTTP form; successful ready mutation and same-drive SHA-guarded
-  merge without fix/review repetition; sensitive approval-pair preservation
-  and missing-coverage routing; head movement and already-merged races;
-  ready denial/GraphQL errors/still-draft/repeated draft refusal; successful
-  ready followed by a non-draft refusal; draft-refusal claim recovery before
-  its old deadline and beyond its old ceiling; and durable event deduplication
-  and capability pause/answer/restart. Assertions inspect call order,
-  mutation variables, merge SHAs, stage runs, budgets, persisted claims,
-  history and event-store contents, not only final stage names. Prompt
-  assertions cover all four initial stage templates and both work-mode
-  resume forms, while preserving the conversation turn's no-write rule.
-  Existing non-draft refusal, conflict and head-approval tests remain in force.
+  merge without fix/review repetition; the reviews running again, both of them
+  on a sensitive diff, after a cleared draft-only episode and after an
+  answered readiness question (AC-4); the readiness question returned as
+  `decide_yourself` going to the existing fix ladder (AC-5); head movement and
+  already-merged races; ready denial/GraphQL errors/still-draft/repeated draft
+  refusal; successful ready followed by a non-draft refusal; draft-refusal
+  claim recovery before its old deadline and beyond its old ceiling; and
+  durable event deduplication and capability pause/answer/restart. Assertions
+  inspect call order, mutation variables, merge SHAs, stage runs, budgets,
+  persisted claims, history and event-store contents, not only final stage
+  names. Prompt assertions cover all four initial stage templates and both
+  work-mode resume forms, while preserving the conversation turn's no-write
+  rule. Existing non-draft refusal, conflict and head-approval tests remain in
+  force.
 
 ## 4. Interfaces and files
 
@@ -193,9 +248,10 @@ to review requirements or protected-decision enforcement.
   (AC-2 through AC-6).
 - `tools/scheduler/src/chain/machine.ts` and
   `tools/scheduler/src/chain/types.ts`: typed readiness outcomes and routing
-  to the existing capability question check/answer-to-verify path, preservation
-  of valid approvals, and removal of draft-only refusal state (AC-4, AC-5).
-  These outcomes need no new required persisted claim field.
+  to the existing capability question check/answer-to-verify path, and
+  removal of draft-only refusal state (AC-4, AC-5). The rule for reusing
+  approvals and the routes of a question that the check does not send are
+  not changed. These outcomes need no new persisted claim field.
 - `agents/stages/spec.md`, `agents/stages/design.md`,
   `agents/stages/implement.md` and `agents/stages/fix.md`: explicit no-draft
   instructions without altering scope, review or security rules (AC-1).
@@ -206,8 +262,11 @@ to review requirements or protected-decision enforcement.
   assertion for draft metadata; add draft true/false mapping, ready mutation,
   confirmed result, and error cases (AC-2, AC-3, AC-5).
 - `tools/scheduler/test/chain.test.ts`: readiness outcomes, stale draft wait
-  removal, approval coverage, capability question and answer routing without
-  issue-failure-budget consumption (AC-4, AC-5, AC-7).
+  removal, the reviews running again after a cleared draft-only episode and
+  after an answered readiness question, capability question and answer
+  routing without issue-failure-budget consumption, and the `decide_yourself`
+  and incomplete-request verdicts going to the existing fix ladder (AC-4,
+  AC-5, AC-7).
 - `tools/scheduler/test/driver-draft-pr.test.ts`: new repo-pair/mocked-API
   regressions for the driver scenarios, persistence and indexed event
   assertions in AC-2 through AC-7.
@@ -216,6 +275,14 @@ to review requirements or protected-decision enforcement.
   fixtures remain non-draft (AC-7).
 - `tools/scheduler/test/stages.test.ts`: initial and resumed prompt
   assertions, including the read-only conversation distinction (AC-1, AC-7).
+- `tools/scheduler/test/loop-slot-free-steps.test.ts` and
+  `tools/scheduler/test/helpers/loop-harness.ts`: the PR read that a green
+  verify now makes (AC-2) needs a route for the bound PR, answering open and
+  not draft. The tests of spec 346 in the first file step a verify claim from
+  pending to green over the loop harness's routes, which hold no route for a
+  single PR, so the step would throw and the claim would stay in verify. The
+  route goes into the helper, as a default for every loop test, or into that
+  test's own routes; the tests' assertions stay as they are.
 
 Searches across repository test/spec files and test directories for spec 352,
 its amended criteria, the changed source/stage file names, their imports,
@@ -224,10 +291,27 @@ existing refusal/approval tests in tools/scheduler/test/chain.test.ts and
 tools/scheduler/test/driver-merge-refusal.test.ts. The latter's non-draft
 waits and bounds remain valid and need no edit. Event-schema, reflection,
 state/schema round-trip and recorded-chain tests of spec 352 also remain
-valid: this change adds no event kind, payload shape or required claim field.
+valid: this change adds no event kind, payload shape or claim field.
 Prompt test-command assertions in tools/test-affected/test/wiring.test.ts
 and tools/scheduler/test/workspace-config.test.ts are unchanged; the new
 no-draft assertions belong in the listed stages test.
+
+The tests of verify's requests were found in two ways. By reading: spec 097
+AC-4's test in tools/scheduler/test/driver-2.test.ts (no PR read on a pending
+result whose required checks all have a run) and spec 319's test
+tools/scheduler/test/loop-20261205-incident.test.ts (the exact requests of
+every tick of a pending verify) stay true under AC-2, which adds no request
+to a pending or failed result, and tools/scheduler/test/loop-wake-on-drive-end.test.ts
+keeps its claim in a pending verify; none of the three needs an edit. Spec
+097 AC-1's one read in the no-run case is the read AC-2 uses, so its tests
+see the same requests for a PR that is not draft. By a trial of the spec
+stage on 2026-12-23: with one PR read added to `verifyEvent` before its green
+result, on the tree this spec was answered on, every test file under
+tools/scheduler/ was run once, and the only failures the read caused were
+those of the loop-slot-free-steps file listed above. The driver harness's
+routes already answer the PR read, which the merge step makes today. The
+trial shows which existing tests reach a green verify without a PR route;
+it is not a result for the tree the implementation leaves.
 
 ## 5. Verification
 
