@@ -1484,3 +1484,253 @@ async fn read_loop(
         }
     }
 }
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::task::Poll;
+    use tokio::sync::oneshot;
+
+    type HelloReply = Result<Welcome, StoreError>;
+
+    #[derive(Default)]
+    struct GatedStore {
+        replies: Mutex<VecDeque<oneshot::Receiver<HelloReply>>>,
+    }
+
+    impl GatedStore {
+        fn gate(&self) -> oneshot::Sender<HelloReply> {
+            let (tx, rx) = oneshot::channel();
+            self.replies.lock().unwrap().push_back(rx);
+            tx
+        }
+    }
+
+    impl BoardStore for GatedStore {
+        fn hello<'a>(&'a self, _: &'a BoardKey, _: &'a Hello) -> BoxFuture<'a, HelloReply> {
+            let rx = self.replies.lock().unwrap().pop_front().expect("a hello gate");
+            Box::pin(async move { rx.await.expect("the test replies") })
+        }
+        fn reset_sent<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<(), StoreError>> {
+            unreachable!("reset writes happen after the scoped phase")
+        }
+        fn zone<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
+            unreachable!()
+        }
+        fn applied<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<Option<Applied>, StoreError>> {
+            unreachable!()
+        }
+        fn read_frames<'a>(&'a self, _: &'a BoardKey, _: &'a str, _: u64, _: u64) -> BoxFuture<'a, Result<Bytes, StoreError>> {
+            unreachable!()
+        }
+    }
+
+    fn key(n: u64) -> BoardKey {
+        // Distinct beyond 256 keys, exercising all bytes rather than a truncated counter.
+        let mut key = [0; 65];
+        key[0] = 4;
+        for (i, chunk) in key[1..].chunks_exact_mut(8).enumerate() {
+            chunk.copy_from_slice(&n.wrapping_add(i as u64).to_le_bytes());
+        }
+        key
+    }
+
+    fn hello() -> Hello {
+        Hello {
+            assets: None,
+            firmware_version: "test".into(),
+            panel: Panel { width: 64, height: 32 },
+        }
+    }
+
+    fn welcome() -> HelloReply {
+        Ok(Welcome::Board {
+            id: "board".into(),
+            name: Some("Kitchen".into()),
+            applied: None,
+            zone: Zone { timezone: "UTC".into(), rule: "UTC0".into() },
+        })
+    }
+
+    fn announce(relay: &Relay, key: &BoardKey) {
+        let _ = relay.notify_applied(key);
+        let _ = relay.notify_timezone(key);
+        let _ = relay.release(key);
+    }
+
+    #[test]
+    fn offline_announcements_retain_no_keys_or_capacity() {
+        let relay = Relay::new(Arc::new(GatedStore::default()), RelayConfig::default());
+        for n in 0..4096 {
+            let key = key(n);
+            assert!(!relay.notify_applied(&key));
+            assert!(!relay.notify_timezone(&key));
+            assert!(!relay.release(&key));
+        }
+        let boards = relay.boards();
+        assert!(boards.handshakes.is_empty());
+        assert_eq!(boards.handshakes.capacity(), 0);
+    }
+
+    #[test]
+    fn scoped_records_follow_simultaneous_keys_not_key_history() {
+        let relay = Relay::new(Arc::new(GatedStore::default()), RelayConfig::default());
+        for n in 0..4096 {
+            let key = key(n);
+            let owner = PendingHello::begin(&relay, key);
+            announce(&relay, &key);
+            {
+                let boards = relay.boards();
+                assert_eq!(boards.handshakes.len(), 1);
+                assert_eq!(boards.handshakes[&key].owners, 1);
+                assert_eq!(boards.handshakes[&key].generations, Generations { applies: 1, releases: 1, timezones: 1 });
+                assert!(boards.handshakes.capacity() <= 7, "only one simultaneous key");
+            }
+            drop(owner);
+            assert!(relay.boards().handshakes.is_empty());
+        }
+        let active: Vec<_> = (5000..5003).map(|n| PendingHello::begin(&relay, key(n))).collect();
+        let capacity = {
+            let extra = PendingHello::begin(&relay, key(6000));
+            let capacity = relay.boards().handshakes.capacity();
+            drop(extra);
+            capacity
+        };
+        for n in 10000..14096 {
+            let k = key(n);
+            announce(&relay, &k); // Unrelated idle notifications must not allocate.
+            let owner = PendingHello::begin(&relay, k);
+            let second = PendingHello::begin(&relay, k);
+            announce(&relay, &k);
+            assert_eq!(relay.boards().handshakes[&k].owners, 2);
+            drop(owner);
+            assert_eq!(relay.boards().handshakes[&k].owners, 1);
+            drop(second);
+            let boards = relay.boards();
+            assert_eq!(boards.handshakes.len(), 3);
+            assert!(boards.handshakes.keys().all(|k| (5000..5003).any(|n| *k == key(n))));
+            assert_eq!(boards.handshakes.capacity(), capacity);
+        }
+        drop(active);
+        assert!(relay.boards().handshakes.is_empty());
+        let fresh = PendingHello::begin(&relay, key(0));
+        assert_eq!(fresh.seen, Generations::default());
+        drop(fresh);
+        assert!(relay.boards().handshakes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn actual_handshake_phase_cleans_up_every_exit() {
+        for exit in ["registered", "error", "released", "race", "cancel"] {
+            let store = Arc::new(GatedStore::default());
+            let relay = Relay::new(store.clone(), RelayConfig::default());
+            let k = key(1);
+            let hello = hello();
+            let reply = store.gate();
+            let mut phase = Box::pin(relay.authenticated_hello(&k, &hello));
+            assert!(matches!(futures_util::poll!(&mut phase), Poll::Pending));
+            assert_eq!(relay.boards().handshakes[&k].owners, 1, "{exit}");
+            if exit == "cancel" {
+                drop(phase);
+            } else {
+                if exit == "race" {
+                    assert!(!relay.release(&k));
+                }
+                reply.send(match exit {
+                    "error" => Err(StoreError("failed hello".into())),
+                    "released" => Ok(Welcome::Released),
+                    _ => welcome(),
+                }).unwrap();
+                let result = phase.await;
+                match exit {
+                    "registered" => assert!(result.unwrap().is_some()),
+                    "error" => assert!(result.is_err()),
+                    _ => assert!(result.unwrap().is_none()),
+                }
+            }
+            assert!(relay.boards().handshakes.is_empty(), "{exit}");
+            assert_eq!(relay.is_connected(&k), exit == "registered");
+            // Reusing the key starts independently, even after a release or cancellation.
+            let reply = store.gate();
+            reply.send(welcome()).unwrap();
+            let registration = relay.authenticated_hello(&k, &hello).await.unwrap().unwrap();
+            assert!(!registration.push.wanted.load(Ordering::SeqCst));
+            assert!(!registration.time.wanted.load(Ordering::SeqCst));
+            assert!(relay.boards().handshakes.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn overlapping_hellos_keep_independent_snapshots_in_either_completion_order() {
+        for older_first in [true, false] {
+            for cancel_first in [true, false] {
+                let store = Arc::new(GatedStore::default());
+                let relay = Relay::new(store.clone(), RelayConfig::default());
+                let k = key(1);
+                let hello = hello();
+                let old_reply = store.gate();
+                let mut old = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut old), Poll::Pending));
+                assert!(!relay.notify_applied(&k));
+                assert!(!relay.notify_timezone(&k));
+                let new_reply = store.gate();
+                let mut new = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut new), Poll::Pending));
+                assert_eq!(relay.boards().handshakes[&k].owners, 2);
+                let (first, last, first_reply, last_reply) = if older_first {
+                    (old, new, old_reply, new_reply)
+                } else {
+                    (new, old, new_reply, old_reply)
+                };
+                if cancel_first {
+                    drop(first);
+                } else {
+                    first_reply.send(welcome()).unwrap();
+                    let registered = first.await.unwrap().unwrap();
+                    assert_eq!(registered.push.wanted.load(Ordering::SeqCst), older_first);
+                    assert_eq!(registered.time.wanted.load(Ordering::SeqCst), older_first);
+                }
+                {
+                    let boards = relay.boards();
+                    let pending = &boards.handshakes[&k];
+                    assert_eq!(pending.owners, 1);
+                    assert_eq!(pending.generations.applies, 1);
+                    assert_eq!(pending.generations.timezones, 1);
+                }
+                last_reply.send(welcome()).unwrap();
+                let registered = last.await.unwrap().unwrap();
+                assert_eq!(registered.push.wanted.load(Ordering::SeqCst), !older_first);
+                assert_eq!(registered.time.wanted.load(Ordering::SeqCst), !older_first);
+                assert!(relay.boards().handshakes.is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn overlapping_release_survives_either_owners_cleanup() {
+        for cancel_old in [true, false] {
+            let store = Arc::new(GatedStore::default());
+            let relay = Relay::new(store.clone(), RelayConfig::default());
+            let k = key(1);
+            let hello = hello();
+            let old_reply = store.gate();
+            let mut old = Box::pin(relay.authenticated_hello(&k, &hello));
+            assert!(matches!(futures_util::poll!(&mut old), Poll::Pending));
+            assert!(!relay.release(&k));
+            let new_reply = store.gate();
+            let mut new = Box::pin(relay.authenticated_hello(&k, &hello));
+            assert!(matches!(futures_util::poll!(&mut new), Poll::Pending));
+            if cancel_old {
+                drop(old);
+                new_reply.send(welcome()).unwrap();
+                assert!(new.await.unwrap().is_some(), "new snapshot is after release");
+            } else {
+                drop(new);
+                old_reply.send(welcome()).unwrap();
+                assert!(old.await.unwrap().is_none(), "old snapshot must still see release");
+            }
+            assert!(relay.boards().handshakes.is_empty());
+        }
+    }
+}
