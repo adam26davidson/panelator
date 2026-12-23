@@ -231,9 +231,15 @@ export async function chainWorld(opts: {
   const comments: MockComment[] = [];
   const secondComments: MockComment[] = [];
   /** Spec 060: what a commit's required `test` check reports; green unless a test sets it. */
-  let checkFor: (sha: string) => { status: string; conclusion: string | null } = () => ({ status: "completed", conclusion: "success" });
+  type CheckReport = { status: string; conclusion: string | null; completed_at?: string | null };
+  let checkFor: (sha: string) => CheckReport = () => ({ status: "completed", conclusion: "success" });
   const rerequested: number[] = [];
   const rerunFailedJobs: number[] = [];
+  /** Spec 398: the workflow runs asked to re-run whole, and the status the mock answers (202 unless a test sets another). */
+  const reruns: number[] = [];
+  let rerunStatus = 202;
+  /** Spec 398: the check-run id and workflow run the one check run on origin main's head names; default as for every sha. */
+  let mainRun: { id: number; run: number } | null = null;
   const prComments: { pr: number; body: string }[] = [];
   const prs = new Map<number, MockPr>();
   const addedByPr = new Map<number, string[]>();
@@ -388,8 +394,13 @@ export async function chainWorld(opts: {
     },
     {
       method: "GET", path: /^\/repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/,
-      reply: (m) => ({ body: { total_count: 1, check_runs: [{ id: 41, name: "test", details_url: "https://github.com/o/r/actions/runs/500/job/600", ...checkFor(m[1]) }] } }),
+      reply: (m) => {
+        const onMain = mainRun !== null && git(pair.origin, "rev-parse", "main").trim() === m[1];
+        const ids = onMain ? mainRun! : { id: 41, run: 500 };
+        return { body: { total_count: 1, check_runs: [{ id: ids.id, name: "test", details_url: `https://github.com/o/r/actions/runs/${ids.run}/job/600`, ...checkFor(m[1]) }] } };
+      },
     },
+    { method: "POST", path: /^\/repos\/o\/r\/actions\/runs\/(\d+)\/rerun$/, reply: (m) => { reruns.push(Number(m[1])); return rerunStatus === 202 ? { status: 201, body: {} } : { status: rerunStatus, body: { message: "mock: refused" } }; } },
     { method: "POST", path: /^\/repos\/o\/r\/actions\/runs\/(\d+)\/rerun-failed-jobs$/, reply: (m) => { rerunFailedJobs.push(Number(m[1])); return { status: 201, body: {} }; } },
     { method: "POST", path: /^\/repos\/o\/r\/check-runs\/(\d+)\/rerequest$/, reply: (m) => { rerequested.push(Number(m[1])); return { status: 201, body: {} }; } },
     // Spec 229 AC-1: the job's steps; the failed one is named on the chain.transition of a failed check.
@@ -428,13 +439,17 @@ export async function chainWorld(opts: {
 
   return {
     harnessProbes,deps,scheduler,pair, paths, cfg, gh, filed, adapter, notifications, clears, logs, labels, labelLog, comments, prComments, prs, addedByPr, mergeRequests,
-    rerequested, rerunFailedJobs,
+    rerequested, rerunFailedJobs, reruns,
     /** Spec 352: refuse the next `n` merge PUTs, reporting `state` as the PR's `mergeable_state`. */
     refuseMerges(n: number, state: string) { refusals = n; mergeableState = state; },
     /** Spec 352: what `mergeable_state` is from now on. */
     setMergeableState(state: string) { mergeableState = state; },
     /** Spec 060: what each commit's `test` check reports from now on. */
-    setChecks(fn: (sha: string) => { status: string; conclusion: string | null }) { checkFor = fn; },
+    setChecks(fn: (sha: string) => CheckReport) { checkFor = fn; },
+    /** Spec 398: the check run on origin main's head gets its own id and workflow run. */
+    setMainRun(id: number, run: number) { mainRun = { id, run }; },
+    /** Spec 398: the status the mock answers a whole-run re-run with. */
+    setRerunStatus(status: number) { rerunStatus = status; },
     /** Spec 060: a commit on origin's main (as a merge of another PR would be) touching `files`; the new head. */
     moveMain(files: Record<string, string>): string {
       git(side, "fetch", "-q", "origin");
