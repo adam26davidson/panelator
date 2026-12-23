@@ -203,7 +203,7 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock"] for a in ("--module", f"{n}={wasm}")]
+            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "conf-text", "conf-motion"] for a in ("--module", f"{n}={wasm}")]
             subprocess.run(args + modules, check=True)
             with open(out, encoding="utf-8") as handle:
                 self.assertNotIn("panelator-test", handle.read())
