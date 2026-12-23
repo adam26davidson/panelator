@@ -93,7 +93,8 @@ export function parseHexFont(text: string): Font {
 /** The text of a font file's bytes: gzip (it starts `0x1f 0x8b`) is gunzipped first, any others are decoded as they are. */
 export async function fontText(bytes: Uint8Array): Promise<string> {
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const body = new Response(bytes as BodyInit).body as ReadableStream;
+    const stream = body.pipeThrough(new DecompressionStream("gzip") as ReadableWritablePair);
     return new TextDecoder().decode(await new Response(stream).arrayBuffer());
   }
   return new TextDecoder().decode(bytes);

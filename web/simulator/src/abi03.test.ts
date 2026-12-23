@@ -590,7 +590,7 @@ describe("scene files of 0.2 and 0.3 (AC-11)", () => {
   it("accepts 0.1, 0.2 and 0.3 and refuses another abi", () => {
     expect(readScene(scene("0.1")).abi).toBe("0.1");
     expect(readScene(scene("0.2")).abi).toBe("0.2");
-    expect(readScene(scene("0.3", { store: { a: "b" } })).placements[0]?.store).toEqual({ a: "b" });
+    expect(readScene(scene("0.3", { store: { a: "b" } })).placements[0]?.initialStore).toEqual({ a: "b" });
     refused(scene("0.4"), "abi");
     refused(scene("1.0"), "abi");
   });

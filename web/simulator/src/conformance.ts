@@ -32,8 +32,8 @@ export interface ConformanceScene {
     opacity: number;
     config: Record<string, unknown>;
     seed: number;
-    /** The store the placement starts with (a scene of ABI 0.3). */
-    store?: Record<string, string>;
+    /** The `store` of the scene file: what the placement starts with (a scene of ABI 0.3). */
+    initialStore?: Record<string, string>;
   }[];
 }
 
@@ -173,7 +173,7 @@ export function readScene(json: unknown): ConformanceScene {
         opacity: int(e.opacity, `${p}.opacity`, 0, 255),
         config: config as Record<string, unknown>,
         seed,
-        ...(store ? { store } : {}),
+        ...(store ? { initialStore: store } : {}),
       };
     }),
   };
@@ -240,11 +240,11 @@ export async function runConformance(
     },
     ...(options.onLog ? { onLog: options.onLog } : {}),
     assets,
-    placements: scene.placements.map(({ store, ...p }) => ({
+    placements: scene.placements.map(({ initialStore, ...p }) => ({
       ...p,
       module: loaded.get(p.module) as LoadedModule,
       name: p.module,
-      ...(scene.abi === "0.3" ? { store: createStore(store ?? {}) } : {}),
+      ...(scene.abi === "0.3" ? { store: createStore(initialStore ?? {}) } : {}),
     })),
     environment: profileEnvironment(scene),
   });

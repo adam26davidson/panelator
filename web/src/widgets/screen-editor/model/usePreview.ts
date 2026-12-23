@@ -21,16 +21,16 @@ function useDebounced<T>(value: T, ms: number): T {
 async function build(config: ScreenConfig, environment: Environment): Promise<Scene | null> {
   const scene = screenScene(config, MODULE_TABLE);
   if (scene.placements.length === 0) return null;
-  const [fonts, ...modules] = await Promise.all([
-    loadFonts(),
-    ...scene.placements.map((p) => {
+  const modules = await Promise.all(
+    scene.placements.map((p) => {
       const row = MODULE_TABLE.find((r) => r.file === `${p.module}.wasm`);
       return loadRow(row as NonNullable<typeof row>);
     }),
-  ]);
+  );
+  const fonts = await loadFonts(modules);
   return createScene({
     panel: scene.panel,
-    fonts: fonts as Awaited<ReturnType<typeof loadFonts>>,
+    fonts,
     assets: [],
     placements: scene.placements.map((p, i) => ({ ...p, name: p.module, module: modules[i] as never })),
     environment,
