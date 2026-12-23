@@ -3452,7 +3452,10 @@ describe("chain: a checked waiting plan (spec 391)", () => {
         decidedQuestion: q, decideInput: "choose", blocked: { on: null, since: null, check: null, main_sha: null, blocks: 2 } });
       const settled = { ...state, rescueRun: false, rescueFirstRun: false, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
         recordIds: [], recordKind: null, decideInput: null, decidedQuestion: null };
-      expect(transition(state, { type: "stage_ok", stage: "plan", result, wait })).toEqual(blockOnIssues(settled, "plan", { ...wait, reason: result.reason }));
+      const expected = blockOnIssues(settled, "plan", { ...wait, reason: result.reason });
+      // The existing successful-answer wrapper replies before the stage's own actions.
+      expected.actions.unshift({ type: "thread_reply", text: "Done: continuing with your answer" });
+      expect(transition(state, { type: "stage_ok", stage: "plan", result, wait })).toEqual(expected);
     });
   }
   it("preserves checked exclusions in the existing helper's reason", () => {
