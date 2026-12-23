@@ -240,6 +240,23 @@ describe("the content, the scroll and the fade (AC-4 to AC-6)", () => {
     const ok = await mk([16, 16]);
     for (let t = 0; t <= 6; t++) ok.step();
     expect(lit(ok)).toBe(0);
+    const drawn = await sceneOf({ width: 16, height: 16 }, [
+      {
+        width: 16,
+        height: 16,
+        spec: {
+          ...v3,
+          hz: 60,
+          width: 16,
+          height: 16,
+          init: call("layer_scroll", 60, 0),
+          update: atTick(5, [...call("layer_content", 16, 16), ...call("draw_pixel", 0, 0, WHITE)]),
+        },
+      },
+    ]);
+    for (let t = 0; t <= 8; t++) drawn.step();
+    expect(lit(drawn)).toBe(1);
+    expect(bitmap(drawn)[0]?.[0]).toBe(1);
     const lvl = await sceneOf({ width: 1, height: 1 }, [
       {
         width: 1,
