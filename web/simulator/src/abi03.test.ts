@@ -37,13 +37,26 @@ describe("parseHexFont and fontText (AC-2)", () => {
     const a = f.glyphs.get(0x41);
     expect(a?.advance).toBe(8);
     expect(a?.rows).toHaveLength(8);
-    const line = hex.split("\n").find((l) => l.length === 6 + 32 + 1 - 1 && l.includes(":"));
-    const wide = hex.split("\n").find((l) => (l.split(":")[1] ?? "").length === 32) as string;
-    expect(wide).toBeDefined();
-    const g = f.glyphs.get(Number.parseInt(wide.split(":")[0] as string, 16));
+    const rowsOf = (digits: string): number[][] =>
+      Array.from({ length: 8 }, (_, r) => {
+        const w = digits.length / 16;
+        return Array.from({ length: w }, (_, b) =>
+          Number.parseInt(digits.slice((r * w + b) * 2, (r * w + b) * 2 + 2), 16),
+        );
+      });
+    const lineOf = (cp: number): string =>
+      hex.split("\n").find((l) => Number.parseInt(l.split(":")[0] as string, 16) === cp && l.includes(":")) as string;
+    expect(a?.rows.map((r) => [...r])).toEqual(rowsOf(lineOf(0x41).split(":")[1] as string));
+    expect(a?.rows.map((r) => [...r])).toEqual(rowsOf("183C66667E666600"));
+    // the file's one 16-wide glyph (U+0000) is blank; a synthetic row set tells the byte order
+    const g0 = f.glyphs.get(0);
+    expect(g0?.advance).toBe(16);
+    expect(g0?.rows.map((r) => [...r])).toEqual(rowsOf(lineOf(0).split(":")[1] as string));
+    const digits = "0102030405060708090A0B0C0D0E0F10";
+    const g = parseHexFont(`0100:${digits}\n`).glyphs.get(0x100);
     expect(g?.advance).toBe(16);
-    expect(g?.rows[0]).toHaveLength(2);
-    expect(line === undefined || typeof line === "string").toBe(true);
+    expect(g?.rows.map((r) => [...r])).toEqual(rowsOf(digits));
+    expect(g?.rows[1]).toEqual(Uint8Array.of(0x03, 0x04));
   });
   it("refuses a line of another form, naming its number", () => {
     for (const bad of ["0041:ABC", "41 00", "0041:00000000000000000000000000000000000"]) {
@@ -103,6 +116,36 @@ describe("fonts 3 and 4 (AC-3)", () => {
       },
     ]);
     expect(results(s, 3)).toEqual([-1, -1, -1]);
+  });
+  it("a 0.1 module sees fonts 3 and 4 as unknown ids although the scene has them", async () => {
+    const module = await loadModule(
+      assemble({
+        data,
+        init: [
+          ...emit(0, callv("draw_text", 3, 0, 0, 16, 4, WHITE)),
+          ...emit(1, callv("text_width", 3, 16, text.length)),
+          ...emit(2, callv("font_height", 4)),
+        ],
+      }),
+    );
+    const s = await createScene({
+      panel: { width: 8, height: 1 },
+      fonts: { ...fonts, ...fonts34() },
+      assets: [],
+      placements: [{ module, x: 0, y: 0, width: 8, height: 1, z: 0, opacity: 255 }],
+      environment: fixedEnv(),
+    });
+    expect(results(s, 3)).toEqual([-1, -1, -1]);
+  });
+  it("U+1F600 draws nothing in font 3", async () => {
+    const s = await sceneOf({ width: 32, height: 16 }, [
+      { width: 32, height: 16, spec: { ...v3, data, init: call("draw_text", 3, 0, 0, 96, 4, WHITE) } },
+    ]);
+    expect(
+      bitmap(s)
+        .flat()
+        .some((v) => v === 1),
+    ).toBe(false);
   });
   it("draws Unifont and Unscii-8 glyphs", async () => {
     const s = await sceneOf({ width: 16, height: 8 }, [
@@ -168,6 +211,75 @@ describe("the content, the scroll and the fade (AC-4 to AC-6)", () => {
       },
     ]);
     expect(results(big, 2)).toEqual([0, -1]);
+  });
+
+  it("a successful layer_content clears the content, position and speed and keeps the level; a refusal changes nothing", async () => {
+    const mk = (size: [number, number]) =>
+      sceneOf({ width: 16, height: 16 }, [
+        {
+          width: 16,
+          height: 16,
+          spec: {
+            ...v3,
+            hz: 60,
+            width: 16,
+            height: 16,
+            init: [...call("draw_pixel", 0, 0, WHITE), ...call("layer_scroll", 60, 0)],
+            update: atTick(5, call("layer_content", size[0], size[1])),
+          },
+        },
+      ]);
+    const lit = (s: Scene) =>
+      bitmap(s)
+        .flat()
+        .filter((v) => v === 1).length;
+    const refused = await mk([15, 16]);
+    for (let t = 0; t <= 6; t++) refused.step();
+    expect(lit(refused)).toBe(1);
+    expect(bitmap(refused)[0]?.[6]).toBe(1);
+    const ok = await mk([16, 16]);
+    for (let t = 0; t <= 6; t++) ok.step();
+    expect(lit(ok)).toBe(0);
+    const lvl = await sceneOf({ width: 1, height: 1 }, [
+      {
+        width: 1,
+        height: 1,
+        spec: {
+          ...v3,
+          hz: 0,
+          width: 1,
+          height: 1,
+          init: [...call("layer_fade", 128, 0), ...call("layer_content", 1, 1), ...call("draw_fill", WHITE)],
+        },
+      },
+    ]);
+    lvl.step(0);
+    expect(lvl.frame[0]).toBe(128);
+  });
+
+  it("clamps a speed to 4096, and a call with the clamped speed in force changes nothing", async () => {
+    const at60 = async (vx: number, extra: number[] = []) => {
+      const s = await sceneOf({ width: 128, height: 1 }, [
+        {
+          width: 128,
+          height: 1,
+          spec: {
+            ...v3,
+            hz: 60,
+            width: 128,
+            height: 1,
+            init: [...call("draw_pixel", 0, 0, WHITE), ...call("layer_scroll", vx, 0)],
+            update: extra,
+          },
+        },
+      ]);
+      for (let t = 0; t <= 60; t++) s.step();
+      return bitmap(s)[0] as number[];
+    };
+    const clamped = await at60(4096);
+    expect(await at60(10000)).toEqual(clamped);
+    expect(await at60(-10000)).toEqual(await at60(-4096));
+    expect(await at60(4096, atTick(10, call("layer_scroll", 5000, 0)))).toEqual(clamped);
   });
 
   const scrolled = (vx: number, vy: number, extra: number[] = [], hz = 0) =>
@@ -363,6 +475,29 @@ describe("the store (AC-7, AC-8)", () => {
       },
     ]);
     expect(results(t, 2)).toEqual([-4, 0]);
+  });
+  it("checks kv_set in order: range, key (-2), length (-3), caps (-4)", async () => {
+    const full = createStore({ a: "x".repeat(1024), b: "x".repeat(1024), c: "x".repeat(1024), d: "x".repeat(1020) });
+    const s = await sceneOf({ width: 4, height: 1 }, [
+      {
+        width: 4,
+        height: 1,
+        store: full,
+        spec: {
+          ...v3,
+          data: [
+            { offset: 16, bytes: bytes("e") },
+            { offset: 24, bytes: [0x20] },
+          ],
+          init: [
+            ...emit(0, callv("kv_set", 24, 1, 1000, 1025)),
+            ...emit(1, callv("kv_set", 16, 1, 1000, 1025)),
+            ...emit(2, callv("kv_set", 16, 1, 1000, 1)),
+          ],
+        },
+      },
+    ]);
+    expect(results(s, 3)).toEqual([-2, -3, -4]);
   });
   it("a range outside the memory traps, for each function, before anything else", async () => {
     const trap = (body: number[]) =>
