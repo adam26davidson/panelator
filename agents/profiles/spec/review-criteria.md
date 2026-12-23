@@ -46,6 +46,12 @@
 8. When the PR adds or changes a design's `## Children`, the breakdown fits the design: every part of the
    design is covered by one child, no two children cover the same part, each planned child's brief is enough
    to write a spec from, and each `after:` is justified by the design.
+   A split (a `README.md` and no `spec.md` in the spec's directory) takes the form its parent design gives.
+   Where the parent is a file under `docs/designs/` whose text rules a nested sub-design out for its
+   children, the PR writes sibling planned bullets in that parent and no sub-design, none of them recording
+   the split issue's number, and each sibling `after:` that named the split child names the new bullets it
+   waits on. Otherwise the PR lists a sub-design in the parent with `(issue #<n>)`. The other form is a
+   finding under this criterion.
 9. The interfaces and files section names every sensitive path (per `agents/sensitive-paths.txt`) that the
    spec's acceptance criteria, interfaces and verification have the implementation change or add, tests,
    fixtures and helpers included, each as a backticked repo-relative path or as a backticked directory

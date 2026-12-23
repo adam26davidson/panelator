@@ -2126,6 +2126,50 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       expect(merges).toEqual([expect.objectContaining({ issue: 7, pr: 12, cls: "debt", work: "system" })]);
     }, 60_000);
 
+    it("accepts a flat split, sibling planned bullets in the parent design and no sub-design (spec 388 AC-7)", async () => {
+      const bullet = (slug: string, extra = "", issue = "") => `- planned: ${slug}\n  title: ${slug.toUpperCase()}\n  brief: Part ${slug}.\n${issue}${extra}`;
+      const before = `Parent: docs/delivery-system-design.md\n\n## Children\n\n${bullet("a", "", "  issue: #7\n")}${bullet("b", "  after: a\n")}`;
+      const after = `Parent: docs/delivery-system-design.md\n\n## Children\n\n${bullet("a1")}${bullet("a2")}${bullet("b", "  after: a1, a2\n")}`;
+      const flatFiles = { "docs/designs/build.md": after, "specs/011-split/README.md": "This spec was split: see docs/designs/build.md (a1, a2).\n" };
+      const base = { ...withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md"), "docs/designs/build.md": before };
+
+      // (a) the spec-track scope accepts the PR.
+      let wt = "";
+      const edit = (run: StageRun) => ({ verdict: "revised", spec_path: "specs/011-split/spec.md", pr_number: 12, head_sha: commitIn(run.worktree, flatFiles, "spec work: a flat split") });
+      const scope = await setup(() => ({ spec: [edit], fix: [] }), (sha) => ghRoutes(sha, { issueBody: "Spec: specs/011-split/spec.md", prs: { 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } } }), (_p, w) => { wt = w; }, base);
+      const sc = at(scope.claim, { stage: "spec", track: "spec", specMode: "write" });
+      await writeClaim(scope.paths, sc);
+      const sr = await step(scope.deps, sc);
+      expect(sr.claim.state.stage).not.toBe("fix");
+      expect(sr.claim.state.scopeViolations ?? 0).toBe(0);
+      expect(`${sr.claim.state.pendingFixInput ?? ""}\n${sr.claim.state.history.join("\n")}`).not.toMatch(/outside|no Parent line|not a design/);
+
+      // (b) the merge closes the issue and ends done.
+      const prepare = (pair: ReturnType<typeof repoPair>, w: string) => {
+        git(w, "checkout", "-q", "-b", "spec-7");
+        commitIn(w, flatFiles, "spec work: a flat split");
+        git(w, "push", "-q", "-u", "origin", "spec-7");
+        commitIn(pair.repo, flatFiles, "spec PR (squash)");
+        git(pair.repo, "push", "-q", "origin", "main");
+      };
+      const { deps, claim, gh, paths, sha } = await setup(() => ({}), route, prepare, base);
+      const c = at(claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: sha } });
+      await writeClaim(paths, c);
+      const w0 = watchMerges(deps, paths);
+      const r = await step(deps, c);
+      expect(r.status).toBe("ended");
+      expect(await readClaim(paths, 7)).toBeNull();
+      const w = writes(gh);
+      expect(w).toContain("PUT /repos/o/r/pulls/12/merge");
+      expect(w).toContain("DELETE /repos/o/r/git/refs/heads/spec-7");
+      expect(w.indexOf("POST /repos/o/r/issues/7/comments")).toBeLessThan(w.indexOf("PATCH /repos/o/r/issues/7"));
+      expect(w).toContain("DELETE /repos/o/r/issues/7/labels/in-progress");
+      expect(JSON.stringify(gh.calls.find((x) => x.url === "/repos/o/r/issues/7/comments")?.body)).toContain("docs/designs/build.md");
+      expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 12, cls: "debt", work: "system" })]);
+      expect(w0.stored()[0]).not.toHaveProperty("pr_type");
+      expect(w0.jsonl()).toBe(1);
+    }, 60_000);
+
     it("still reruns the spec stage without the README.md pointer, and without a design in the diff", async () => {
       for (const files of [{ "docs/designs/split.md": design }, { "specs/011-split/README.md": "pointer\n" }] as Record<string, string>[]) {
         const prepare = (pair: ReturnType<typeof repoPair>, wt: string) => {

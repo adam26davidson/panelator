@@ -34,9 +34,11 @@ implementation may edit a landed design's sources only when no render changes
 and the spec names each file; a type-only fix that the design type check needs
 (spec 298) may instead be listed by the plan alone. The issue that carries a
 spec links it
-with a body line `Spec: specs/NNN-slug/spec.md`. A spec split into a sub-design
+with a body line `Spec: specs/NNN-slug/spec.md`. A spec split into several
 keeps its directory with a `README.md` pointer and no `spec.md`, so its number
-is not reused.
+is not reused; the split is a sub-design or, where the parent design rules a
+nested sub-design out for its children, sibling planned bullets in that parent
+(spec 388).
 
 A spec derived from its parent design needs no maintainer approval of its
 own (delivery-system design section 11, spec 006). Every spec carries a
