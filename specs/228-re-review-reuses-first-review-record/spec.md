@@ -146,7 +146,7 @@ reading and reasoning through the whole pull request again.
   there. The sentence that the result has exactly five fields names `criteria`
   as the sixth, and the result line shows it.
 
-- **AC-2. The result schema accepts the record and nothing looser.**
+- **AC-2. Amended by [407-review-result-repaired-in-session](../407-review-result-repaired-in-session/spec.md) AC-1: on a review handed no record, an entry missing only `carried` is given `carried: false` before the result is validated. The result schema accepts the record and nothing looser.**
   Given `schemas/scheduler/review-result.json`, when a result is validated,
   then `criteria` is optional; when present it is an array of objects with
   exactly the four fields of AC-1, all required: `criterion` matching

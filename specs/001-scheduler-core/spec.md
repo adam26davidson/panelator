@@ -151,7 +151,7 @@ fake harness and a mocked GitHub API unless marked (real).
   `is_error` or a non-zero exit, or a `stream-json` init event with non-empty
   `plugin_errors` or `mcp_server_errors`, then the run is recorded as failed
   with the reason.
-- AC-22. Given a stage that exits without writing its result file, or writes
+- AC-22. Amended by [407-review-result-repaired-in-session](../407-review-result-repaired-in-session/spec.md) AC-1: a review result handed no re-review record is validated after `carried: false` is filled into each `criteria` entry that lacks it. Given a stage that exits without writing its result file, or writes
   one that fails schema validation, then the run is recorded as failed with
   `result: invalid` and the validation errors.
 - AC-23. Given a run that hits `timeout`, when the process is killed, then no
