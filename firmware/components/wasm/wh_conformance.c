@@ -86,8 +86,10 @@ static uint32_t run_scene(run_t* run) {
   for (size_t captured = 0; captured < table->tick_count; captured++) {
     for (; tick <= table->ticks[captured]; tick++) {
       wh_scene_step(scene, tick);
-      wh_scene_compose(scene, &fb);
     }
+    /* Only a captured tick is composed: a frame is a function of the layers and the tick the scene was last stepped
+       at, so the frames between change no hash, and composing them made the boot some seconds longer. */
+    wh_scene_compose(scene, &fb);
     char hex[PC_SHA256_HEX];
     pc_sha256_hex(fb.pixels, bytes, hex);
     char line[LINE_BYTES];
