@@ -1,6 +1,7 @@
 import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow, type WindowDrift } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
-import type { OpenAIUsageState } from './openai-usage.ts';
+import { collectOpenAICosts, learnOpenAI, OPENAI_WINDOWS, openAIUsable, type OpenAIUsageState } from './openai-usage.ts';
+import { readOpenAIUsage, validateReading, type OpenAIReader, type OpenAIReading, type OpenAIReadResult } from './openai-reader.ts';
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Judgement } from "../adapters/types.ts";
@@ -26,6 +27,7 @@ export interface Limit {
   reason: string;
   hit_at: string;
   run_id: string;
+  openai_report?: { read_at: string; windows: { duration: number; resetsAt: number }[] };
 }
 export type QuotaWindow = EvidenceWindow;
 /** Spec 260 AC-1: a Claude run in flight, keyed `<what>|<stage>`. `confirmed` is set by the runner's write. */
@@ -162,6 +164,116 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
     await writeBook(paths, book);
     return out;
   });
+}
+
+export interface OpenAIContext {
+  reader?: OpenAIReader;
+  now?: () => Date;
+  log?: Log;
+}
+export interface OpenAIRefreshOptions extends OpenAIContext {
+  mode: 'tick' | 'launch' | 'force';
+  intervalMs?: number;
+  /** A failed run must not consume an attempt initiated before it ended. */
+  after?: string;
+  /** A run-owned observation emits its own event and log through the runner. */
+  runId?: string;
+}
+const openAIRefreshes = new Map<string, { started: number; promise: Promise<OpenAIReadResult> }>();
+
+function sourceState(state: OpenAIUsageState, reason: OpenAIUsageState['reason'], log: Log): void {
+  const source = reason ? 'fallback' : 'usable';
+  if (state.source !== source || state.reason !== reason) log({ kind: 'quota-openai-source', provider: 'openai', state: source, ...(reason ? { reason } : {}) });
+  state.source = source;
+  if (reason) state.reason = reason; else delete state.reason;
+}
+
+function fullOpenAILimit(reading: OpenAIReading, runId = ''): Limit | null {
+  const windows = OPENAI_WINDOWS.map(k => reading[k]).filter(w => w.usedPercent >= 100).map(w => ({ duration: w.windowDurationMins, resetsAt: w.resetsAt }));
+  if (!windows.length) return null;
+  return { key: 'pi:openai', scope: 'unknown', source: 'stated', resets_at: new Date(Math.max(...windows.map(w => w.resetsAt)) * 1000).toISOString(), reason: 'OpenAI reported subscription usage full', hit_at: reading.at, run_id: runId, openai_report: { read_at: reading.at, windows } };
+}
+
+/** Subprocess and usage I/O run outside the existing atomic book transaction. Errors are fail-open. */
+export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshOptions): Promise<OpenAIReadResult> {
+  const clock = opts.now ?? (() => new Date());
+  const log: Log = r => { try { (opts.log ?? (x => new ServiceLog(paths.serviceLog).write(x)))(r); } catch { /* diagnostics cannot prevent a launch */ } };
+  try {
+    const ongoing = openAIRefreshes.get(paths.quota);
+    if (ongoing && (!opts.after || ongoing.started >= Date.parse(opts.after))) return await ongoing.promise;
+    if (ongoing) {
+      // Do not reuse a pre-completion report for a failed run. The old attempt is already bounded.
+      await ongoing.promise;
+      return refreshOpenAIUsage(paths, { ...opts, after: undefined });
+    }
+    const started = clock();
+    // Install the shared promise synchronously, before any book read yields to a second caller.
+    const promise = (async (): Promise<OpenAIReadResult> => {
+      const previous = await readBook(paths);
+      const s = previous.openai_usage;
+      const interval = opts.intervalMs ?? DEFAULT_QUOTA_PARAMS.openaiUsageIntervalMs!;
+      const age = s?.reading ? started.getTime() - Date.parse(s.reading.at) : Infinity;
+      if (opts.mode === 'tick' && s?.attempted_at && started.getTime() - Date.parse(s.attempted_at) < interval) return { ok: false, reason: 'timeout' };
+      if (opts.mode === 'tick' && age < interval) return s?.reading ? { ok: true, reading: s.reading } : { ok: false, reason: 'shape' };
+      if (opts.mode === 'launch' && openAIUsable(s, started) && age <= 30_000) return { ok: true, reading: s!.reading! };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let result: OpenAIReadResult;
+      let costs: UsageRecord[] = [];
+      let evidenceOK = true;
+      try {
+        const attempt = Promise.all([
+          (opts.reader ?? readOpenAIUsage)(),
+          collectOpenAICosts(paths.usage).catch(() => { evidenceOK = false; return []; }),
+        ]);
+        const got = await Promise.race([attempt, new Promise<null>(r => { timer = setTimeout(() => r(null), 3000); })]);
+        if (!got) result = { ok: false, reason: 'timeout' };
+        else {
+          costs = got[1]; result = got[0];
+          if (result.ok) {
+            // Sanitize injected readers too; never persist an object's extra properties.
+            const r = validateReading({ rateLimits: { primary: result.reading.five_hour, secondary: result.reading.seven_day } }, new Date(result.reading.at));
+            result = r ? { ok: true, reading: r } : { ok: false, reason: 'shape' };
+          } else if (!['spawn','rpc','protocol','shape','overflow','exit','timeout'].includes(result.reason)) result = { ok: false, reason: 'protocol' };
+        }
+      } catch { result = { ok: false, reason: 'protocol' }; }
+      finally { if (timer) clearTimeout(timer); }
+      const completed = clock();
+      let changed: Limit | null = null;
+      await update(paths, completed, book => {
+        const state = book.openai_usage ??= { samples: [] };
+        if ((state.attempted_at && Date.parse(state.attempted_at) > started.getTime()) ||
+            (result.ok && state.reading && Date.parse(state.reading.at) >= Date.parse(result.reading.at))) return;
+        state.attempted_at = started.toISOString(); state.completed_at = completed.toISOString();
+        if (!result.ok) { sourceState(state, result.reason, log); return; }
+        if (evidenceOK) learnOpenAI(state, result.reading, costs);
+        else state.reading = result.reading; // Never teach a pair with incomplete disk evidence.
+        const unusable = completed.getTime() - Date.parse(result.reading.at) > 60_000 ? 'stale' : OPENAI_WINDOWS.some(k => result.reading[k].resetsAt * 1000 <= completed.getTime()) ? 'reset' : undefined;
+        sourceState(state, unusable, log);
+        if (unusable) return;
+        const reported = fullOpenAILimit(result.reading, opts.runId);
+        const old = book.limits['pi:openai'];
+        if (reported) {
+          const materialChange = !old || old.source !== 'stated' || !old.openai_report || old.resets_at !== reported.resets_at || JSON.stringify(old.openai_report.windows) !== JSON.stringify(reported.openai_report!.windows);
+          book.limits['pi:openai'] = reported;
+          state.disagreement = false;
+          if (materialChange && opts.runId === undefined) changed = reported;
+        } else if (old?.openai_report) {
+          delete book.limits['pi:openai']; delete book.backoff['pi:openai'];
+        }
+      }, log);
+      if (changed) {
+        const limit = changed as Limit;
+        const fields = { key: limit.key, scope: limit.scope, source: limit.source, resets_at: limit.resets_at, ...limit.openai_report };
+        log({ kind: 'quota-limit', ...fields });
+        await record(paths, 'quota.limit', completed, fields, { run_id: '' }).catch(() => {});
+      }
+      return result;
+    })();
+    const active = { started: started.getTime(), promise };
+    openAIRefreshes.set(paths.quota, active);
+    try { return await promise; }
+    finally { if (openAIRefreshes.get(paths.quota) === active) openAIRefreshes.delete(paths.quota); }
+  } catch { return { ok: false, reason: 'protocol' }; }
 }
 
 /** Spec 289 AC-2: a stage's estimate is the highest of its last ten successful costs. */

@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { readOpenAIUsage, validateReading, type OpenAIReading } from '../src/quota/openai-reader.ts';
 import { learnOpenAI, openAIRate, type OpenAIUsageState } from '../src/quota/openai-usage.ts';
 import type { UsageRecord } from '../src/state/runs.ts';
+import { ensureStateDirs, statePaths } from '../src/state/paths.ts';
+import { readBook, refreshOpenAIUsage, noteRunStarted } from '../src/quota/book.ts';
+import { writeFileSync } from 'node:fs';
 
 const fixture = resolve('tools/scheduler/test/fixtures/openai-usage/codex.cjs');
 async function probe(mode = 'ok') {
@@ -25,6 +28,47 @@ function reading(minute: number, used = minute * 2): OpenAIReading {
 function cost(minute: number, overrides: Partial<UsageRecord> = {}): UsageRecord {
  return { run_id:`run-${minute}`,harness:'pi',model:'openai/test',ended_at:new Date(epoch+minute*60_000).toISOString(),cost_usd:1,...overrides } as UsageRecord;
 }
+async function bookSetup(){const paths=statePaths(mkdtempSync(join(tmpdir(),'openai-book-')));await ensureStateDirs(paths);return paths;}
+describe('OpenAI refresh and reported limits (381 AC-3 to AC-5, AC-9, AC-10)',()=>{
+ it('persists sanitized independent state, derives/deduplicates a full limit and lifts only reported limits',async()=>{
+  const paths=await bookSetup(),logs:Record<string,unknown>[]=[];
+  let r=reading(0,100);const reader=async()=>({ok:true as const,reading:r});
+  const opts={reader,now:()=>new Date(r.at),log:(x:Record<string,unknown>)=>logs.push(x),mode:'force' as const};
+  await refreshOpenAIUsage(paths,opts);
+  let b=await readBook(paths);expect(b.window).toBeNull();expect(b.limits['pi:openai']).toMatchObject({source:'stated',scope:'unknown',run_id:'',resets_at:new Date(r.seven_day.resetsAt*1000).toISOString()});expect(b.backoff).toEqual({});
+  r=reading(1,100);await refreshOpenAIUsage(paths,opts);expect(logs.filter(l=>l.kind==='quota-limit')).toHaveLength(1);
+  r=reading(2,20);await refreshOpenAIUsage(paths,opts);expect((await readBook(paths)).limits).toEqual({});
+  b=await readBook(paths);b.limits['pi:openai']={key:'pi:openai',scope:'unknown',source:'backoff',resets_at:new Date(epoch+3600000).toISOString(),reason:'message',hit_at:r.at,run_id:'run'};writeFileSync(paths.quota,JSON.stringify(b));
+  r=reading(3,10);await refreshOpenAIUsage(paths,opts);expect((await readBook(paths)).limits['pi:openai'].source).toBe('backoff');
+  expect((await readBook(paths)).openai_usage?.reading).toEqual(r);
+ });
+ it('shares attempts outside the lock and retains successful state on repeated failure with transition logs',async()=>{
+  const paths=await bookSetup(),logs:Record<string,unknown>[]=[];let calls=0,release!:(v:any)=>void;
+  const reader=()=>{calls++;return new Promise<any>(r=>release=r);};
+  const opts={reader,now:()=>new Date(epoch),log:(x:Record<string,unknown>)=>logs.push(x),mode:'force' as const};
+  const a=refreshOpenAIUsage(paths,opts),b=refreshOpenAIUsage(paths,opts);
+  await new Promise(r=>setTimeout(r,20));expect(calls).toBe(1);
+  await noteRunStarted(paths,{what:'issue:1',stage:'review',model:'claude-test',started_at:new Date(epoch).toISOString()});
+  release({ok:true,reading:reading(0,10)});await Promise.all([a,b]);
+  expect((await readBook(paths)).in_flight['issue:1|review']).toBeDefined();
+  for(let i=1;i<=2;i++)await refreshOpenAIUsage(paths,{...opts,now:()=>new Date(epoch+i*60000),reader:async()=>({ok:false,reason:'spawn'})});
+  expect((await readBook(paths)).openai_usage?.reading).toEqual(reading(0,10));
+  expect(logs.filter(l=>l.kind==='quota-openai-source'&&l.state==='fallback')).toHaveLength(1);
+ });
+ it('rejects late older results without changing newer state or learning pairs twice',async()=>{
+  const paths=await bookSetup();let release!:(v:any)=>void;
+  const pending=refreshOpenAIUsage(paths,{mode:'force',now:()=>new Date(epoch),reader:()=>new Promise<any>(r=>release=r)});
+  await new Promise(r=>setTimeout(r,20));
+  const b=await readBook(paths);b.openai_usage={reading:reading(2,20),samples:[],attempted_at:reading(2).at,source:'usable'};writeFileSync(paths.quota,JSON.stringify(b));
+  release({ok:true,reading:reading(0,100)});await pending;
+  expect((await readBook(paths)).openai_usage?.reading).toEqual(reading(2,20));expect((await readBook(paths)).limits).toEqual({});
+ });
+ it('throttles failed tick attempts, but launch refresh is independent',async()=>{
+  const paths=await bookSetup();let calls=0;const reader=async()=>{calls++;return {ok:false as const,reason:'spawn' as const};};
+  for(const ms of [0,1000,299999,300000])await refreshOpenAIUsage(paths,{reader,mode:'tick',now:()=>new Date(epoch+ms)});
+  expect(calls).toBe(2);await refreshOpenAIUsage(paths,{reader,mode:'launch',now:()=>new Date(epoch+301000)});expect(calls).toBe(3);
+ });
+});
 describe('OpenAI learning (381 AC-3, AC-6)', () => {
  it('requires five samples, uses medians, attributes single models and bounds/ages evidence', () => {
   const state: OpenAIUsageState={reading:reading(0),samples:[]};
