@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import { MODULE_TABLE, manifestFor, moduleFor } from "./modules";
 
 describe("the module table", () => {
-  it("has one row for the clock, read from its manifest", () => {
-    expect(MODULE_TABLE).toEqual([{ namespace: "panelator", name: "clock", version: "0.1.0", file: "clock.wasm" }]);
+  it("has a row for the clock and one for the image widget, read from their manifests", () => {
+    expect(MODULE_TABLE).toEqual([
+      { namespace: "panelator", name: "clock", version: "0.1.0", file: "clock.wasm" },
+      { namespace: "panelator", name: "image", version: "0.1.0", file: "image.wasm" },
+    ]);
   });
   it("matches namespace, name and version exactly", () => {
     const ref = { namespace: "panelator", name: "clock", version: "0.1.0" };

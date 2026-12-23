@@ -39,6 +39,135 @@ pub fn i64(doc: &[u8], key: &str) -> Option<i64> {
     int_at(doc, find(doc, key)?).map(|(v, _)| v)
 }
 
+/// The object member `key` of the object `doc`: its bytes from `{` to the matching `}`, a
+/// document the other readers take. `None` when the key is missing, the member is not an object
+/// or the document is malformed.
+#[must_use]
+pub fn object<'a>(doc: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    // Validate the whole document, including anything after the requested member. Bound nesting
+    // so hostile input cannot exhaust the widget's stack. This reader supports 64 containers.
+    core::str::from_utf8(doc).ok()?;
+    let end = json_value_end(doc, skip_ws(doc, 0), 0)?;
+    if skip_ws(doc, end) != doc.len() {
+        return None;
+    }
+    let at = find(doc, key)?;
+    if doc.get(at) != Some(&b'{') {
+        return None;
+    }
+    let end = skip_value(doc, at)?;
+    doc.get(at..end)
+}
+
+/// Validates a JSON value, with bounded recursion and no allocation.
+fn json_value_end(doc: &[u8], at: usize, depth: u8) -> Option<usize> {
+    match *doc.get(at)? {
+        b'"' => json_string_end(doc, at),
+        b'{' | b'[' => json_container_end(doc, at, depth),
+        b't' if doc.get(at..at + 4)? == b"true" => Some(at + 4),
+        b'f' if doc.get(at..at + 5)? == b"false" => Some(at + 5),
+        b'n' if doc.get(at..at + 4)? == b"null" => Some(at + 4),
+        b'-' | b'0'..=b'9' => json_number_end(doc, at),
+        _ => None,
+    }
+}
+
+fn json_container_end(doc: &[u8], at: usize, depth: u8) -> Option<usize> {
+    if depth >= 64 {
+        return None;
+    }
+    let is_object = doc[at] == b'{';
+    let close = if is_object { b'}' } else { b']' };
+    let mut i = skip_ws(doc, at + 1);
+    if doc.get(i) == Some(&close) {
+        return Some(i + 1);
+    }
+    loop {
+        if is_object {
+            i = skip_ws(doc, json_string_end(doc, i)?);
+            if doc.get(i) != Some(&b':') {
+                return None;
+            }
+            i = skip_ws(doc, i + 1);
+        }
+        i = skip_ws(doc, json_value_end(doc, i, depth + 1)?);
+        match *doc.get(i)? {
+            c if c == close => return Some(i + 1),
+            b',' => i = skip_ws(doc, i + 1),
+            _ => return None,
+        }
+    }
+}
+
+fn json_string_end(doc: &[u8], at: usize) -> Option<usize> {
+    if doc.get(at) != Some(&b'"') {
+        return None;
+    }
+    let mut i = at + 1;
+    loop {
+        match *doc.get(i)? {
+            b'"' => return Some(i + 1),
+            0..=0x1f => return None,
+            b'\\' => {
+                i += 1;
+                match *doc.get(i)? {
+                    b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => i += 1,
+                    b'u' => {
+                        let hi = hex4(doc, i + 1)?;
+                        i += 5;
+                        if (0xD800..=0xDBFF).contains(&hi) {
+                            if doc.get(i..i + 2)? != b"\\u" {
+                                return None;
+                            }
+                            let lo = hex4(doc, i + 2)?;
+                            if !(0xDC00..=0xDFFF).contains(&lo) {
+                                return None;
+                            }
+                            i += 6;
+                        } else if (0xDC00..=0xDFFF).contains(&hi) {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+fn json_number_end(doc: &[u8], at: usize) -> Option<usize> {
+    let mut i = at + usize::from(doc[at] == b'-');
+    match *doc.get(i)? {
+        b'0' => i += 1,
+        b'1'..=b'9' => {
+            while doc.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+        }
+        _ => return None,
+    }
+    if doc.get(i) == Some(&b'.') {
+        i = json_digits_end(doc, i + 1)?;
+    }
+    if matches!(doc.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(doc.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        i = json_digits_end(doc, i)?;
+    }
+    Some(i)
+}
+
+fn json_digits_end(doc: &[u8], at: usize) -> Option<usize> {
+    let mut i = at;
+    while doc.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    (i > at).then_some(i)
+}
+
 /// The integer starting at `at`, and the index after it. It must be followed by a delimiter.
 fn int_at(doc: &[u8], at: usize) -> Option<(i64, usize)> {
     let mut i = at;
@@ -316,6 +445,75 @@ fn find(doc: &[u8], key: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_returns_a_member_that_is_an_object() {
+        let doc = br#"{"a": 1, "image": {"name": "x", "n": 2}, "z": 3}"#;
+        let o = object(doc, "image").unwrap();
+        assert_eq!(o, br#"{"name": "x", "n": 2}"#);
+        let mut out = [0u8; 8];
+        assert_eq!(str(o, "name", &mut out), Some("x"));
+        assert_eq!(i64(o, "n"), Some(2));
+        assert_eq!(object(b"{\"o\":{}}", "o"), Some(&b"{}"[..]));
+    }
+
+    #[test]
+    fn object_holding_objects_and_arrays() {
+        let doc = br#"{"o":{"a":[1,{"b":[2]}],"c":{"d":{}}},"e":1}"#;
+        assert_eq!(
+            object(doc, "o"),
+            Some(&br#"{"a":[1,{"b":[2]}],"c":{"d":{}}}"#[..])
+        );
+    }
+
+    #[test]
+    fn object_ignores_braces_in_strings() {
+        let doc = br#"{"o":{"s":"}\"}{","t":1},"u":2}"#;
+        let o = object(doc, "o").unwrap();
+        assert_eq!(o, br#"{"s":"}\"}{","t":1}"#);
+        assert_eq!(i64(o, "t"), Some(1));
+    }
+
+    #[test]
+    fn object_is_none_for_other_types_missing_keys_and_truncation() {
+        assert_eq!(object(br#"{"o":[1]}"#, "o"), None);
+        assert_eq!(object(br#"{"o":"{}"}"#, "o"), None);
+        assert_eq!(object(br#"{"o":1}"#, "o"), None);
+        assert_eq!(object(br#"{"o":{}}"#, "p"), None);
+        assert_eq!(object(br#"{"o":{"a":1"#, "o"), None);
+        assert_eq!(object(b"", "o"), None);
+        assert_eq!(object(b"[]", "o"), None);
+    }
+
+    #[test]
+    fn object_rejects_malformed_documents_even_after_the_member() {
+        for doc in [
+            &br#"{"o":{}} trailing"#[..],
+            br#"{"o":{}"#,
+            br#"{"o":{"a":1,}}"#,
+            br#"{"o":{"a":[1}}}"#,
+            br#"{"o":{"a":tru}}"#,
+            br#"{"o":{"a":01}}"#,
+            br#"{"o":{"a":"\q"}}"#,
+            br#"{"o":{"a":"\uD800"}}"#,
+            br#"{"o":{},"bad":[1,]}"#,
+            b"{\"o\":{},\"bad\":\"\xff\"}",
+        ] {
+            assert_eq!(object(doc, "o"), None, "{doc:?}");
+        }
+        assert_eq!(
+            object(br#"{"o":{},"n":-1.25e+2,"b":true,"a":[null,false]}"#, "o"),
+            Some(&b"{}"[..])
+        );
+    }
+
+    #[test]
+    fn object_accepts_the_abi_depth_limit_and_rejects_deeper_input() {
+        let nested = |n: usize| format!(r#"{{"o":{{"a":{}0{}}}}}"#, "[".repeat(n), "]".repeat(n));
+        assert!(object(nested(62).as_bytes(), "o").is_some());
+        assert_eq!(object(nested(63).as_bytes(), "o"), None);
+        assert_eq!(object(nested(4000).as_bytes(), "o"), None);
+    }
 
     #[test]
     fn reads_top_level_members_of_each_type() {

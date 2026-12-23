@@ -176,7 +176,13 @@ fn the_refusal_comes_before_any_export_is_called() {
 
 #[test]
 fn the_built_modules_declare_a_maximum_of_four_pages() {
-    for name in ["spike-clock", "spike-scroll", "spike-image", "clock"] {
+    for name in [
+        "spike-clock",
+        "spike-scroll",
+        "spike-image",
+        "clock",
+        "image",
+    ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../target/widgets")
             .join(format!("{name}.wasm"));

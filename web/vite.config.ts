@@ -10,6 +10,7 @@ import { defineConfig, type Plugin } from "vite";
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const SIMULATOR_FILES: Record<string, string> = {
   "sim/modules/clock.wasm": "target/widgets/clock.wasm",
+  "sim/modules/image.wasm": "target/widgets/image.wasm",
   "sim/modules/spike-clock.wasm": "target/widgets/spike-clock.wasm",
   "sim/modules/spike-scroll.wasm": "target/widgets/spike-scroll.wasm",
   "sim/modules/spike-image.wasm": "target/widgets/spike-image.wasm",

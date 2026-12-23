@@ -576,10 +576,11 @@ for seed 3, 811107, 201886211 and 3025432647 (as `i32` they are the same bits).
 
 The suite's scenes are the four spike scenes `spike-clock`, `spike-scroll`, `spike-image` and
 `spike` (modules `spike-clock`, `spike-scroll` and `spike-image`), the four clock scenes
-`clock-default`, `clock-minimum`, `clock-formats` and `clock-zones` (module `clock`) and the three
+`clock-default`, `clock-minimum`, `clock-formats` and `clock-zones` (module `clock`), the two image
+scenes `image-default` and `image-minimum` (module `image`) and the three
 scenes of 0.2, `conf-fonts`, `conf-scroll` and `conf-fade` (modules `conf-text` and `conf-motion`)
 and the three scenes of 0.3, `conf-store-full`, `conf-store-oversize` and `conf-log-flood` (modules
-`conf-store` and `conf-log`), the modules being no product widgets: fourteen in all. `conf-text` has rate 0 and draws the config's `text`
+`conf-store` and `conf-log`), the modules being no product widgets: sixteen in all. `conf-text` has rate 0 and draws the config's `text`
 in the font of id `font` at (0, 0), then a one-pixel line of the font's height at the returned
 advance. `conf-motion` has rate 1: in `pn_init` it sets the content size, draws the config's `text`
 in Unifont and a one-pixel border around the content, and asks for the config's scroll and fade;

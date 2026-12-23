@@ -39,7 +39,7 @@ fn bless() -> bool {
     std::env::var("PANELATOR_BLESS").is_ok_and(|v| v == "1")
 }
 
-const SCENES: [&str; 14] = [
+const SCENES: [&str; 16] = [
     "spike-clock",
     "spike-scroll",
     "spike-image",
@@ -48,6 +48,8 @@ const SCENES: [&str; 14] = [
     "clock-minimum",
     "clock-formats",
     "clock-zones",
+    "image-default",
+    "image-minimum",
     "conf-fonts",
     "conf-scroll",
     "conf-fade",
@@ -55,18 +57,19 @@ const SCENES: [&str; 14] = [
     "conf-store-oversize",
     "conf-log-flood",
 ];
-const MODULES: [&str; 8] = [
+const MODULES: [&str; 9] = [
     "spike-clock",
     "spike-scroll",
     "spike-image",
     "clock",
+    "image",
     "conf-text",
     "conf-motion",
     "conf-store",
     "conf-log",
 ];
 /// The ABI minor each module states.
-const MINORS: [u32; 8] = [1, 1, 1, 1, 2, 2, 3, 3];
+const MINORS: [u32; 9] = [1, 1, 1, 1, 1, 2, 2, 3, 3];
 
 fn run_scene(name: &str) -> (Scene, Run) {
     for m in MODULES {
@@ -141,6 +144,16 @@ fn golden_clock_formats() {
 #[test]
 fn golden_clock_zones() {
     per_scene_test("clock-zones");
+}
+
+#[test]
+fn golden_image_default() {
+    per_scene_test("image-default");
+}
+
+#[test]
+fn golden_image_minimum() {
+    per_scene_test("image-minimum");
 }
 
 #[test]
@@ -475,6 +488,7 @@ fn the_declarations_of_the_modules_are_those_of_the_specs() {
         ("spike-scroll", 60, 128, 16),
         ("spike-image", 30, 128, 64),
         ("clock", 1, 64, 32),
+        ("image", 30, 64, 32),
     ];
     for (m, hz, w, h) in want {
         let bytes = std::fs::read(modules().join(format!("{m}.wasm")))

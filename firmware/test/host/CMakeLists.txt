@@ -87,7 +87,7 @@ target_compile_options(widget_host PRIVATE ${OURS})
 target_compile_definitions(widget_host PRIVATE WH_PROFILE=1)
 
 # The tables of the scenes, with the widgets and the fixtures as modules.
-set(MODULES spike-clock spike-scroll spike-image clock)
+set(MODULES spike-clock spike-scroll spike-image clock image)
 set(MODULE_ARGS "")
 set(MODULE_FILES "")
 foreach(m ${MODULES})
@@ -104,8 +104,8 @@ set(TABLES_C ${CMAKE_BINARY_DIR}/pn_tables_generated.c)
 set(GOLDEN_H ${CMAKE_BINARY_DIR}/golden_generated.h)
 add_custom_command(OUTPUT ${TABLES_C} ${GOLDEN_H}
   COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/gen_tables.py --conformance ${ROOT}/sdk/conformance --live spike
-          --widget clock=${ROOT}/widgets/clock/manifest.json --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
-  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${ROOT}/sdk/conformance/config/vectors.json
+          --widget clock=${ROOT}/widgets/clock/manifest.json --widget image=${ROOT}/widgets/image/manifest.json --out ${TABLES_C} --golden ${GOLDEN_H} ${MODULE_ARGS}
+  DEPENDS ${FIRMWARE}/scripts/gen_tables.py ${ROOT}/widgets/clock/manifest.json ${ROOT}/widgets/image/manifest.json ${ROOT}/sdk/conformance/config/vectors.json
           ${MODULE_FILES} VERBATIM)
 add_custom_target(gen_pn_tables DEPENDS ${TABLES_C} ${GOLDEN_H})
 add_library(pn_tables STATIC ${TABLES_C})

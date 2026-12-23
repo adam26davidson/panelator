@@ -1,0 +1,32 @@
+{
+  "namespace": "panelator",
+  "name": "image",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "abi": "0.1",
+  "size": {
+    "min": { "width": 8, "height": 8 },
+    "default": { "width": 64, "height": 32 },
+    "max": { "width": 4096, "height": 4096 },
+    "resizable": true
+  },
+  "update_hz": 30,
+  "feeds": [],
+  "events": [],
+  "storage_bytes": 0,
+  "config_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Image",
+    "description": "The built-in image widget's config: the image or gif to show.",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "image": {
+        "title": "Image",
+        "description": "An image or gif from the asset library, and how it fits the placement.",
+        "type": "object",
+        "x-picker": "image-asset"
+      }
+    }
+  }
+}
