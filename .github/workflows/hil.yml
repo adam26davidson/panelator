@@ -2,10 +2,13 @@
 name: hil
 on:
   pull_request:
-    paths: ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"]
+    # The sources of the image the rig flashes, of the relay stub and of the harness with its golden frames.
+    # A change that gives any of them a new source adds its glob here and to firmware.paths of
+    # agents/scheduler.yaml; a test keeps the two lists equal (spec 291 AC-2).
+    paths: ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock", "backend/crates/wire/**", "backend/Cargo.toml", "backend/build-relay-stub.sh", "sdk/rust/build-widgets.sh", "sdk/rust/panelator-widget/**", "sdk/conformance/**", "widgets/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"]
   push:
     branches: [main]
-    paths: ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"]
+    paths: ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock", "backend/crates/wire/**", "backend/Cargo.toml", "backend/build-relay-stub.sh", "sdk/rust/build-widgets.sh", "sdk/rust/panelator-widget/**", "sdk/conformance/**", "widgets/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"]
   schedule:
     - cron: "17 */6 * * *"
   workflow_dispatch:
