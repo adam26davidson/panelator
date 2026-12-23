@@ -46,7 +46,10 @@ correction track: spec 217 AC-2 explicitly requires JSONB and must be amended.
   `boards.applied_resolved` are PostgreSQL `json`, not `jsonb`. The migration
   converts each existing value with a JSONB-to-JSON cast; it preserves SQL
   nulls, the config values, and all other row values, constraints and
-  relationships. It does not edit any previously merged migration. Given an
+  relationships. It does not edit any previously merged migration. The
+  store crate's `backend/crates/screens/README.md` then gives all three
+  columns as `json` (its table description and its Assets section) and
+  names the new migration, so spec 217 AC-24 stays true. Given an
   empty database, when all embedded migrations run, then the same final
   schema results. The nullable applied columns and the non-null screen
   column keep their existing nullability.
@@ -119,6 +122,10 @@ Implementation files:
 - `backend/crates/screens/src/lib.rs` and
   `backend/crates/screens/src/assets.rs`: only any typed bind/read/query
   adaptations needed for the new storage types (AC-2, AC-3 and AC-5).
+- `backend/crates/screens/README.md`: change the table descriptions
+  (`screens.config`, `boards.applied_config`) and the Assets section
+  (`boards.applied_resolved`) from JSONB to `json`, and name the new
+  migration (AC-1).
 - `backend/.sqlx/`: regenerate affected query metadata against the migrated
   schema (AC-5), including queries whose SQL text is unchanged.
 - `backend/crates/screens/tests/store.rs`: store round trips, applied
