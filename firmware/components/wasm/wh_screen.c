@@ -105,3 +105,10 @@ wh_screen_outcome_t wh_screen_fall_back(const wh_screen_message_t* pushed, const
   record->stored = false;
   return WH_SCREEN_RAN_LIVE;
 }
+
+void wh_screen_commit(wh_screen_record_t* shared, const wh_screen_record_t* after, wh_screen_outcome_t outcome) {
+  if (outcome == WH_SCREEN_RAN_KEPT) {
+    return;
+  }
+  *shared = *after;
+}

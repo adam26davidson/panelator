@@ -32,8 +32,7 @@ static struct {
   uint8_t* message;
   size_t length;
 } s_mail;
-static wh_screen_running_t s_running;
-static bool s_stored;
+static wh_screen_record_t s_record;
 static pn_screen_applied_t s_applied;
 static bool s_applied_valid;
 
@@ -95,11 +94,11 @@ static bool create_scene(void* context, const uint8_t* message, size_t length) {
 
 static void set_running(const uint8_t sha[WH_SCREEN_SHA_BYTES], bool running, bool stored) {
   portENTER_CRITICAL(&s_lock);
-  s_running.running = running;
+  s_record.screen.running = running;
   if (sha != NULL) {
-    memcpy(s_running.sha256, sha, WH_SCREEN_SHA_BYTES);
+    memcpy(s_record.screen.sha256, sha, WH_SCREEN_SHA_BYTES);
   }
-  s_stored = stored;
+  s_record.stored = stored;
   portEXIT_CRITICAL(&s_lock);
 }
 
@@ -199,15 +198,14 @@ void pn_screen_poll(void) {
   char hex[PC_SHA256_HEX];
   sha_of(message, length, sha, hex);
   portENTER_CRITICAL(&s_lock);
-  wh_screen_record_t record = {.screen = s_running, .stored = s_stored};
+  wh_screen_record_t record = s_record;
   portEXIT_CRITICAL(&s_lock);
   wh_screen_message_t pushed = {.bytes = message, .length = length};
   memcpy(pushed.sha256, sha, WH_SCREEN_SHA_BYTES);
   const wh_screen_message_t kept = {.bytes = s_message, .length = s_message_len};
   const wh_screen_outcome_t outcome = wh_screen_fall_back(&pushed, s_message != NULL ? &kept : NULL, &record, create_scene, NULL);
   portENTER_CRITICAL(&s_lock);
-  s_running = record.screen;
-  s_stored = record.stored;
+  wh_screen_commit(&s_record, &record, outcome);
   portEXIT_CRITICAL(&s_lock);
   if (outcome == WH_SCREEN_RAN_PUSHED) {
     free(s_message);
@@ -231,7 +229,7 @@ void pn_screen_poll(void) {
 const char* pn_screen_kind(void) {
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
   portENTER_CRITICAL(&s_lock);
-  const bool running = s_running.running;
+  const bool running = s_record.screen.running;
   portEXIT_CRITICAL(&s_lock);
   return running ? "config" : "live";
 #else
@@ -241,8 +239,8 @@ const char* pn_screen_kind(void) {
 
 wh_screen_running_t pn_screen_running(bool* stored) {
   portENTER_CRITICAL(&s_lock);
-  const wh_screen_running_t running = s_running;
-  *stored = s_stored;
+  const wh_screen_running_t running = s_record.screen;
+  *stored = s_record.stored;
   portEXIT_CRITICAL(&s_lock);
   return running;
 }
@@ -264,7 +262,7 @@ bool pn_screen_post(const uint8_t* message, size_t length) {
 
 void pn_screen_set_stored(bool stored) {
   portENTER_CRITICAL(&s_lock);
-  s_stored = stored;
+  s_record.stored = stored;
   portEXIT_CRITICAL(&s_lock);
 }
 

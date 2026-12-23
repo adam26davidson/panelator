@@ -1,4 +1,4 @@
-/* The fallback after a scene that cannot be created (spec 237 AC-3). */
+/* The fallback after a scene that cannot be created (spec 237 AC-3) and the write of its record (spec 408 AC-3). */
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -94,11 +94,59 @@ static void a_created_push_is_recorded_unstored(void) {
   TEST_ASSERT_EQUAL_MEMORY(k_sha_n, record.screen.sha256, WH_SCREEN_SHA_BYTES);
 }
 
+/* The relay task sets the shared flag after the copy is taken; then the fallback runs on the copy and commits. */
+static wh_screen_outcome_t run_commit(wh_screen_record_t* shared, bool relay_saves, const char* fails) {
+  wh_screen_record_t copy = *shared;
+  if (relay_saves) {
+    shared->stored = true;
+  }
+  fake_t fake = {0};
+  memcpy(fake.fails, fails, strnlen(fails, sizeof fake.fails - 1U));
+  const wh_screen_outcome_t outcome = wh_screen_fall_back(&MSG_k_n, &MSG_k_p, &copy, fake_create, &fake);
+  wh_screen_commit(shared, &copy, outcome);
+  return outcome;
+}
+
+static void a_save_made_during_a_kept_fallback_is_kept(void) {
+  wh_screen_record_t shared = running_p();
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_RAN_KEPT, run_commit(&shared, true, "N"));
+  TEST_ASSERT_TRUE(shared.screen.running);
+  TEST_ASSERT_EQUAL_MEMORY(k_sha_p, shared.screen.sha256, WH_SCREEN_SHA_BYTES);
+  TEST_ASSERT_TRUE(shared.stored);
+}
+
+static void a_kept_fallback_with_no_save_leaves_stored_zero(void) {
+  wh_screen_record_t shared = running_p();
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_RAN_KEPT, run_commit(&shared, false, "N"));
+  TEST_ASSERT_TRUE(shared.screen.running);
+  TEST_ASSERT_EQUAL_MEMORY(k_sha_p, shared.screen.sha256, WH_SCREEN_SHA_BYTES);
+  TEST_ASSERT_FALSE(shared.stored);
+}
+
+static void a_created_push_is_committed_unstored_whatever_was_saved(void) {
+  wh_screen_record_t shared = running_p();
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_RAN_PUSHED, run_commit(&shared, true, ""));
+  TEST_ASSERT_TRUE(shared.screen.running);
+  TEST_ASSERT_EQUAL_MEMORY(k_sha_n, shared.screen.sha256, WH_SCREEN_SHA_BYTES);
+  TEST_ASSERT_FALSE(shared.stored);
+}
+
+static void the_live_scene_is_committed_as_not_running(void) {
+  wh_screen_record_t shared = running_p();
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_RAN_LIVE, run_commit(&shared, true, "NP"));
+  TEST_ASSERT_FALSE(shared.screen.running);
+  TEST_ASSERT_FALSE(shared.stored);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(a_kept_stored_zero_screen_beats_an_older_stored_one);
   RUN_TEST(the_live_scene_with_no_kept_message);
   RUN_TEST(the_live_scene_when_the_kept_one_fails_too);
   RUN_TEST(a_created_push_is_recorded_unstored);
+  RUN_TEST(a_save_made_during_a_kept_fallback_is_kept);
+  RUN_TEST(a_kept_fallback_with_no_save_leaves_stored_zero);
+  RUN_TEST(a_created_push_is_committed_unstored_whatever_was_saved);
+  RUN_TEST(the_live_scene_is_committed_as_not_running);
   return UNITY_END();
 }
