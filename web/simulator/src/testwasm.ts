@@ -1,7 +1,7 @@
 import { DECLARATIONS, IMPORT_TABLE, type Signature } from "./abi.ts";
 
-// A test helper: small widget modules assembled as bytes (no WAT toolchain). Every module imports the sixteen functions
-// of the table in the table's order, so import `n` is function `n`.
+// A test helper: small widget modules assembled as bytes (no WAT toolchain). Every module imports the functions of the table
+// whose `Since` is at most its stated version, in the table's order, so import `n` is function `n`.
 const CODE = { i32: 0x7f, i64: 0x7e, f32: 0x7d, externref: 0x6f } as const;
 type Ty = keyof typeof CODE;
 
@@ -74,6 +74,8 @@ export interface ModuleSpec {
   /** Instructions a declaration runs before it returns its constant. */
   declare?: Partial<Record<(typeof DECLARATIONS)[number], number[]>>;
   imports?: { module?: string; name: string; params: Ty[]; results: Ty[] }[];
+  /** Import every function of the table, whatever the stated version (to test the version rule). */
+  allImports?: boolean;
   version?: number;
   hz?: number;
   width?: number;
@@ -99,7 +101,9 @@ export interface ModuleSpec {
 export function assemble(spec: ModuleSpec = {}): Uint8Array {
   const imports: NonNullable<ModuleSpec["imports"]> =
     spec.imports ??
-    NAMES.map((name) => {
+    NAMES.filter(
+      (name) => spec.allImports || (IMPORT_TABLE[name] as { since: number }).since <= (spec.version ?? 1),
+    ).map((name) => {
       const s = IMPORT_TABLE[name] as Signature;
       return { name, params: [...s.params] as Ty[], results: [...s.results] as Ty[] };
     });

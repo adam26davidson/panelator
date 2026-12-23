@@ -5,6 +5,7 @@ import {
   EXPORT_TABLE,
   IMPORT_MODULE,
   IMPORT_TABLE,
+  type ImportSignature,
   MAX_PAGES,
   type Signature,
 } from "./abi.ts";
@@ -139,6 +140,16 @@ export async function loadModule(bytes: Uint8Array): Promise<LoadedModule> {
   if (!(width >= 1 && width <= 4096)) fail("declarations", `pn_width is ${width}, outside 1 to 4096`);
   const height = call(DECLARATIONS[3]);
   if (!(height >= 1 && height <= 4096)) fail("declarations", `pn_height is ${height}, outside 1 to 4096`);
+
+  // A module is served the version it states: an import added in a later minor fails the load after the declarations.
+  for (const imp of sec.imports) {
+    const since = (IMPORT_TABLE[imp.name] as ImportSignature).since;
+    if (since > minor)
+      fail(
+        "version",
+        `import ${imp.name} is since ABI ${ABI_MAJOR}.${since} and the module states ABI ${major}.${minor}`,
+      );
+  }
 
   return { module, abi, updateHz, width, height };
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { ConformanceFiles, ConformanceScene } from "./conformance.ts";
 import { readScene } from "./conformance.ts";
 
@@ -17,9 +18,16 @@ export function loadSuite(scene: ConformanceScene): ConformanceFiles {
     fonts: {
       1: readFileSync(join(suite, "fonts", "spleen-5x8.bdf"), "utf8"),
       2: readFileSync(join(suite, "fonts", "spleen-8x16.bdf"), "utf8"),
+      ...(scene.abi === "0.1" ? {} : newFonts()),
     },
   };
 }
 
 export const loadScene = (name: string): ConformanceScene =>
   readScene(readFileSync(join(suite, "scenes", `${name}.json`), "utf8"));
+
+/** Fonts 3 and 4 as text, the Unifont file gunzipped. */
+export const newFonts = (): { 3: string; 4: string } => ({
+  3: gunzipSync(readFileSync(join(suite, "fonts", "unifont-18.0.02.bdf.gz"))).toString("utf8"),
+  4: readFileSync(join(suite, "fonts", "unscii-8.hex"), "utf8"),
+});

@@ -1,4 +1,4 @@
-import { type LoadedModule, loadModule, parseFont } from "@panelator/simulator";
+import { fontText, type LoadedModule, loadModule, parseFont, parseHexFont } from "@panelator/simulator";
 import type { ModuleRow } from "./modules";
 
 const BASE = "/sim";
@@ -15,7 +15,8 @@ async function fetchOk(path: string): Promise<Response> {
 }
 
 const modules = new Map<string, Promise<LoadedModule>>();
-let fonts: Promise<{ 1: ReturnType<typeof parseFont>; 2: ReturnType<typeof parseFont> }> | undefined;
+let spleen: Promise<{ 1: Font; 2: Font }> | undefined;
+let newer: Promise<{ 3: Font; 4: Font }> | undefined;
 
 /** A module of the table, fetched and compiled once per page load and kept (spec 230 AC-3). */
 export function loadRow(row: ModuleRow): Promise<LoadedModule> {
@@ -32,13 +33,40 @@ export function loadRow(row: ModuleRow): Promise<LoadedModule> {
   return loaded;
 }
 
+type Font = ReturnType<typeof parseFont>;
+export type SceneFonts = { 1: Font; 2: Font; 3?: Font; 4?: Font };
+
 /** The two bitmap fonts of the suite, fetched once per page load. */
-export function loadFonts() {
-  fonts ??= Promise.all([fetchOk("fonts/spleen-5x8.bdf"), fetchOk("fonts/spleen-8x16.bdf")])
+function loadSpleen(): Promise<{ 1: Font; 2: Font }> {
+  spleen ??= Promise.all([fetchOk("fonts/spleen-5x8.bdf"), fetchOk("fonts/spleen-8x16.bdf")])
     .then(async ([a, b]) => ({ 1: parseFont(await a.text()), 2: parseFont(await b.text()) }))
     .catch((error: unknown) => {
-      fonts = undefined;
+      spleen = undefined;
       throw error;
     });
-  return fonts;
+  return spleen;
+}
+
+/** Unifont and Unscii-8 (ABI 0.2), fetched once per page load. */
+function loadNewer(): Promise<{ 3: Font; 4: Font }> {
+  newer ??= Promise.all([fetchOk("fonts/unifont-18.0.02.bdf.gz"), fetchOk("fonts/unscii-8.hex")])
+    .then(async ([a, b]) => ({
+      3: parseFont(await fontText(new Uint8Array(await a.arrayBuffer()))),
+      4: parseHexFont(await fontText(new Uint8Array(await b.arrayBuffer()))),
+    }))
+    .catch((error: unknown) => {
+      newer = undefined;
+      throw error;
+    });
+  return newer;
+}
+
+/**
+ * The fonts a scene of `modules` needs: the two Spleen files, and Unifont and Unscii-8 too when a module states ABI
+ * 0.2 or later (spec 378 AC-17).
+ */
+export async function loadFonts(modules: readonly Pick<LoadedModule, "abi">[]): Promise<SceneFonts> {
+  const base = await loadSpleen();
+  if (!modules.some((m) => (m.abi & 0xffff) >= 2 || m.abi >>> 16 > 0)) return base;
+  return { ...base, ...(await loadNewer()) };
 }

@@ -10,13 +10,12 @@ const types = (cell: string): string[] => [...cell.matchAll(/(\w+): (i32|i64)/g)
 
 describe("the import table", () => {
   it("equals the names and signatures of docs/widget-abi.md", () => {
-    const table: Record<string, { params: string[]; results: string[] }> = {};
+    const table: Record<string, { since: number; params: string[]; results: string[] }> = {};
     for (const line of doc.split("\n")) {
       const cells = line.split("|").map((c) => c.trim());
       if (cells[1] !== "`panelator`") continue;
-      // The engine implements 0.1: the rows whose Since is at most that (spec 347 AC-10).
-      if (Number((cells[6] as string).split(".")[1]) > 1) continue;
       table[(cells[2] as string).replaceAll("`", "")] = {
+        since: Number((cells[6] as string).split(".")[1]),
         params: types(cells[3] as string),
         results: (cells[4] as string).includes("`i64`")
           ? ["i64"]
@@ -25,7 +24,7 @@ describe("the import table", () => {
             : [],
       };
     }
-    expect(Object.keys(table)).toHaveLength(16);
+    expect(Object.keys(table)).toHaveLength(23);
     expect(IMPORT_TABLE).toEqual(JSON.parse(JSON.stringify(table)));
   });
 

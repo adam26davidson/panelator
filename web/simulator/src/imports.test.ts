@@ -353,6 +353,6 @@ describe("config, time and random (AC-6)", () => {
     expect((err as Error).message).toContain("no randomness");
   });
   it("every import of the table is registered (no import is left to a missing-function error)", () => {
-    expect(NAMES).toHaveLength(16);
+    expect(NAMES).toHaveLength(23);
   });
 });

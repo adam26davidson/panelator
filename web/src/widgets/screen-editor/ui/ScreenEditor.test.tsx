@@ -5,7 +5,7 @@ import { useDraftStore } from "@/entities/screen";
 import type { Placement, ScreenConfig, WidgetManifest } from "@/shared/api";
 import { renderUi } from "@/shared/lib";
 import clock from "../../../../../widgets/clock/manifest.json";
-import { ScreenEditor } from "./ScreenEditor";
+import { BUDGET_COPY, ScreenEditor } from "./ScreenEditor";
 
 // The whole suite runs these under load, with a cold module graph: allow for it.
 vi.setConfig({ testTimeout: 30_000 });
@@ -236,5 +236,45 @@ describe("the zone line (spec 249 AC-5)", () => {
   it("shows nothing while pending, and is never a live region", async () => {
     show();
     expect(await line()).toBeNull();
+  });
+});
+
+describe("the budget line (spec 378 AC-19)", () => {
+  const COPY =
+    "The preview does not apply the board's per-call time budget, so a widget that is too slow for the board still runs here.";
+  const line = async () => {
+    await screen.findByRole("radio", { name: "Draft" });
+    return document.querySelector("[data-budget-line]");
+  };
+  const appliedScreen = { screen_id: "s1", applied_at: "2026-12-12T09:14:00Z", config: config([place("clock-1")]) };
+
+  it("has the design's copy", () => expect(BUDGET_COPY).toBe(COPY));
+
+  it("is shown in Draft and in Applied, with and without placements", async () => {
+    for (const placements of [[place("clock-1")], []]) {
+      open(placements);
+      for (const extra of [{}, { view: "applied" as const, applied: appliedScreen }]) {
+        const { unmount } = show([CLOCK], extra);
+        expect((await line())?.textContent).toBe(COPY);
+        unmount();
+      }
+    }
+  });
+
+  it("is read after the timezone line, and is no live region, role or control", async () => {
+    show([CLOCK], { zone: { kind: "board", zone: "Europe/Berlin" } });
+    const el = (await line()) as HTMLElement;
+    const zone = document.querySelector("[data-zone-line]") as HTMLElement;
+    expect(zone.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(el.tagName).toBe("P");
+    expect(el.getAttribute("role")).toBeNull();
+    expect(el.getAttribute("aria-live")).toBeNull();
+    expect(el.closest("[aria-live], [role=status]")).toBeNull();
+    expect(el.querySelector("button, a, input")).toBeNull();
+  });
+
+  it("is shown while the timezone is pending and for a fallback timezone line", async () => {
+    show([CLOCK], { zone: { kind: "unread", browser: "America/New_York" } });
+    expect((await line())?.textContent).toBe(COPY);
   });
 });

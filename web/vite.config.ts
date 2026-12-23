@@ -16,6 +16,10 @@ const SIMULATOR_FILES: Record<string, string> = {
   "sim/fonts/spleen-5x8.bdf": "sdk/conformance/fonts/spleen-5x8.bdf",
   "sim/fonts/spleen-8x16.bdf": "sdk/conformance/fonts/spleen-8x16.bdf",
   "sim/fonts/LICENSE-spleen": "sdk/conformance/fonts/LICENSE-spleen",
+  "sim/fonts/unifont-18.0.02.bdf.gz": "sdk/conformance/fonts/unifont-18.0.02.bdf.gz",
+  "sim/fonts/unscii-8.hex": "sdk/conformance/fonts/unscii-8.hex",
+  "sim/fonts/LICENSE-unifont": "sdk/conformance/fonts/LICENSE-unifont",
+  "sim/fonts/LICENSE-unscii": "sdk/conformance/fonts/LICENSE-unscii",
   "sim/assets/spike-image.rgb": "sdk/conformance/assets/spike-image.rgb",
 };
 
