@@ -23,3 +23,20 @@ export function replySuffix(entry: QuestionLogEntry, maintainer: string, read: {
   if (now === oneLine(entry.answer ?? "")) return "";
   return ` | Reply #${id} as it stands, edited by the maintainer (last edit ${c.lastEditedAt}): ${now}`;
 }
+
+export type ReplyRead = { ok: CommentAsItStands | null } | { error: string };
+
+/**
+ * Spec 395 section 3, AC-2: whether the maintainer's own reply still stands, or why not. `read` is null when
+ * `replyToRead` gave nothing to read. Pure.
+ */
+export function replyStands(entry: QuestionLogEntry, maintainer: string, read: ReplyRead | null): { stands: true } | { stands: false; reason: string } {
+  const id = entry.reply_comment_id;
+  if (read === null) return { stands: false, reason: "it has no reply comment of the maintainer's to read" };
+  if ("error" in read) return { stands: false, reason: `reply #${id} could not be read (${read.error.split("\n")[0]})` };
+  const c = read.ok;
+  if (c === null) return { stands: false, reason: `reply #${id} no longer exists` };
+  const own = c.author === maintainer
+    && (c.lastEditedAt === null || (c.editCount <= 100 && c.editors.every((e) => e === maintainer) && c.deletedBy.every((d) => d === maintainer)));
+  return own ? { stands: true } : { stands: false, reason: `reply #${id} is not the maintainer's own, or its edit history cannot be checked` };
+}

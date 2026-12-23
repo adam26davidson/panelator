@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { replySuffix, replyToRead } from "../src/chain/reply-as-it-stands.ts";
+import { replyStands, replySuffix, replyToRead } from "../src/chain/reply-as-it-stands.ts";
 import type { CommentAsItStands } from "../src/github/types.ts";
 import type { QuestionLogEntry } from "../src/state/questions.ts";
 
@@ -35,5 +35,26 @@ describe("replySuffix", () => {
   it("notes a missing comment and a failed read", () => {
     expect(sfx(null)).toBe(" | Reply #111 no longer exists");
     expect(replySuffix(entry(), M, { error: "boom\nmore" })).toBe(" | Reply #111 could not be read (boom)");
+  });
+});
+
+describe("replyStands (spec 395)", () => {
+  const stands = (c: CommentAsItStands | null, e = entry()) => replyStands(e, M, { ok: c });
+  const notOwn = { stands: false, reason: "reply #111 is not the maintainer's own, or its edit history cannot be checked" };
+  it("stands when never edited or edited only by the maintainer, whatever kind, flag or date", () => {
+    expect(stands(comment({ lastEditedAt: null, editors: [], editCount: 0 }))).toEqual({ stands: true });
+    expect(stands(comment())).toEqual({ stands: true });
+    const q = { kind: "capability", protected_change: true } as unknown as QuestionLogEntry["question"];
+    expect(stands(comment(), entry({ question: q, at: "2020-01-01T00:00:00Z" }))).toEqual({ stands: true });
+  });
+  it("gives each reason", () => {
+    expect(replyStands(entry({ channel: "telegram" }), M, null)).toEqual({ stands: false, reason: "it has no reply comment of the maintainer's to read" });
+    expect(stands(null)).toEqual({ stands: false, reason: "reply #111 no longer exists" });
+    expect(replyStands(entry(), M, { error: "boom\nmore" })).toEqual({ stands: false, reason: "reply #111 could not be read (boom)" });
+    expect(stands(comment({ author: "other", lastEditedAt: null }))).toEqual(notOwn);
+    expect(stands(comment({ editors: ["other"] }))).toEqual(notOwn);
+    expect(stands(comment({ editors: [null] }))).toEqual(notOwn);
+    expect(stands(comment({ deletedBy: ["other"] }))).toEqual(notOwn);
+    expect(stands(comment({ editCount: 101 }))).toEqual(notOwn);
   });
 });
