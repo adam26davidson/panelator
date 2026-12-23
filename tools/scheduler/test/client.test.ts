@@ -168,6 +168,14 @@ describe("labels, comments, activity", () => {
 describe("pull requests, checks, merge (AC-14)", () => {
   const pr = { number: 9, base: { ref: "main" }, head: { ref: "issue-12", sha: "a".repeat(40) }, html_url: "https://github.com/o/r/pull/9", user: { login: "panelator-pipeline[bot]" }, mergeable: true, mergeable_state: "clean", merged: false, state: "open" };
   const runs = (list: unknown[]): Route => ({ method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => ({ body: { total_count: list.length, check_runs: list } }) });
+  it("spec 398 AC-2: each run carries the API's completed_at, null when the API gives none", async () => {
+    const { c } = client([runs([
+      { id: 1, name: "test", status: "completed", conclusion: "success", completed_at: "2026-12-01T10:00:00Z" },
+      { id: 3, name: "deploy", status: "in_progress", conclusion: null },
+    ])]);
+    const s = await c.checks("a".repeat(40), []);
+    expect(s.runs.map((r) => r.completed_at)).toEqual(["2026-12-01T10:00:00Z", null]);
+  });
   it("summarises check runs as green, failed or pending, honouring the required list", async () => {
     const { c } = client([runs([
       { id: 1, name: "test", status: "completed", conclusion: "success" },
