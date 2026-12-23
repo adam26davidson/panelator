@@ -17,13 +17,35 @@ pub use assets::{
 };
 
 use panelator_wire::{Panel, ScreenConfig};
-use sqlx::postgres::{PgPool, PgPoolOptions};
+use sqlx::encode::IsNull;
+use sqlx::postgres::{PgArgumentBuffer, PgPool, PgPoolOptions, PgTypeInfo};
 use sqlx::types::Json;
+use sqlx::{Encode, Postgres, Type};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// The store's migrations, embedded in the binary.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
+/// A config bound to a `json` parameter. sqlx declares `Json<T>` as `jsonb`, whose input refuses
+/// U+0000 (spec 392), so the store declares the parameter as `json` and encodes it as sqlx's
+/// `Json` does.
+pub(crate) struct JsonParam<'a>(pub(crate) &'a ScreenConfig);
+
+impl Type<Postgres> for JsonParam<'_> {
+    fn type_info() -> PgTypeInfo {
+        PgTypeInfo::with_name("json")
+    }
+}
+
+impl Encode<'_, Postgres> for JsonParam<'_> {
+    fn encode_by_ref(
+        &self,
+        buf: &mut PgArgumentBuffer,
+    ) -> std::result::Result<IsNull, sqlx::error::BoxDynError> {
+        Json(self.0).encode_by_ref(buf)
+    }
+}
 
 /// A board's key: the 65 bytes of its SEC1 uncompressed P-256 point.
 pub type BoardKey = [u8; 65];
@@ -626,7 +648,7 @@ impl Store {
             Uuid::new_v4(),
             board,
             name,
-            Json(config) as _,
+            JsonParam(config) as _,
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -704,7 +726,7 @@ impl Store {
             board,
             to_i32(expected),
             name,
-            Json(config) as _,
+            JsonParam(config) as _,
         )
         .fetch_optional(&self.pool)
         .await?;

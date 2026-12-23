@@ -13,10 +13,10 @@ backend and depends on no HTTP or WebSocket crate.
   when `account_id` is; a board name is 1 to 32 bytes of 0x20 to 0x7e, not starting or ending in a
   space, unique within the account), `firmware_version`, `width` and `height` (1 to 16384) from the
   board's latest hello, `created_at`, `last_hello_at`, and the applied screen: `applied_config`
-  (JSONB, null until a screen is applied), `applied_at` and `applied_screen_id` (null when that
+  (`json`, null until a screen is applied), `applied_at` and `applied_screen_id` (null when that
   screen was deleted since; `ON DELETE SET NULL`).
 - `screens`: `id` (UUID), `board_id` (`ON DELETE CASCADE`), `name` (1 to 64 characters, none a
-  control character, unique within the board), `config` (JSONB, a screen config of spec 210),
+  control character, unique within the board), `config` (`json`, a screen config of spec 210),
   `revision` (1 when created, one more on every write), `created_at`, `updated_at`.
 
 - `released_keys` (spec 232): `public_key` (primary key), `released_at`, `reset_sent_at` (null
@@ -59,7 +59,14 @@ board's row locked.
 ## Tests
 
 `tests/store.rs` runs each test in a database of its own (`#[sqlx::test]`), so it needs
-`DATABASE_URL`; `backend/check.sh` provides one.
+`DATABASE_URL`; `backend/check.sh` provides one. `tests/config_migration.rs` upgrades a database
+seeded under the earlier schema through the migration below.
+
+## Config storage (spec 392)
+
+The migration `20261223000000_screen_config_json.sql` converted `screens.config`,
+`boards.applied_config` and `boards.applied_resolved` from JSONB to `json` with a cast, so a config
+may hold U+0000, which JSONB refuses. The store binds a config through a parameter declared `json`.
 
 ## Accounts (spec 231)
 
@@ -83,7 +90,7 @@ hour ago and attempts past `expires_at` (AC-15).
 ## Assets (spec 349)
 
 `assets` holds a board's uploads, `applied_frames` the frames its applied screen names (by name, in
-the screen's order, with size, frame count, hash and storage key), `boards.applied_resolved` the
+the screen's order, with size, frame count, hash and storage key), `boards.applied_resolved` (`json`) the
 applied config with each image reference replaced by its frames, and `asset_trash` the storage
 keys to delete, each with the time it may be deleted. A key is listed an hour ahead before its file
 is written and taken off in the transaction that records it. An `AFTER DELETE` trigger on `assets`
