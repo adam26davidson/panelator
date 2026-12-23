@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDroppedWork, branchOf, checkFailureEntry, FAILURE_MARKER, HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES, initialChainState, ledgerOf, MAX_CHAIN_ERRORS, MAX_DECIDE_RETURNS, MAX_REPLANS, MAX_RESCUES,
-  MAX_BLOCKS, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, MAX_UNMOVED_REFUSALS, PENDING_WAIT_S, isDraftRefusal, type LedgerCounts,
+  MAX_BLOCKS, MAX_WAITS, blockOnIssues, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, MAX_UNMOVED_REFUSALS, PENDING_WAIT_S, isDraftRefusal, type LedgerCounts,
 } from "../src/chain/machine.ts";
 import type { Action, ChainEvent, ChainStage, ChainState } from "../src/chain/types.ts";
 import { MAX_CONFLICT_ROUNDS, MAX_FIXES, REPLAN_FIXES, RESCUE_FIXES, SPEC_REVISION_FIXES } from "../src/gates/index.ts";
@@ -466,7 +466,7 @@ describe("chain: escalation path (AC-1 to AC-6)", () => {
     expect(second.state).toMatchObject({ replans: 0, specRevisions: 0, specRescues: 2, rescueOn: null });
   });
   it("the escalation bounds (AC-6)", () => {
-    expect([MAX_RESCUES, MAX_REPLANS, MAX_SPEC_REVISIONS, MAX_SPEC_ANSWERS, MAX_DECIDE_RETURNS, VERIFY_PENDING_MAX_H, MAX_FIXES, MAX_BLOCKS]).toEqual([1, 1, 1, 1, 1, 6, 2, 3]);
+    expect([MAX_RESCUES, MAX_REPLANS, MAX_SPEC_REVISIONS, MAX_SPEC_ANSWERS, MAX_DECIDE_RETURNS, VERIFY_PENDING_MAX_H, MAX_FIXES, MAX_BLOCKS, MAX_WAITS]).toEqual([1, 1, 1, 1, 1, 6, 2, 3, 3]);
     expect([MAX_SPEC_RESCUES, RESCUE_FIXES, REPLAN_FIXES, SPEC_REVISION_FIXES, MAX_CONFLICT_ROUNDS]).toEqual([2, 3, 3, 4, 20]);
     expect([HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES]).toEqual([4000, 20]);
     // Spec 169 AC-4: counted per stage run, not per issue.
@@ -3439,5 +3439,59 @@ describe("spec 387: a draft PR is made ready, not polled or rescued", () => {
       const g = transition(r.state, green(sensitive));
       expect(g.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1 }]);
     }
+  });
+});
+
+describe("chain: a wait on other issues (spec 390)", () => {
+  const sha = "c".repeat(40);
+  const wait = { issues: [9, 5, 9], main_sha: sha, reason: "needs #5 first" };
+  it("AC-1: blockOnIssues blocks with a comment then a block, counts the wait and keeps blocks", () => {
+    const step = blockOnIssues(at("plan"), "plan", wait);
+    expect(step.state).toMatchObject({ stage: "blocked", waits: 1, blocked: { on: { kind: "issues", issues: [5, 9], main_sha: sha }, since: null, check: null, main_sha: sha, blocks: 0 } });
+    expect(step.state.history.at(-1)).toBe("plan: waiting for #5, #9: needs #5 first");
+    expect(types(step.actions)).toEqual(["comment", "block"]);
+    const c = step.actions[0]!;
+    if (c.type !== "comment") throw new Error("no comment");
+    expect(c.text).toBe("This issue waits for other issues: #5, #9. needs #5 first The chain holds no slot while it waits and plans this issue again when they are closed (wait 1 of 3).");
+    expect(step.actions[1]).toEqual({ type: "block", condition: { kind: "issues", issues: [5, 9], main_sha: sha } });
+    const at2 = blockOnIssues(at("plan"), "plan", { ...wait, reason: "ask @someone" }).actions[0]!;
+    expect(at2.type === "comment" && at2.text.includes("@")).toBe(false);
+    const kept = blockOnIssues(at("plan", { blocked: { on: null, since: null, check: null, main_sha: null, blocks: 2 } }), "plan", wait);
+    expect(kept.state.blocked?.blocks).toBe(2);
+    expect(() => blockOnIssues(at("plan"), "plan", { ...wait, issues: [] })).toThrow();
+  });
+  it("AC-2: at MAX_WAITS the asking stage's bound is hit and no block is made; waits is kept as blocks is", () => {
+    const state = at("plan", { waits: MAX_WAITS });
+    const step = blockOnIssues(state, "plan", wait);
+    expect(types(step.actions)).not.toContain("block");
+    expect(step.state.waits).toBe(MAX_WAITS);
+    const bound = transition(state, { type: "stage_failed", stage: "plan", reason: "x" });
+    expect(step.state.stage).toBe(bound.state.stage);
+    expect(step.state.rescueRun).toBe(true);
+    expect(step.state.history.at(-1)).toBe("plan: waited 3 times and asks to wait again for #5, #9: needs #5 first");
+    expect(initialChainState(1, null, { ...ledgerOf(initialChainState(1)), waits: 2 }).waits).toBe(2);
+    expect(ledgerOf(at("plan", { waits: 0 }))).not.toHaveProperty("waits");
+    expect(ledgerOf(at("plan", { waits: 2 })).waits).toBe(2);
+    const { waits: _w, ...old } = initialChainState(1);
+    expect(normalizeChainState(old).waits).toBe(0);
+    const out = transition(at("fix", { waits: 2, track: "spec", pr: pr8, specRescues: MAX_SPEC_RESCUES }), { type: "stage_failed", stage: "fix", reason: "boom" });
+    const c = out.actions.find((a) => a.type === "comment");
+    expect(c?.type === "comment" && c.text.includes("wait 2/3")).toBe(true);
+  });
+  it("AC-5: unblocked plans again, keeping every counter, with no rebase or verify", () => {
+    const blocked = blockOnIssues(at("plan", { waits: 1, fixes: 1, plan: { verdict: "ready" } as never }), "plan", wait).state;
+    const step = transition(blocked, { type: "unblocked", main_sha: sha });
+    expect(step.state).toMatchObject({ stage: "plan", attempt: 1, plan: null, waits: 2, fixes: 1, blocked: { on: null, since: null, blocks: 0 } });
+    expect(types(step.actions)).toEqual(["comment", "run_stage"]);
+    expect(step.actions[1]).toMatchObject({ type: "run_stage", stage: "plan" });
+    expect(step.actions[0]).toMatchObject({ text: "The wait ended: #5, #9 are done. The chain plans this issue again." });
+    expect(step.state.history.at(-1)).toBe(`wait ended: #5, #9 are done; planning again on origin/main ${sha}`);
+    const ab = transition(blocked, { type: "unblocked", main_sha: sha, by: "abandoned", abandoned: [5] });
+    expect(ab.actions[0]).toMatchObject({ text: "The wait ended: #5 closed as abandoned. The chain plans this issue again." });
+    expect(ab.state.history.at(-1)).toBe("wait ended: #5 closed as abandoned and will not be done; wait only for an open issue that carries the work, and return spec_gap when none does");
+    const pending = transition({ ...blocked, pendingAnswer: { text: "a", ids: [1], kind: "product" } as never }, { type: "unblocked", main_sha: sha });
+    expect(pending.actions.at(-1)).toMatchObject({ type: "run_stage", stage: "spec" });
+    const paths = transition(at("blocked", { pr: pr3, blocked: { on: { kind: "paths", paths: ["a"], main_sha: sha }, since: null, check: null, main_sha: sha, blocks: 1 } }), { type: "unblocked", main_sha: sha });
+    expect(types(paths.actions)).toEqual(["rebase_push", "verify"]);
   });
 });
