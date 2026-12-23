@@ -14,7 +14,8 @@ built, so their marks are plain and this spec's build carries out the amended
 text. Spec 375 is not built: this spec's build adds the two scenes to `SCENES`
 and `tools/hil/board.json`, and 375's build then counts the scenes it finds
 (the ten of 384 plus its three) and updates the counts its AC-10 states.
-Class: product. Domain: widget (one sensitive path, `tools/hil/board.json`: section 4).
+Class: product. Domain: widget (five sensitive paths, all under `tools/hil/`:
+`tools/hil/board.json` and four test files of `tools/hil/test/`; section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
 sections 4 ("One ABI, three hosts"; "Geometry is configuration"; "Checks
@@ -80,8 +81,10 @@ The spike's image module (`widgets/spike-image/`) stays the test module it is.
   play-once switch, a position inside the layer. The fit is part of the
   picker's value, not a member of its own.
 - **The gif on the rig, and the load check on the built-in widgets**:
-  `hil-text-and-image-screen`. This spec adds no HIL test; its only change under
-  `tools/hil/` is the scene list of `tools/hil/board.json` (AC-10).
+  `hil-text-and-image-screen`. This spec adds no HIL test. Under
+  `tools/hil/` it changes the scene list of `tools/hil/board.json` (AC-10)
+  and the four unit-test files there that pin what AC-10 and AC-11 change
+  (section 4).
 - **The plain text widget**: `builtin-text-widget`.
 - **The AssemblyScript SDK** (`sdk-assemblyscript`): AC-7's function is added
   to the Rust SDK only.
@@ -284,8 +287,29 @@ the member `image` of the placement's config. *`ImageAsset`* and
     tables as the spike image's is. `expected.runtime.scenes` of
     `tools/hil/board.json` lists the same two scenes after the eight it
     holds, so the HIL test `golden-frames` has a hash for each frame of the
-    run, and the `conformance` timeout there is raised if the longer run
-    needs it.
+    run. The `conformance` timeout there stays 120 s *(agent's call,
+    section 5)*;
+  - the tests that pin the scene list follow it. With the eight scenes that
+    `main` holds today, the run has ten scenes and 50 captured frames: the
+    40 of the eight, and the six and the four of AC-9. Where the build of
+    spec 375 has merged first, the counts are those found plus two scenes
+    and ten frames. Given the change, then:
+    - the firmware's host test `the_suite_gives_the_golden_frames`
+      (`firmware/test/host/test_widget_host.c`) expects 50 golden lines and
+      a last line that starts
+      `panelator conformance scenes=10 frames=50 errors=0 ms=`, and its line
+      buffer is longer if the lines no longer fit;
+    - the HIL unit test "is configuration"
+      (`tools/hil/test/runtime-suite.test.ts`) expects the ten names in
+      `expected.runtime.scenes` and, unchanged, `conformance: 120`; the test
+      after it expects `frameLines()` to give 50 lines;
+    - the fake board's `conformanceLine` (`tools/hil/test/fakes.ts`) reads
+      `scenes=10 frames=50` *(agent's call, section 5)*;
+    - the HIL unit test "waits for a settled link before the SIGTERM"
+      (`tools/hil/test/network.test.ts`) asserts what it asserts today, both
+      bounds `D + 3000` and `D + 6000` included, with its `D` later by 50 ms
+      for each frame line the fake boot gains: 20 500 for ten *(agent's
+      call, section 5)*.
 
   The implementation PR's description shows each golden PNG enlarged and
   says what it shows.
@@ -297,7 +321,10 @@ the member `image` of the placement's config. *`ImageAsset`* and
   has the row `panelator` / `image` / `0.1.0` from the manifest
   (`--widget image=…` beside the clock's, in `firmware/main/CMakeLists.txt`
   and `firmware/test/host/CMakeLists.txt`). `firmware/scripts/build.sh`
-  copies the module where it copies the clock's. Given a config push whose
+  copies the module where it copies the clock's, and the stub of
+  `sdk/rust/build-widgets.sh` in `tools/hil/test/firmware-build.test.ts`,
+  whose tests run the real `build.sh`, writes `image.wasm` beside the four
+  modules it writes, so that the copy finds it. Given a config push whose
   placement names that widget, then the board creates the placement as it
   creates a clock's. `firmware/scripts/test_gen_tables.py` checks that two
   `--widget` arguments give two rows, each with its manifest's sizes, and
@@ -325,12 +352,26 @@ the member `image` of the placement's config. *`ImageAsset`* and
 
 ## 4. Interfaces and files
 
-One file this spec has the implementation change matches the list of
-sensitive paths: `tools/hil/board.json` (AC-10, the two scenes in
-`expected.runtime.scenes` and, if needed, the `conformance` timeout). Nothing
-else does: nothing under .github/, agents/ or tools/scheduler/ changes; the firmware files below lie in no wasm, net, relay or
-provisioning directory; no Vitest config is added or changed; and neither the
-root package.json nor pnpm-workspace.yaml changes.
+Five files this spec has the implementation change match the list of
+sensitive paths, each by the glob of tools/hil/:
+
+- `tools/hil/board.json` (AC-10): the two scenes in
+  `expected.runtime.scenes`. Its `conformance` timeout does not change.
+- `tools/hil/test/runtime-suite.test.ts` (AC-10): the `toEqual` of "is
+  configuration" on the config's expected runtime, which lists the scenes,
+  and `expect(frameLines()).toHaveLength(40)`, which becomes 50. Its
+  assertion on `timeouts_s` stays as it is.
+- `tools/hil/test/fakes.ts` (AC-10): the counts in `conformanceLine`.
+- `tools/hil/test/network.test.ts` (AC-10): the `D` of "waits for a settled
+  link before the SIGTERM".
+- `tools/hil/test/firmware-build.test.ts` (AC-11): the modules its stub of
+  the widget build writes.
+
+Nothing else does: nothing under .github/, agents/ or tools/scheduler/
+changes, and nothing else under tools/hil/ (no source of the harness, no
+other test, no new test); the firmware files below lie in no wasm, net,
+relay or provisioning directory; no Vitest config is added or changed; and
+neither the root package.json nor pnpm-workspace.yaml changes.
 
 New:
 
@@ -367,7 +408,14 @@ Changed:
 - `firmware/main/CMakeLists.txt`, `firmware/test/host/CMakeLists.txt`,
   `firmware/scripts/build.sh`, `firmware/scripts/gen_tables.py`,
   `firmware/scripts/test_gen_tables.py` (AC-10, AC-11).
-- `tools/hil/board.json` (AC-10).
+- `firmware/test/host/test_widget_host.c` (AC-10: the count of golden lines,
+  the conformance line and, if needed, the size of its line buffer).
+- `firmware/README.md`, where it counts and names the scenes of the board's
+  conformance run ("the eight scenes of the suite", AC-10).
+- `tools/hil/board.json`, `tools/hil/test/runtime-suite.test.ts`,
+  `tools/hil/test/fakes.ts`, `tools/hil/test/network.test.ts` (AC-10) and
+  `tools/hil/test/firmware-build.test.ts` (AC-11), as the list at the head
+  of this section says.
 
 The tests that pin what changes, found by searching for the module and scene
 lists: the test files above each hold a list of modules or scenes, or the
@@ -377,6 +425,28 @@ above. The
 backend's catalogue test (`catalogue` in the server crate's API tests) counts
 the manifests under `widgets/` itself and needs no change, and the wire
 crate's test of the built-in manifests reads every manifest and needs none.
+
+The HIL unit tests read the files this spec changes: `loadConfig()` in the
+fakes reads the real board.json, the fake board's frame lines are one for
+each golden frame of the scenes it lists, and the build tests run the real
+`firmware/scripts/build.sh`. A search of every test for the scene list, for `scenes=8`,
+`frames=40`, `toHaveLength(40)` and `conformance: 120`, and for the module
+lists that name `clock` found the five files above and
+`firmware/test/host/test_widget_host.c`. The spec stage also ran the HIL unit
+tests on `main`'s tree with the two names added to board.json (over stand-in
+golden files of six and four frames) and the build script copying
+image.wasm:
+tests failed in three files, runtime-suite.test.ts (the two assertions
+above), firmware-build.test.ts (every test that runs the build, the copy
+finding no image.wasm) and network.test.ts (the one test above, its
+SIGTERM at 22 700 ms against a lower bound of 23 000), and the other
+twenty-four files passed. With the stub writing image.wasm and `D` at
+20 500, only the two assertions of runtime-suite.test.ts failed. That run
+is the reason for the list, not evidence about the built tree: `pnpm test`
+on the implementation carries it. The other HIL tests that name a module or
+a build file need no change: workflows.test.ts pins CI's artifact of the
+three spike modules and the workflows' steps, which stay, and
+firmware-wasm.test.ts reads other lines of the firmware's CMake files.
 
 Public Rust interface: `panelator_widget::config::object` (AC-7). In the
 crate, names fixed and signatures as the implementation needs: `Settings` and
@@ -430,6 +500,31 @@ crate, names fixed and signatures as the implementation needs: `Settings` and
   test, not only a blessed PNG, says what the frames hold, and each frame of
   a gif differs in every pixel from the one before, so a wrong frame cannot
   pass.
+- **The `conformance` timeout stays 120 s** *(agent's call)*. No build
+  stage can time the board's run, so the value is fixed here. The two scenes
+  run to ticks 24 and 6 and capture ten frames, on four small layers each,
+  beside scenes that run to ticks 180, 256, 500 and 599. The dev-logs give
+  3.7 s to 9.5 s on the board for the run of the four spike scenes (31
+  frames), and the clock's four scenes were added without raising the
+  timeout. So the run stays far inside 120 s, the HIL test's assertion on
+  `timeouts_s` keeps its values, and spec 375 AC-10's "stays 120 s" holds
+  whichever of the two specs is built first.
+- **The fake board's conformance line follows the scenes** *(agent's call)*.
+  No test compares the counts of `conformanceLine` with the config: the test
+  `golden-frames` reads only `errors` there. The fake board's frame lines are
+  already derived from board.json, though, so a line that says `frames=40`
+  after fifty frame lines would describe a board that does not exist, and
+  the next reader of a failing run would be misled. The line changes with
+  the list, as spec 375 has it change for its own scenes.
+- **The settled-link test moves its `D`, not its bounds** *(agent's call)*.
+  The fake serial line advances the fake clock by 50 ms for each line it
+  gives, so ten more frame lines make the fake boot 500 ms longer and shift
+  the harness's link samples against the instant `D` at which the test's
+  probe stops retransmitting. The settle window then falls under the limit a
+  sample earlier than the test's lower bound allows. The harness is right
+  and its sources do not change; the test's script is tied to the boot's
+  length. Moving `D` by the same 500 ms puts the samples where they were, so
+  the test says what it said. Loosening the bound would weaken it.
 - **No ADR.** Nothing here is costly to reverse: the config's shape is spec
   349's, and the frame rule can change with a new version of the widget.
 
@@ -438,14 +533,19 @@ crate, names fixed and signatures as the implementation needs: `Settings` and
 - Tests carry AC-1 to AC-10: the crate's unit tests and the SDK's, the test
   host's golden, consistency, load and manifest tests (all run by
   `sdk/rust/check.sh`, a CI job), the wire crate's tests (run by
-  `backend/check.sh`, a CI job), and the manifest test and the engine's
-  conformance test (run by `pnpm test`, CI's required `test` check).
+  `backend/check.sh`, a CI job), and the manifest test, the engine's
+  conformance test and the HIL unit tests of AC-10's last bullet (run by
+  `pnpm test`, CI's required `test` check).
 - AC-11 is carried by `firmware/scripts/test_gen_tables.py` and by the
-  firmware's host build running the two scenes, both in CI's firmware host
-  job; the on-device proof is `hil-text-and-image-screen`'s.
+  firmware's host build running the two scenes
+  (`the_suite_gives_the_golden_frames`, AC-10), both in CI's firmware host
+  job, and by `tools/hil/test/firmware-build.test.ts`, which runs the real
+  `build.sh` (run by `pnpm test`); the on-device proof is
+  `hil-text-and-image-screen`'s.
 - AC-12 is carried by `modules.test.ts` (run by `pnpm test`).
 - The review checks by reading: that the list of changed files it is handed
-  holds no path under .github/ or agents/, no path under tools/hil/ but `tools/hil/board.json`, no path under
+  holds no path under .github/ or agents/, no path under tools/hil/ but the
+  five that section 4 names, no path under
   `widgets/spike-image/`, `widgets/spike-clock/`, `widgets/spike-scroll/` or
   `widgets/clock/`, and no existing file under `sdk/conformance/golden/`
   (AC-13); that the manifest is AC-6's table; and that the PR's description
