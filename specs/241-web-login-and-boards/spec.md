@@ -209,7 +209,7 @@ is public. *A board name* is spec 232 AC-2's: 1 to 32 bytes, each 0x20 to
   - `unreachable` and any other failure: the message, fields kept.
   Pressing claim twice while a call is in flight sends one call.
 
-- AC-9. **The boards page.** Amends spec 230 AC-5 (as spec 232 AC-9 already
+- AC-9. Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) AC-1: each board's entry also has a link to the board's images. **The boards page.** Amends spec 230 AC-5 (as spec 232 AC-9 already
   amended its `empty` state). `/boards` lists `GET /api/v0/boards` in its
   order, as spec 230 AC-5 does (name, panel, connection, applied screen with
   its time, the name linking to the editor, the 15-second refresh), and
@@ -450,6 +450,8 @@ POST   /api/v0/boards/{board}/factory-reset    -> 200 FactoryResetResult | 404
   three viewports (spec 098).
 
 ## 7. UI design
+
+> Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) section 7: each entry of the `boards` screen also has a link to the board's images, drawn in that spec's own design (`boards-images-link`); this design is not edited.
 
 Screens: login, login-email, claim, boards, board-settings, account
 
