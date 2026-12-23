@@ -190,6 +190,31 @@ mod tests {
                 panic!("no expected text for the clock placement {other:?}: add it to this test")
             }
         };
+        // The image widget's placements (spec 384 AC-9), members in canonical order.
+        let image = |scene: &str, index: usize| match (scene, index) {
+            ("image-default.json", 0) => {
+                r#"{"image":{"delays_ms":[],"frames":1,"height":32,"name":"image-still-64x32-contain","width":64}}"#
+            }
+            ("image-default.json", 1) => {
+                r#"{"image":{"delays_ms":[100,200],"frames":3,"height":32,"name":"image-gif-64x32-cover","width":64}}"#
+            }
+            ("image-default.json", 2) | ("image-minimum.json", 2) => "{}",
+            ("image-default.json", 3) => {
+                r#"{"image":{"asset":"6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11","fit":"cover"}}"#
+            }
+            ("image-minimum.json", 0) => {
+                r#"{"image":{"delays_ms":[],"frames":1,"height":8,"name":"image-still-8x8-stretch","width":8}}"#
+            }
+            ("image-minimum.json", 1) => {
+                r#"{"image":{"delays_ms":[20],"frames":5,"height":8,"name":"image-gif-8x8-contain","width":8}}"#
+            }
+            ("image-minimum.json", 3) => {
+                r#"{"image":{"delays_ms":[],"frames":1,"height":8,"name":"image-missing-8x8-contain","width":8}}"#
+            }
+            other => {
+                panic!("no expected text for the image placement {other:?}: add it to this test")
+            }
+        };
         // The ABI 0.2 modules: keyed by scene file and index, in the canonical order of the members.
         let conf = |scene: &str, index: usize| match (scene, index) {
             ("conf-fonts.json", 0) => "{\"font\":3,\"text\":\"Grüße かな 東京\"}",
@@ -231,6 +256,7 @@ mod tests {
             "spike-clock" | "spike-image" => "{}",
             "spike-scroll" => r#"{"text":"panelator 60 Hz"}"#,
             "clock" => clock(scene, index),
+            "image" => image(scene, index),
             other => panic!("no expected text for the scene module {other}: add it to this test"),
         };
         let mut seen = 0;
@@ -256,7 +282,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 29, "read {seen} placements");
+        assert!(seen >= 37, "read {seen} placements");
     }
 
     /// RFC 8785 section 3.2.3: sorting by UTF-16 code units.

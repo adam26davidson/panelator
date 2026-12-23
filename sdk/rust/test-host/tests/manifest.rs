@@ -53,6 +53,17 @@ fn the_clock_agrees_with_its_manifest() {
 }
 
 #[test]
+fn the_image_widget_agrees_with_its_manifest() {
+    let module = root().join("target/widgets/image.wasm");
+    assert!(
+        module.exists(),
+        "the widget modules are not built: run sdk/rust/build-widgets.sh (image.wasm is missing)"
+    );
+    let (code, err) = tool(&[&root().join("widgets/image/manifest.json"), &module]);
+    assert_eq!((code, err.as_str()), (0, ""));
+}
+
+#[test]
 fn a_changed_update_rate_fails_naming_it() {
     let dir = std::env::temp_dir().join(format!("pn-manifest-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

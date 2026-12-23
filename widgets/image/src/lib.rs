@@ -14,6 +14,7 @@ pub const MAX_CONFIG: usize = 4096;
 pub const MAX_NAME: usize = 64;
 /// The most frames a gif has.
 pub const MAX_FRAMES: usize = 512;
+const MAX_FRAMES_I64: i64 = 512;
 /// The shortest and longest frame delay in milliseconds.
 pub const DELAY_RANGE: (i64, i64) = (20, 60_000);
 
@@ -58,7 +59,7 @@ impl Settings {
         }
         s.name_len = name.len();
         if let Some(f) = config::i64(img, "frames")
-            && (1..=MAX_FRAMES as i64).contains(&f)
+            && (1..=MAX_FRAMES_I64).contains(&f)
         {
             s.frames = u16::try_from(f).unwrap_or(1);
         }
@@ -154,42 +155,50 @@ const AMBER: Color = Color(0xFFB0_00FF);
 
 /// The calls of the no-image state for a `w` by `h` layer (flow.md, "What the widget draws"),
 /// written to the front of `out`; returns the count.
-pub fn no_image_ops(w: i32, h: i32, out: &mut [Op; 8]) -> usize {
+pub fn no_image_ops(width: i32, height: i32, out: &mut [Op; 8]) -> usize {
     out[0] = Op::Fill(Color::TRANSPARENT);
-    if w >= 18 && h >= 14 {
-        let (x, y) = ((w - 16) / 2, (h - 12) / 2);
-        out[1] = Op::FillRect(x - 1, y - 1, 18, 14, BLACK);
-        out[2] = Op::Rect(x, y, 16, 12, WHITE);
-        out[3] = Op::Line(x + 1, y + 10, x + 5, y + 6, WHITE);
-        out[4] = Op::Line(x + 5, y + 6, x + 8, y + 9, WHITE);
-        out[5] = Op::Line(x + 8, y + 9, x + 10, y + 7, WHITE);
-        out[6] = Op::Line(x + 10, y + 7, x + 13, y + 10, WHITE);
-        out[7] = Op::FillRect(x + 11, y + 2, 2, 2, AMBER);
+    if width >= 18 && height >= 14 {
+        large_mark((width - 16) / 2, (height - 12) / 2, out);
         8
-    } else if w >= 8 && h >= 8 {
-        let (x, y) = ((w - 8) / 2, (h - 8) / 2);
-        out[1] = Op::FillRect(x - 1, y - 1, 10, 10, BLACK);
-        out[2] = Op::Rect(x, y, 8, 8, WHITE);
-        out[3] = Op::Line(x + 1, y + 6, x + 3, y + 4, WHITE);
-        out[4] = Op::Line(x + 3, y + 4, x + 5, y + 6, WHITE);
-        out[5] = Op::Pixel(x + 5, y + 2, AMBER);
+    } else if width >= 8 && height >= 8 {
+        small_mark((width - 8) / 2, (height - 8) / 2, out);
         6
     } else {
         1
     }
 }
 
+/// Calls 2 to 8 of the large mark at `(mx, my)`.
+fn large_mark(mx: i32, my: i32, out: &mut [Op; 8]) {
+    out[1] = Op::FillRect(mx - 1, my - 1, 18, 14, BLACK);
+    out[2] = Op::Rect(mx, my, 16, 12, WHITE);
+    out[3] = Op::Line(mx + 1, my + 10, mx + 5, my + 6, WHITE);
+    out[4] = Op::Line(mx + 5, my + 6, mx + 8, my + 9, WHITE);
+    out[5] = Op::Line(mx + 8, my + 9, mx + 10, my + 7, WHITE);
+    out[6] = Op::Line(mx + 10, my + 7, mx + 13, my + 10, WHITE);
+    out[7] = Op::FillRect(mx + 11, my + 2, 2, 2, AMBER);
+}
+
+/// Calls 2 to 6 of the small mark at `(mx, my)`.
+fn small_mark(mx: i32, my: i32, out: &mut [Op; 8]) {
+    out[1] = Op::FillRect(mx - 1, my - 1, 10, 10, BLACK);
+    out[2] = Op::Rect(mx, my, 8, 8, WHITE);
+    out[3] = Op::Line(mx + 1, my + 6, mx + 3, my + 4, WHITE);
+    out[4] = Op::Line(mx + 3, my + 4, mx + 5, my + 6, WHITE);
+    out[5] = Op::Pixel(mx + 5, my + 2, AMBER);
+}
+
 fn draw_no_image() {
-    let (w, h) = layer::size();
+    let (width, height) = layer::size();
     let mut ops = [Op::Fill(Color::TRANSPARENT); 8];
-    let n = no_image_ops(w, h, &mut ops);
+    let n = no_image_ops(width, height, &mut ops);
     for op in &ops[..n] {
         match *op {
-            Op::Fill(c) => draw::fill(c),
-            Op::FillRect(x, y, w, h, c) => draw::fill_rect(x, y, w, h, c),
-            Op::Rect(x, y, w, h, c) => draw::rect(x, y, w, h, c),
-            Op::Line(a, b, c, d, col) => draw::line(a, b, c, d, col),
-            Op::Pixel(x, y, c) => draw::pixel(x, y, c),
+            Op::Fill(col) => draw::fill(col),
+            Op::FillRect(x0, y0, rw, rh, col) => draw::fill_rect(x0, y0, rw, rh, col),
+            Op::Rect(x0, y0, rw, rh, col) => draw::rect(x0, y0, rw, rh, col),
+            Op::Line(x0, y0, x1, y1, col) => draw::line(x0, y0, x1, y1, col),
+            Op::Pixel(x0, y0, col) => draw::pixel(x0, y0, col),
         }
     }
 }

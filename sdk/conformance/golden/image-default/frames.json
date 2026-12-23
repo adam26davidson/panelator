@@ -1,0 +1,33 @@
+{
+  "scene": "image-default",
+  "panel": {
+    "height": 64,
+    "width": 128
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "12404a4c60b923a5c247b188ba6fedfcec8da0a51441c1fda3b0d5b4b3f95562"
+    },
+    {
+      "tick": 5,
+      "sha256": "12404a4c60b923a5c247b188ba6fedfcec8da0a51441c1fda3b0d5b4b3f95562"
+    },
+    {
+      "tick": 6,
+      "sha256": "64e106d466980d3fa7803a1a5e1a6edfb57f0ad8c2ce9f2ac1fcc84691a871b8"
+    },
+    {
+      "tick": 17,
+      "sha256": "64e106d466980d3fa7803a1a5e1a6edfb57f0ad8c2ce9f2ac1fcc84691a871b8"
+    },
+    {
+      "tick": 18,
+      "sha256": "a5b3c31591e5839bad3ecd6d868bbfeca75858bab8bf32c35d6cc3622f81c197"
+    },
+    {
+      "tick": 24,
+      "sha256": "12404a4c60b923a5c247b188ba6fedfcec8da0a51441c1fda3b0d5b4b3f95562"
+    }
+  ]
+}

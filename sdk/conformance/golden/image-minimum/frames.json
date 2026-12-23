@@ -1,0 +1,25 @@
+{
+  "scene": "image-minimum",
+  "panel": {
+    "height": 8,
+    "width": 32
+  },
+  "frames": [
+    {
+      "tick": 0,
+      "sha256": "b0e78d677a5e393c9c21d6ebff724d45ff2a782ec5bc476c3a44d5b8063be2e4"
+    },
+    {
+      "tick": 2,
+      "sha256": "1af2a3a208dffac6c5dcbc46cf05ac84f6f59201cd8745203e3b9124d44a93ab"
+    },
+    {
+      "tick": 4,
+      "sha256": "d05b260bdf837ca946f2f4c21747e2f4864da721b499185a58b30528b57e55b9"
+    },
+    {
+      "tick": 6,
+      "sha256": "b0e78d677a5e393c9c21d6ebff724d45ff2a782ec5bc476c3a44d5b8063be2e4"
+    }
+  ]
+}
