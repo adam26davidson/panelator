@@ -186,8 +186,8 @@ aws:
 - The service checks the identity (`sts get-caller-identity`) at start and before each pull; another account or a
   failure turns AWS off with one `aws-access` notification. The notification is the service's: a `panelator-scheduler`
   command that finds AWS off only prints the reason (a refused reservation is still an `aws-funds` notification).
-- Once per `pull_interval_h` the tick pulls the month-to-date cost (`ce get-cost-and-usage`, about one cent) into
-  `aws/cost.json` and an `aws.cost` event, and judges the forecast against `aws_cap_usd`. While the cap is 0 only the
+- Once per `pull_interval_h` the tick pulls the month-to-date cost (`ce get-cost-and-usage`, about one cent, grouped by service) into
+  `aws/cost.json` and an `aws.cost` event, both carrying `by_service`, the month's cost per service, and judges the forecast against `aws_cap_usd`. While the cap is 0 only the
   identity is checked.
 - Code that creates a billable resource calls `reserveSpend` (`src/aws/ledger.ts`) first; a refusal is an `aws-funds`
   notification and a `maintainer.contact` event of kind `funds`.

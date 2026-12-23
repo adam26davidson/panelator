@@ -37,7 +37,7 @@ async function world(results: Record<string, unknown[]>, opts: { cap?: number; b
   const fx = mkdtempSync(join(tmpdir(), "e2e-aws-"));
   const write = (name: string, v: unknown) => writeFileSync(join(fx, name), JSON.stringify(v));
   write("identity.json", { Account: ACCOUNT, Arn: "arn:x" });
-  write("ce.json", { ResultsByTime: [{ Total: { UnblendedCost: { Amount: "4", Unit: "USD" } } }] });
+  write("ce.json", { ResultsByTime: [{ Total: {}, Groups: [{ Keys: ["Amazon CloudFront"], Metrics: { UnblendedCost: { Amount: "4", Unit: "USD" } } }] }] });
   writeFileSync(join(fx, "calls.log"), "");
   const cap = { value: opts.cap ?? 10 };
   const env = { ...process.env, FAKE_AWS_DIR: fx, ...(opts.home ? { HOME: opts.home } : {}) };
@@ -127,7 +127,7 @@ describe("end to end: infra health scales the ledger (spec 068 AC-10)", () => {
 describe("end to end: the funds request over Telegram (spec 068 AC-10)", () => {
   it("sends one message with the request's lines and records one funds event; a refused send is still one funds event on the channel the log names", async () => {
     const w = await world({}, { cap: 10 });
-    w.write("ce.json", { ResultsByTime: [{ Total: { UnblendedCost: { Amount: "4", Unit: "USD" } } }] });
+    w.write("ce.json", { ResultsByTime: [{ Total: {}, Groups: [{ Keys: ["Amazon CloudFront"], Metrics: { UnblendedCost: { Amount: "4", Unit: "USD" } } }] }] });
     await w.run();
     const ask = (what: string) => ({ what, expected_monthly_usd: 20, why: "charter: a console the maintainer can reach", by: "spec-e" });
     expect(await reserveSpend(w.aws, ask("a larger console instance"))).toMatchObject({ ok: false });

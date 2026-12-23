@@ -80,7 +80,7 @@ it("the checked-in infra health agent loads with its limits", () => {
 
 it("pins the prompt on the AWS alarm and action (spec 068 AC-8)", () => {
   const text = readFileSync("agents/standing/infra-health.md", "utf8");
-  for (const word of ["aws_forecast_over_cap", "aws_scale", "cannot scale: no descriptor", "aws_cap_usd", "20 percent"]) expect(text).toContain(word);
+  for (const word of ["aws_forecast_over_cap", "aws_scale", "cannot scale: no descriptor", "aws_cap_usd", "20 percent", "by_service", "AWS Cost Explorer"]) expect(text).toContain(word);
   expect(text).toMatch(/`aws_forecast_over_cap` is known/);
 });
 
@@ -107,12 +107,14 @@ it("carries the AWS account in its input in three states (spec 068 AC-8)", async
     { id: "R", what: "a released thing for tests", expected_monthly_usd: 2, ...base, released_at: "2026-11-05T00:00:00Z" },
     { id: "B", what: "the console storage and so on", expected_monthly_usd: 8, ...base, released_at: null },
   ] });
-  const cost = { month: "2026-11", actual_usd: 4, as_of: NOW.toISOString(), cap_usd: 10, reserved_usd: 14, forecast_usd: 11, days_elapsed: 14, days_in_month: 30, source: "ce" as const };
+  const cost = { month: "2026-11", actual_usd: 4, as_of: NOW.toISOString(), cap_usd: 10, reserved_usd: 14, forecast_usd: 11, days_elapsed: 14, days_in_month: 30, source: "ce" as const, by_service: [{ service: "Amazon CloudFront", usd: 3 }, { service: "AWS Cost Explorer", usd: 1 }] };
   await writeCost(on.ctx.paths, cost);
   const onIn = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace, aws: on.ctx }, [], null, NOW);
   expect(onIn.aws.on).toBe(true);
   expect(onIn.aws.off_reason).toBeUndefined();
   expect(onIn.aws).toMatchObject({ cap_usd: 10, cost });
+  expect(onIn.aws.cost?.by_service).toEqual(cost.by_service);
+  expect(validate("infra-health-input", onIn)).toEqual({ ok: true });
   expect(onIn.aws.reservations.map((r) => r.id)).toEqual(["A", "B"]);
   expect(onIn.aws.reservations[0].scale).toMatchObject({ state: "up" });
   expect(on.calls().map((c) => c[0])).toEqual(["sts"]);

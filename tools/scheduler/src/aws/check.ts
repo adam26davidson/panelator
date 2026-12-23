@@ -1,6 +1,6 @@
 import { monthOf, readCap, type AwsContext } from "./context.ts";
 import { readCost, readLedger, readNotices } from "./book.ts";
-import { fetchActual, pull } from "./cost.ts";
+import { fetchCost, pull } from "./cost.ts";
 import { checkIdentity } from "./identity.ts";
 import { ssoExpiry, ssoExpiryText, type SsoExpiry } from "./sso.ts";
 
@@ -24,7 +24,7 @@ export async function awsCheck(ctx: AwsContext, env?: NodeJS.ProcessEnv): Promis
     lines.push("month-to-date cost: not read (identity does not match)");
   } else {
     try {
-      lines.push(`month-to-date cost: ${(await fetchActual(ctx)).toFixed(2)} USD`);
+      lines.push(`month-to-date cost: ${(await fetchCost(ctx)).actual.toFixed(2)} USD`);
     } catch (e) {
       costOk = false;
       lines.push(`month-to-date cost: failed: ${(e as Error).message}`);
