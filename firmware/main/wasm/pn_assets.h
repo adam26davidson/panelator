@@ -31,7 +31,8 @@ void pn_assets_publish(void);
 const pc_asset_t* pn_assets_current(size_t* count);
 /* Takes the published table, if there is a new one. True when current changed; the caller then gives it to the scene. */
 bool pn_assets_poll(void);
-/* After the scene let go of the table before the last poll: its references are released. */
+/* After the scene let go of the table before the last poll: its references are released, and a begin that waits for
+ * a removed asset's memory is told (spec 376 AC-6). */
 void pn_assets_retire(void);
 
 #endif

@@ -31,6 +31,10 @@ typedef struct {
 typedef struct {
   void* (*allocate)(size_t bytes);
   void (*release)(void* memory);
+  /* Optional. Called when allocate has failed for a begin: waits, with a bound, until memory that a removed asset
+   * still holds through a reader's reference has been given back. True when it has, so one more attempt is worth
+   * making (spec 376 AC-6). */
+  bool (*reclaim)(void);
 } pc_asset_allocator_t;
 
 /* Immutable after publication. A table or render snapshot owns one reference. */

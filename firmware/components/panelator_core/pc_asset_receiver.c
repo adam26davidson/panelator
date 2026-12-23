@@ -36,6 +36,11 @@ pc_asset_event_t pc_asset_receive_begin(pc_asset_receiver_t* receiver, const pc_
     return event;
   }
   receiver->incoming = pc_asset_create(receiver->store, &metadata);
+  /* A removed asset's memory is free only once every reader has let go of it. The table has room, so wait for that
+   * hand-back and try once more: a begin that follows a drop finds the dropped room free (AC-6). */
+  if (receiver->incoming == NULL && receiver->store->allocator.reclaim != NULL && receiver->store->allocator.reclaim()) {
+    receiver->incoming = pc_asset_create(receiver->store, &metadata);
+  }
   if (receiver->incoming == NULL) {
     event = result_of(&metadata, PC_ASSET_NO_SPACE);
     event.changed = replacing;

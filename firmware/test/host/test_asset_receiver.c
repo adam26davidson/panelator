@@ -176,6 +176,82 @@ static void test_no_space_all_reasons_and_drop_room(void) {
   TEST_ASSERT_EQUAL_INT(PC_ASSET_STORED, chunk(0, 9).result);
 }
 
+/* The device's memory in small: room for one asset. A reader (the render task's table) holds a reference of its own,
+ * so a dropped asset's memory is free only once the reader lets go of it. */
+static size_t live_assets;
+static pc_stored_asset_t* reader_holds;
+static unsigned reclaims;
+static void* room_for_one(size_t bytes) {
+  if (live_assets >= 1U) {
+    return NULL;
+  }
+  live_assets++;
+  return malloc(bytes);
+}
+static void give_back(void* memory) {
+  live_assets--;
+  free(memory);
+}
+static bool reader_lets_go(void) {
+  reclaims++;
+  pc_asset_release(reader_holds);
+  reader_holds = NULL;
+  return true;
+}
+static bool reader_keeps(void) {
+  reclaims++;
+  return false;
+}
+static void test_begin_after_drop_waits_for_the_reader(void) {
+  store.allocator = (pc_asset_allocator_t){room_for_one, give_back, NULL};
+  live_assets = 0;
+  reclaims = 0;
+  pc_asset_begin_t b = begin_of("b");
+  pc_asset_begin_t c = begin_of("c");
+  TEST_ASSERT_FALSE(pc_asset_receive_begin(&receiver, &b).has_result);
+  TEST_ASSERT_EQUAL_INT(PC_ASSET_STORED, chunk(0, 9).result);
+  reader_holds = store.held[0];
+  pc_asset_retain(reader_holds);
+  const pc_asset_drop_t drop_b = {.names = {{"b", 1}}, .count = 1};
+  TEST_ASSERT_EQUAL_size_t(1, pc_asset_receive_drop(&receiver, &drop_b).removed);
+  TEST_ASSERT_EQUAL_size_t(1, live_assets); /* dropped from the table, still held by the reader */
+
+  /* With nothing to wait on, and with a reader that does not let go in time, the begin is refused. */
+  TEST_ASSERT_EQUAL_INT(PC_ASSET_NO_SPACE, pc_asset_receive_begin(&receiver, &c).result);
+  store.allocator.reclaim = reader_keeps;
+  TEST_ASSERT_EQUAL_INT(PC_ASSET_NO_SPACE, pc_asset_receive_begin(&receiver, &c).result);
+  TEST_ASSERT_EQUAL_UINT(1, reclaims);
+  TEST_ASSERT_NULL(receiver.incoming);
+
+  /* The reader lets go while the begin waits: the dropped room is free and the asset is taken. */
+  store.allocator.reclaim = reader_lets_go;
+  TEST_ASSERT_FALSE(pc_asset_receive_begin(&receiver, &c).has_result);
+  TEST_ASSERT_EQUAL_UINT(2, reclaims);
+  TEST_ASSERT_NULL(reader_holds);
+  TEST_ASSERT_EQUAL_INT(PC_ASSET_STORED, chunk(0, 9).result);
+  TEST_ASSERT_EQUAL_size_t(1, store.count);
+  TEST_ASSERT_EQUAL_STRING("c", store.held[0]->metadata.name);
+
+  /* A replaced name the reader still draws: the same wait, inside the begin that removes it. */
+  reader_holds = store.held[0];
+  pc_asset_retain(reader_holds);
+  const pc_asset_event_t replaced = pc_asset_receive_begin(&receiver, &c);
+  TEST_ASSERT_FALSE(replaced.has_result);
+  TEST_ASSERT_TRUE(replaced.changed);
+  TEST_ASSERT_EQUAL_UINT(3, reclaims);
+  TEST_ASSERT_EQUAL_INT(PC_ASSET_STORED, chunk(0, 9).result);
+
+  /* Memory that is there is taken without waiting, and a refusal by the budget waits for nothing. */
+  const pc_asset_drop_t drop_c = {.names = {{"c", 1}}, .count = 1};
+  TEST_ASSERT_EQUAL_size_t(1, pc_asset_receive_drop(&receiver, &drop_c).removed);
+  TEST_ASSERT_EQUAL_size_t(0, live_assets);
+  TEST_ASSERT_FALSE(pc_asset_receive_begin(&receiver, &b).has_result);
+  store.bytes = PC_ASSET_BUDGET_BYTES;
+  TEST_ASSERT_EQUAL_INT(PC_ASSET_NO_SPACE, pc_asset_receive_begin(&receiver, &c).result);
+  store.bytes = 0;
+  TEST_ASSERT_EQUAL_UINT(3, reclaims);
+}
+
 /* The injectable callback must use fopen's path/mode signature. */
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 static FILE* fail_open(const char* path, const char* mode) {
@@ -265,6 +341,7 @@ int main(void) {
   RUN_TEST(test_gap_overlap_overrun_and_wrong_hash);
   RUN_TEST(test_new_begin_drop_disconnect_and_replace);
   RUN_TEST(test_no_space_all_reasons_and_drop_room);
+  RUN_TEST(test_begin_after_drop_waits_for_the_reader);
   RUN_TEST(test_file_failures);
   RUN_TEST(test_streamed_sha256_standard_vector);
   RUN_TEST(test_streamed_sha256_million_a);

@@ -434,7 +434,9 @@ same picture.
 **Receiving.** With storage mounted, widget content and `PANELATOR_RELAY_MAX_DOWN` at least 16448 the hello has `assets`
 (`name`, `bytes`, by byte order of name; an empty list when none is held), and the backend then sends `asset_begin`,
 `asset_chunk` and `asset_drop`. A begin discards an incomplete asset and removes a held asset of the same name; it is refused
-with `no_space` at once when the budget, the count of 64 or memory has no room. A chunk is taken only at the offset of the
+with `no_space` at once when the budget, the count of 64 or memory has no room. Memory that a dropped or replaced asset
+held is free only after the render task has let go of its table, at its next frame; a begin whose memory cannot be had
+waits for that hand-back, for at most 250 ms, and tries once more before it refuses. A chunk is taken only at the offset of the
 bytes received so far and within `bytes`; any other chunk of an open asset discards it with `corrupt`. A chunk with no asset open is
 ignored and counted. When `bytes` have arrived the SHA-256 is compared: unequal is `corrupt`, equal is stored and the result
 is `stored` (`failed` when a file step fails). A drop removes each held name. The end of the connection discards an incomplete
