@@ -47,12 +47,12 @@ export function normalizeUsage(raw: unknown): ClaudeUsage {
   const rec = (x: unknown): Record<string, string> => (x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, string>) : {});
   const arr = <T>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
   const rep = r.report as Report | null | undefined;
-  const okRep = !!rep && typeof rep === "object" && [rep.five_hour, rep.seven_day].every((w) => !!w && typeof w.utilization === "number" && Number.isFinite(Date.parse(w.resets_at))) && Number.isFinite(Date.parse(rep.at));
+  const okRep = !!rep && typeof rep === "object" && [rep.five_hour, rep.seven_day].every((w) => !!w && Number.isFinite(w.utilization) && Number.isFinite(ms(w.resets_at))) && Number.isFinite(ms(rep.at));
   const span = (s: unknown): Span | null => (s && typeof s === "object" && Number.isFinite((s as Span).points) && Number.isFinite((s as Span).usd) ? { ...(s as Span), model_usd: { ...((s as Span).model_usd ?? {}) } } : null);
   return {
     report: okRep ? rep! : null,
     unreported_at: typeof r.unreported_at === "string" ? r.unreported_at : null,
-    since: arr<SinceEntry>(r.since).filter((s) => s && Number.isFinite(Date.parse(s.ended_at)) && typeof s.cost_usd === "number"),
+    since: arr<SinceEntry>(r.since).filter((s) => s && typeof s.run_id === "string" && typeof s.model === "string" && Number.isFinite(ms(s.ended_at)) && Number.isFinite(s.cost_usd)),
     open: { five_hour: span(r.open?.five_hour), seven_day: span(r.open?.seven_day) },
     samples: { five_hour: arr<Sample>(r.samples?.five_hour).filter((s) => s && s.usd > 0 && Number.isFinite(s.points)), seven_day: arr<Sample>(r.samples?.seven_day).filter((s) => s && s.usd > 0 && Number.isFinite(s.points)) },
     deferred: { five_hour: rec(r.deferred?.five_hour), seven_day: rec(r.deferred?.seven_day) },
@@ -118,7 +118,7 @@ function pair(cu: ClaudeUsage, k: WindowName, old: Report, now: ReportWindow, t:
 /** AC-1 steps 1 to 3 with AC-2: one Claude completion. Returns false when the completion could not be read. */
 export function applyCompletion(cu: ClaudeUsage, c: Completion): boolean {
   const ended = ms(c.ended_at);
-  if (!Number.isFinite(ended) || !Number.isFinite(ms(c.started_at))) return false;
+  if (!Number.isFinite(ended) || !Number.isFinite(ms(c.started_at)) || typeof c.run_id !== "string" || typeof c.model !== "string") return false;
   const cost = typeof c.cost_usd === "number" && Number.isFinite(c.cost_usd) ? c.cost_usd : 0;
   const rep = usableReport(c);
   let carried = false;

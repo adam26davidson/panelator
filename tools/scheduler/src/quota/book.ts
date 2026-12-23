@@ -156,7 +156,16 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
         rebuilt_closed: book.capacity.filter((o) => o.kind === "closed").length, skipped_records: rebuilt.skipped,
       });
     }
-    if (now) prune(book, now);
+    if (now) {
+      prune(book, now);
+      // Spec 380 AC-5: every clocked update expires keys, without seeding evidence.
+      try {
+        if (book.claude_usage) {
+          book.claude_usage = normalizeUsage(book.claude_usage);
+          settle(book.claude_usage, now);
+        }
+      } catch { /* malformed utilisation evidence never fails the existing update */ }
+    }
     const out = await fn(book);
     await writeBook(paths, book);
     return out;
@@ -205,7 +214,7 @@ async function claudeCompletions(paths: StatePaths, excludeRunId?: string): Prom
  * Spec 380 AC-9: the book's `claude_usage`, created and seeded from the usage records on its first locked update.
  * Nothing here throws: a failure leaves the book without the measure.
  */
-async function prepareUsage(paths: StatePaths, book: Book, now: Date, excludeRunId?: string): Promise<ClaudeUsage | null> {
+async function prepareUsage(paths: StatePaths, book: Book, now: Date, excludeRunId?: string, log?: Log): Promise<ClaudeUsage | null> {
   try {
     if (book.claude_usage) {
       book.claude_usage = normalizeUsage(book.claude_usage);
@@ -214,6 +223,7 @@ async function prepareUsage(paths: StatePaths, book: Book, now: Date, excludeRun
       for (const c of await claudeCompletions(paths, excludeRunId)) applyCompletion(cu, c);
       settle(cu, now);
       book.claude_usage = cu;
+      checkMeasure(paths, book, now, log);
     }
     return book.claude_usage;
   } catch {
@@ -273,7 +283,7 @@ export async function observeRun(paths: StatePaths, usage: UsageRecord, judgemen
   let drift = null as Record<string, unknown> | null;
   const limit = await update(paths, now, async (book) => {
     await seed(paths, book);
-    await prepareUsage(paths, book, now, usage.run_id);
+    await prepareUsage(paths, book, now, usage.run_id, opts.log);
     delete book.in_flight[inFlightKey(opts.what ?? `issue:${usage.issue}`, usage.stage)];
     if (usage.harness === "claude") {
       accumulateCompletion(book, usage, sessionWindowMs, { run_id: usage.run_id, ended_at: usage.ended_at });
@@ -698,7 +708,7 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
 export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision> {
   const d: LaunchDecision | HoldDecision = await update(paths, now, async (book) => {
     await seed(paths, book);
-    await prepareUsage(paths, book, now);
+    await prepareUsage(paths, book, now, undefined, log);
     if (book.claude_usage) { try { settle(book.claude_usage, now); } catch { /* nothing new throws out of the plan */ } }
     checkMeasure(paths, book, now, log);
     const out: LaunchDecision = decide(book, req, params, now);

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_QUOTA_PARAMS, observeRun, planLaunch, readBook } from "../src/quota/book.ts";
+import { DEFAULT_QUOTA_PARAMS, noteRunStarted, observeRun, planLaunch, readBook } from "../src/quota/book.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { writeUsageRecord, type UsageRecord } from "../src/state/runs.ts";
 import {
@@ -265,6 +265,49 @@ describe("the launch decision under the utilisation measure (spec 380 AC-4 to AC
     expect((await readBook(paths)).claude_usage!.deferred.five_hour["issue:1|review"]).toBe(R5);
   });
 
+  it("discards malformed persisted projection evidence without failing a launch (spec 380 section 5)", async () => {
+    const paths = await rateBook({});
+    const raw = JSON.parse(readFileSync(paths.quota, "utf8"));
+    const valid = raw.claude_usage.since;
+    const bad = { run_id: "malformed", model: FM, cost_usd: 100, ended_at: "2026-12-23T11:50:00Z" };
+    raw.claude_usage.since = [...valid,
+      { ...bad, model: { toString: null, valueOf: null } },
+      { ...bad, ended_at: { toString: null, valueOf: null } },
+      { ...bad, cost_usd: "100" },
+    ];
+    writeFileSync(paths.quota, JSON.stringify(raw));
+    await expect(planLaunch(paths, req, params, NOW)).resolves.toEqual({ kind: "run", model: FM, harness: "claude" });
+    expect((await readBook(paths)).claude_usage!.since).toEqual(valid);
+  });
+
+  it("expires utilisation keys on non-Claude completions and other clocked updates (spec 380 AC-5)", async () => {
+    const paths = await rateBook({});
+    const raw = JSON.parse(readFileSync(paths.quota, "utf8"));
+    for (const k of ["five_hour", "seven_day"]) raw.claude_usage.deferred[k] = {
+      expired: "2026-12-23T11:59:00Z", boundary: NOW.toISOString(), future: R7,
+    };
+    writeFileSync(paths.quota, JSON.stringify(raw));
+    const openai: UsageRecord = {
+      ...comp(), cost_usd: 1, rate_limits: undefined, issue: 1, stage: "review", harness: "pi", model: "openai/gpt-6.1-sol", outcome: "ok",
+      attempt: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
+      turns: 1, tool_calls: 0, wall_seconds: 60, events_path: "",
+    };
+    const lines: Record<string, unknown>[] = [];
+    await observeRun(paths, openai, { outcome: "ok", reason: null, apiErrorStatus: null, finalText: null }, NOW, params.sessionWindowMs, { log: (r) => lines.push(r) });
+    const after = (await readBook(paths)).claude_usage!;
+    expect(after.deferred).toEqual({ five_hour: { future: R7 }, seven_day: { future: R7 } });
+    expect(after.report).toEqual(raw.claude_usage.report);
+    expect(after.samples).toEqual(raw.claude_usage.samples);
+    expect(lines).toEqual([]);
+    await noteRunStarted(paths, { what: "issue:2", stage: "review", model: FM, started_at: R7 });
+    expect((await readBook(paths)).claude_usage!.deferred).toEqual({ five_hour: {}, seven_day: {} });
+
+    const unseeded = statePaths(mkdtempSync(join(tmpdir(), "quota-no-seed-")));
+    await ensureStateDirs(unseeded);
+    await noteRunStarted(unseeded, { what: "issue:2", stage: "review", model: FM, started_at: NOW.toISOString() });
+    expect((await readBook(unseeded)).claude_usage).toBeUndefined();
+  });
+
   it("launches at exactly a projection of 1", async () => {
     const paths = await rateBook({ five: 0.5, fiveRate: 1 / 32, since: [], costs: { [`review|${FM}`]: [16] }, inFlight: {} });
     expect((await planLaunch(paths, req, params, NOW)).kind).toBe("run");
@@ -385,6 +428,23 @@ describe("the usage records seed the evidence once (spec 380 AC-9)", () => {
     await writeUsageRecord(seeded, record(30));
     await planLaunch(seeded, { what: "issue:1", stage: "review", tier: "standard", harness: "claude", model: FM }, DEFAULT_QUOTA_PARAMS, now, (r) => lines.push(r));
     expect((await readBook(seeded)).claude_usage).toEqual(a);
+  });
+
+  it("checks and logs the seeded measure when the first update is a non-Claude completion (spec 380 AC-9)", async () => {
+    const paths = await fresh();
+    for (let i = 0; i < 12; i++) await writeUsageRecord(paths, record(i));
+    const lines: Record<string, unknown>[] = [];
+    const now = at("2026-12-22T20:00:00Z");
+    const openai = record(20, { harness: "pi", model: "openai/gpt-6.1-sol", rate_limits: undefined });
+    await observeRun(paths, openai, ok, now, DEFAULT_QUOTA_PARAMS.sessionWindowMs, { log: (r) => lines.push(r) });
+    const cu = (await readBook(paths)).claude_usage!;
+    expect(cu.measure).toBe("utilisation");
+    expect(lines.filter((l) => l.kind === "quota-measure")).toEqual([{
+      kind: "quota-measure", measure: "utilisation", report_at: record(11).ended_at,
+      five_hour_rate: generalRate(cu, "five_hour"), seven_day_rate: generalRate(cu, "seven_day"),
+    }]);
+    await observeRun(paths, openai, ok, now, DEFAULT_QUOTA_PARAMS.sessionWindowMs, { log: (r) => lines.push(r) });
+    expect(lines.filter((l) => l.kind === "quota-measure")).toHaveLength(1);
   });
 
   it("leaves the run it observes out of the seed and applies it once", async () => {
