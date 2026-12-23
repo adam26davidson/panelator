@@ -1,3 +1,4 @@
+import { OVERRUNS } from "@panelator/simulator";
 import { useId, useMemo, useRef, useState } from "react";
 import { screenScene, useDraftStore } from "@/entities/screen";
 import { MODULE_TABLE } from "@/entities/widget";
@@ -12,6 +13,10 @@ import { Layers } from "./Layers";
 import { PanelEditor } from "./PanelEditor";
 
 export type View = "draft" | "applied";
+/** Spec 378 AC-19's line: static text, because the engine does not emulate overruns. */
+export const BUDGET_COPY =
+  "The preview does not apply the board's per-call time budget, so a widget that is too slow for the board still runs here.";
+
 const VIEW_LABEL = { draft: "Draft", applied: "Applied" } as const;
 const LOOK_LABEL = { led: "LED look", raw: "Raw pixels" } as const;
 
@@ -153,6 +158,11 @@ export function ScreenEditor({
               onChange={(v) => setLook(v === "LED look" ? "led" : "raw")}
             />
           </div>
+          {OVERRUNS === "not-emulated" && (
+            <p data-budget-line="" className="text-sm text-muted tablet:col-span-3">
+              {BUDGET_COPY}
+            </p>
+          )}
         </div>
         {!applied && (
           <p className="text-sm text-muted">Applied is unavailable: nothing has been applied to this board yet.</p>
