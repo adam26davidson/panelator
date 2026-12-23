@@ -136,7 +136,7 @@ scripted harness of `tools/scheduler/test/helpers/e2e-routes.ts`.
 
 ### The event debounce
 
-- AC-12. **Routine events wait; the schedule does not.** A parameter
+- AC-12. Amended by [385-filer-runs-again-while-a-full-batch-waits](../385-filer-runs-again-while-a-full-batch-waits/spec.md) AC-2: the findings filer is also due inside the interval, with or without a pending event, while at least `filer.backlog_wake` batch entries are waiting in its queue. **Routine events wait; the schedule does not.** A parameter
   `standing.event_debounce` (duration, default `6h`, `0m` to `30d`, `auto`) is
   defined in `agents/parameters.yaml` and read each tick. Given an agent whose
   pending events are all `finding_queued` and whose `last_run` ended less than
