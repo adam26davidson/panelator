@@ -1,9 +1,9 @@
-import type { PlanResult, SpecMode } from "../types.ts";
+import type { NonWaitingPlanResult, SpecMode } from "../types.ts";
 
 export interface StageInput {
   issue: { number: number; title: string; body: string };
   spec: string;
-  plan?: PlanResult;
+  plan?: NonWaitingPlanResult;
   pr?: { number: number; head_sha: string; url: string; body?: string };
   ci?: string;
   findings?: string;

@@ -9,7 +9,7 @@ import { realShapeLog } from "./fixtures/real-shape-log.ts";
 import { cleanJobLog } from "../src/github/job-log.ts";
 import { validate } from "../src/schema/validate.ts";
 import { formatQuestion, questionBody, questionMarker } from "../src/chain/question.ts";
-import type { AgentStageName, DesignResult, ImplementResult, PlanResult, Question, ReviewResult, SpecResult } from "../src/types.ts";
+import type { AgentStageName, DesignResult, ImplementResult, NonWaitingPlanResult as PlanResult, Question, ReviewResult, SpecResult } from "../src/types.ts";
 
 const plan: PlanResult = { verdict: "ready", domain: "backend", tasks: [{ id: "T1", description: "d", files: ["a.ts"] }] };
 const impl: ImplementResult = { pr_number: 3, head_sha: "b".repeat(40), tasks_done: ["T1"] };

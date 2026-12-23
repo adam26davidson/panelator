@@ -708,6 +708,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (event.result.escalation) return ask(state, "plan", event.result.escalation, event.head);
       const s = settle(state, "plan");
       const result = event.result as PlanResult;
+      if (result.verdict === "waiting") throw new Error("waiting plan requires a checked wait transition");
       // Spec 200 AC-6: the driver passes `spec_first` only on the correction track; the spec stage writes a new spec, once.
       if (result.verdict === "spec_first") {
         const problem = `the plan stage moved this issue to the spec-first track: ${result.reason ?? ""}`;

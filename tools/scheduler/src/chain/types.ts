@@ -1,6 +1,6 @@
 import type { ScopeResult } from "../gates/scope.ts";
 import type {
-  AgentStageName, AskingStage, Finding, FixOutcome, ImplementOutcome, PendingAnswer, PlanOutcome, PlanResult, Question, QuestionCheckResult, ReviewResult, SpecMode,
+  AgentStageName, AskingStage, Finding, FixOutcome, ImplementOutcome, PendingAnswer, NonWaitingPlanResult, PlanOutcome, Question, QuestionCheckResult, ReviewResult, SpecMode,
   SpecResult, DesignResult,
 } from "../types.ts";
 
@@ -57,7 +57,7 @@ export interface ChainState {
   implementFailures: number;
   sensitive: boolean;
   pr: { number: number; head_sha: string } | null;
-  plan: PlanResult | null;
+  plan: NonWaitingPlanResult | null;
   pendingFixInput: string | null;
   postponedUntil: string | null;
   resumeStage: AgentStageName | null;
@@ -172,10 +172,23 @@ export interface ChainState {
 export type DroppedWork = { branch: string; head: string; prs: number[]; patch: string | null; at: string };
 export type ClosedWork = { pr: number; branch: string; head: string; patch: string | null; at: string | null };
 
+export type WaitClass = "self" | "unknown" | "done" | "abandoned" | "mutual" | "open";
+export interface DroppedWait { issue: number; class: "self" | "unknown" | "done" }
+export interface CheckedWait { issues: number[]; dropped: DroppedWait[]; main_sha: string }
+
+/** Shared diagnostics for rejected requests and accepted exclusions (spec 391 AC-4/5). */
+export function describeWait(issue: number, kind: WaitClass): string {
+  const descriptions: Record<WaitClass, string> = {
+    self: "is this issue", unknown: "is not an issue", done: "is already done",
+    abandoned: "was closed as abandoned and will not be done", mutual: "itself waits for this issue", open: "is open",
+  };
+  return `#${issue} ${descriptions[kind]}`;
+}
+
 export type ChainEvent =
   | { type: "start" }
   /** C14: a result with an `escalation` need not carry the stage's other fields, and its event carries no `scope` (AC-17). */
-  | { type: "stage_ok"; stage: "plan"; result: PlanOutcome; head?: string }
+  | { type: "stage_ok"; stage: "plan"; result: PlanOutcome; head?: string; wait?: CheckedWait }
   | { type: "stage_ok"; stage: "implement"; result: ImplementOutcome; scope?: ScopeResult; head?: string }
   /** Spec 060: `mainSha` is origin/main before the run; `outOfScope` the driver's judgement of a result's `out_of_scope` verdict. */
   | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string };
