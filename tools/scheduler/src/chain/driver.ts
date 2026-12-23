@@ -24,7 +24,7 @@ import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../p
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import { BUILD_DEFER_S, isBuildDefer, isBuildStage, type BuildSpace } from "../runner/build-space.ts";
-import { admitPinnedRun, blocking, modelLimitFallback, planLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
+import { admitPinnedRun, blocking, modelLimitFallback, planLaunch, refreshOpenAIForLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
 import { OUTSIDE_CONVERSATION, PriorityHold, freshRequest, runStage, type FreshContinuation, type StageOutcome, type StageRequest } from "../runner/run.ts";
 import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority.ts";
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
@@ -1237,6 +1237,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // and on which model. A resumed session or conversation keeps its model and meets a limit as a 429.
   const quota = await quotaParams(deps.parameters);
   const what = `issue:${claim.issue}`;
+  const openai = { reader: deps.openaiReader, now: deps.now, log: deps.log };
   // Spec 370 AC-2, AC-6: a launch the coordinator holds yields the drive before anything is reserved or touched.
   const prio = deps.priority;
   const undoRef = { fn: async (): Promise<void> => {} };
@@ -1309,6 +1310,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   };
   if (owed && (owed.kind === "fallback" || owed.kind === "rescue-fallback")) {
     // Spec 370 AC-6: the fallback a hold interrupted starts once, without rerunning or rejudging the primary.
+    const launch = await planLaunch(deps.paths, { what, stage, tier, harness: owed.harness as Harness, model: owed.model }, quota, deps.now(), deps.log, openai);
+    if (launch.kind === 'wait') {
+      deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: owed.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
+      return { type: 'stage_failed', stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true };
+    }
     if (await fallbackHeld(owed.model, owed.harness)) return holdNow("reserved-headroom");
     firstRun = { model: owed.model, harness: owed.harness as Harness };
   } else if ((state.conversation || state.resumeSession) && priorityCtx) {
@@ -1325,11 +1331,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
       noSessionRoute: state.fallbackWrongKind,
     };
-    const launch = priorityCtx ? await planLaunch(deps.paths, { ...launchReq, priority: priorityCtx }, quota, deps.now(), deps.log) : await planLaunch(deps.paths, launchReq, quota, deps.now(), deps.log);
+    const launch = priorityCtx ? await planLaunch(deps.paths, { ...launchReq, priority: priorityCtx }, quota, deps.now(), deps.log, openai) : await planLaunch(deps.paths, launchReq, quota, deps.now(), deps.log, openai);
     if (launch.kind === "hold") { logHeadroom(launch); return holdNow("reserved-headroom"); }
     if (launch.kind === "run") decided.what = what;
     if (launch.kind === "wait") {
-      deps.log({ kind: launch.defer ? "quota-defer" : "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer });
+      deps.log({ kind: launch.defer || launch.openai ? "quota-defer" : "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
       return { type: "stage_failed", stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true };
     }
     if (launch.model !== primaryModel && state.fallbackWrongKind) {
@@ -1340,7 +1346,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     }
     if (launch.model !== primaryModel) {
       planMoved = launch.note?.cause === "window";
-      deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: launch.model, key: launch.note?.key, ...(planMoved ? { cause: "window", ...launch.note?.defer } : {}) });
+      deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: launch.model, key: launch.note?.key, ...(planMoved ? { cause: "window", ...launch.note?.defer, ...launch.note?.openai } : {}) });
       firstRun = { model: launch.model, harness: launch.harness };
     }
   }
@@ -1698,6 +1704,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       // launch decision reads the book with the new limit and decides.
       if (planMoved && out.limit) return limited(deps.now().toISOString());
       if (out.limit && retryDef.fallback && !state.conversation && !resumeBefore) {
+        await refreshOpenAIForLaunch(deps.paths, { ...retryDef, what, stage }, quota, deps.now(), openai);
         const next = modelLimitFallback(await readBook(deps.paths), retryDef, quota, deps.now());
         if (next && next !== out.usage.model) return limited(deps.now().toISOString());
       }
@@ -1708,6 +1715,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       // Already on the fallback: only afterFallback judges it (AC-26).
       if (afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
     } else {
+      const retryReq = { ...retryDef, what, stage, harness: primaryHarness, model: primaryModel };
+      const retryProbe = (retryDef.independent || retryDef.tier !== 'strong') && retryDef.fallback ? { what, stage, tier, harness: harnessForModel(retryDef.fallback), model: retryDef.fallback } : retryReq;
+      if (rateLimited(out.judgement)) await refreshOpenAIForLaunch(deps.paths, retryProbe, quota, deps.now(), openai);
       const toModel = modelLimitFallback(await readBook(deps.paths), { ...retryDef, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
       if (retry.kind === "postpone") { keepCut(out); return limited(); }
@@ -1729,7 +1739,14 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         return limited();
       }
       if (retry.kind === "fallback") {
-        if (retry.model === toModel) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: toModel, key: out.limit?.key });
+        const candidateReq = retryDef.tier === 'strong' && !retryDef.independent && primaryHarness === 'claude' ? retryReq : { what, stage, tier, harness: retry.harness, model: retry.model };
+        const launch = await planLaunch(deps.paths, candidateReq, quota, deps.now(), deps.log, { ...openai, prepared: true });
+        if (launch.kind === 'wait') {
+          deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: retry.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
+          return limited(launch.until);
+        }
+        retry.model = launch.model; retry.harness = launch.harness;
+        if (retry.model === toModel || launch.note?.openai) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: retry.model, key: launch.note?.key ?? out.limit?.key, ...(launch.note?.cause === 'window' ? { cause: 'window', ...launch.note.defer, ...launch.note.openai } : {}) });
         if (await fallbackHeld(retry.model, retry.harness)) return holdNow("reserved-headroom", pendingFor(state.rescueRun ? "rescue-fallback" : "fallback", retry.model, retry.harness, out.reason ?? out.outcome));
         try {
           out = await exec(retry.model, retry.harness, state.rescueRun ? "rescue-fallback" : "fallback", true);

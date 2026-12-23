@@ -167,6 +167,8 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
 }
 
 export interface OpenAIContext {
+  /** One decision may probe its route before evaluating a cost-capped retry. */
+  prepared?: boolean;
   reader?: OpenAIReader;
   now?: () => Date;
   log?: Log;
@@ -725,15 +727,17 @@ export async function admitPinnedRun(paths: StatePaths, req: LaunchRequest & { p
   }, log, { sessionWindowMs: params.sessionWindowMs });
 }
 
+export async function refreshOpenAIForLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, context: OpenAIContext = {}): Promise<void> {
+  try {
+    if (await openAICandidateReachable(paths, req, params, now)) await refreshOpenAIUsage(paths, { ...context, now: context.now ?? (() => now), mode: 'launch' });
+  } catch { /* Missing source/evidence preserves ordinary routing. */ }
+}
+
 /** AC-6 to AC-9: the launch decision for one stage or agent run. */
 export async function planLaunch(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, params: QuotaParams, now: Date, log?: Log, openai?: OpenAIContext): Promise<LaunchDecision | HoldDecision>;
 export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log, openai?: OpenAIContext): Promise<LaunchDecision>;
 export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log, openai: OpenAIContext = {}): Promise<LaunchDecision | HoldDecision> {
-  try {
-    if (await openAICandidateReachable(paths, req, params, now)) {
-      await refreshOpenAIUsage(paths, { ...openai, log: openai.log ?? log, now: openai.now ?? (() => now), mode: 'launch' });
-    }
-  } catch { /* Missing source/evidence preserves ordinary routing. */ }
+  if (!openai.prepared) await refreshOpenAIForLaunch(paths, req, params, now, { ...openai, log: openai.log ?? log });
   now = openai.now?.() ?? now;
   const d: LaunchDecision | HoldDecision = await update(paths, now, async (book) => {
     await seed(paths, book);

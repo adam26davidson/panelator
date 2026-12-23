@@ -390,6 +390,27 @@ describe("driver: quota (spec 013)", () => {
     return { ...t, adapter, logs, setNow: (v: string) => { clock = new Date(v); } };
   }
 
+  function fullFigures(now:Date){return {ok:true as const,reading:{at:now.toISOString(),five_hour:{usedPercent:100,windowDurationMins:300 as const,resetsAt:Math.floor(now.getTime()/1000)+3600},seven_day:{usedPercent:10,windowDurationMins:10080 as const,resetsAt:Math.floor(now.getTime()/1000)+86400}}};}
+  it('381: full OpenAI primary waits without a run or counters spent',async()=>{
+    const w=await world({},'2026-10-29T02:58:53Z');let reads=0;
+    w.deps.stages.plan={...w.deps.stages.plan,harness:'pi',model:'openai/gpt-6.3-astra',fallback:undefined};
+    w.deps.openaiReader=async()=>{reads++;return fullFigures(w.deps.now());};
+    const c=at(w.claim,{stage:'plan',attempt:2,rescues:1});const r=await step(w.deps,c);
+    expect(reads).toBe(1);expect(w.adapter.ran).toEqual([]);expect(readdirSync(w.paths.usage)).toEqual([]);
+    expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2,rescues:1,postponedUntil:'2026-10-29T03:58:53.000Z'});
+  },30000);
+  it('381: a fresh in-step Astra route is checked before retry selection and full figures choose Opus instead',async()=>{
+    const w=await world({'claude-fable-5-2':[FABLE],'claude-opus-5-5':[plan]},'2026-10-29T02:58:53Z');let reads=0;
+    w.deps.openaiReader=async()=>{reads++;return fullFigures(w.deps.now());};
+    const r=await step(w.deps,at(w.claim,{stage:'plan'}));
+    expect(reads).toBe(1);expect(w.adapter.ran).toEqual(['plan:claude-fable-5-2','plan:claude-opus-5-5']);expect(r.claim.state.stage).toBe('implement');
+  },30000);
+  it('381: a standard in-step fallback waits on full figures, without spending a failed attempt',async()=>{
+    const w=await world({'claude-sonnet-5-5':[SESSION]},'2026-10-29T02:58:53Z');let reads=0;
+    w.deps.openaiReader=async()=>{reads++;return fullFigures(w.deps.now());};
+    const r=await step(w.deps,at(w.claim,{stage:'implement',attempt:2}));
+    expect(reads).toBe(1);expect(w.adapter.ran).toEqual(['implement:claude-sonnet-5-5']);expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2,postponedUntil:'2026-10-29T03:58:53.000Z'});
+  },30000);
   async function withoutPlanFallback(answers: Record<string, unknown[]>, now: string) {
     const w = await world(answers, now);
     delete w.deps.stages.plan.fallback;
