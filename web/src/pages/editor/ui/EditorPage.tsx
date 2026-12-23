@@ -6,7 +6,7 @@ import { Guarded } from "@/entities/session";
 import { useCatalogue } from "@/entities/widget";
 import { ApiFailure, zoneOffsetSeconds } from "@/shared/lib";
 import type { ZoneState } from "@/widgets/screen-editor";
-import { EditorScreen } from "./EditorScreen";
+import { LiveEditorScreen } from "./EditorScreen";
 import { FailedRegion, LoadingEditor, NotFoundRegion } from "./EditorStates";
 
 const isNotFound = (e: unknown) => e instanceof ApiFailure && (e.code === "not_found" || e.code === "bad_request");
@@ -87,7 +87,7 @@ function Editor({ preview }: { preview: boolean }) {
   if (!board.data || !list || !catalogue.data || !draft)
     return <LoadingEditor {...(board.data ? { board: board.data } : {})} />;
   return (
-    <EditorScreen
+    <LiveEditorScreen
       board={board.data}
       screens={list}
       screenId={chosen}

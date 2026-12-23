@@ -53,6 +53,8 @@ describe("the stories", () => {
         "NotFoundState.stories.tsx",
         "Track.stories.tsx",
         "EditorPickers.stories.tsx",
+        "EditorLog.stories.tsx",
+        "EditorErrors.stories.tsx",
       ]),
     );
   });

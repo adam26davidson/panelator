@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import { type ComponentProps, useEffect, useRef, useState } from "react";
+import { type BoardReportsState, useBoardReports } from "@/entities/board";
 import { type Status, statusOf, useDraftStore } from "@/entities/screen";
 import { type Message, SaveMessage, StatusBar, useSaveApply } from "@/features/save-apply";
 import type { AppliedScreen, Board, Screen, ScreenSummary, WidgetManifest } from "@/shared/api";
@@ -94,6 +95,9 @@ export function EditorScreen({
   connectionUnknown = false,
   loadFrames,
   still,
+  reports,
+  onReadReports,
+  previewEntries,
 }: {
   board: Board;
   screens: ScreenSummary[];
@@ -115,6 +119,12 @@ export function EditorScreen({
   /** The frames request of the preview; stories give their own. */
   loadFrames?: ComponentProps<typeof ScreenEditor>["loadFrames"];
   still?: ComponentProps<typeof ScreenEditor>["still"];
+  /** What the board reported and whether it is followed (spec 382); the page gives it, a story gives fixed reports. */
+  reports?: BoardReportsState;
+  /** Called after an apply that succeeded: reads the reports at once when they are not followed (AC-13). */
+  onReadReports?: () => void;
+  /** Stories: the preview's entries of the selected placement. */
+  previewEntries?: ComponentProps<typeof ScreenEditor>["previewEntries"];
 }) {
   const draft = useDraftStore((s) => s.draft);
   const client = useQueryClient();
@@ -126,7 +136,10 @@ export function EditorScreen({
     boardName: board.name,
     unsaved,
     onCreated,
-    onApplied: (r) => r.pushed && setView("applied"),
+    onApplied: (r) => {
+      if (r.pushed) setView("applied");
+      onReadReports?.();
+    },
     initial: initialMessage,
   });
 
@@ -177,7 +190,14 @@ export function EditorScreen({
         onSelect={select}
         unknown={connectionUnknown}
       />
-      <StatusBar status={status} isNew={draft.screenId === null} busy={sa.busy} onSave={sa.save} onApply={sa.apply} />
+      <StatusBar
+        status={status}
+        isNew={draft.screenId === null}
+        busy={sa.busy}
+        stopped={reports?.reports?.errors.length ?? 0}
+        onSave={sa.save}
+        onApply={sa.apply}
+      />
       {sa.message && <SaveMessage message={sa.message} boardName={board.name} onLoadSaved={sa.loadSaved} />}
       <ScreenEditor
         board={board.id}
@@ -195,7 +215,22 @@ export function EditorScreen({
         preview={preview}
         startAddOpen={startAddOpen ?? (draft.screenId === null && draft.config.placements.length === 0)}
         {...(initialLook ? { initialLook } : {})}
+        {...(reports?.reports ? { reports: reports.reports } : {})}
+        following={reports?.following ?? true}
+        failure={reports?.failure ?? null}
+        connected={board.connected}
+        {...(board.firmware_version ? { firmwareVersion: board.firmware_version } : {})}
+        {...(previewEntries ? { previewEntries } : {})}
       />
     </WideColumn>
   );
+}
+
+/**
+ * The editor of a board that follows the board's reports: the only place that calls `useBoardReports` (spec 382 AC-4),
+ * once, whatever the board's connection. The stories render `EditorScreen` with fixed reports and open no stream.
+ */
+export function LiveEditorScreen(props: Omit<ComponentProps<typeof EditorScreen>, "reports" | "onReadReports">) {
+  const { refresh, ...reports } = useBoardReports(props.board.id);
+  return <EditorScreen {...props} reports={reports} onReadReports={refresh} />;
 }
