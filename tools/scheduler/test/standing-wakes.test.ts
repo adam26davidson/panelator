@@ -7,7 +7,7 @@ import type {StageRun} from '../src/adapters/types.ts';
 import {readJsonLines,type TriageEntry} from '../src/filer/input.ts';
 import {appendFindings} from '../src/state/findings.ts';
 import {emit} from '../src/standing/events.ts';
-import {eventsWake,runningUnits,DEBOUNCED_EVENTS,readAgentState,writeAgentState,type AgentState} from '../src/standing/state.ts';
+import {eventsWake,backlogWake,runningUnits,DEBOUNCED_EVENTS,readAgentState,writeAgentState,type AgentState} from '../src/standing/state.ts';
 import {standingWorld,RATE_LIMITED} from './helpers/e2e-routes.ts';
 import {runStandingAgent} from '../src/standing/run.ts';
 import {applyAction,loadActionLevels,type ActionContext} from '../src/actions/index.ts';
@@ -238,6 +238,78 @@ describe('the event debounce through tick (spec 025 AC-12 to AC-15)',()=>{
   expect(filerRuns(w)).toHaveLength(2);expect((await readAgentState(w.paths,FILER))?.failures).toBe(1);
   w.setNow(new Date('2026-10-01T06:02:00Z'));await tick(w);
   expect(filerRuns(w)).toHaveLength(3);
+ },30000);
+});
+
+describe('backlogWake predicate (spec 385 AC-2, AC-4, AC-5)',()=>{
+ const H=3600000,now=Date.parse('2026-10-01T00:01:00Z');
+ const st=(over:Partial<AgentState>={}):AgentState=>({last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'ok'},next_run:null,paused:false,paused_by:null,pending_events:[],failures:0,...over});
+ const full={count:20,newest_at:'2026-10-01T00:00:30Z'};
+ const row=(ref:string,run_id='r')=>({ref,run_id});
+ it('threshold 0 turns it off; one below is false; at the threshold is true',()=>{
+  expect(backlogWake(st(),full,0,[row('1')],now)).toBe(false);
+  expect(backlogWake(st(),{...full,count:19},20,[row('1')],now)).toBe(false);
+  expect(backlogWake(st(),full,20,[row('1')],now)).toBe(true);
+ });
+ it('pending events play no part',()=>{
+  const ev=[{event:'finding_queued',payload:{},at:'x'}];
+  expect(backlogWake(st({pending_events:ev}),full,20,[row('1')],now)).toBe(true);
+  expect(backlogWake(st({pending_events:[]}),full,20,[row('1')],now)).toBe(true);
+ });
+ it('no last_run is due',()=>{expect(backlogWake(st({last_run:null}),{count:20,newest_at:null},20,[],now)).toBe(true);});
+ it('a first failure is due with no event pending and a failed last run',()=>{
+  expect(backlogWake(st({failures:1,last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'failed'}}),{count:20,newest_at:null},20,[],now)).toBe(true);
+ });
+ it('a retry that failed too is not repeated by the backlog',()=>{
+  expect(backlogWake(st({last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r',outcome:'failed'}}),full,20,[row('1')],now)).toBe(false);
+  expect(backlogWake(st({failures:2}),full,20,[row('1')],now)).toBe(false);
+ });
+ it('an ok run that settled nothing is not repeated unless a newer record is counted',()=>{
+  expect(backlogWake(st(),{count:20,newest_at:null},20,[],now)).toBe(false);
+  expect(backlogWake(st(),{count:20,newest_at:'2026-09-30T00:00:00Z'},20,[],now)).toBe(false);
+  expect(backlogWake(st(),full,20,[],now)).toBe(true);
+  expect(backlogWake(st(),{count:20,newest_at:null},20,[row('issue:7')],now)).toBe(false);
+  expect(backlogWake(st(),{count:20,newest_at:null},20,[row('12')],now)).toBe(true);
+  expect(backlogWake(st(),{count:20,newest_at:null},20,[row('12','other')],now)).toBe(false);
+ });
+ it('min_interval holds it',()=>{
+  expect(backlogWake(st(),full,20,[row('1')],now,24*H)).toBe(false);
+  expect(backlogWake(st(),full,20,[row('1')],now+24*H,24*H)).toBe(true);
+ });
+});
+describe('the backlog wake through tick (spec 385 AC-3, AC-6, AC-8)',()=>{
+ const decide=(from:number)=>({summary:'ok',decisions:Array.from({length:20},(_,i)=>({ref:String(from+i),outcome:'discard',reason:'no'}))});
+ const setup=async(n:number,results:unknown[])=>{
+  const w=await standingWorld({[FILER]:results as never[]});
+  for(const name of Object.keys(w.registry).filter(x=>x!==FILER))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true});
+  await writeAgentState(w.paths,FILER,{...(await readAgentState(w.paths,FILER))!,last_run:{at:'2026-10-01T00:00:00.000Z',run_id:'r0',outcome:'ok'},next_run:'2026-10-20T00:00:00.000Z',pending_events:[],failures:0});
+  w.setNow(new Date('2026-10-01T00:01:00Z'));
+  for(let i=0;i<n;i++)await queue(w,`finding ${i}`);
+  return w;
+ };
+ it('two runs follow a queue of 45, then none',async()=>{
+  const w=await setup(45,[decide(1),decide(21)]);
+  await tick(w);expect(filerRuns(w)).toHaveLength(1);
+  w.setNow(new Date('2026-10-01T00:02:00Z'));await tick(w);expect(filerRuns(w)).toHaveLength(2);
+  w.setNow(new Date('2026-10-01T00:03:00Z'));await tick(w);expect(filerRuns(w)).toHaveLength(2);
+  const triage=await readJsonLines<TriageEntry>(w.paths.findingsTriage);expect(triage).toHaveLength(40);
+ },60000);
+ it('a paused filer and a postponed filer start no run',async()=>{
+  const w=await setup(25,[decide(1)]);
+  await writeAgentState(w.paths,FILER,{...(await readAgentState(w.paths,FILER))!,paused:true});await tick(w);expect(filerRuns(w)).toHaveLength(0);
+  await writeAgentState(w.paths,FILER,{...(await readAgentState(w.paths,FILER))!,paused:false,postponed_until:'2026-10-02T00:00:00.000Z'});await tick(w);expect(filerRuns(w)).toHaveLength(0);
+ },30000);
+ it('a parameter of 0 leaves the debounce in force',async()=>{
+  const w=await setup(25,[decide(1)]);
+  await w.parameters.setParameter('filer.backlog_wake',0,'maintainer');
+  await tick(w);expect(filerRuns(w)).toHaveLength(0);
+ },30000);
+ it('a read that throws is logged, starts no run and lets the tick finish',async()=>{
+  const w=await setup(25,[decide(1)]);
+  const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r as Record<string,unknown>);};
+  const {mkdirSync,rmSync}=await import('node:fs');rmSync(w.paths.findingsCursor,{force:true});mkdirSync(w.paths.findingsCursor);
+  await tick(w);
+  expect(logs.some(l=>l.kind==='filer-backlog-read-failed')).toBe(true);expect(filerRuns(w)).toHaveLength(0);
  },30000);
 });
 

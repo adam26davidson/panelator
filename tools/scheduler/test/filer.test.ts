@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import type {GitHubClient} from '../src/github/client.ts';
 import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
-import {buildFilerInput,pendingCount,readJsonLines,type FilerDeps,type FilerInput,type TriageEntry} from '../src/filer/input.ts';
+import {buildFilerInput,pendingCount,filerBacklog,oldestUnsettledAt,readJsonLines,type FilerDeps,type FilerInput,type TriageEntry} from '../src/filer/input.ts';
 import {openIndex} from '../src/events/index.ts';
 import {supersessions,resolveSuperseded} from '../src/filer/blocked.ts';
 import {applyFilerResult,resolveClass,type Decision} from '../src/filer/apply.ts';
@@ -738,6 +738,41 @@ describe('pendingCount (spec 197 AC-1, AC-7)',()=>{
  it('counts refs 4 and 5 over the queue of spec 103 AC-5',()=>{
   const queue=[{},undefined,{},{},{}];
   expect(pendingCount(queue,0,[row('1'),row('3')])).toBe(2);
+ });
+});
+
+describe('filerBacklog and oldestUnsettledAt (spec 385 AC-1, AC-9)',()=>{
+ const row=(ref:string,extra:Partial<TriageEntry>={}):TriageEntry=>({ref,outcome:'discard',reason:'r',run_id:'x',at:'2026-10-26T00:00:00Z',...extra});
+ const rec=(what:string,timestamp?:string)=>({finding:{...finding,what},...(timestamp?{timestamp}:{})});
+ it('counts distinct keys',()=>{
+  const q=[rec('a','2026-12-01T00:00:00Z'),rec('a','2026-12-02T00:00:00Z'),rec('a','2026-12-03T00:00:00Z'),rec('b','2026-12-04T00:00:00Z'),rec('c','2026-12-05T00:00:00Z')];
+  expect(filerBacklog(q,0,[])).toEqual({count:3,newest_at:'2026-12-05T00:00:00Z'});
+ });
+ it('leaves out a copy of a failed advisory',()=>{
+  const q=[rec('a','2026-12-01T00:00:00Z'),rec('b','2026-12-02T00:00:00Z'),rec('a','2026-12-03T00:00:00Z')];
+  expect(filerBacklog(q,0,[row('1',{outcome:'security',failed:true})])).toEqual({count:1,newest_at:'2026-12-02T00:00:00Z'});
+ });
+ it('does not count a torn line, a settled place or a record with a row',()=>{
+  const q=[rec('a'),undefined,rec('b'),rec('c'),rec('d')];
+  expect(filerBacklog(q,0,[row('1'),row('4')]).count).toBe(2);
+ });
+ it('is 0 and null for an empty or settled queue',()=>{
+  expect(filerBacklog([],0,[])).toEqual({count:0,newest_at:null});
+  expect(filerBacklog([rec('a'),rec('b')],2,[])).toEqual({count:0,newest_at:null});
+ });
+ it('a counted record is in the next batch',async()=>{
+  const {paths,d}=await setup();
+  for(let i=0;i<25;i++)await appendFile(paths.findingsQueue,JSON.stringify({finding:{...finding,what:String(i)},timestamp:'2026-12-01T00:00:00Z'})+'\n');
+  const queue=await readJsonLines<unknown>(paths.findingsQueue,{positional:true});
+  expect(filerBacklog(queue,0,[]).count).toBe(25);
+  expect((await buildFilerInput(d)).records.length).toBeGreaterThanOrEqual(1);
+ });
+ it('oldest: earliest timestamp as written, skipping settled, torn, unparsable',()=>{
+  const q=[rec('a','2026-12-01T00:00:00Z'),undefined,rec('b','not a date'),rec('c','2026-12-20T00:04:52Z'),rec('d','2026-12-22T10:00:00Z')];
+  expect(oldestUnsettledAt(q,0,[row('1')])).toBe('2026-12-20T00:04:52Z');
+  expect(oldestUnsettledAt(q,0,[])).toBe('2026-12-01T00:00:00Z');
+  expect(oldestUnsettledAt([],0,[])).toBeNull();
+  expect(oldestUnsettledAt([rec('a','2026-12-01T00:00:00Z')],1,[])).toBeNull();
  });
 });
 

@@ -40,6 +40,25 @@ export function eventsWake(state:AgentState,nowMs:number,debounceMs:number,minEv
  return nowMs-Date.parse(state.last_run.at)>=debounceMs;
 }
 /**
+ * Spec 385 AC-2 to AC-4: whether the agent's own state allows a backlog wake, before any file is read. The owed retry
+ * (`failures` 1) is due whatever `last_run` holds; a retry that failed too (`failures` 0, outcome not ok) is not repeated.
+ */
+export function backlogWakePossible(state:AgentState,nowMs:number,minIntervalMs?:number):boolean {
+ if(state.failures>1||state.failures<0)return false;
+ if(state.failures===1)return true;
+ if(minIntervalMs!==undefined&&state.last_run&&nowMs-Date.parse(state.last_run.at)<minIntervalMs)return false;
+ return !state.last_run||state.last_run.outcome==='ok';
+}
+/** Spec 385 AC-2, AC-4, AC-5: the backlog (`filerBacklog`) is at the threshold and the last run did not settle nothing. */
+export function backlogWake(state:AgentState,backlog:{count:number;newest_at:string|null},threshold:number,triage:readonly {ref:string;run_id:string}[],nowMs:number,minIntervalMs?:number):boolean {
+ if(!Number.isFinite(threshold)||threshold<=0||backlog.count<threshold)return false;
+ if(!backlogWakePossible(state,nowMs,minIntervalMs))return false;
+ if(state.failures===1||!state.last_run)return true;
+ const run=state.last_run;
+ if(triage.some(t=>t.run_id===run.run_id&&/^\d+$/.test(t.ref)))return true;
+ return backlog.newest_at!==null&&Date.parse(backlog.newest_at)>Date.parse(run.at);
+}
+/**
  * The stage units a recorded run may be running as. A repair turn whose session cannot be resumed continues as
  * `<id>-fresh` in the runner, with no state write between them (spec 025 AC-6).
  */

@@ -56,7 +56,7 @@ function bigMetaInput(scale = 1): Record<string, unknown> {
     open_questions: [{ issue: 9, stage: "spec", sent_at: day(1), question: "Which direction? ".repeat(100) }],
     previous_plans: [{ ...completePlan(772, "short"), agent: "meta-reflection" }],
     open_bot_issues: many(190, (i) => ({ number: i + 1, title: `Issue ${i} ${"title ".repeat(60)}`, labels: ["class:tooling"], age_days: i, pointed_by: [] })),
-    findings_pending: { queued: 2, triage_by_outcome: { filed: 1 } },
+    findings_pending: { queued: 2, triage_by_outcome: { filed: 1 }, oldest_queued_at: day(1), oldest_age_days: 2.5 },
     tick_gaps: { threshold_minutes: 15, total: { count: 20, minutes: 400 }, omitted: 0, gaps: many(20, (i) => ({ from: day(i), to: day(i + 1), minutes: 20, chains_from: 4, chains_to: 0, claims: many(4, claimEntry), claims_to: [1, 2, 3, 4], cause: null, downtime: [], restarted: null })) },
     idle_windows: { threshold_minutes: 60, total: { count: 20, minutes: 1200 }, omitted: 0, windows: many(20, (i) => ({ from: day(i), to: day(i + 1), minutes: 60, open: false, claims: many(4, claimEntry), runs: [], samples: { count: 80, full: 0 } })) },
     metric_definitions: many(22, (i) => ({ file: `agents/metrics/metric_${i}.yaml`, text: "query: x\n".repeat(200) })),

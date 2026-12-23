@@ -160,11 +160,25 @@
         },
         "triage_by_outcome": {
           "type": "object"
+        },
+        "oldest_queued_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "oldest_age_days": {
+          "type": [
+            "number",
+            "null"
+          ]
         }
       },
       "required": [
         "queued",
-        "triage_by_outcome"
+        "triage_by_outcome",
+        "oldest_queued_at",
+        "oldest_age_days"
       ]
     },
     "design_tree": {

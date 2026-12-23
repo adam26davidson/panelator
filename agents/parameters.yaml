@@ -59,6 +59,13 @@
   max: 24h
   mode: auto
   description: Length of a Claude subscription session window, from its first run (spec 013).
+- name: filer.backlog_wake
+  type: number
+  default: 20
+  min: 0
+  max: 1000
+  mode: auto
+  description: The number of waiting findings-queue records at which the findings filer starts a run without waiting out standing.event_debounce; 0 turns it off (spec 385).
 - name: quota.probe_interval
   type: duration
   default: 30m

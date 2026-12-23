@@ -54,6 +54,35 @@ export function pendingCount(queue:readonly unknown[],cursor:number,triage:Triag
  for(let i=settledCursor(cursor,triage);i<queue.length;i++)if(queue[i]!==undefined&&!settled.has(String(i+1)))n++;
  return n;
 }
+/** The unsettled records (those `pendingCount` counts) with their queue records, in queue order. */
+function unsettledRecords(queue:readonly unknown[],cursor:number,triage:TriageEntry[]):Record<string,unknown>[] {
+ const settled=new Set(triage.map(t=>t.ref)),out:Record<string,unknown>[]=[];
+ for(let i=settledCursor(cursor,triage);i<queue.length;i++)if(queue[i]!==undefined&&!settled.has(String(i+1)))out.push(queue[i] as Record<string,unknown>);
+ return out;
+}
+const timeOf=(q:Record<string,unknown>):string|undefined=>typeof q.timestamp==='string'&&!Number.isNaN(Date.parse(q.timestamp))?q.timestamp:undefined;
+/**
+ * The batch entries waiting: distinct record keys among the unsettled records, leaving out copies of a failed advisory
+ * (buildFilerInput does not offer those as entries of their own). `newest_at`: the latest timestamp among those counted (spec 385 AC-1).
+ */
+export function filerBacklog(queue:readonly unknown[],cursor:number,triage:TriageEntry[]):{count:number;newest_at:string|null} {
+ const last=new Map<string,TriageEntry>();for(const t of triage)last.set(t.ref,t);
+ const failedKeys=new Set<string>();
+ for(const t of last.values()){const q=queue[Number(t.ref)-1];if(isFailedAdvisory(t)&&q)failedKeys.add(recordKey(q as Record<string,unknown>));}
+ const keys=new Set<string>();let newest:string|null=null;
+ for(const q of unsettledRecords(queue,cursor,triage)) {
+  const key=recordKey(q);if(failedKeys.has(key))continue;
+  keys.add(key);const ts=timeOf(q);
+  if(ts!==undefined&&(newest===null||Date.parse(ts)>Date.parse(newest)))newest=ts;
+ }
+ return {count:keys.size,newest_at:newest};
+}
+/** The earliest parseable `timestamp` among the unsettled records, as written; null when none (spec 385 AC-9). */
+export function oldestUnsettledAt(queue:readonly unknown[],cursor:number,triage:TriageEntry[]):string|null {
+ let oldest:string|null=null;
+ for(const q of unsettledRecords(queue,cursor,triage)){const ts=timeOf(q);if(ts!==undefined&&(oldest===null||Date.parse(ts)<Date.parse(oldest)))oldest=ts;}
+ return oldest;
+}
 /** What makes two queue records the same record: every field but the producing run and its time (spec 019 AC-1). */
 export function recordKey(q:Record<string,unknown>):string {
  const canon=(v:unknown):unknown=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canon((v as Record<string,unknown>)[k])])):Array.isArray(v)?v.map(canon):v;

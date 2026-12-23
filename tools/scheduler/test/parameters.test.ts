@@ -133,3 +133,8 @@ it('defines quota.probe_interval as a duration, 30m, 5m to 24h, in mode auto (sp
  const d=defs['quota.probe_interval'] as any;
  expect(d.type).toBe('duration');expect(d.default).toBe('30m');expect(d.min).toBe('5m');expect(d.max).toBe('24h');expect(d.mode).toBe('auto');
 });
+it('defines filer.backlog_wake as a number, 20, 0 to 1000, in mode auto (spec 385 AC-2)',()=>{
+ const defs=loadParameterDefinitions('agents/parameters.yaml',{slots:1},{});
+ const d=defs['filer.backlog_wake'] as any;
+ expect(d.type).toBe('number');expect(d.default).toBe(20);expect(d.min).toBe(0);expect(d.max).toBe(1000);expect(d.mode).toBe('auto');
+});

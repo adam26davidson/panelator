@@ -104,6 +104,43 @@ describe("reflection input (spec 028 AC-5)", () => {
     });
   });
 
+  describe("findings_pending oldest (spec 385 AC-9)", () => {
+    const rec = (n: number, timestamp?: string) => JSON.stringify({ finding: { what: `w${n}` }, ...(timestamp ? { timestamp } : {}) });
+    const row = (ref: number) => JSON.stringify({ ref: String(ref), outcome: "discard", reason: "r", run_id: "x", at: "2026-10-26T00:00:00Z" }) + "\n";
+    const pending = async (lines: (string | null)[], settled: number[], cursor?: number, now = NOW) => {
+      const paths = await world();
+      writeFileSync(paths.findingsQueue, lines.map((l) => (l ?? "\u0000".repeat(30)) + "\n").join(""));
+      writeFileSync(paths.findingsTriage, settled.map(row).join(""));
+      if (cursor !== undefined) writeFileSync(paths.findingsCursor, JSON.stringify({ line: cursor }));
+      const input = await buildReflectionInput(deps(paths, { now: () => now }), registry()["delivery-reflection"]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+      expect(validate("reflection-input", input)).toEqual({ ok: true });
+      return input.findings_pending as { queued: number; oldest_queued_at: string | null; oldest_age_days: number | null };
+    };
+    it("the worked example: records of 2026-12-20 and 2026-12-22, built 2026-12-23T06:04:52Z, give 3.3 days", async () => {
+      const p = await pending([rec(1, "2026-12-20T00:04:52Z"), rec(2, "2026-12-22T10:00:00Z")], [], undefined, new Date("2026-12-23T06:04:52Z"));
+      expect(p).toMatchObject({ queued: 2, oldest_queued_at: "2026-12-20T00:04:52Z", oldest_age_days: 3.3 });
+    });
+    it("is null with no unsettled record", async () => {
+      expect(await pending([rec(1, "2026-12-20T00:04:52Z")], [1])).toMatchObject({ queued: 0, oldest_queued_at: null, oldest_age_days: null });
+    });
+    it("the schema accepts both fields as values or nulls and refuses an input without either", async () => {
+      const p = await pending([rec(1, "2026-11-01T00:00:00Z")], []);
+      const paths = await world();
+      const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+      const fp = input.findings_pending as Record<string, unknown>;
+      expect(p.oldest_queued_at).toBe("2026-11-01T00:00:00Z");
+      expect(validate("reflection-input", { ...input, findings_pending: { ...fp, oldest_queued_at: "2026-11-01T00:00:00Z", oldest_age_days: 9.5 } })).toEqual({ ok: true });
+      for (const k of ["oldest_queued_at", "oldest_age_days"]) {
+        const { [k]: _gone, ...rest } = fp;
+        expect(validate("reflection-input", { ...input, findings_pending: rest })).toMatchObject({ ok: false });
+      }
+    });
+    it("passes over a settled, torn or before-cursor oldest record", async () => {
+      const p = await pending([rec(1, "2026-11-01T00:00:00Z"), null, rec(3, "2026-11-02T00:00:00Z"), rec(4, "2026-11-03T00:00:00Z"), rec(5, "2026-11-04T00:00:00Z")], [3], 1);
+      expect(p.oldest_queued_at).toBe("2026-11-03T00:00:00Z");
+    });
+  });
+
   it("spec 229 AC-5: a block gives its cause, blocked hours and slot wait; a transition names the failed check", async () => {
     const paths = await world();
     const T = (at: string, kind: Parameters<typeof record>[1], payload: Record<string, unknown>) => record(paths, kind, at, payload, { issue: 103 });
