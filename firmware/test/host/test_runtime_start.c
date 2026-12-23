@@ -103,6 +103,21 @@ static void test_later_scenes_print_no_runtime_line(void) {
   EXPECT_EVENTS("event:create-done",
                 "panelator placement scene=other i=0 module=image x=0 y=0 w=8 h=8 z=0 opacity=255 hz=1 state=running detail=ok");
 }
+
+/* A scene's ticks count from its own start: a scene installed at render frame 600 steps at tick 0 on its first frame,
+ * where its pn_init anchored its scroll and fade (spec 375 AC-7). */
+static void test_a_scene_replaced_late_counts_ticks_from_its_start(void) {
+  TEST_ASSERT_TRUE(pn_runtime_start());
+  (void)pn_runtime_frame(0, NULL);
+  TEST_ASSERT_EQUAL_UINT64(0, stub_last_tick);
+  (void)pn_runtime_frame(600, NULL);
+  TEST_ASSERT_EQUAL_UINT64(600, stub_last_tick);
+  TEST_ASSERT_TRUE(pn_runtime_set_scene(&pn_conformance_scenes[0]));
+  (void)pn_runtime_frame(601, NULL);
+  TEST_ASSERT_EQUAL_UINT64(0, stub_last_tick);
+  (void)pn_runtime_frame(605, NULL); /* skipped frames still count */
+  TEST_ASSERT_EQUAL_UINT64(4, stub_last_tick);
+}
 #else
 static void test_success(void) {
   TEST_ASSERT_FALSE(pn_runtime_start());
@@ -121,6 +136,7 @@ int main(void) {
   RUN_TEST(test_scene_failure);
   RUN_TEST(test_scene_failure_recovered_by_the_stored_screen);
   RUN_TEST(test_later_scenes_print_no_runtime_line);
+  RUN_TEST(test_a_scene_replaced_late_counts_ticks_from_its_start);
 #endif
   return UNITY_END();
 }

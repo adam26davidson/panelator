@@ -127,9 +127,11 @@ wh_placement_state_t wh_scene_state(const wh_scene_t* scene, size_t index) {
   return state;
 }
 
+uint64_t stub_last_tick;
+
 void wh_scene_step(wh_scene_t* scene, uint64_t tick) {
   (void)scene;
-  (void)tick;
+  stub_last_tick = tick;
 }
 
 void wh_scene_compose(wh_scene_t* scene, pc_fb_t* fb) {

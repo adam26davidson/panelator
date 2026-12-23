@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define STUB_EVENTS 64U
 #define STUB_EVENT_BYTES 256U
@@ -13,6 +14,7 @@ extern char stub_events[STUB_EVENTS][STUB_EVENT_BYTES];
 extern size_t stub_event_count;
 
 extern bool stub_no_platform;
+extern uint64_t stub_last_tick;
 extern bool stub_start_fails;
 /* This many of the next scene creations fail. */
 extern unsigned stub_create_failures;

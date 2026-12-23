@@ -224,3 +224,20 @@ dispatched runs queue; each took about 12 to 17 minutes.
 - `hil-interp-host-scroll` (51254937861) and `hil-aot` (51254942102) were
   still queued or running when the stage ended; their results are not recorded.
 - Runs read the console; no panel was attached.
+
+## Scene epoch change after the runs above (fix stage)
+
+A review found that a scene installed at a nonzero render frame ran its
+`pn_init` at tick 0 but was then stepped with the loop's frame number, so a
+fade or scroll begun in `pn_init` was already far along at its first frame.
+`firmware/main/wasm/pn_runtime.c` now counts a scene's ticks from the frame at
+which it was installed (host test `test_a_scene_replaced_late_counts_ticks_from_its_start`),
+and the boot scene counts from frame 0 as before. This changes firmware code
+after every run recorded above, so none of them is a run of the code-complete
+commit. The same-commit set of AC-13 (both measurement runs, `hil-aot`, the
+`hil` run of the head) is **still to be dispatched** on the head of this
+change and the tables of record filled from it; nothing above is claimed as
+that set. Host checks of this change: `firmware/scripts/check-host.sh` ok
+(27 CTest tests), `firmware/scripts/build.sh` interp build ok with
+`check_font_storage: sdkconfig: constants in flash; build/panelator.elf:
+k_bitmap_3 and k_bitmap_4 in .flash.rodata`.

@@ -161,6 +161,40 @@ static void abi_02_isolation_and_transactional_content(void) {
   }
 }
 
+static void a_successful_layer_content_resets_the_content_and_the_motion(void) {
+  wh_placement_def_t placement = placement_of("motion-state");
+  placement.config = "C";
+  placement.config_len = 1;
+  wh_scene_t* scene = scene_of(&placement, 1);
+  wh_scene_step(scene, 0);
+  TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_state(scene, 0).overruns);
+  /* The 4 by 4 content, with its red pixel, is replaced by a transparent 8 by 4 one holding only the new blue pixel. */
+  uint8_t content[8 * 4 * 4] = {0};
+  const uint8_t blue[] = {0, 0, 255, 255};
+  memcpy(content + 12, blue, sizeof blue);
+  TEST_ASSERT_EQUAL_MEMORY(content, wh_scene_layer(scene, 0), sizeof content);
+  /* Position and speed are zero (init's scroll is gone) while init's fade goes on: tick 22 is level 131. */
+  uint8_t pixels[48];
+  uint8_t expected[48];
+  pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+  pc_fb_t reference = {.width = 4, .height = 4, .pixels = expected};
+  const uint64_t ticks[] = {1, 22, 100};
+  for (size_t i = 0; i < 3; i++) {
+    wh_scene_step(scene, ticks[i]);
+    wh_scene_compose(scene, &fb);
+    const pc_compose_layer_t layer = {.rgba = content,
+                                      .width = 4,
+                                      .height = 4,
+                                      .opacity = ticks[i] >= 45U ? 0 : (uint8_t)(255 - 255 * ticks[i] / 45),
+                                      .content_width = 8,
+                                      .content_height = 4};
+    pc_compose(&reference, &layer, 1);
+    TEST_ASSERT_EQUAL_MEMORY(expected, pixels, sizeof pixels);
+  }
+  wh_scene_destroy(scene);
+}
+
 static void motion_uses_the_true_frame_tick_without_a_widget_call(void) {
   for (int overrun = 0; overrun <= 1; overrun++) {
     wh_placement_def_t placement = placement_of("motion-state");
@@ -594,6 +628,7 @@ int main(void) {
   RUN_TEST(a_refused_scene_is_reported_by_the_conformance_run);
   RUN_TEST(the_range_rule);
   RUN_TEST(abi_02_isolation_and_transactional_content);
+  RUN_TEST(a_successful_layer_content_resets_the_content_and_the_motion);
   RUN_TEST(motion_uses_the_true_frame_tick_without_a_widget_call);
   RUN_TEST(replacement_init_keeps_the_motion_anchors);
   RUN_TEST(text_cost_draws_the_six_measurement_configs);
