@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { IMPORT_TABLE } from "./abi.ts";
 import { SimulatorError } from "./errors.ts";
 import { loadModule } from "./module.ts";
 import { sceneOf } from "./scenehelp.ts";
@@ -105,8 +106,41 @@ describe("loadModule (AC-3)", () => {
   });
 
   it("refuses another ABI major or a newer minor, naming both versions", async () => {
-    await rejects({ version: 0x10000 }, "version", "1.0", "0.1");
-    await rejects({ version: 2 }, "version", "0.2", "0.1");
+    await rejects({ version: 0x10000 }, "version", "1.0", "0.3");
+    await rejects({ version: 4 }, "version", "0.4", "0.3");
+    await rejects({ version: 0x10003 }, "version", "1.3", "0.3");
+  });
+
+  it("loads a module that states 0.1, 0.2 or 0.3 (spec 378 AC-1)", async () => {
+    for (const version of [1, 2, 3]) await expect(loadModule(assemble({ version }))).resolves.toBeDefined();
+  });
+
+  it("refuses an import whose Since is later than the stated version, naming it and both versions", async () => {
+    for (const [name, since] of Object.entries(IMPORT_TABLE).map(([n, r]) => [n, r.since] as const)) {
+      for (let version = 1; version < since; version++) {
+        const err = await loadModule(assemble({ version, allImports: true })).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(SimulatorError);
+        expect((err as SimulatorError).rule).toBe("version");
+        // The first import in table order whose Since is too late is the one named.
+        const first = Object.entries(IMPORT_TABLE).find(([, r]) => r.since > version) as [string, { since: number }];
+        expect((err as Error).message).toContain(first[0]);
+        expect((err as Error).message).toContain(`0.${version}`);
+        expect((err as Error).message).toContain(`0.${first[1].since}`);
+      }
+      const only = {
+        name,
+        params: [...(IMPORT_TABLE[name]?.params ?? [])],
+        results: [...(IMPORT_TABLE[name]?.results ?? [])],
+      };
+      if (since > 1) {
+        const err = await loadModule(assemble({ version: since - 1, imports: [only as never] })).catch(
+          (e: unknown) => e,
+        );
+        expect((err as SimulatorError).rule).toBe("version");
+        expect((err as Error).message).toContain(name);
+        await expect(loadModule(assemble({ version: since, imports: [only as never] }))).resolves.toBeDefined();
+      }
+    }
   });
 
   it("calls no export but the declarations before it fails on the version", async () => {
