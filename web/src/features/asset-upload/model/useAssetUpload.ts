@@ -165,7 +165,9 @@ export function useAssetUpload(board: string) {
     [],
   );
 
-  return { state, add, cancel, dismiss };
+  const announce = useCallback((status: string) => setState((s) => ({ ...s, status })), []);
+
+  return { state, add, cancel, dismiss, announce };
 }
 
 export type AssetUpload = ReturnType<typeof useAssetUpload>;
