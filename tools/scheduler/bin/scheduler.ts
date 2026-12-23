@@ -21,6 +21,7 @@ import { ServiceLog } from "../src/service/log.ts";
 import { Scheduler } from "../src/service/loop.ts";
 import { HostMonitor, logStart, probeHost } from "../src/service/host.ts";
 import { probeHarness } from "../src/service/harness-probe.ts";
+import { startQuotaProbe } from "../src/quota/probe.ts";
 import { claudeLoginExpiry } from "../src/credentials/check.ts";
 import { statfsFreeSpace } from "../src/runner/host-space.ts";
 import { createBuildSpace } from "../src/runner/build-space.ts";
@@ -438,6 +439,7 @@ const scheduler: Scheduler = new Scheduler({
   aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
   host, probeHost: hostProbe, probeHarness: harnessProbe,
+  quotaProbe: () => startQuotaProbe({ paths, adapter: adapterFor("claude"), parameters, log: (rec) => serviceLog.write(rec), now: () => new Date() }),
   fastForward: () => fastForwardMain(repoRoot), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   monotonic: () => Number(process.hrtime.bigint() / 1_000_000n),
   // Called on every idle tick while a restart is pending; only the first call acts.

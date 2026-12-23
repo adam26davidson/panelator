@@ -115,11 +115,8 @@ function pair(cu: ClaudeUsage, k: WindowName, old: Report, now: ReportWindow, t:
   }
 }
 
-/** AC-1 steps 1 to 3 with AC-2: one Claude completion. Returns false when the completion could not be read. */
-export function applyCompletion(cu: ClaudeUsage, c: Completion): boolean {
-  const ended = ms(c.ended_at);
-  if (!Number.isFinite(ended) || !Number.isFinite(ms(c.started_at)) || typeof c.run_id !== "string" || typeof c.model !== "string") return false;
-  const cost = typeof c.cost_usd === "number" && Number.isFinite(c.cost_usd) ? c.cost_usd : 0;
+/** AC-1 steps 1 and 2 with AC-2: the report of `c` replaces the book's when later, with the pair it forms. Returns the time of a usable report, else null. */
+function applyReportStep(cu: ClaudeUsage, c: Completion): { rep: NonNullable<ReturnType<typeof usableReport>>; carried: boolean } | null {
   const rep = usableReport(c);
   let carried = false;
   if (rep && (!cu.report || rep.t > ms(cu.report.at))) {
@@ -134,9 +131,26 @@ export function applyCompletion(cu: ClaudeUsage, c: Completion): boolean {
     cu.report = { at: new Date(rep.t).toISOString(), run_id: c.run_id, five_hour: rep.five_hour, seven_day: rep.seven_day };
     cu.since = cu.since.filter((s) => ms(s.ended_at) > rep.t);
   }
-  cu.unreported_at = rep ? null : c.ended_at;
+  if (rep) cu.unreported_at = null;
+  return rep ? { rep, carried } : null;
+}
+
+/** AC-1 steps 1 to 3 with AC-2: one Claude completion. Returns false when the completion could not be read. */
+export function applyCompletion(cu: ClaudeUsage, c: Completion): boolean {
+  const ended = ms(c.ended_at);
+  if (!Number.isFinite(ended) || !Number.isFinite(ms(c.started_at)) || typeof c.run_id !== "string" || typeof c.model !== "string") return false;
+  const cost = typeof c.cost_usd === "number" && Number.isFinite(c.cost_usd) ? c.cost_usd : 0;
+  const applied = applyReportStep(cu, c);
+  if (!applied) cu.unreported_at = c.ended_at;
+  const carried = applied?.carried ?? false;
   if (cu.report && (carried || ended > ms(cu.report.at))) cu.since.push({ run_id: c.run_id, model: c.model, cost_usd: cost, ended_at: c.ended_at });
   return true;
+}
+
+/** Spec 383 AC-4 step 2: a probe's report as steps 1 and 2 of a completion, with no `since` entry. A report that is not usable changes nothing. */
+export function applyReport(cu: ClaudeUsage, c: Completion): { applied: boolean; at: string | null } {
+  const r = applyReportStep(cu, c);
+  return r ? { applied: true, at: new Date(r.rep.t).toISOString() } : { applied: false, at: null };
 }
 
 /** AC-1 step 4 and the expiry of deferral keys, at `now`. */

@@ -17,7 +17,7 @@ import type { Notifier } from "../notify/types.ts";
 import { readUsageRecord, type UsageRecord } from "../state/runs.ts";
 import { ASTRA, STRONG_OPENAI_FALLBACK, type AgentStageName, type Harness, type StageDefinition, type Tier } from "../types.ts";
 import { chatgptLimit, JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
-import { WINDOWS, applyCompletion, emptyUsage, measureAt, normalizeUsage, project, settle, type ClaudeUsage, type Completion, type WindowName } from "./utilisation.ts";
+import { WINDOWS, applyCompletion, applyReport, emptyUsage, measureAt, normalizeUsage, project, settle, usableReport, type ClaudeUsage, type Completion, type WindowName } from "./utilisation.ts";
 
 /** Spec 013: the quota book, `quota.json` in the state directory. */
 export interface Limit {
@@ -57,6 +57,8 @@ export interface Book {
   capacity_rule?: number;
   /** Spec 380 AC-1: the latest Claude report and the evidence of the utilisation measure. Absent until a locked update creates it. */
   claude_usage?: ClaudeUsage;
+  /** Spec 383 AC-2: the last quality probe's start; absent until one starts. */
+  claude_probe?: { started_at: string; run_id: string };
 }
 
 export const BACKOFF_BASE_MS = 15 * 60_000;
@@ -78,9 +80,11 @@ export interface QuotaParams {
   modelFallbackModel: string;
   planWindows: boolean;
   sessionWindowMs: number;
+  /** Spec 383 AC-1: the age of the latest report (and of the last probe) before a probe starts. */
+  probeIntervalMs: number;
   openaiUsageIntervalMs?: number;
 }
-export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-5", planWindows: true, sessionWindowMs: 5 * 3_600_000, openaiUsageIntervalMs: 5 * 60_000 };
+export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-5", planWindows: true, sessionWindowMs: 5 * 3_600_000, probeIntervalMs: 30 * 60_000, openaiUsageIntervalMs: 5 * 60_000 };
 
 /** The quota parameters from the store; a store without them (older state, tests) gives the defaults. */
 export async function quotaParams(store?: ParameterStore): Promise<QuotaParams> {
@@ -97,6 +101,7 @@ export async function quotaParams(store?: ParameterStore): Promise<QuotaParams> 
     modelFallbackModel: await read("quota.model_limit_fallback_model", DEFAULT_QUOTA_PARAMS.modelFallbackModel),
     planWindows: await read("quota.plan_windows", DEFAULT_QUOTA_PARAMS.planWindows),
     sessionWindowMs: parseDuration(await read("quota.session_window", "5h")),
+    probeIntervalMs: parseDuration(await read("quota.probe_interval", "30m")),
     openaiUsageIntervalMs: parseDuration(await read("quota.openai_usage_interval", "5m")),
   };
 }
@@ -1032,4 +1037,64 @@ export async function reportQuotaDrift(paths: StatePaths, d: { notifier: Notifie
     const cur = book.window;
     if (cur?.drift && cur.start === w.start && cur.drift.detected_at === drift.detected_at) cur.drift.reported = true;
   });
+}
+
+const isClaudeKey = (key: string): boolean => key === "claude" || key.startsWith("claude:");
+const probeStamp = (now: Date): string => now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "");
+
+/**
+ * Spec 383 AC-2: whether a probe starts at `now`, judged in one locked update. When it does, `claude_probe` records its start
+ * and the probe's run id is returned; otherwise nothing in the book changes.
+ */
+export function judgeQuotaProbe(paths: StatePaths, now: Date, intervalMs: number, log?: Log): Promise<{ run_id: string; started_at: string } | null> {
+  return update(paths, now, (book) => {
+    const n = now.getTime();
+    const limited = Object.values(book.limits).some((l) => isClaudeKey(l.key) && Date.parse(l.resets_at) > n);
+    if (!limited || Object.keys(book.in_flight).length > 0 || !book.claude_usage) return null;
+    const rep = book.claude_usage.report;
+    if (rep && !(Date.parse(rep.at) <= n - intervalMs)) return null;
+    if (book.claude_probe && !(Date.parse(book.claude_probe.started_at) <= n - intervalMs)) return null;
+    const probe = { started_at: now.toISOString(), run_id: `quota-probe-${probeStamp(now)}` };
+    book.claude_probe = { ...probe };
+    return probe;
+  }, log);
+}
+
+export interface QuotaProbeResult {
+  run_id: string; model: string; outcome: "lifted" | "limited"; started_at: string; ended_at: string; rate_limits?: Completion["rate_limits"];
+}
+export interface ProbeMove { key: string; scope: LimitScope; from: string; to: string }
+
+/** Spec 383 AC-4: what an ended probe does to the book, in one locked update at `now`. */
+export function applyQuotaProbe(paths: StatePaths, probe: QuotaProbeResult, now: Date, sessionWindowMs: number, log?: Log): Promise<{ report_applied: boolean; report_at: string | null; dropped: string[]; moved: ProbeMove[] }> {
+  return update(paths, now, (book) => {
+    let report_applied = false, report_at: string | null = null;
+    const c: Completion = { run_id: probe.run_id, model: probe.model, started_at: probe.started_at, ended_at: probe.ended_at, rate_limits: probe.rate_limits ?? null };
+    if (book.claude_usage) {
+      try {
+        const cu = normalizeUsage(book.claude_usage);
+        const r = applyReport(cu, c);
+        book.claude_usage = cu;
+        report_applied = r.applied;
+        report_at = r.at;
+      } catch { /* evidence never fails the update */ }
+    }
+    const dropped: string[] = [];
+    const moved: ProbeMove[] = [];
+    if (probe.outcome === "lifted") {
+      for (const key of Object.keys(book.limits)) if (keyCovers(key, "claude", probe.model)) { delete book.limits[key]; dropped.push(key); }
+      for (const key of Object.keys(book.backoff)) if (keyCovers(key, "claude", probe.model)) delete book.backoff[key];
+    } else {
+      const l = book.limits.claude;
+      const rep = usableReport(c);
+      if (l && rep && Date.parse(l.resets_at) > now.getTime() && (l.scope === "session" || l.scope === "weekly")) {
+        const target = l.scope === "session" ? rep.five_hour.resets_at : rep.seven_day.resets_at;
+        const to = capReset(new Date(target), l.scope, now, sessionWindowMs).toISOString();
+        moved.push({ key: "claude", scope: l.scope, from: l.resets_at, to });
+        l.resets_at = to;
+        l.source = "stated";
+      }
+    }
+    return { report_applied, report_at, dropped, moved };
+  }, log, { sessionWindowMs });
 }
