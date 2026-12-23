@@ -144,7 +144,7 @@ in the summary `gh.checks` returns for main's head. *The failed check*,
 `<name>`, is the one spec 060 AC-2 names: the first line of the event's
 `log`. *Stale* and *pending* are the lists of AC-1.
 
-- AC-1. **The read of main's checks also says what is pending and what is
+- AC-1. Amended by [404-main-red-blocks-implementation-pr](../404-main-red-blocks-implementation-pr/spec.md) AC-1, applying once 404 is built: on the issue track the event carries main, with pending and stale, unless the issue carries the stops-pipeline label or its labels cannot be read. **The read of main's checks also says what is pending and what is
   stale.** Given verify on a spec- or design-track PR finds a required check
   failed, when `mainChecks` reads main's head, then it returns, and the
   `checks` event carries, `main: { sha, failed, pending, stale }`, where
@@ -172,7 +172,7 @@ in the summary `gh.checks` returns for main's head. *The failed check*,
   field is optional in the type so that the check-run literals the firmware
   gate and the existing tests build stay as they are. `recordChecks` and the
   `ci.check` event are unchanged.
-- AC-3. **A stale result on main is re-tested before the PR's jobs are
+- AC-3. Amended by [404-main-red-blocks-implementation-pr](../404-main-red-blocks-implementation-pr/spec.md) AC-6, applying once 404 is built: the re-test applies on the issue track too. **A stale result on main is re-tested before the PR's jobs are
   re-run.** Given a `checks` event with `status: "failed"` on the spec or
   design track, with `<name>` not in `main.failed`, `<name>` in
   `main.stale`, `state.blocked?.blocks ?? 0` below `MAX_BLOCKS`, and
@@ -187,7 +187,7 @@ in the summary `gh.checks` returns for main's head. *The failed check*,
     then a `wait` of `PENDING_WAIT_S`;
   - the stage stays `verify`, `checkRerun` is unchanged, no `rerun_check`
     is emitted, no fix runs, and no counter changes.
-- AC-4. **A run in progress on main is waited for.** Given the event of
+- AC-4. Amended by [404-main-red-blocks-implementation-pr](../404-main-red-blocks-implementation-pr/spec.md) AC-6, applying once 404 is built: the wait applies on the issue track too. **A run in progress on main is waited for.** Given the event of
   AC-3's first clause (failed, spec or design track, `<name>` not in
   `main.failed`, blocks below `MAX_BLOCKS`) to which AC-3 does not apply,
   with `<name>` in `main.pending`, and the event's `at` less than
@@ -201,7 +201,7 @@ in the summary `gh.checks` returns for main's head. *The failed check*,
   the event's `at` is `MAIN_WAIT_MAX_S` seconds or more after `since`, then
   the chain does not wait: spec 060 AC-3 and the fix follow as today, and
   `mainRetest` is kept, so the same head does not wait again.
-- AC-5. **Main's result then decides, and every other path is as today.**
+- AC-5. Amended by [404-main-red-blocks-implementation-pr](../404-main-red-blocks-implementation-pr/spec.md) AC-6, applying once 404 is built: an issue-track event may carry main, and where this criterion gives spec 060 AC-3 the issue track takes the fix at once. **Main's result then decides, and every other path is as today.**
   - Given a later `checks` event of the same verify with `<name>` in
     `main.failed`, then spec 060 AC-2 applies unchanged: the chain blocks on
     `{ kind: "main_green", check: <name>, main_sha }`, with `checkRerun`
