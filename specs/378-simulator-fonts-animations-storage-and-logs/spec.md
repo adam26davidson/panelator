@@ -392,6 +392,8 @@ No criterion rests on that report alone.
 
 ## 7. UI design
 
+> Amended by [382-web-widget-logs-and-errors](../382-web-widget-logs-and-errors/spec.md) section 7: the editor also has a placement's log panel, the summary and marks of a widget the board stopped, and `Apply` enabled at the status `Applied` while the board reports one, drawn in that spec's own design (`editor-widget-log`, `editor-widget-errors`); this design is not edited.
+
 Screens: editor-preview-budget
 
 This design revises the editor as

@@ -290,15 +290,7 @@ changed through the backend's API.
   after: specs/374-abi-widget-storage-and-logs/spec.md, specs/348-backend-widget-reports/spec.md, specs/375-firmware-fonts-and-host-animations/spec.md
   class: class:product
 - `specs/378-simulator-fonts-animations-storage-and-logs/spec.md` (issue #910)
-- planned: web-widget-logs-and-errors
-  title: Web app: a placement's logs and a visible error when the board disabled a widget
-  brief: Milestone 4 (product spec 3.2, 3.3). In the editor, a log panel for the selected placement that
-    shows the simulator's lines and, when the board is connected, the board's lines from
-    `backend-widget-reports`, followed live; and a visible error on the placement and on the board's entry
-    in the list when the board reports a widget disabled after overruns, a trap or a failed load, with what
-    the owner can do. Its UI design covers the panel and the error states at the three viewports.
-  after: specs/348-backend-widget-reports/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md
-  class: class:product
+- `specs/382-web-widget-logs-and-errors/spec.md` (issue #911)
 - `specs/349-backend-assets/spec.md` (issue #912)
 - `specs/376-firmware-assets/spec.md` (issue #913)
 - `specs/379-web-assets-and-pickers/spec.md` (issue #914)
@@ -331,7 +323,7 @@ changed through the backend's API.
     more layers, in the interpreter at the published budget. It writes the run up in `dev-logs/` and updates
     `sdk/widget-budget.md` with what the built-in widgets cost. It changes no product behaviour; a defect it
     finds is a finding for the child that owns it.
-  after: builtin-text-widget, builtin-image-widget, firmware-widget-storage-logs-and-overruns, web-widget-logs-and-errors
+  after: builtin-text-widget, builtin-image-widget, firmware-widget-storage-logs-and-overruns, specs/382-web-widget-logs-and-errors/spec.md
   class: class:product
 - planned: firmware-release-workflow-and-signing
   title: Firmware: the release workflow builds signed images for the beta and stable channels
