@@ -176,7 +176,7 @@ window.
     decided afresh: AC-1 when Sol is free and the plan still defers, the
     Claude model when the plan no longer defers.
 
-- AC-4. **A stage whose fallback returned the wrong kind waits for the
+- AC-4. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-6: under the utilisation measure the key is kept in the book's `claude_usage` for the window that deferred the launch, not in `window.deferred`. **A stage whose fallback returned the wrong kind waits for the
   window.** Given a chain stage whose claim has `fallbackWrongKind` set
   (issue #467: a fallback run returned a conversation turn for this stage),
   when the plan would defer its launch, then the launch is not moved to the
