@@ -28,6 +28,14 @@ The repository's rules for who decides what are in `docs/charter.md` and `docs/d
 
 Before planning a hardware test, interpreting HIL or asking for a physical check, read `hardware/status.yaml`. The `rig` section is dated maintainer-reported wiring, **not** the target display configuration or the prototype order. On the runner host a shell session can run `node tools/hil/src/rig-status.ts` to check for a serial candidate without opening it. A USB bridge, board profile, `panel-boot`, frame dump or green HIL run does not establish a connected or lit panel. With no panel, do not request an on-panel QR scan or visual checks. Use protected test-frame evidence for software questions; leave optical checks unverified. If evidence conflicts or wiring may have changed, ask about wiring rather than infer it. The HIL workflow owns flashing, reset and serial access. See `hardware/tracking.md`.
 
+## Build output and temporary files
+
+This section applies to every session with a shell.
+
+- Build output stays in the worktree. Never point a build at a directory outside it: no `CARGO_TARGET_DIR`, `CARGO_BUILD_BUILD_DIR`, `--target-dir` or Cargo `build.target-dir` setting that names a path outside the worktree, and the same for every other build tool. The scheduler counts and reclaims build output per worktree (specs 323 and 362), scripts such as `sdk/rust/build-widgets.sh` read `target/` in the worktree, and on the scheduler's host the temporary directory is memory.
+- Low disk space is no reason to build elsewhere. The scheduler starts a stage that builds only when its volume has room (spec 362). When a build still fails for lack of space, stop building and report it; a pipeline stage records it in `findings`.
+- Remove what you create outside the worktree before the session ends, also when the work failed: a temporary file or directory (from `mktemp`, or anywhere under `/tmp` or `$TMPDIR`) is yours to delete. The test suite removes its own `panelator-test-*` roots.
+
 ## Manual work beside the scheduler
 
 This section applies to an interactive agent session and to the maintainer's own work, while the scheduler runs.
@@ -38,6 +46,7 @@ This section applies to an interactive agent session and to the maintainer's own
 - A manual spec or ADR takes the next number that is free both on `main` and in open PRs. Open its PR early, because the scheduler's number reservation (ADR 0011) sees a number as held once an open PR carries it.
 - Until #359 and #360 are fixed, on the scheduler's host run `pnpm test` from your own shell only when no stage is running its own suite, or leave the run to CI.
 - A manual merge that changes `tools/scheduler/` or `agents/` makes the scheduler restart itself once its running stages end. This is expected.
+- The scheduler's disk sweep removes a Cargo output directory at the top of the temporary directory once nothing has written to it for two hours (15 minutes when the volume is low), whoever made it (spec 409). Keep a build you want out of there.
 
 A manual PR skips some of the pipeline's controls:
 

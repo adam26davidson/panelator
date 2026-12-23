@@ -225,6 +225,15 @@ describe("result schemas", () => {
     expect(validate("claim", { ...base, slot: 0 }).ok).toBe(false);
   });
 
+  it("admits hilJudged as a number or null, and not as a string (spec 405 AC-1)", () => {
+    const claim = (state: object) => ({ issue: 7, state, worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null });
+    const state = initialChainState(7);
+    expect(validate("claim", claim({ ...state, hilJudged: 11 })).ok).toBe(true);
+    expect(validate("claim", claim({ ...state, hilJudged: null })).ok).toBe(true);
+    expect(validate("claim", claim(state)).ok).toBe(true);
+    expect(validate("claim", claim({ ...state, hilJudged: "11" })).ok).toBe(false);
+  });
+
   it("types the claim's priority hold and pending invocation, closed to unknown properties (spec 370 AC-6)", () => {
     const base = { issue: 7, state: initialChainState(7), worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
     const hold = { held_since: "2026-10-12T01:00:00Z", reason: "launch-order", accumulated_ms: 0 };
@@ -432,6 +441,12 @@ describe("spec 029 schemas", () => {
     expect(claim({ ...initialChainState(7), reserved: { spec: 65, adr: 11 } })).toBe(true);
     expect(claim({ ...initialChainState(7), reserved: { spec: null, adr: null } })).toBe(true);
     expect(claim({ ...initialChainState(7), reserved: { spec: "065", adr: null } })).toBe(false);
+  });
+  it("stage-input accepts review_tree as an optional string only (spec 401 AC-5)", () => {
+    const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
+    expect(validate("stage-input", base).ok).toBe(true);
+    expect(validate("stage-input", { ...base, review_tree: "Review worktree HEAD: abc" }).ok).toBe(true);
+    for (const review_tree of [3, {}, [], null]) expect(validate("stage-input", { ...base, review_tree }).ok).toBe(false);
   });
   it("stage-input accepts resume_tree as a string only (spec 205 AC-4)", () => {
     const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
@@ -675,6 +690,7 @@ describe("spec 125: the blocked record and claim schemas", () => {
     const ev = { type: "unblocked", main_sha: "a".repeat(40) };
     expect(claim({}, { ...ev, by: "age" })).toBe(true);
     expect(claim({}, { ...ev, by: "path" })).toBe(false);
+    expect(claim({}, { ...ev, by: "stops_pipeline" })).toBe(true); // spec 404 AC-7
   });
 });
 
@@ -812,9 +828,21 @@ describe("spec 390: waits and the issues condition", () => {
     expect(validate("blocked", { ...rec, condition: { kind: "main_green", check: "test", main_sha: "a" } }).ok).toBe(false);
     expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "abandoned", abandoned: [5] } })).toEqual({ ok: true });
     expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "path" } }).ok).toBe(false);
+    expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "stops_pipeline" } })).toEqual({ ok: true }); // spec 404 AC-7
   });
   it("a ledger with waits validates", () => {
     expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), waits: 2 }).ok).toBe(true);
     expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), waits: -1 }).ok).toBe(false);
+  });
+});
+
+describe("claim chain state mainRetest (spec 398 AC-5)", () => {
+  const claim = (state: unknown) => ({ issue: 7, state, worktree: "/w", started_at: "2026-12-23T00:00:00Z", last_activity_at: "2026-12-23T00:00:00Z", run_id: null });
+  it("accepts a state with mainRetest, asked or not, and one without it", () => {
+    const { mainRetest: _m, ...without } = initialChainState(7);
+    expect(validate("claim", claim(without))).toEqual({ ok: true });
+    expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: "a".repeat(40), since: "2026-12-23T00:00:00Z" } }))).toEqual({ ok: true });
+    expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: null, since: "2026-12-23T00:00:00Z" } }))).toEqual({ ok: true });
+    expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: null } })).ok).toBe(false);
   });
 });

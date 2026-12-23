@@ -287,6 +287,24 @@ describe("chain: verify (AC-14)", () => {
   });
 });
 
+describe("chain: hilJudged (spec 405 AC-1)", () => {
+  const failed = (extra: object) => ({ type: "checks", status: "failed", log: "L", sensitive: false, at: AT, ...extra }) as const;
+  it("a failed event with a HIL check run id writes it and a later one replaces it", () => {
+    const a = transition(at("verify"), failed({ hilRun: 11 }));
+    expect(a.state.hilJudged).toBe(11);
+    const b = transition({ ...a.state, stage: "verify" }, failed({ hilRun: 12 }));
+    expect(b.state.hilJudged).toBe(12);
+  });
+  it("a failed event without the id leaves the value", () => {
+    const r = transition(at("verify", { hilJudged: 11 }), failed({}));
+    expect(r.state.hilJudged).toBe(11);
+  });
+  it("the value is on the state when the same event abandons the chain", () => {
+    const r = transition(at("verify", { fixes: 4, rescues: 1, replans: 1 } as object), failed({ hilRun: 13 }));
+    expect(r.state.hilJudged).toBe(13);
+  });
+});
+
 describe("chain: escalation path (AC-1 to AC-6)", () => {
   it("fix loop exhaustion rescues with a fix run (AC-1)", () => {
     let r = transition(at("review"), { type: "stage_ok", stage: "review", result: changes, security: false });
@@ -1974,10 +1992,63 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     }
   });
 
-  it("AC-2: the issue track fixes and ignores main", () => {
-    const r = transition(verifying("issue", { pr: pr3 }), failedEvent({ main: { sha, failed: ["test"] } }));
-    expect(r.state.stage).toBe("fix");
-    expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix" });
+  it("spec 404 AC-2, AC-5: main red on the same check blocks an implementation PR, changing only blocks, with the issue track's texts", () => {
+    const before = verifying("issue", { pr: pr3 });
+    const r = transition(before, failedEvent({ main: { sha, failed: ["test"] } }));
+    expect(r.state).toMatchObject({ stage: "blocked", fixes: before.fixes, rescues: before.rescues, replans: before.replans, specRevisions: before.specRevisions, attempt: before.attempt, blocked: { on: { kind: "main_green", check: "test", main_sha: sha }, blocks: 1 } });
+    expect(types(r.actions)).toEqual(["finding", "comment", "block"]);
+    expect(r.actions[0]).toMatchObject({ finding: { what: "required check test fails on origin/main and on an implementation PR", where: `origin/main ${sha}`, noticed_how: "verify of PR #3 on the issue track", stops_pipeline: true } });
+    const text = (r.actions[1] as { text: string }).text;
+    expect(text).toBe(`The required check \`test\` fails on this implementation PR and on origin/main ${sha} too, so the chain spends no fix on it. The PR stays open on its branch; the chain waits for check test to be green on origin/main, then rebases the PR and verifies again. The failure on main has been filed as a finding.`);
+    expect(text).not.toContain("@");
+    expect(r.state.history.at(-1)).toBe(`check test also fails on origin/main ${sha}; blocked until main is green on it`);
+  });
+
+  it("spec 404 AC-4: the issue track with no main, or main green, fixes at once with no re-run", () => {
+    for (const main of [undefined, { sha, failed: [] }, { sha, failed: ["lint"] }]) {
+      const before = verifying("issue", { pr: pr3 });
+      const r = transition(before, failedEvent({ ...(main ? { main } : {}), failedId: 41 }));
+      expect(r.state.stage).toBe("fix");
+      expect(r.state.checkRerun).toBe(before.checkRerun);
+      expect(types(r.actions)).not.toContain("rerun_check");
+      expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix", fixInput: `A required check failed:\n${failedLog}` });
+      expect(r.state.history.slice(before.history.length)).toEqual([expect.stringContaining("A required check failed:\ntest\nFAIL")]);
+    }
+  });
+
+  it("spec 404 AC-7: unblocked by stops_pipeline resumes with rebase_push and verify, keeping blocks, with its history line", () => {
+    const last = transition(verifying("issue", { pr: pr3 }), failedEvent({ main: { sha, failed: ["test"] } })).state;
+    const r = transition(last, { type: "unblocked", main_sha: "8".repeat(40), by: "stops_pipeline" });
+    expect(r.state).toMatchObject({ stage: "verify", blocked: { blocks: 1 } });
+    expect(types(r.actions)).toEqual(["rebase_push", "verify"]);
+    expect(r.state.history.at(-1)).toBe(`block ended: this issue carries the stops-pipeline label, so its own fix is to clear the check; verifying again on origin/main ${"8".repeat(40)}`);
+  });
+
+  it("spec 404 AC-6: on the issue track a stale or pending main result is retested or waited for, then the fix runs without a re-run", () => {
+    const stale = transition(verifying("issue", { pr: pr3 }), failedEvent({ main: { sha, failed: [], stale: ["test"] } }));
+    expect(types(stale.actions)).toEqual(["retest_main", "wait"]);
+    expect(stale.state.mainRetest).toEqual({ asked: sha, since: AT });
+    const again = transition(stale.state, failedEvent({ main: { sha, failed: [], stale: ["test"] } }));
+    expect(again.state.stage).toBe("fix");
+    expect(types(again.actions)).not.toContain("rerun_check");
+    const pend = transition(verifying("issue", { pr: pr3 }), failedEvent({ main: { sha, failed: [], pending: ["test"] } }));
+    expect(types(pend.actions)).toEqual(["wait"]);
+    expect(pend.state.mainRetest).toEqual({ asked: null, since: AT });
+    const red = transition(pend.state, failedEvent({ main: { sha, failed: ["test"] } }));
+    expect(red.state.stage).toBe("blocked");
+    const bound = { blocked: { on: null, since: null, check: null, main_sha: null, blocks: MAX_BLOCKS } };
+    const atBound = transition(verifying("issue", { pr: pr3, ...bound }), failedEvent({ main: { sha, failed: [], pending: ["test"] } }));
+    expect(atBound.state.stage).toBe("fix");
+  });
+
+  it("spec 404 AC-6: mainRetest is cleared by an implement stage_ok and by a fix with a new head on the issue track", () => {
+    const s = verifying("issue", { pr: pr3, stage: "fix", pendingFixInput: "x", mainRetest: { asked: sha, since: AT } });
+    const fixed = transition(s, { type: "stage_ok", stage: "fix", result: { verdict: "fixed", head_sha: "a".repeat(40), summary: "s" }, scope: { ok: true }, mainSha: sha } as unknown as ChainEvent);
+    expect(fixed.state.mainRetest).toBeNull();
+    const same = transition(s, { type: "stage_ok", stage: "fix", result: { verdict: "fixed", head_sha: pr3.head_sha, summary: "s" }, scope: { ok: true }, mainSha: sha } as unknown as ChainEvent);
+    expect(same.state.mainRetest).toEqual({ asked: sha, since: AT });
+    const implemented = transition(verifying("issue", { pr: pr3, stage: "implement", mainRetest: { asked: sha, since: AT } }), { type: "stage_ok", stage: "implement", result: { ...impl, head_sha: "b".repeat(40) }, scope: { ok: true }, mainSha: sha } as unknown as ChainEvent);
+    expect(implemented.state.mainRetest).toBeNull();
   });
 
   const spent = (blocks: number) => ({ blocked: { on: null, since: null, check: null, main_sha: null, blocks } });
@@ -2027,11 +2098,12 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     }
   });
 
-  it("spec 126 AC-2: the issue track at MAX_BLOCKS fixes as before, with no bound line", () => {
+  it("spec 404 AC-3: the issue track at MAX_BLOCKS fixes, with the bound line and no block", () => {
     const r = transition(verifying("issue", { pr: pr3, ...spent(MAX_BLOCKS) }), failedEvent(red));
-    expect(r.state.stage).toBe("fix");
-    expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix" });
-    expect(r.state.history.some((h) => h.includes("block bound reached"))).toBe(false);
+    expect(r.state).toMatchObject({ stage: "fix", blocked: { blocks: MAX_BLOCKS } });
+    expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix", fixInput: `A required check failed:\n${failedLog}` });
+    noBlock(r.actions);
+    expect(r.state.history.at(-1)).toBe(boundLine);
   });
 
   it("AC-3: the first failure on a head re-requests the check once, the second goes to the fix with the whole excerpt, a new head clears it", () => {

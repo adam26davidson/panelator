@@ -38,7 +38,7 @@ export type SweepAge = "stale" | "urgent";
 export const AGE_MS: Record<SweepAge, number> = { stale: STALE_MS, urgent: URGENT_STALE_MS };
 
 export interface Leftover {
-  kind: "test-root" | "worktree" | "missing-worktree" | "build-output";
+  kind: "test-root" | "worktree" | "missing-worktree" | "build-output" | "temp-build-output";
   name: string;
   path: string;
 }
@@ -116,6 +116,8 @@ export interface ListDeps {
   now: () => Date;
   /** Issues whose chain runs in this process. */
   activeIssues?: () => number[];
+  /** The scheduler's user, given by tests; `process.getuid()` otherwise. */
+  uid?: number;
 }
 
 /** The harness's temp directory, as spec 059 reads it. */
@@ -197,16 +199,28 @@ async function heldRecords(deps: ListDeps) {
  * The things the system created on this volume and can recreate, older than `age`. A closed list: nothing else is ever
  * listed. On the state root, an issue worktree with an active chain is never touched; one kept for its claim, paused or
  * blocked record keeps its files but not its Cargo build output (`build-output`), which can run to gigabytes per worktree.
+ * On the temporary directory, beside test roots: a direct entry that is a directory carrying Cargo's two marks
+ * (`CACHEDIR.TAG` and `.rustc_info.json`, regular files), owned by the scheduler's user and not written to for `age`
+ * (`temp-build-output`, spec 409). No file's content is read.
  */
 export async function staleLeftovers(volume: string, age: SweepAge, deps: ListDeps): Promise<Leftover[]> {
   const out: Leftover[] = [];
   const { paths } = deps;
   if (volume === tempDir(paths)) {
     for (const name of await entries(volume)) {
-      if (!name.startsWith(TEST_ROOT_PREFIX)) continue;
       const path = join(volume, name);
       const st = await lstat(path).catch(() => null);
-      if (st && older(st.mtimeMs, age, deps.now())) out.push({ kind: "test-root", name, path });
+      if (name.startsWith(TEST_ROOT_PREFIX)) {
+        if (st && older(st.mtimeMs, age, deps.now())) out.push({ kind: "test-root", name, path });
+        continue;
+      }
+      if (!st?.isDirectory()) continue;
+      const uid = deps.uid ?? process.getuid?.();
+      if (uid !== undefined && st.uid !== uid) continue;
+      const marks = await Promise.all([join(path, "CACHEDIR.TAG"), join(path, ".rustc_info.json")].map((m) => lstat(m).then((x) => x.isFile(), () => false)));
+      if (!marks.every(Boolean)) continue;
+      const built = await lastBuilt(path).catch(() => null);
+      if (built !== null && older(built, age, deps.now())) out.push({ kind: "temp-build-output", name, path });
     }
   }
   if (volume === paths.root) {

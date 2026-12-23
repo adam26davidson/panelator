@@ -112,7 +112,7 @@ fake harness and a mocked GitHub API unless marked (real).
 - AC-13. Superseded by spec 006: Given review returns `changes_requested` for the third time on one
   issue, when the result is processed, then the issue receives `needs-human`
   and no fix stage starts.
-- AC-14. Amended by [060-out-of-scope-check-failure-blocks-on-main](../060-out-of-scope-check-failure-blocks-on-main/spec.md) AC-2: on the spec and design tracks a check failed on main too, or one not yet re-run for this head, does not start the fix at once. Given a PR whose required checks are not all green on the head SHA,
+- AC-14. Amended by [404-main-red-blocks-implementation-pr](../404-main-red-blocks-implementation-pr/spec.md) AC-2: on the issue track too, a check that also fails on main's head blocks the chain instead of starting the fix, unless the issue carries the stops-pipeline label. Amended by [060-out-of-scope-check-failure-blocks-on-main](../060-out-of-scope-check-failure-blocks-on-main/spec.md) AC-2: on the spec and design tracks a check failed on main too, or one not yet re-run for this head, does not start the fix at once. Given a PR whose required checks are not all green on the head SHA,
   when verify runs, then review does not start; given a check failed, then a
   fix stage starts with the failing check's log excerpt as input; given
   checks are pending, then the chain waits and re-polls.
@@ -151,7 +151,7 @@ fake harness and a mocked GitHub API unless marked (real).
   `is_error` or a non-zero exit, or a `stream-json` init event with non-empty
   `plugin_errors` or `mcp_server_errors`, then the run is recorded as failed
   with the reason.
-- AC-22. Given a stage that exits without writing its result file, or writes
+- AC-22. Amended by [407-review-result-repaired-in-session](../407-review-result-repaired-in-session/spec.md) AC-1: a review result handed no re-review record is validated after `carried: false` is filled into each `criteria` entry that lacks it. Given a stage that exits without writing its result file, or writes
   one that fails schema validation, then the run is recorded as failed with
   `result: invalid` and the validation errors.
 - AC-23. Given a run that hits `timeout`, when the process is killed, then no

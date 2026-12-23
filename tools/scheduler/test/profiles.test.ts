@@ -197,6 +197,18 @@ describe("profiles", () => {
     expect(sentence).toBeDefined();
     for (const phrase of ["plan", "review", "question-check", "no-change-check", "conversation turn", "standing agent"]) expect(sentence).toContain(phrase);
   });
+  it("AGENTS.md carries the rule on build output and temporary files (spec 409 AC-1)", () => {
+    const raw = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
+    const start = raw.indexOf("## Build output and temporary files");
+    const manual = raw.indexOf("## Manual work beside the scheduler");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(start).toBeLessThan(manual);
+    const rest = raw.slice(start + 3);
+    const next = rest.search(/^## /m);
+    const section = (next < 0 ? rest : rest.slice(0, next)).replace(/\s+/g, " ");
+    for (const phrase of ["every session with a shell", "CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR", "--target-dir", "outside the worktree", "Low disk space is no reason to build elsewhere", "before the session ends"]) expect(section).toContain(phrase);
+    expect(raw.slice(manual).replace(/\s+/g, " ")).toContain("removes a Cargo output directory at the top of the temporary directory");
+  });
   it("throws on an unknown profile", () => {
     expect(() => resolveProfile(agentsDir, "nope")).toThrow(/unknown profile/);
   });

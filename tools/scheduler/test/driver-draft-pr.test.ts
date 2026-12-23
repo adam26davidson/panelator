@@ -13,14 +13,14 @@ import { git, type repoPair, withTopDesign } from "./helpers/repo-pair.ts";
 type Put = "ok" | "draft-body" | "draft-http" | "other-body";
 type Ready = "ok" | "still-draft" | "errors" | "denied";
 interface World {
-  draft: boolean; merged: boolean; mergeable: boolean; checks: "green" | "failed" | "pending" | "norun";
+  draft: boolean; merged: boolean; mergeable: boolean; checks: "green" | "failed" | "pending" | "norun"; /** Spec 404: a "failed" world fails the PR's read only; the next read, of main's head, is green, so the fix still starts. */ failedReads: number;
   ready: Ready; puts: string[]; putQueue: Put[]; readies: string[]; order: string[]; head: (() => string) | null;
   /** The PR becomes non-draft only by the mutation, as on GitHub. */
   readyHook?: () => void;
 }
 
 async function chain(file = "feature.txt", reviews: number | unknown[] = 1, extra: Record<string, unknown[]> = {}) {
-  const world: World = { draft: true, merged: false, mergeable: true, checks: "green", ready: "ok", puts: [], putQueue: [], readies: [], order: [], head: null };
+  const world: World = { draft: true, merged: false, mergeable: true, checks: "green", ready: "ok", puts: [], putQueue: [], readies: [], order: [], head: null, failedReads: 0 };
   let pair!: ReturnType<typeof repoPair>;
   const originHead = () => git(pair.origin, "rev-parse", "issue-7").trim();
   const w = await setup(
@@ -57,7 +57,7 @@ async function chain(file = "feature.txt", reviews: number | unknown[] = 1, extr
       { method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => {
         world.order.push("GET checks");
         const runs = world.checks === "norun" ? [] : [world.checks === "pending" ? { id: 1, name: "test", status: "in_progress", conclusion: null }
-          : { id: 1, name: "test", status: "completed", conclusion: world.checks === "failed" ? "failure" : "success" }];
+          : { id: 1, name: "test", status: "completed", conclusion: world.checks === "failed" && world.failedReads++ === 0 ? "failure" : "success" }];
         return { body: { total_count: runs.length, check_runs: runs } };
       } },
       ...ghRoutes(sha),
@@ -117,6 +117,7 @@ describe("driver: a draft PR is made ready (spec 387)", () => {
       const t = await chain();
       let c = await toVerify(t);
       t.world.checks = checks;
+      t.world.failedReads = 0;
       const before = prReads(t);
       c = (await step(t.deps, c)).claim;
       expect(prReads(t)).toBe(before);

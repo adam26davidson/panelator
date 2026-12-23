@@ -104,7 +104,7 @@ demand.
   (`PANELATOR_LIVE_SCENE`) runs, as spec 128 AC-9 has it. The store is not
   read on this path by either task, and the render task opens no file.
 
-- AC-2. **The running record after a fallback.** Given AC-1 shows the
+- AC-2. Amended by [408-screen-poll-keeps-a-save-made-during-a-fallback](../408-screen-poll-keeps-a-save-made-during-a-fallback/spec.md) AC-1: after the screen that ran before runs again the record is left as it stands, so a `stored` flag the relay task set while the scenes were created is kept. **The running record after a fallback.** Given AC-1 shows the
   screen that ran before, then the running screen's SHA-256 and its
   `stored` flag (spec 224 AC-11) stay those of that screen: a screen
   applied with `stored=0` keeps `stored=0`, so a later push of the same
@@ -195,7 +195,7 @@ prints the failed line and saves nothing on this path.
   the creation passed in, the host tests drive every outcome, including
   failures no board run can cause on demand, and the glue keeps only what
   touches memory, FreeRTOS and the runtime.
-- **The record is written outside the creation.** Spec 224 AC-15 has the
+- **The record is written outside the creation.** Amended by [408-screen-poll-keeps-a-save-made-during-a-fallback](../408-screen-poll-keeps-a-save-made-during-a-fallback/spec.md) AC-1: the glue writes the copy back only after the pushed screen or the live scene runs, and writes nothing after the screen that ran before runs again. Spec 224 AC-15 has the
   mailbox's critical section hold no call; the function works on a copy of
   the record and the glue writes it back under the lock, so a scene is
   never created inside a critical section.

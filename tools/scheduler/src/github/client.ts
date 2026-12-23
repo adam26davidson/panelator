@@ -280,7 +280,7 @@ export class GitHubClient {
       total = response.data.total_count;
       return response.data;
     });
-    const runs: CheckRun[] = raw.map((r) => ({ name: r.name, id: Number(r.id), status: r.status, conclusion: r.conclusion ?? null, details_url: r.details_url ? String(r.details_url) : null }));
+    const runs: CheckRun[] = raw.map((r) => ({ name: r.name, id: Number(r.id), status: r.status, conclusion: r.conclusion ?? null, details_url: r.details_url ? String(r.details_url) : null, completed_at: r.completed_at ?? null }));
     if (runs.length !== total) throw new Error(`check runs incomplete: got ${runs.length}, server reports ${total}`);
     const considered = required.length ? runs.filter((r) => required.includes(r.name)) : runs.filter((r) => r.name !== exclude);
     const missing = required.filter((n) => !runs.some((r) => r.name === n));

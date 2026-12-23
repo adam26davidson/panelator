@@ -501,11 +501,13 @@ describe("lastJsonObject (final review T1)", () => {
 describe("runStage and the pull request's diff (spec 300)", () => {
   const review = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents", "stages", "review.md"), "utf8").replace(/^---[\s\S]*?\n---\n/, "");
   const DIFF = "diff --git a/a.txt b/a.txt\n-DIFF-ONLY-TEXT\n";
-  const line = (path: string) => `The pull request's diff against its merge base with \`main\`, at its current head, is the file ${path}.`;
+  const TREE = "Review tree context: PR aaaa, worktree bbbb, comparison main cccc. Literal {{spec}}.";
+  const EVIDENCE = "For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head.";
+  const line = (path: string) => `The review worktree's diff against its merge base with the declared comparison origin/main, at the declared review worktree head, is the file ${path}.`;
   async function reviewRun(over: Partial<StageRequest> = {}, stage = "review") {
     const w = setup({ result: goodPlan });
     await ensureStateDirs(w.paths);
-    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: stage as StageDefinition["name"], prompt: review }, input: { ...w.req.input, pr_files: "M\ta.txt\n" }, ...over };
+    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: stage as StageDefinition["name"], prompt: review }, input: { ...w.req.input, pr_files: "M\ta.txt\n", review_tree: TREE, resume_tree: "RESUME-TREE" }, ...over };
     const out = await runStage(w.ctx, req);
     const dir = join(w.paths.runs, out.runId);
     const read = (name: string) => readFileSync(join(dir, name), "utf8");
@@ -515,8 +517,10 @@ describe("runStage and the pull request's diff (spec 300)", () => {
   it("writes pr.diff, names it in the prompt and keeps the diff out of input.json and the command (AC-4, AC-5)", async () => {
     const r = await reviewRun({ prDiff: DIFF });
     expect(r.read("pr.diff")).toBe(DIFF);
-    expect(r.read("prompt.md")).toContain(`(status letter, then path):\nM\ta.txt\nThe pull request's whole diff against that merge base is the file\n${r.path}.`);
-    expect(JSON.parse(r.read("input.json"))).toMatchObject({ pr_files: "M\ta.txt\n", pr_diff_path: r.path });
+    expect(r.read("prompt.md")).toContain(`(status letter, then path):\nM\ta.txt\nThe pull request's whole diff of the review worktree against that merge base is the file\n${r.path}.`);
+    expect(r.read("prompt.md")).toContain(`${TREE}\n\nPull request:`);
+    expect(r.read("prompt.md").replace(/\s+/g, " ")).toContain(EVIDENCE);
+    expect(JSON.parse(r.read("input.json"))).toMatchObject({ pr_files: "M\ta.txt\n", pr_diff_path: r.path, review_tree: TREE });
     for (const name of ["input.json", "prompt.md", "command.txt"]) expect(r.read(name)).not.toContain("DIFF-ONLY-TEXT");
   });
   it("writes an empty file for an empty diff (AC-4)", async () => {
@@ -532,7 +536,8 @@ describe("runStage and the pull request's diff (spec 300)", () => {
     ["cut-resumed", { sessionId: "s", harness: "claude" as const, model: "m", cut: true }],
   ])("tells a %s review where this run's file is (AC-7)", async (_name, resume) => {
     const r = await reviewRun({ prDiff: DIFF, resume, runId: "7-review-resumed" });
-    expect(r.read("prompt.md")).toContain(line(r.path));
+    expect(r.read("prompt.md")).toContain(`RESUME-TREE\n\n${TREE}\n\n${EVIDENCE}\n\n${line(r.path)}`);
+    expect(JSON.parse(r.read("input.json"))).toMatchObject({ review_tree: TREE, pr_diff_path: r.path });
   });
   it.each([
     ["a resumed run of another stage", { resume: { sessionId: "s", harness: "claude" as const, model: "m" } }, "plan"],
@@ -540,7 +545,52 @@ describe("runStage and the pull request's diff (spec 300)", () => {
   ])("holds no such line for %s (AC-7)", async (_name, over, stage) => {
     const r = await reviewRun(over, stage);
     expect(r.read("prompt.md")).not.toContain("merge base with");
+    expect(r.read("prompt.md")).not.toContain(TREE);
+    expect(r.read("prompt.md")).not.toContain(EVIDENCE);
     expect(existsSync(r.path)).toBe(false);
+  });
+});
+
+describe("review context across harnesses and fresh fallback (spec 401 AC-4)", () => {
+  const template = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents", "stages", "review.md"), "utf8").replace(/^---[\s\S]*?\n---\n/, "");
+  it.each(["claude", "pi"] as const)("keeps current context and per-run diff paths on %s for every prompt form", async (harness) => {
+    for (const form of ["fresh", "resumed", "cut", "fallback"] as const) {
+      const w = setup({ result: { verdict: "approve", findings_on_pr: [], declined_to_judge: [] } });
+      await ensureStateDirs(w.paths);
+      const adapter = w.ctx.adapter as ReturnType<typeof fakeAdapter>;
+      const build = adapter.buildCommand.bind(adapter);
+      const empty = join(w.root, "empty.jsonl");
+      writeFileSync(empty, "");
+      const good = adapter.opts.eventsFile;
+      w.ctx.adapter = { ...adapter, harness, buildCommand: (run) => {
+        const fail = form === "fallback" && !!run.resume;
+        adapter.opts.exitCode = fail ? 1 : 0;
+        adapter.opts.eventsFile = fail ? empty : good;
+        return build(run);
+      } };
+      const req: StageRequest = { ...w.req,
+        def: { ...w.req.def, name: "review", output: "review-result", prompt: template },
+        runId: `7-review-${harness}-${form}`, prDiff: "CURRENT-DIFF\n",
+        input: { ...w.req.input, answer: "ANSWER", resume_tree: "RESUME-TREE", review_tree: "CURRENT-REVIEW-TREE {{spec}}" },
+        ...(form === "fresh" ? {} : { resume: { sessionId: "s", harness, model: "m", ...(form === "cut" ? { cut: true } : {}) } }),
+      };
+      const out = await runStage(w.ctx, req);
+      expect(out.outcome).toBe("ok");
+      expect(adapter.runs).toHaveLength(form === "fallback" ? 2 : 1);
+      for (const run of adapter.runs) {
+        const dir = join(w.paths.runs, run.runId);
+        const text = readFileSync(join(dir, "prompt.md"), "utf8");
+        expect(text).toContain("CURRENT-REVIEW-TREE {{spec}}");
+        expect(text.replace(/\s+/g, " ")).toContain("For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head.");
+        expect(text).toContain(join(dir, "pr.diff"));
+        expect(readFileSync(join(dir, "pr.diff"), "utf8")).toBe("CURRENT-DIFF\n");
+        expect(JSON.parse(readFileSync(join(dir, "input.json"), "utf8"))).toMatchObject({ review_tree: req.input.review_tree, pr_diff_path: join(dir, "pr.diff") });
+        if (form === "fallback" && !run.resume) {
+          expect(text).toContain("CURRENT-REVIEW-TREE {{spec}}\n\nPull request:");
+          expect(text).not.toContain(`${join(w.paths.runs, req.runId!, "pr.diff")}.`);
+        }
+      }
+    }
   });
 });
 
@@ -671,5 +721,84 @@ describe("runner delivers current reservations (spec 400 AC-1, AC-2)", () => {
       expect(delivered).toContain('"conversation":"settled"');
       expect(delivered).toContain("change nothing in the worktree");
     }
+  });
+});
+
+describe("runStage on a review result (spec 407 AC-1, AC-5, AC-6)", () => {
+  const entry = (n: number) => ({ criterion: `AC-${n}`, judged: "met", evidence: ["a.ts:1"] });
+  const review = (criteria: unknown) => ({ verdict: "approve", findings_on_pr: [], declined_to_judge: [], criteria });
+  async function reviewSetup(result: unknown, extra: Partial<StageRequest> = {}, input: Record<string, unknown> = {}) {
+    const w = setup({ result });
+    await ensureStateDirs(w.paths);
+    const logs: Record<string, unknown>[] = [];
+    w.ctx.log = (r) => logs.push(r);
+    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: "review", output: "review-result" }, runId: "7-review-1-x",
+      input: { ...w.req.input, ...input } as StageRequest["input"], ...extra };
+    return { ...w, req, logs, dir: join(w.paths.runs, "7-review-1-x") };
+  }
+
+  it("fills carried: false where no record was handed, keeping result.json as written and noting it", async () => {
+    const written = review([entry(1), entry(2)]);
+    const w = await reviewSetup(written);
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("ok");
+    expect((out.result as { criteria: { carried: boolean }[] }).criteria.map((c) => c.carried)).toEqual([false, false]);
+    expect(JSON.parse(readFileSync(join(w.dir, "result.json"), "utf8"))).toEqual(written);
+    const o = JSON.parse(readFileSync(join(w.dir, "outcome.json"), "utf8"));
+    expect(o.normalised).toEqual(["criteria: carried set to false on 2 entries (no record was handed)"]);
+    expect(w.logs.filter((l) => l.kind === "review-carried-filled")).toEqual([{ kind: "review-carried-filled", issue: 7, run_id: "7-review-1-x", entries: 2 }]);
+  });
+
+  it("fills nothing when a record was handed: a missing carried fails validation", async () => {
+    const w = await reviewSetup(review([entry(1)]), {}, { re_review: "RECORD" });
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("failed");
+    expect(out.reason).toBe("result: invalid");
+    expect(out.resultErrors.join("\n")).toContain("carried");
+    expect(w.logs.filter((l) => l.kind === "review-carried-filled")).toEqual([]);
+  });
+
+  it("leaves a present carried alone, whatever its value", async () => {
+    const w = await reviewSetup(review([{ ...entry(1), carried: "no" }, entry(2)]));
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("failed");
+    expect(out.reason).toBe("result: invalid");
+    expect(out.result).toBeNull();
+  });
+
+  it("notes nothing for a result without criteria", async () => {
+    const w = await reviewSetup({ verdict: "approve", findings_on_pr: [], declined_to_judge: [] });
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("ok");
+    expect(JSON.parse(readFileSync(join(w.dir, "outcome.json"), "utf8"))).not.toHaveProperty("normalised");
+  });
+
+  it("starts no fresh run after a lost session when told not to, and reports the loss", async () => {
+    const w = await reviewSetup(review([]), { resume: { sessionId: "s", harness: "claude", model: "m" }, noFreshAfterLostSession: true });
+    const adapter = w.ctx.adapter as ReturnType<typeof fakeAdapter>;
+    const empty = join(w.root, "empty.jsonl");
+    writeFileSync(empty, "");
+    adapter.opts.eventsFile = empty;
+    adapter.opts.exitCode = 1;
+    const out = await runStage(w.ctx, w.req);
+    expect(out.sessionLost).toBe(true);
+    expect(adapter.runs).toHaveLength(1);
+    expect(existsSync(join(w.paths.runs, "7-review-1-x-fresh"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(w.dir, "outcome.json"), "utf8")).resume_fallback).toBe("resume: no init event");
+  });
+
+  it("queues no findings with skipFindings and reports the parse", async () => {
+    const res = { ...review([]), findings: [validFinding] };
+    const w = await reviewSetup(res, { skipFindings: true });
+    const out = await runStage(w.ctx, w.req);
+    expect(out.findings).toEqual({ queued: 0, rejected: [] });
+    expect(out.resultParsed).toBe(true);
+  });
+
+  it("keeps the given pr_diff_path and writes no pr.diff with keepPrDiffPath", async () => {
+    const w = await reviewSetup(review([]), { keepPrDiffPath: "/elsewhere/pr.diff" });
+    await runStage(w.ctx, w.req);
+    expect(existsSync(join(w.dir, "pr.diff"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(w.dir, "input.json"), "utf8")).pr_diff_path).toBe("/elsewhere/pr.diff");
   });
 });

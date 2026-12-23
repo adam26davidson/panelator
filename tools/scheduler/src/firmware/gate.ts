@@ -4,7 +4,7 @@ import { recordChecks } from "../events/ci.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { boardHeld, readBoard } from "./board.ts";
-import { failureLines, latestRun, parseHil, readHilReads, takeResult } from "./hil.ts";
+import { failedTests, failureLines, latestRun, parseHil, readHilReads, takeResult } from "./hil.ts";
 import { isFirmwarePr } from "./paths.ts";
 
 /** What stops a firmware PR's chain from verifying at all (AC-3, AC-5). */
@@ -21,8 +21,8 @@ export type HilRerun = { run_id: number; check_run_id: number };
 export type HilVerdict =
   | { hil: "pass" }
   /** `rerun`: set while a result needs a re-run that GitHub has not accepted (spec 361 AC-2). */
-  | { hil: "pending"; rerun?: HilRerun; cause?: "rig" | "stale" }
-  | { hil: "failed"; id: number; log: string };
+  | { hil: "pending"; rerun?: HilRerun; cause?: "rig" | "stale" | "judged" }
+  | { hil: "failed"; id: number; log: string; /** Spec 405 AC-4: names of the failed tests. */ tests: string | null };
 
 export interface GateInput {
   cfg: FirmwareConfig;
@@ -36,6 +36,8 @@ export interface GateInput {
   mainSha: () => Promise<string>;
   /** Spec 276 AC-8: `bounds.rig_reruns`; 3 when left out. */
   rigReruns?: number;
+  /** Spec 405 AC-1: the chain's `hilJudged`, the check run it last counted as failed. */
+  judged?: number | null;
 }
 
 function headHas(worktree: string, sha: string, path: string): boolean {
@@ -86,18 +88,20 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
   if (boardHeld(board)) return { block: "board", status: board.status, bricked: turned, main_sha: await i.mainSha() };
   if (!done || !read) return { hil: "pending" };
   // Spec 361 AC-2: the re-run is asked for at every verify until GitHub accepted it, whoever read the result first.
-  const rerun = (run_id: number, cause: "rig" | "stale"): HilVerdict => (read.rerun_at === null ? { hil: "pending", rerun: { run_id, check_run_id: done.id }, cause } : { hil: "pending" });
+  const rerun = (run_id: number, cause: "rig" | "stale" | "judged"): HilVerdict => (read.rerun_at === null ? { hil: "pending", rerun: { run_id, check_run_id: done.id }, cause } : { hil: "pending" });
   // Spec 295 AC-4 and spec 070 AC-6: with the board not held, a bricked or absent result says nothing of it now.
   if (read.parsed.ok && (outcome === "bricked" || outcome === "absent")) return rerun(read.parsed.result.run_id, "stale");
   if (done.conclusion === "success" && outcome === "pass") return { hil: "pass" };
+  // Spec 405 AC-1, AC-2: a valid result the chain already acted on is not counted again; its workflow run is re-run once.
+  if (read.parsed.ok && done.id === i.judged) return rerun(read.parsed.result.run_id, "judged");
   if (outcome === "rig" && read.parsed.ok) {
     // Spec 276 AC-8: the rig's link spoiled the run. It is re-run up to the bound of such results on the head; past it the check counts as failed.
     const bound = i.rigReruns ?? 3;
     const spoiled = (await readHilReads(i.paths)).filter((e) => e.sha === sha && e.outcome === "rig").length;
     if (spoiled <= bound) return rerun(read.parsed.result.run_id, "rig");
-    return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}` };
+    return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}`, tests: failedTests(read.parsed) };
   }
-  return { hil: "failed", id: done.id, log: failureLines(read.parsed) };
+  return { hil: "failed", id: done.id, log: failureLines(read.parsed), tests: failedTests(read.parsed) };
 }
 
 /**

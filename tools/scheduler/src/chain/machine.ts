@@ -8,6 +8,9 @@ export const CLAIM_LABEL = "in-progress";
 export const ABANDONED_LABEL = "abandoned";
 export const NEEDS_DECISION_LABEL = "needs-decision";
 export const PENDING_WAIT_S = 60;
+/** Spec 398 AC-8: main's result for a check older than this is re-tested; a run in progress on main is waited for at most `MAIN_WAIT_MAX_S`. */
+export const MAIN_CHECK_STALE_S = 86400;
+export const MAIN_WAIT_MAX_S = 7200;
 export const POSTPONE_WAIT_S = 1800;
 
 /** Escalation bounds (AC-6): fixed in code, counted per issue. `MAX_RESCUES` applies on the issue and design tracks. */
@@ -110,7 +113,7 @@ export function initialChainState(issue: number, specProblem: string | null = nu
     track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, waits: 0, history: [],
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false, specChange: null,
-    chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
+    chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
     closedWork: [], droppedWork: [], correctionRefused: false, approvals: null, refusal: null,
     ...(ledger ? seedFromLedger(ledger, issue, specProblem, designProblem) : {}),
   };
@@ -782,7 +785,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       const owed = event.stage === "fix" && state.track === "issue" ? state.specChange : null;
       const done = {
         ...unholdIfBound(settle(state, event.stage)), pr, fixes, conflictRounds, conflictPending: false, conflictRound: false,
-        checkRerun: headUnchanged ? state.checkRerun : null, unchangedWithoutVerdict: unverdicted,
+        checkRerun: headUnchanged ? state.checkRerun : null, mainRetest: headUnchanged ? state.mainRetest : null, unchangedWithoutVerdict: unverdicted,
         ...(owed?.planned ? { specChange: null } : {}),
       };
       const bodyText = badBody !== null && pr ? descriptionFixText(pr.number, badBody) : null;
@@ -847,7 +850,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       const scope = scopeOf(state, event);
       const done: ChainState = {
         ...unholdIfBound(settle(state, "spec")), pr: { number: r.pr_number, head_sha: r.head_sha }, fixes: 0, conflictRounds: 0, scopeViolations: 0, specMode: null,
-        pendingFixInput: null, conflictPending: false, checkRerun: null, unchangedWithoutVerdict: false,
+        pendingFixInput: null, conflictPending: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
       };
       if (scope.ok) return { state: { ...done, stage: "verify" }, actions: [{ type: "verify" }] };
       // AC-22: handled like implement's first violation; the fix's second violation follows the spec-track rule.
@@ -866,7 +869,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       const scope = scopeOf(state, event);
       const done: ChainState = {
         ...unholdIfBound(settle(state, "design")), pr: { number: r.pr_number, head_sha: r.head_sha }, fixes: 0, conflictRounds: 0, scopeViolations: 0,
-        pendingFixInput: null, conflictPending: false, checkRerun: null, unchangedWithoutVerdict: false,
+        pendingFixInput: null, conflictPending: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
       };
       if (scope.ok) return { state: { ...done, stage: "verify" }, actions: [{ type: "verify" }] };
       const text = `Diff touches files outside the design PR's scope:\n${violationList(scope.violations)}`;
@@ -925,7 +928,7 @@ function notMergeable(state: ChainState, event: Extract<ChainEvent, { type: "mer
   const s = note(state, `merge: PR not mergeable:\n${detail}`);
   return {
     state: {
-      ...s, stage: "verify", attempt: 1, pendingSince: null, checkRerun: null, unchangedWithoutVerdict: false, securityPass: false,
+      ...s, stage: "verify", attempt: 1, pendingSince: null, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, securityPass: false,
       refusal: {
         phase: "recovering", pr: pr?.number ?? 0, head_sha: pr?.head_sha ?? "", main_sha: event.main_sha ?? null,
         mergeable_state: event.mergeable_state ?? detail, detail, count: prior?.count ?? 0, since: prior?.since ?? null, next_poll_at: null,
@@ -979,7 +982,7 @@ function refusalPoll(state: ChainState, event: Extract<ChainEvent, { type: "refu
 
 /** Spec 352 AC-5: nothing judged on the old head carries over: no approval, and no waiting session that a review of the new head would resume. */
 function headMoved(state: ChainState, head_sha: string): Step {
-  return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
+  return { state: { ...state, stage: "verify", checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
 }
 
 /** The name and entry of the latest failed-check history entry (spec 056 AC-2), or nulls. */
@@ -1002,7 +1005,11 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
   const why = condition.kind === "paths"
     ? `a change to ${condition.paths.join(", ")} on main (${them})`
     : `check ${condition.check} to be green on origin/main`;
-  const text = `The required check${check ? ` \`${check}\`` : ""} fails on this ${track} PR for a cause outside its scope, so the chain spends no fix on it. The PR stays open on its branch; the chain waits for ${why}, then rebases the PR and verifies again. The cause has been filed as a finding.`;
+  // Spec 404 AC-5: on the issue track the check also fails on main; the text says that.
+  const onMain = condition.kind === "main_green" && track === "issue";
+  const text = onMain
+    ? `The required check \`${check}\` fails on this implementation PR and on origin/main ${condition.main_sha} too, so the chain spends no fix on it. The PR stays open on its branch; the chain waits for check ${check} to be green on origin/main, then rebases the PR and verifies again. The failure on main has been filed as a finding.`
+    : `The required check${check ? ` \`${check}\`` : ""} fails on this ${track} PR for a cause outside its scope, so the chain spends no fix on it. The PR stays open on its branch; the chain waits for ${why}, then rebases the PR and verifies again. The cause has been filed as a finding.`;
   // Spec 125 AC-6: paths a fix named are a guess, so the comment says when the block ends at the latest.
   const latest = condition.kind === "paths" && condition.source === "fix"
     ? ` If main has not changed ${them} after 24 hours of scheduler running time, the chain rebases and verifies again anyway (block ${blocks} of ${MAX_BLOCKS}).`
@@ -1016,7 +1023,7 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
       {
         type: "finding", stage: "fix",
         finding: own ?? {
-          what: `required check ${check ?? "(unnamed)"} fails on a ${track} PR for a cause outside its scope`, where,
+          what: onMain ? `required check ${check} fails on origin/main and on an implementation PR` : `required check ${check ?? "(unnamed)"} fails on a ${track} PR for a cause outside its scope`, where,
           evidence: [entry, cause].filter(Boolean).join("\n\n") || state.history.slice(-1).join("\n"),
           noticed_how: `verify of PR #${state.pr?.number ?? "?"} on the ${track} track`,
           stops_pipeline: true,
@@ -1122,7 +1129,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
   if (event.firmwareBehind) {
     // Spec 293 AC-3: nothing is counted or blocked; the head is about to change.
     const { path, main_sha } = event.firmwareBehind;
-    const s = note({ ...checked, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false }, `firmware gate: ${path} is on origin/main ${main_sha} and not on this branch, which was cut before main gained it; rebasing onto origin/main`);
+    const s = note({ ...checked, stage: "verify", checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false }, `firmware gate: ${path} is on origin/main ${main_sha} and not on this branch, which was cut before main gained it; rebasing onto origin/main`);
     return { state: s, actions: [{ type: "rebase_push" }, { type: "verify" }] };
   }
   if (event.firmware) return firmwareBlock(checked, event.firmware, bounds);
@@ -1153,29 +1160,42 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
   const moved: ChainState = { ...checked, pendingSince: null, checksRerun: false, answer: null, securityPass: false };
   if (state.track === "issue") Object.assign(moved, { answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null });
   if (event.status === "failed") {
+    if (event.hilRun !== undefined) moved.hilJudged = event.hilRun;
     const log = event.log ?? "(no log excerpt)";
-    if (state.track === "spec" || state.track === "design") {
-      const name = log.split("\n")[0];
-      const failed = note(moved, checkFailureEntry(log));
-      // Spec 060 AC-2: failed on main too, so the PR cannot clear it. Spec 126 AC-1: at MAX_BLOCKS the chain does not block
-      // again; the re-run and the fix below run, so every path still ends.
-      const main = event.main?.failed.includes(name) ? event.main : null;
-      const atBound = (state.blocked?.blocks ?? 0) >= MAX_BLOCKS;
-      if (main && !atBound) {
-        return block(note(failed, `check ${name} also fails on origin/main ${main.sha}; blocked until main is green on it`), { kind: "main_green", check: name, main_sha: main.sha });
-      }
-      // AC-3: one re-run per head before the fix.
-      const head = state.pr?.head_sha ?? null;
-      if (head !== null && state.checkRerun !== head && event.failedId !== undefined) {
+    const name = log.split("\n")[0];
+    const failed = note(moved, checkFailureEntry(log));
+    // Spec 404 AC-2: on every track. Spec 060 AC-2: failed on main too, so the PR cannot clear it. Spec 126 AC-1: at MAX_BLOCKS the chain does not block
+    // again; the re-run and the fix below run, so every path still ends.
+    const main = event.main?.failed.includes(name) ? event.main : null;
+    const atBound = (state.blocked?.blocks ?? 0) >= MAX_BLOCKS;
+    if (main && !atBound) {
+      return block(note(failed, `check ${name} also fails on origin/main ${main.sha}; blocked until main is green on it`), { kind: "main_green", check: name, main_sha: main.sha });
+    }
+    // Spec 398 AC-3, AC-4: main's result for this check is old or on its way; main is re-tested or waited for before the PR's re-run.
+    const mm = event.main;
+    if (mm && !atBound && !mm.failed.includes(name)) {
+      const since = state.mainRetest?.since ?? event.at;
+      if ((mm.stale ?? []).includes(name) && state.mainRetest?.asked !== mm.sha) {
         return {
-          state: note({ ...moved, checkRerun: head }, `check ${name} failed; re-run requested once`),
-          actions: [{ type: "rerun_check", id: event.failedId }, { type: "wait", seconds: PENDING_WAIT_S }],
+          state: note({ ...moved, mainRetest: { asked: mm.sha, since } }, `check ${name} failed; its last result on origin/main ${mm.sha} is more than 24 hours old, re-run of main's run requested once`),
+          actions: [{ type: "retest_main", check: name, sha: mm.sha }, { type: "wait", seconds: PENDING_WAIT_S }],
         };
       }
-      const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
-      return toFix(bounded, `A required check failed:\n${log}`);
+      if ((mm.pending ?? []).includes(name) && Date.parse(event.at) - Date.parse(since) < MAIN_WAIT_MAX_S * 1000) {
+        const waiting = state.mainRetest ? moved : note({ ...moved, mainRetest: { asked: null, since } }, `check ${name} failed; waiting for its run on origin/main ${mm.sha}`);
+        return { state: waiting, actions: [{ type: "wait", seconds: PENDING_WAIT_S }] };
+      }
     }
-    return toFix(note(moved, checkFailureEntry(log)), `A required check failed:\n${log}`);
+    // AC-3: one re-run per head before the fix; spec 404 AC-4: the issue track has none.
+    const head = state.pr?.head_sha ?? null;
+    if ((state.track === "spec" || state.track === "design") && head !== null && state.checkRerun !== head && event.failedId !== undefined) {
+      return {
+        state: note({ ...moved, checkRerun: head }, `check ${name} failed; re-run requested once`),
+        actions: [{ type: "rerun_check", id: event.failedId }, { type: "wait", seconds: PENDING_WAIT_S }],
+      };
+    }
+    const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
+    return toFix(bounded, `A required check failed:\n${log}`);
   }
   // Spec 352 AC-1: after a refused merge, approvals of this head that cover it are not asked for again.
   if (moved.refusal && approvalsCover(moved)) return { state: { ...moved, stage: "merge" }, actions: [{ type: "merge" }] };
@@ -1199,7 +1219,7 @@ type PostMergeGate = NonNullable<Extract<ChainEvent, { type: "merge_result" }>["
 
 /** The counters a merged spec or design PR starts the next stage with. */
 const FRESH: Partial<ChainState> = {
-  fixes: 0, conflictRounds: 0, conflictRound: false, scopeViolations: 0, planFailures: 0, implementFailures: 0, conflictPending: false, pendingFixInput: null, pendingSince: null, checksRerun: false, checkRerun: null, unchangedWithoutVerdict: false,
+  fixes: 0, conflictRounds: 0, conflictRound: false, scopeViolations: 0, planFailures: 0, implementFailures: 0, conflictPending: false, pendingFixInput: null, pendingSince: null, checksRerun: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
   rescueRun: false, rescueOn: null, rescueFirstRun: false, specProblem: null, specMode: null, decideInput: null, decidedQuestion: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
   recordIds: [], recordKind: null,
   recordAnswer: false, securityPass: false,
@@ -1583,10 +1603,13 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           const step = toPlan(note(state, entry), { plan: null, blocked: state.blocked && { ...state.blocked, on: null, since: null } });
           return { state: step.state, actions: [{ type: "comment", text }, ...step.actions] };
         }
+        const byLabel = event.by === "stops_pipeline";
         const aged = event.by === "age" && on?.kind === "paths" ? on.paths : null;
-        const s = aged ? note(state, `block ended by age: main did not change ${aged.join(", ")} in 24 h of running time; verifying again on origin/main ${event.main_sha}`) : state;
+        const s = byLabel
+          ? note(state, `block ended: this issue carries the stops-pipeline label, so its own fix is to clear the check; verifying again on origin/main ${event.main_sha}`)
+          : aged ? note(state, `block ended by age: main did not change ${aged.join(", ")} in 24 h of running time; verifying again on origin/main ${event.main_sha}`) : state;
         return {
-          state: { ...s, stage: "verify", attempt: 1, blocked: s.blocked && { ...s.blocked, on: null, since: null, ...(aged ? { agedPaths: aged } : {}) }, checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null },
+          state: { ...s, stage: "verify", attempt: 1, blocked: s.blocked && { ...s.blocked, on: null, since: null, ...(aged ? { agedPaths: aged } : {}) }, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, pendingSince: null },
           actions: [{ type: "rebase_push" }, ...(state.blocked?.on?.kind === "board" && state.pr ? [{ type: "rerun_hil" as const, head: state.pr.head_sha }] : []), { type: "verify" }],
         };
       }

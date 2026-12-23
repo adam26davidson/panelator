@@ -61,11 +61,12 @@ import { readJsonLines } from "../state/jsonl.ts";
 import type { TriageEntry } from "../filer/input.ts";
 import { rewriteLineage } from "../filer/lineage.ts";
 import { newRunId, runDir } from "../state/runs.ts";
+import { REPAIR_MAX_TURNS, reviewRepairPrompt } from "../runner/repair-prompt.ts";
 import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
+import { MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
@@ -1492,7 +1493,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   }
   const postponed = async (reason: string, at?: string, quota = true, plan = false): Promise<ChainEvent> => {
     // Spec 015 AC-1: a postponed run leaves no unpushed rebase behind.
-    await undoRebase();
+    await undoRef.fn();
     const until = at ?? await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
     return { type: "stage_failed", stage, reason, postpone: true, until, ...(quota ? { quota: true as const } : {}), ...(plan ? { plan: true as const } : {}) };
   };
@@ -1522,6 +1523,18 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // A resumed review keeps the tree it was prepared with.
   const moved = stage === "review" && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
   if (moved) return { type: "head_moved", head_sha: moved };
+  // Spec 401: pin the comparison commit once, before a fresh review's rebase. Both artifacts below use this
+  // immutable main/worktree pair, even if a fetch elsewhere moves the remote-tracking ref during preparation.
+  const reviewCommit = async (ref: string): Promise<string> => {
+    const sha = (await gitOut(claim.worktree, "rev-parse", "--verify", `${ref}^{commit}`)).trim();
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`invalid review commit for ${ref}`);
+    return sha;
+  };
+  let reviewMain: string | undefined;
+  if (stage === "review" && state.pr && !state.conversation) {
+    try { reviewMain = await reviewCommit("origin/main"); }
+    catch (e) { return postponed(`pr diff: ${(e as Error).message}`, undefined, false); }
+  }
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
   // The head the failed check ran on, when this fix's rebase moved it (spec 149 AC-1); the out-of-scope block's base comes from it.
@@ -1536,7 +1549,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const before = await worktreeHead(claim.worktree);
     // Spec 355: the PR's head on origin when the worktree holds commits on top of it, read before the rebase moves HEAD.
     const remote = stage === "fix" ? await keptOn(claim.worktree, `origin/${branchOf(claim.state)}`) : null;
-    const rebase = await rebaseOntoMain(claim.worktree, "origin/main", botIdentity(deps));
+    const rebase = await rebaseOntoMain(claim.worktree, reviewMain ?? "origin/main", botIdentity(deps));
     // Spec 201 AC-4: Children appends the rebase resolved are recorded; the rebase is otherwise any clean one that moved.
     if (rebase.ok && rebase.resolved) deps.log({ kind: "rebase-children-resolved", issue: claim.issue, stage, paths: rebase.resolved });
     if (state.conflictPending) {
@@ -1612,10 +1625,33 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // above may have moved the worktree without pushing.
   let prFiles: string | undefined;
   let prDiff: string | undefined;
+  let reviewTree: string | undefined;
   if (stage === "review" && state.pr && !state.conversation) {
     try {
-      prFiles = await gitOut(claim.worktree, "diff", "--name-status", "origin/main...HEAD");
-      prDiff = await gitOut(claim.worktree, "diff", "origin/main...HEAD");
+      const head = await reviewCommit("HEAD");
+      if (!reviewMain) throw new Error("missing review comparison main");
+      const range = `${reviewMain}...${head}`;
+      prFiles = await gitOut(claim.worktree, "diff", "--name-status", range);
+      prDiff = await gitOut(claim.worktree, "diff", range);
+      // Preparation can resolve Children conflicts by merging main into a branch that already holds a merge.
+      // beforeRebase records either kind of moved head for rollback, so distinguish the actual operation by its parents.
+      const mergedMain = beforeRebase !== null && !state.resumeSession
+        && (await gitOut(claim.worktree, "show", "-s", "--format=%P", head)).trim() === `${beforeRebase} ${reviewMain}`;
+      const preparation = state.resumeSession
+        ? "Preparation preserved the already prepared worktree for this resumed session; no new rebase was performed. The named origin/main is this run's current comparison reference, not a claim about the base of an earlier rebase."
+        : mergedMain
+          ? `Preparation made an unpushed merge: origin/main ${reviewMain} was merged into the PR head, preserving its existing history. This merge was not pushed; the worktree was not rebased.`
+          : beforeRebase !== null
+            ? `Preparation made an unpushed rebase: the worktree is the PR head rebased onto origin/main ${reviewMain}. This rebase was not pushed.`
+            : "Preparation left HEAD unchanged; it did not move HEAD by rebasing.";
+      reviewTree = [
+        "Review tree context:",
+        `Bound PR head (remote PR/CI identity): ${state.pr.head_sha}`,
+        `Review worktree HEAD (readable source): ${head}`,
+        `Comparison origin/main (whole diff and file list): ${reviewMain}`,
+        preparation,
+        "The review worktree and the whole supplied diff/file list are the review source. The PR head remains the remote PR/CI identity. A difference explained by this preparation is expected, not itself a PR defect; genuine inconsistencies between this context and the supplied artifacts are still findings. Do not fetch, check out, push, rebase or reconcile commits.",
+      ].join("\n");
     } catch (e) {
       return postponed(`pr diff: ${(e as Error).message}`, undefined, false);
     }
@@ -1662,6 +1698,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (stage === "plan" || stage === "spec") input.sensitive_globs = sensitiveGlobsText(sensitiveGlobs);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
   input.pr_files = prFiles;
+  if (reviewTree !== undefined) input.review_tree = reviewTree;
   // Spec 353 AC-5: the plan of an owed spec change reads what the kept PR holds, on the tree the rebase above left.
   if (stage === "plan" && state.specChange && state.pr) {
     try {
@@ -1943,6 +1980,52 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
       }
     }
+  }
+  // Spec 407 AC-2: a review result refused for its shape is sent back to the session that wrote it, once, before the
+  // refused run's trees change. A single `if`, never reached from the repair turn's own outcome (AC-5).
+  if (stage === "review" && out.outcome === "failed" && out.reason === "result: invalid") {
+    const refused = out;
+    const repairId = `${refused.runId}-repair`;
+    deps.log({ kind: "review-repair", issue: claim.issue, run_id: refused.runId, errors: refused.resultErrors.length });
+    claim.run_id = repairId;
+    await writeClaim(deps.paths, claim);
+    const prevCompleted = claim.completed_run;
+    delete claim.completed_run;
+    let rep: StageOutcome;
+    try {
+      rep = await runStage(
+        { paths: deps.paths, adapter: deps.adapterFor(refused.usage.harness), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log },
+        { def: { ...def, bounds: { ...def.bounds, max_turns: Math.min(def.bounds.max_turns, REPAIR_MAX_TURNS) } }, input, issue: claim.issue, attempt, worktree: claim.worktree, profile,
+          model: refused.usage.model, harness: refused.usage.harness, runId: repairId, credentials: entriesFor(deps.catalogue, profile?.credentials),
+          resume: { sessionId: refused.sessionId, harness: refused.usage.harness, model: refused.usage.model },
+          replyPrompt: reviewRepairPrompt(refused.resultErrors, join(runDir(deps.paths, repairId), "result.json")),
+          ...(prDiff === undefined ? {} : { keepPrDiffPath: join(runDir(deps.paths, refused.runId), "pr.diff") }),
+          priorityExempt: true, noFreshAfterLostSession: true, skipFindings: refused.resultParsed && refused.findings.queued + refused.findings.rejected.length > 0 },
+      );
+      if ((rep.outcome === "timeout" || rep.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(repairId)).catch(() => {});
+      if (rep.outcome === "ok") {
+        const r = rep.result as { escalation?: unknown; question?: unknown };
+        if (r.escalation || r.question) claim.asking_session = { harness: rep.usage.harness, model: rep.usage.model, session_id: rep.sessionId, worktree: claim.worktree };
+        claim.completed_run = { run_id: repairId, stage };
+      } else if (prevCompleted) claim.completed_run = prevCompleted;
+    } finally {
+      claim.run_id = null;
+      await writeClaim(deps.paths, { ...claim, run_id: null, last_activity_at: deps.now().toISOString() });
+    }
+    deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: rep.outcome, reason: rep.reason, run_id: rep.runId, rescue: state.rescueRun || undefined });
+    await rejectHostRefused(rep);
+    await rejectTransient(rep);
+    await rejectUnstarted(rep);
+    if (rep.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: rep.runId, key: rep.limit.key, scope: rep.limit.scope, resets_at: rep.limit.resets_at, source: rep.limit.source, ...rep.limit.openai_report });
+    if (rep.sessionLost) {
+      // No fresh run: a fresh session cannot review a pull request in a repair turn's turns.
+      deps.log({ kind: "review-repair-lost", issue: claim.issue, run_id: refused.runId });
+      out = { ...rep, outcome: "failed", reason: "result: invalid", resultErrors: refused.resultErrors };
+    } else if (rep.outcome !== "ok" && rateLimited(rep.judgement)) {
+      // No failure is counted and no other model resumes this session: the next launch starts the review again.
+      return postponed(rep.reason ?? rep.outcome, undefined, true);
+    } else out = rep;
   }
   if (out.outcome !== "ok" && onFallback && (resumeBefore || state.answer) && out.reason === `result: invalid: ${OUTSIDE_CONVERSATION}`) {
     // Issue #467: a quota fallback of an answered run (the asking session's resume, or the fresh run after it) that
@@ -2281,15 +2364,29 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
 }
 
 /** Spec 060 AC-1: the required checks failed on origin/main's head; a read that fails is logged and blocks nothing. */
-async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: string; failed: string[] }> {
+async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: string; failed: string[]; pending: string[]; stale: string[] }> {
   const sha = await originMain(deps);
   try {
     const summary = await deps.gh.checks(sha, deps.cfg.required_checks);
     await recordChecks(deps.paths, deps.now(), { sha }, summary);
-    return { sha, failed: summary.failed.map((f) => f.name) };
+    const failed = summary.failed.map((f) => f.name);
+    // Spec 398 AC-1: which required checks have a run in progress on main's head, and which have a result there older than a day.
+    const names = deps.cfg.required_checks.length ? deps.cfg.required_checks : [...new Set(summary.runs.map((r) => r.name))];
+    const pending: string[] = [];
+    const stale: string[] = [];
+    const nowMs = deps.now().getTime();
+    for (const n of names) {
+      const runs = summary.runs.filter((r) => r.name === n);
+      if (runs.length === 0) continue;
+      if (runs.some((r) => r.status !== "completed")) { pending.push(n); continue; }
+      if (failed.includes(n)) continue;
+      const times = runs.map((r) => Date.parse(r.completed_at ?? "")).filter((t) => !Number.isNaN(t));
+      if (times.length > 0 && nowMs - Math.max(...times) > MAIN_CHECK_STALE_S * 1000) stale.push(n);
+    }
+    return { sha, failed, pending, stale };
   } catch (e) {
     deps.log({ kind: "main-checks-unknown", issue, error: (e as Error).message });
-    return { sha, failed: [] };
+    return { sha, failed: [], pending: [], stale: [] };
   }
 }
 
@@ -2307,7 +2404,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
-  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
+  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null }) : null;
   if (gate && "behind" in gate) {
     deps.log({ kind: "hil-workflow-behind", issue: claim.issue, pr: pr.number, path: gate.path, main_sha: gate.main_sha });
     return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
@@ -2323,7 +2420,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     if (error !== null) refused = ` (its last result needs a re-run of workflow run ${run_id}, which was refused: ${error.split("\n")[0]})`;
   }
   if (summary.status !== "failed" && gate?.hil === "failed") {
-    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: null };
+    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id };
   }
   if (summary.status === "failed") {
     const first = summary.failed[0];
@@ -2340,7 +2437,20 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     // Spec 229 AC-1: a failed read of the job never fails verify.
     const step = await deps.gh.failedStep(readId).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: readId, error: e.message }); return null; });
     const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step };
-    if (claim.state.track === "issue") return failed;
+    if (claim.state.track === "issue") {
+      // Spec 404 AC-1: the chain of an issue labelled stops-pipeline is never compared with main; unknown labels never block.
+      let labels: string[];
+      try {
+        labels = await deps.gh.issueLabels(claim.issue);
+      } catch (e) {
+        deps.log({ kind: "issue-labels-unknown", issue: claim.issue, error: (e as Error).message });
+        return failed;
+      }
+      if (labels.includes(deps.cfg.labels.stops_pipeline)) {
+        deps.log({ kind: "main-comparison-skipped", issue: claim.issue, reason: "stops-pipeline" });
+        return failed;
+      }
+    }
     return { ...failed, main: await mainChecks(deps, claim.issue) };
   }
   if (summary.status === "pending" || gate?.hil === "pending") {
@@ -2642,6 +2752,37 @@ async function rerunCheck(deps: DriverDeps, claim: Claim, id: number): Promise<v
   }
 }
 
+/** Spec 398 AC-6: re-runs main's workflow run once for a check whose result there is old. Never throws, never re-runs failed jobs. */
+async function retestMain(deps: DriverDeps, claim: Claim, check: string, sha: string): Promise<void> {
+  const issue = claim.issue;
+  const refuse = (reason: string, extra: Record<string, unknown> = {}) => deps.log({ kind: "main-retest-refused", issue, sha, check, ...extra, reason });
+  try {
+    if ((await originMain(deps)) !== sha) { refuse("main moved"); return; }
+    const summary = await deps.gh.checks(sha, deps.cfg.required_checks);
+    const runs = summary.runs.filter((r) => r.name === check);
+    if (runs.some((r) => r.status !== "completed")) { refuse("already running"); return; }
+    let best: { runId: number; at: number } | null = null;
+    for (const r of runs) {
+      const runId = workflowRunId(r.details_url);
+      if (runId === null) continue;
+      const parsed = Date.parse(r.completed_at ?? "");
+      const at = Number.isNaN(parsed) ? -Infinity : parsed;
+      if (best === null || at > best.at) best = { runId, at };
+    }
+    if (best === null) { refuse("no workflow run in details_url"); return; }
+    try {
+      await deps.gh.rerunWorkflowRun(best.runId);
+      deps.log({ kind: "main-retest", issue, sha, check, run_id: best.runId });
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (status === 403 || status === 404 || status === 409 || status === 422) refuse("not re-runnable", { run_id: best.runId });
+      else deps.log({ kind: "main-retest-error", issue, sha, check, error: (e as Error).message });
+    }
+  } catch (e) {
+    deps.log({ kind: "main-retest-error", issue, sha, check, error: (e as Error).message });
+  }
+}
+
 /** Spec 229 AC-2: why the chain blocked, on which check, and what ends the block. */
 function blockStartedPayload(state: ChainState, a: Extract<Action, { type: "block" }>): Record<string, unknown> {
   const c = a.condition;
@@ -2714,7 +2855,7 @@ async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?
  * Spec 361 AC-1: asks GitHub for the re-run and records its acceptance; returns the refusal's message, or null. The write is
  * outside the catch: a failed state write is not a refusal.
  */
-async function askRerun(deps: DriverDeps, claim: Claim, head: string, rerun: HilRerun, cause?: "rig" | "stale"): Promise<string | null> {
+async function askRerun(deps: DriverDeps, claim: Claim, head: string, rerun: HilRerun, cause?: "rig" | "stale" | "judged"): Promise<string | null> {
   try {
     await deps.gh.rerunWorkflowRun(rerun.run_id);
   } catch (e) {
@@ -2939,6 +3080,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         break;
       case "rerun_check":
         await rerunCheck(deps, claim, a.id);
+        break;
+      case "retest_main":
+        await retestMain(deps, claim, a.check, a.sha);
         break;
       case "rebase_push": {
         const r = await rebasePush(deps, claim);
