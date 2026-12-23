@@ -8,6 +8,7 @@ import type { LedPanelHandle } from "@/shared/ui";
 import { boardEnvironment, type ZoneState } from "./boardEnvironment";
 import { DraftStores } from "./draftStores";
 import { imageKeysOf, previewImages } from "./images";
+import { logSink, previewLog } from "./previewLog";
 
 const REBUILD_MS = 100;
 /** Frames of a name not yet held are asked for once the draft's frames have stood unchanged this long (spec 379 AC-15). */
@@ -69,6 +70,11 @@ async function build(
   // The ids of the scene's placements are the config's placements that are not in `missing`, in order.
   const stores = source.view === "draft" ? draftStores.reconcile(source.openings, config.placements) : undefined;
   const ids = config.placements.filter((p) => !scene.missing.includes(p.id)).map((p) => p.id);
+  // The lines of a scene of the draft are kept by placement (spec 382 AC-5); the restart entry comes before `pn_init`'s.
+  if (source.view === "draft") {
+    previewLog.reconcile(source.openings, config.placements);
+    previewLog.started(ids);
+  }
   return createScene({
     panel: scene.panel,
     fonts: fonts as Awaited<ReturnType<typeof loadFonts>>,
@@ -78,6 +84,7 @@ async function build(
       return { ...p, name: p.module, module: modules[i] as never, ...(store ? { store } : {}) };
     }),
     environment,
+    ...(source.view === "draft" ? { onLog: logSink(previewLog, ids) } : {}),
   });
 }
 
@@ -108,7 +115,10 @@ export function usePreview(
   // The stores follow every change of the draft's config, also while no scene is built.
   useEffect(() => {
     const now = JSON.parse(settled) as { config: ScreenConfig; source: PreviewSource };
-    if (now.source.view === "draft") draftStores.reconcile(now.source.openings, now.config.placements);
+    if (now.source.view === "draft") {
+      draftStores.reconcile(now.source.openings, now.config.placements);
+      previewLog.reconcile(now.source.openings, now.config.placements);
+    }
   }, [settled]);
   const assetsRef = useRef(frames.assets);
   assetsRef.current = frames.assets;
