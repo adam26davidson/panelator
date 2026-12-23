@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -37,6 +37,7 @@ describe("end to end: an implementation PR whose check also fails on main waits 
     expect(await listClaims(w.paths)).toEqual([]);
     expect(blockedRecord(w)).toMatchObject({ issue: 7, condition: { kind: "main_green", check: "test" } });
     expect(JSON.parse(readFileSync(join(w.paths.escalations, "7.json"), "utf8"))).toMatchObject({ blocks: 1 });
+    expect(blockedRecord(w)!.state.fixes).toBe(0);
     expect(queued(w)).toHaveLength(1);
     expect(queued(w)[0].finding.what).toBe("required check test fails on origin/main and on an implementation PR");
 
@@ -54,6 +55,10 @@ describe("end to end: an implementation PR whose check also fails on main waits 
     const main = mainSha(w);
     w.setChecks((sha) => (sha === state.bad ? FAILED : sha === main ? FAILED : GREEN));
     await w.tick();
+    // A read of main's head happens at pickup (before the PR exists); the verify that follows must make none.
+    const afterVerify = w.checkRequests.slice(w.checkRequests.indexOf(state.bad));
+    expect(afterVerify).toContain(state.bad);
+    expect(afterVerify).not.toContain(main);
     expect(blockedRecord(w)).toBeNull();
     expect(w.adapter.ran.slice(0, 3)).toEqual(["plan", "implement", "fix"]);
     expect(w.adapter.ran.filter((s) => s === "fix")).toHaveLength(1);
@@ -68,6 +73,9 @@ describe("end to end: an implementation PR whose check also fails on main waits 
     w.labels.add("stops-pipeline");
     await w.tick();
     expect(serviceRecords(w).find((r) => r.kind === "block-ended")).toMatchObject({ issue: 7, by: "stops_pipeline" });
+    const ended = readdirSync(w.paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n")).map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> }).filter((e) => e.kind === "block.ended");
+    expect(ended).toHaveLength(1);
+    expect(ended[0].payload).toMatchObject({ by: "stops_pipeline" });
     expect(w.adapter.ran).toContain("fix");
     expect(state.bad).toHaveLength(40);
   }, 120_000);

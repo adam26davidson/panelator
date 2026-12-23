@@ -2045,6 +2045,10 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     const s = verifying("issue", { pr: pr3, stage: "fix", pendingFixInput: "x", mainRetest: { asked: sha, since: AT } });
     const fixed = transition(s, { type: "stage_ok", stage: "fix", result: { verdict: "fixed", head_sha: "a".repeat(40), summary: "s" }, scope: { ok: true }, mainSha: sha } as unknown as ChainEvent);
     expect(fixed.state.mainRetest).toBeNull();
+    const same = transition(s, { type: "stage_ok", stage: "fix", result: { verdict: "fixed", head_sha: pr3.head_sha, summary: "s" }, scope: { ok: true }, mainSha: sha } as unknown as ChainEvent);
+    expect(same.state.mainRetest).toEqual({ asked: sha, since: AT });
+    const implemented = transition(verifying("issue", { pr: pr3, stage: "implement", mainRetest: { asked: sha, since: AT } }), { type: "stage_ok", stage: "implement", result: { ...impl, head_sha: "b".repeat(40) }, scope: { ok: true }, mainSha: sha } as unknown as ChainEvent);
+    expect(implemented.state.mainRetest).toBeNull();
   });
 
   const spent = (blocks: number) => ({ blocked: { on: null, since: null, check: null, main_sha: null, blocks } });

@@ -502,6 +502,16 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
       expect(await listBlocked(h.paths)).toHaveLength(1);
     }, 30_000);
 
+    it("a tick whose issue listing fails tests the record as today, with no release by the label", async () => {
+      const again = await world404(labelled, "issue");
+      again.h.allowErrors(/./);
+      again.h.gh.routes.unshift({ method: "GET", path: /^\/repos\/o\/r\/issues$/, reply: () => ({ status: 500, body: { message: "boom" } }) });
+      await again.h.s.tick();
+      expect(again.world.calls).toHaveLength(1);
+      expect(await listBlocked(again.h.paths)).toHaveLength(1);
+      expect(serviceRecords(again.h.paths).some((r) => r.kind === "block-ended")).toBe(false);
+    }, 30_000);
+
     it("a spec-track record with the label is tested as today", async () => {
       const { h, world } = await world404(labelled, "spec");
       await h.s.tick();
