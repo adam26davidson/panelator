@@ -126,7 +126,7 @@ files match one of the deployed `firmware.paths` and none of which lies
 under `firmware/`. Firmware PR, the HIL check, a HIL result and the board
 are as spec 070 section 3 defines them.
 
-- AC-1. **The deployed block lists the workflow's filter** (amending spec
+- AC-1. Amended by [394-hil-triggers-follow-image-and-stub-sources](../394-hil-triggers-follow-image-and-stub-sources/spec.md) AC-2: the list holds sixteen globs, the five and eleven that name the other sources of the image and of the relay stub. **The deployed block lists the workflow's filter** (amending spec
   070 AC-1, which had the block carry its defaults). `agents/scheduler.yaml`'s
   `firmware.paths` is `["firmware/**", "tools/hil/**",
   ".github/workflows/hil.yml", "backend/crates/relay/**",
@@ -147,7 +147,7 @@ are as spec 070 section 3 defines them.
   then the test fails. The comparison is a function the test calls with the
   two files' parsed content, so the failing cases are tested with made-up
   lists and the passing case with the files on disk.
-- AC-3. **Each of the five globs makes a firmware PR.** Given the deployed
+- AC-3. Amended by [394-hil-triggers-follow-image-and-stub-sources](../394-hil-triggers-follow-image-and-stub-sources/spec.md) AC-3: sixteen globs each make a firmware PR, and `backend/Cargo.toml` is one of them. **Each of the five globs makes a firmware PR.** Given the deployed
   `firmware.paths`, then `isFirmwarePr` holds for a file list holding only
   one of `firmware/main/app_main.c`, `tools/hil/src/run.ts`,
   `.github/workflows/hil.yml`, `backend/crates/relay/src/lib.rs` or
@@ -171,7 +171,7 @@ are as spec 070 section 3 defines them.
   nothing added here. A test in the driver's firmware tests asserts the
   wait, the fix on `fail` and the brick, with the deployed list read from
   the configuration, not written out again.
-- AC-5. **While the board is held, work on the harness, the workflow, the
+- AC-5. Amended by [394-hil-triggers-follow-image-and-stub-sources](../394-hil-triggers-follow-image-and-stub-sources/spec.md) AC-4: the skip also covers a spec that names an added source, `backend/Cargo.toml` among them. **While the board is held, work on the harness, the workflow, the
   relay crate and the lock file waits as firmware work does.** Given
   `board.json` is `bricked` or `absent` and the deployed `firmware.paths`,
   then spec 070 AC-5's skip covers an issue with an open harness-only PR,
@@ -187,7 +187,7 @@ are as spec 070 section 3 defines them.
   nine paths with the deployed list. Section 4 says why harness work is
   held and how a harness defect that wrongly reports the board gone is
   still fixed.
-- AC-6. **The documents say what the list is.** `tools/README.md`'s
+- AC-6. Amended by [394-hil-triggers-follow-image-and-stub-sources](../394-hil-triggers-follow-image-and-stub-sources/spec.md) AC-5: the paragraph gives the sixteen globs and the rule for what the list names, and `firmware/README.md` says the same. **The documents say what the list is.** `tools/README.md`'s
   paragraph on the `firmware` block keeps the default and gains: the
   deployed value, that it equals the path filter of `hil.yml`'s
   `pull_request` and `push` triggers, that the test of AC-2 fails when they
