@@ -889,8 +889,8 @@
   },
   "allOf": [
     {
-      "if": { "properties": { "kind": { "const": "merge.main_update" } }, "required": ["kind"] },
-      "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/merge.main_update" } }, "required": ["issue"] }
+      "if": { "type": "object", "properties": { "kind": { "const": "merge.main_update" } }, "required": ["kind"] },
+      "then": { "type": "object", "properties": { "issue": { "type": "integer" }, "payload": { "$ref": "#/$defs/payloads/merge.main_update" } }, "required": ["issue"] }
     },
     {
       "$ref": "#/$defs/envelope"
