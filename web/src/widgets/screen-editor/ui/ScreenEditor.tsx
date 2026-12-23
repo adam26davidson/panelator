@@ -84,6 +84,7 @@ export function ScreenEditor({
   const draft = useDraftStore((s) => s.draft);
   const selectedId = useDraftStore((s) => s.selected);
   const problems = useDraftStore((s) => s.problems);
+  const openings = useDraftStore((s) => s.openings);
   const [look, setLook] = useLook(initialLook);
   const [support, setSupport] = useState<{ scale: number; reason: string | null }>({ scale: 1, reason: null });
   const [said, say] = useState("");
@@ -98,6 +99,7 @@ export function ScreenEditor({
     handle,
     preview && showing !== undefined,
     zone,
+    { view: view === "applied" && applied ? "applied" : "draft", openings },
   );
   const missing = useMemo(() => new Set(showing ? screenScene(showing, MODULE_TABLE).missing : []), [showing]);
   if (!draft || !showing) return null;
