@@ -150,6 +150,24 @@
         "conflictRound": {
           "type": "boolean"
         },
+        "mainUpdate": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["pr", "approved_head", "head", "base", "main_sha", "patch_unchanged", "security"],
+              "properties": {
+                "pr": { "type": "integer", "minimum": 1 },
+                "approved_head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                "head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                "base": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                "main_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                "patch_unchanged": { "type": "boolean" },
+                "security": { "type": "boolean" }
+              }
+            }
+          ]
+        },
         "approvals": {
           "oneOf": [
             {
@@ -965,6 +983,7 @@
         }
       }
     },
+    "security_review_record": { "$ref": "#/properties/review_record" },
     "review_record": {
       "description": "Spec 228 AC-3: the last normal review's per-criterion record, handed to the next re-review.",
       "type": "object",

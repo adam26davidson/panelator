@@ -1408,14 +1408,24 @@ function chainError(state: ChainState, error: string): Step {
 /** Spec 352 AC-5: approvals and a refusal episode never outlive the PR and head they were made on. */
 export function keyed(state: ChainState): ChainState {
   const off = (e: { pr: number; head_sha: string } | null | undefined) => !!e && (e.pr !== state.pr?.number || e.head_sha !== state.pr.head_sha);
-  return off(state.approvals) || off(state.refusal)
-    ? { ...state, approvals: off(state.approvals) ? null : state.approvals, refusal: off(state.refusal) ? null : state.refusal }
+  const staleUpdate = !!state.mainUpdate && (state.mainUpdate.pr !== state.pr?.number || state.mainUpdate.head !== state.pr.head_sha);
+  return off(state.approvals) || off(state.refusal) || staleUpdate
+    ? { ...state, approvals: off(state.approvals) ? null : state.approvals, refusal: off(state.refusal) ? null : state.refusal, mainUpdate: staleUpdate ? null : state.mainUpdate }
     : state;
 }
 
 export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):Step {
  const step=routed(state,event,bounds);
- return {...step,state:keyed(step.state)};
+ // Provenance is narrower than approval evidence: any fix, non-approval,
+ // external movement, restoration, or change of track ends the scoped handoff.
+ const invalidated = event.type !== "main_update" && (
+   event.type === "head_moved" || event.type === "refusal_rebased" || event.type === "unblocked" ||
+   event.type === "rebase_conflict" || step.state.stage === "fix" ||
+   step.state.track !== state.track || ["done", "released", "abandoned"].includes(step.state.stage) ||
+   (event.type === "stage_ok" && event.stage === "review" &&
+     (event.result.verdict !== "approve" || event.result.findings_on_pr.length > 0))
+ );
+ return {...step,state:keyed(invalidated ? { ...step.state, mainUpdate: null } : step.state)};
 }
 
 function routed(state:ChainState,event:ChainEvent,bounds:Bounds):Step {
@@ -1567,6 +1577,20 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       if (event.type === "refusal_poll" && state.refusal?.phase === "waiting") return refusalPoll(state, event);
       break;
     case "merge":
+      if (event.type === "main_update") {
+        if (!state.pr || state.pr.head_sha !== event.before) invalid(state, event);
+        const mainUpdate = approvalsCover(state) ? {
+          pr: state.pr.number, approved_head: event.before, head: event.after,
+          base: event.base, main_sha: event.main_sha, patch_unchanged: event.patch_unchanged,
+          security: state.approvals!.security,
+        } : null;
+        return { state: { ...state, stage: "verify", attempt: 1,
+          pr: { ...state.pr, head_sha: event.after }, mainUpdate,
+          approvals: null, refusal: null, resumeSession: null, securityPass: false,
+          pendingSince: null, checksRerun: false, checkRerun: null, hilJudged: null,
+          mainRetest: null, unchangedWithoutVerdict: false,
+        }, actions: [{ type: "verify" }] };
+      }
       if (event.type === "merge_result") {
         if (event.status === "merged") {
           const gate = event.specGate ?? { ok: false as const, gate: "spec-present" as const, reason: "the post-merge spec gates did not run" };

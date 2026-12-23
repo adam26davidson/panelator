@@ -28,6 +28,8 @@ export interface Claim {
   stageRun?: StageRunRecord;
   /** Spec 228 AC-3: the last normal review's record, handed to the next review of the same pull request and profile. */
   review_record?: ReviewRecord;
+  /** Spec 403: the security pass owns a separate record. */
+  security_review_record?: ReviewRecord;
   /** Spec 015 AC-5: the claim's consecutive transient failures; the chain is not started again before `retry_at`. */
   outage?: Outage;
   /** Spec 370 AC-6: local timing of a scheduler-imposed priority hold; liveness excludes it. Old claims lack it. */
