@@ -54,3 +54,27 @@ export const Empty: StoryObj<typeof meta> = { args: { view: { state: "empty" } }
 export const Failed: StoryObj<typeof meta> = {
   args: { view: { state: "failed", message: "unreachable: 502 Bad Gateway" } },
 };
+
+// boards-widget-errors (spec 382 AC-14): an offline board with three stopped widgets, a connected one with one, one
+// with none.
+const STOPPED: Board[] = [
+  ...BOARDS,
+  {
+    id: "c4a1e8d2-7f3b-4e6a-9b05-1d2c3e4f5a60",
+    name: "bedroom",
+    panel: { width: 64, height: 32 },
+    connected: true,
+    firmware_version: "0.4.1",
+    last_hello_at: "2026-12-13T07:50:00Z",
+    applied: { applied_at: "2026-12-12T21:00:00Z", screen_id: "s2" },
+  },
+];
+export const WidgetErrors: StoryObj<typeof meta> = {
+  args: {
+    view: {
+      state: "list",
+      boards: STOPPED,
+      stopped: { [STOPPED[0]?.id as string]: 3, [STOPPED[1]?.id as string]: 1, [STOPPED[2]?.id as string]: 0 },
+    },
+  },
+};

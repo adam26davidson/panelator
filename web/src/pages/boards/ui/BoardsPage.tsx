@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { useBoards } from "@/entities/board";
+import { useBoardErrorCounts, useBoards } from "@/entities/board";
 import { Guarded } from "@/entities/session";
 import { type BoardsNotice, type BoardsState, BoardsView } from "./BoardsView";
 
@@ -14,6 +14,7 @@ type Search = { claimed?: string; reset?: "sent" | "offline" | "gone"; name?: st
 
 function Boards() {
   const query = useBoards();
+  const stopped = useBoardErrorCounts(query.data?.boards.map((b) => b.id) ?? []);
   const search = useSearch({ strict: false }) as Search;
   const navigate = useNavigate();
   useEffect(() => {
@@ -27,6 +28,7 @@ function Boards() {
         : {
             state: "list",
             boards: query.data.boards,
+            stopped,
             ...(query.isRefetchError ? { refreshError: query.error?.message } : {}),
           };
   } else if (query.isError)

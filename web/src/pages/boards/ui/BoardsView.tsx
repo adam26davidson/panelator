@@ -1,9 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { entryLine } from "@/entities/board";
 import type { Board } from "@/shared/api";
 import {
   ButtonLink,
   Connection,
+  Dot,
   FailedState,
   GroupHeading,
   ImagesLink,
@@ -15,7 +17,7 @@ import {
 
 export type BoardsState =
   | { state: "loading" }
-  | { state: "list"; boards: Board[]; refreshError?: string }
+  | { state: "list"; boards: Board[]; refreshError?: string; stopped?: Record<string, number> }
   | { state: "empty" }
   | { state: "failed"; message: string };
 
@@ -41,7 +43,7 @@ function Cell({ term, children }: { term: string; children: ReactNode }) {
   );
 }
 
-function Row({ board }: { board: Board }) {
+function Row({ board, stopped = 0 }: { board: Board; stopped?: number }) {
   return (
     <li className={`grid gap-3 border-b-(length:--line) border-border py-4 desktop:items-center ${COLUMNS}`}>
       {/* Below 1200px: the name, then the two links at the line's end; they wrap under a long name together. */}
@@ -58,6 +60,15 @@ function Row({ board }: { board: Board }) {
           <SettingsLink id={board.id} name={board.name} />
         </div>
       </div>
+      {stopped > 0 && (
+        <p
+          data-stopped=""
+          className="flex items-center gap-2 text-sm font-semibold text-text desktop:col-start-1 desktop:row-start-2"
+        >
+          <Dot look="danger" />
+          {entryLine(stopped)}
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 tablet:grid-cols-4 desktop:contents">
         <div className="desktop:order-2">
           <Cell term="Panel">
@@ -223,7 +234,9 @@ export function BoardsView({
                   <Placeholder />
                 </>
               ) : (
-                view.boards.map((b) => <Row key={b.id} board={b} />)
+                view.boards.map((b) => (
+                  <Row key={b.id} board={b} stopped={view.state === "list" ? view.stopped?.[b.id] : 0} />
+                ))
               )}
             </ul>
           </div>
