@@ -23,6 +23,8 @@ export const MAX_DECIDE_RETURNS = 1;
 export const MAX_INCOMPLETE_REQUESTS = 1;
 /** Spec 060 AC-6: blocks on main per issue; past it a failed check on a spec or design PR runs the fix loop as before. */
 export const MAX_BLOCKS = 3;
+/** Spec 390 AC-2: waits on other issues per issue; the next is a bound hit of the asking stage. */
+export const MAX_WAITS = 3;
 /** Spec 029 AC-4: the configured bound (`bounds.design_revisions`) is passed to `transition`; this is its default. */
 export interface Bounds { designRevisions: number; /** Spec 070 AC-5; 2 when absent. */ boardBricks?: number }
 export const DEFAULT_BOUNDS: Bounds = { designRevisions: 2 };
@@ -48,6 +50,8 @@ export type LedgerCounts = Pick<
   designRevisions?: number;
   /** Spec 060: written only once non-zero, like `designRevisions`. */
   blocks?: number;
+  /** Spec 390: written only once non-zero, like `blocks`. */
+  waits?: number;
   /** Spec 070: written only once non-zero. */
   board_bricks?: number;
   /** Spec 067: written only once non-zero, like `designRevisions`. */
@@ -83,6 +87,7 @@ export function ledgerOf(state: LedgerSource): LedgerCounts {
     pendingAnswer: state.pendingAnswer ?? null, chainFailures: state.chainFailures ?? null, chainErrors: state.chainErrors ?? 0,
     ...(state.designRevisions ? { designRevisions: state.designRevisions } : {}),
     ...(blocks ? { blocks } : {}),
+    ...(state.waits ? { waits: state.waits } : {}),
     ...(state.board_bricks ? { board_bricks: state.board_bricks } : {}),
     ...(state.incompleteRequests ? { incompleteRequests: state.incompleteRequests } : {}),
     ...(state.rescueOn ? { rescueOn: state.rescueOn } : {}),
@@ -101,7 +106,7 @@ export function initialChainState(issue: number, specProblem: string | null = nu
   return {
     issue, stage: "claimed", attempt: 1, fixes: 0, scopeViolations: 0, planFailures: 0, implementFailures: 0,
     sensitive: false, pr: null, plan: null, pendingFixInput: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
-    track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, history: [],
+    track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, waits: 0, history: [],
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false, specChange: null,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
@@ -352,7 +357,7 @@ function designToSpecRevise(s: ChainState, reason: string, holds: ChainState["he
 }
 
 function boundsText(s: ChainState): string {
-  return `fix ${s.fixes}/${prFixBound(s)}, conflict round ${s.conflictRounds}/${MAX_CONFLICT_ROUNDS}, design revision ${s.designRevisions}, rescue ${s.rescues}/${MAX_RESCUES}, spec-track rescue ${s.specRescues}/${MAX_SPEC_RESCUES}, re-plan ${s.replans}/${MAX_REPLANS}, spec revision ${s.specRevisions}/${MAX_SPEC_REVISIONS}, chain-error release ${s.chainErrors}/${MAX_CHAIN_ERRORS}, block ${s.blocked?.blocks ?? 0}/${MAX_BLOCKS}, incomplete request ${s.incompleteRequests}/${MAX_INCOMPLETE_REQUESTS}${s.board_bricks ? `, board bricks ${s.board_bricks}` : ""}`;
+  return `fix ${s.fixes}/${prFixBound(s)}, conflict round ${s.conflictRounds}/${MAX_CONFLICT_ROUNDS}, design revision ${s.designRevisions}, rescue ${s.rescues}/${MAX_RESCUES}, spec-track rescue ${s.specRescues}/${MAX_SPEC_RESCUES}, re-plan ${s.replans}/${MAX_REPLANS}, spec revision ${s.specRevisions}/${MAX_SPEC_REVISIONS}, chain-error release ${s.chainErrors}/${MAX_CHAIN_ERRORS}, block ${s.blocked?.blocks ?? 0}/${MAX_BLOCKS}, wait ${s.waits ?? 0}/${MAX_WAITS}, incomplete request ${s.incompleteRequests}/${MAX_INCOMPLETE_REQUESTS}${s.board_bricks ? `, board bricks ${s.board_bricks}` : ""}`;
 }
 
 /** Informational only: no @ anywhere (AC-5, C11), the newest history entries that fit. The driver appends the run-record paths. */
@@ -942,7 +947,7 @@ function lastCheckFailure(s: ChainState): { name: string | null; entry: string }
  * Spec 060 AC-4: a pause without a question. The state is `blocked` (the claim goes, the worktree stays), one finding
  * carries the cause to the filer, the issue is told, and the driver writes the record. The driver fills `since`.
  */
-function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "board" }>, cause?: string, own?: Finding): Step {
+function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "board" | "issues" }>, cause?: string, own?: Finding): Step {
   const { name, entry } = lastCheckFailure(state);
   const check = condition.kind === "main_green" ? condition.check : name;
   const track = state.track;
@@ -976,6 +981,27 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
       { type: "comment", text: (own ? `This PR changes firmware and cannot be tested on the board yet: ${own.where} does not exist on its branch. The PR stays open; the chain waits for main to gain it, then rebases the PR and verifies again. This has been filed as a finding.` : text + latest).replaceAll("@", "(at)") },
       { type: "block", condition, ...(cause ? { cause } : {}) },
     ],
+  };
+}
+
+/**
+ * Spec 390 AC-1, AC-2: a wait on other issues, started by a stage that settled its own run first. It is not a block on
+ * main (`blocks` is kept), asks nobody, and past MAX_WAITS is the asking stage's bound hit.
+ */
+export function blockOnIssues(state: ChainState, stage: Stuck, wait: { issues: number[]; main_sha: string; reason: string }): Step {
+  const issues = [...new Set(wait.issues)].sort((a, b) => a - b);
+  if (!issues.length) throw new Error("blockOnIssues: no issue to wait for");
+  const names = issues.map((n) => `#${n}`).join(", ");
+  if ((state.waits ?? 0) >= MAX_WAITS) {
+    return escalate(state, stage, `waited ${MAX_WAITS} times and asks to wait again for ${names}: ${wait.reason}`);
+  }
+  const waits = (state.waits ?? 0) + 1;
+  const condition: BlockCondition = { kind: "issues", issues, main_sha: wait.main_sha };
+  const next = note(state, `${stage}: waiting for ${names}: ${wait.reason}`);
+  const text = `This issue waits for other issues: ${names}. ${wait.reason} The chain holds no slot while it waits and plans this issue again when they are closed (wait ${waits} of ${MAX_WAITS}).`;
+  return {
+    state: { ...next, waits, stage: "blocked", blocked: { on: condition, since: null, check: null, main_sha: wait.main_sha, blocks: state.blocked?.blocks ?? 0 } },
+    actions: [{ type: "comment", text: text.replaceAll("@", "(at)") }, { type: "block", condition }],
   };
 }
 
@@ -1489,6 +1515,20 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       if (event.type === "unblocked") {
         // Spec 125 AC-4: a resume by age is noted, and the paths are kept for the next fix run's input.
         const on = state.blocked?.on;
+        if (on?.kind === "issues") {
+          // Spec 390 AC-5: a wait on issues ends in a fresh plan; nothing is rebased or verified and every counter is kept.
+          const names = on.issues.map((n) => `#${n}`).join(", ");
+          const gone = (event.abandoned ?? []).map((n) => `#${n}`).join(", ");
+          const abandoned = event.by === "abandoned";
+          const entry = abandoned
+            ? `wait ended: ${gone} closed as abandoned and will not be done; wait only for an open issue that carries the work, and return spec_gap when none does`
+            : `wait ended: ${names} are done; planning again on origin/main ${event.main_sha}`;
+          const text = abandoned
+            ? `The wait ended: ${gone} closed as abandoned. The chain plans this issue again.`
+            : `The wait ended: ${names} are done. The chain plans this issue again.`;
+          const step = toPlan(note(state, entry), { plan: null, blocked: state.blocked && { ...state.blocked, on: null, since: null } });
+          return { state: step.state, actions: [{ type: "comment", text }, ...step.actions] };
+        }
         const aged = event.by === "age" && on?.kind === "paths" ? on.paths : null;
         const s = aged ? note(state, `block ended by age: main did not change ${aged.join(", ")} in 24 h of running time; verifying again on origin/main ${event.main_sha}`) : state;
         return {
