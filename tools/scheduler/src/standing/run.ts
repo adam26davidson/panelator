@@ -140,7 +140,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    if(retry.kind==='fallback') {
     const candidateReq=def.tier==='strong'&&!def.independent&&def.harness==='claude'?launchReq:{what,stage:def.name,tier:def.tier,harness:retry.harness,model:retry.model};
     // Only a pi openai/ candidate is gated; a Claude fallback runs at once as before.
-    const gate=candidateReq.harness==='pi'&&candidateReq.model.startsWith('openai/')?await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared}):null;
+    const gate=retry.harness==='pi'&&retry.model.startsWith('openai/')?await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared}):null;
     if(gate?.kind==='wait'){
      d.log({kind:gate.defer||gate.openai?'quota-defer':'quota-wait',agent:def.name,model:retry.model,key:gate.key,until:gate.until,reason:gate.reason,...gate.defer,...gate.openai});
      await postpone(gate.reason,gate.until);
