@@ -10,4 +10,4 @@
   (func (export "pn_init"))
   (func (export "pn_update") (param i64)
     (call $fill (i32.const 0))
-    (drop (call $image (i32.const 0) (i32.const 3) (i32.wrap_i64 (i64.and (local.get 0) (i64.const 1))) (i32.const 0) (i32.const 0)))))
+    (drop (call $image (i32.const 0) (i32.const 3) (i32.wrap_i64 (i64.and (i64.div_u (local.get 0) (i64.const 60)) (i64.const 1))) (i32.const 0) (i32.const 0)))))

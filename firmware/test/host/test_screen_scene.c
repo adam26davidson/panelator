@@ -224,13 +224,13 @@ static void an_asset_table_changes_between_frames_without_a_new_scene(void) {
   memcpy(both, frames, sizeof both);
   const pc_asset_t stored[] = {{"pic", both, 4, 4, 2}};
   wh_scene_set_assets(scene, stored, 1);
-  const uint8_t first = drawn_after(scene, &fb, 2);  /* frame 0 */
-  const uint8_t second = drawn_after(scene, &fb, 3); /* frame 1 */
+  const uint8_t first = drawn_after(scene, &fb, 60);    /* frame 0 */
+  const uint8_t second = drawn_after(scene, &fb, 120); /* frame 1 */
   TEST_ASSERT_NOT_EQUAL_UINT8(0, first);
   TEST_ASSERT_NOT_EQUAL_UINT8(0, second);
   TEST_ASSERT_NOT_EQUAL_UINT8(first, second);
   wh_scene_set_assets(scene, NULL, 0);
-  TEST_ASSERT_EQUAL_UINT8(0, drawn_after(scene, &fb, 4));
+  TEST_ASSERT_EQUAL_UINT8(0, drawn_after(scene, &fb, 180));
   TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
   pc_fb_free(&fb);
   wh_scene_destroy(scene);
