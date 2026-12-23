@@ -797,6 +797,11 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   return out;
 }
 
+/** Spec 386 AC-2: what `decide` would answer for this request, on a copy of the book; nothing is written, recorded or reserved. */
+export function peekDecision(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
+  return decide(structuredClone(book), req, params, now);
+}
+
 /** Side-effect-free reachability probe, deliberately ignoring stale OpenAI limits and projections. */
 async function openAICandidateReachable(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date): Promise<boolean> {
   if (req.harness === 'pi' && req.model.startsWith('openai/')) return true;
