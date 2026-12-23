@@ -628,6 +628,15 @@ describe("renderPrompt", () => {
     expect(out).toContain('"verdict": "ready"');
     expect(out).toContain("| (none)");
   });
+  it("renders plan open issues and the waiting rule (spec 391)", () => {
+    expect(renderPrompt("{{open_issues}}", input)).toBe("(none)");
+    const template = readFileSync(join(agentsDir, "stages", "plan.md"), "utf8");
+    const rendered = renderPrompt(template, { ...input, open_issues: "#5 Shared type" });
+    expect(rendered).toContain("#5 Shared type");
+    expect(rendered).not.toContain("{{open_issues}}");
+    for (const text of ['"verdict": "waiting"', '"waits_for": [5]', "what each provides", "no open issue carries the missing work", "neither `domain` nor `tasks`"]) expect(rendered).toContain(text);
+    expect(renderPrompt(template, input)).toContain("Open issues other than this one:\n(none)");
+  });
   it("renders the plan's two lists, (none) when absent (spec 305 AC-3)", () => {
     expect(renderPrompt("{{listed_paths}}|{{sensitive_globs}}", input)).toBe("(none)|(none)");
     const lists = { listed_paths: "- `a` (directory)\n- `b.ts` (not in the worktree)", sensitive_globs: "- `agents/`" };

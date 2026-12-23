@@ -414,6 +414,13 @@ describe("driveChain", () => {
     expect(lastEvent()).not.toHaveProperty("timeout");
   }, 60_000);
 
+  it("checks a no-domain waiting result without applying I4 (spec 391 AC-3)", async () => {
+    const { deps, claim } = await setup(() => ({ plan: [{ verdict: "waiting", waits_for: [7], reason: "needs work" }] }));
+    const c = await steps(deps, claim, 2);
+    expect(lastEvent()).toMatchObject({ type: "stage_failed", stage: "plan", reason: expect.stringMatching(/^waiting: #7 is this issue/) });
+    expect(c.state.history.join("\n")).not.toContain("profile not available");
+  }, 60_000);
+
   it("fails a plan whose domain names a profile that does not exist, retrying once then escalating (I4; spec 006 AC-1)", async () => {
     const infra = { ...plan, domain: "infra" };
     const { deps, claim, adapter, notifications } = await setup(() => ({ plan: [infra, { ...infra }] }));

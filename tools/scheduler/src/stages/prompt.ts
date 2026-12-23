@@ -1,9 +1,9 @@
-import type { PlanResult, SpecMode } from "../types.ts";
+import type { NonWaitingPlanResult, SpecMode } from "../types.ts";
 
 export interface StageInput {
   issue: { number: number; title: string; body: string };
   spec: string;
-  plan?: PlanResult;
+  plan?: NonWaitingPlanResult;
   pr?: { number: number; head_sha: string; url: string; body?: string };
   ci?: string;
   findings?: string;
@@ -37,6 +37,8 @@ export interface StageInput {
   pr_diff_path?: string;
   /** Spec 305 AC-1: the plan's list of the paths the spec's section 4 names, as the scope gate reads them. */
   listed_paths?: string;
+  /** Spec 391 AC-2: only a plan receives the open issues that may carry its prerequisites. */
+  open_issues?: string;
   /** Spec 305 AC-2, spec 307 AC-2: the plan's and the spec's list of the sensitive globs. */
   sensitive_globs?: string;
   /** Spec 307 AC-1: the spec's list of the paths and specs its issue cites that exist. */
@@ -101,6 +103,7 @@ export function renderPrompt(template: string, input: StageInput): string {
     pr_files: input.pr_files?.trim() ? input.pr_files.replace(/\n+$/, "") : NONE,
     pr_diff_path: input.pr_diff_path ?? NONE,
     listed_paths: input.listed_paths ?? NONE,
+    open_issues: input.open_issues ?? NONE,
     sensitive_globs: input.sensitive_globs ?? NONE,
     cited_paths: input.cited_paths ?? NONE,
     result_path: input.result_path,

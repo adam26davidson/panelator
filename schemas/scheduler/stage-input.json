@@ -32,6 +32,9 @@
     "spec": {
       "type": "string"
     },
+    "open_issues": {
+      "type": "string"
+    },
     "plan": {
       "type": "object"
     },

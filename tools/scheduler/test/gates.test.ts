@@ -7,7 +7,7 @@ import {
   readyGate, scopeGate, specPresentGate, specScopeGate, designScopeGate, uiDesignGate, validatedGate,
 } from "../src/gates/index.ts";
 import { parseSpec } from "../src/spec/parse.ts";
-import type { IssueData, LabelEvent, PlanResult } from "../src/types.ts";
+import type { IssueData, LabelEvent, NonWaitingPlanResult as PlanResult } from "../src/types.ts";
 
 const BOT = "panelator-pipeline[bot]";
 const ME = "adam26davidson";

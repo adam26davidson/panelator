@@ -1,7 +1,7 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
 import type { Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, ReviewFinding, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
-import type { Action, BlockCondition, ChainEvent, ChainStage, ChainState, ClosedWork, DroppedWork, Refusal } from "./types.ts";
+import { describeWait, type Action, type BlockCondition, type ChainEvent, type ChainStage, type ChainState, type ClosedWork, type DroppedWork, type Refusal } from "./types.ts";
 
 export const CLAIM_LABEL = "in-progress";
 export const ABANDONED_LABEL = "abandoned";
@@ -708,6 +708,12 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (event.result.escalation) return ask(state, "plan", event.result.escalation, event.head);
       const s = settle(state, "plan");
       const result = event.result as PlanResult;
+      if (result.verdict === "waiting") {
+        if (!event.wait) throw new Error("waiting plan requires a checked wait");
+        const { issues, dropped, main_sha } = event.wait;
+        const reason = result.reason + (dropped.length ? ` Not waited for: ${dropped.map((d) => describeWait(d.issue, d.class)).join("; ")}.` : "");
+        return blockOnIssues(s, "plan", { issues, main_sha, reason });
+      }
       // Spec 200 AC-6: the driver passes `spec_first` only on the correction track; the spec stage writes a new spec, once.
       if (result.verdict === "spec_first") {
         const problem = `the plan stage moved this issue to the spec-first track: ${result.reason ?? ""}`;

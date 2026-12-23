@@ -158,7 +158,7 @@ export interface PlanTask {
   files: string[];
 }
 
-export interface PlanResult {
+export interface NonWaitingPlanResult {
   /** Spec 200 AC-5: `spec_first` refuses the correction track, with `reason` and without `domain` or `tasks`. */
   verdict: "ready" | "spec_gap" | "spec_first";
   domain: string;
@@ -169,6 +169,16 @@ export interface PlanResult {
   findings?: Finding[];
 }
 
+/** A wait is not an executable plan and carries no profile or task scope. */
+export interface WaitingPlanResult {
+  verdict: "waiting";
+  waits_for: number[];
+  reason: string;
+  findings?: Finding[];
+  escalation?: never;
+}
+
+export type PlanResult = NonWaitingPlanResult | WaitingPlanResult;
 export type PlanOutcome = PlanResult | EscalationOnly;
 
 export interface ImplementResult {

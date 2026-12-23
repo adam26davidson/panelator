@@ -69,7 +69,7 @@ import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
 import type { CommentAsItStands } from "../github/types.ts";
-import type { Action, ChainEvent, ChainState, Refusal } from "./types.ts";
+import { describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
 
@@ -1545,7 +1545,19 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
   if (keptReason !== null) input.fix_input = `The head of the worktree failed its check: ${keptReason}\n\n${input.fix_input ?? ""}`;
   // Spec 305 AC-1, AC-4: the plan alone gets the listed paths, from the spec text the scope gate is given.
-  if (stage === "plan") input.listed_paths = listedPathsText(specText, claim.worktree);
+  if (stage === "plan") {
+    input.listed_paths = listedPathsText(specText, claim.worktree);
+    input.open_issues = "(none)";
+    try {
+      const issues = (await deps.gh.listOpenIssues()).filter((i) => i.number !== claim.issue).sort((a, b) => a.number - b.number);
+      input.open_issues = issues.map((i) => {
+        const path = specPathFromIssueBody(i.body);
+        return `#${i.number} ${i.title}${path ? ` (Spec: ${path})` : ""}`;
+      }).join("\n") || "(none)";
+    } catch (e) {
+      deps.log({ kind: "plan-open-issues-failed", issue: claim.issue, error: (e as Error).message });
+    }
+  }
   // Spec 307 AC-1, AC-4: the spec run alone gets what its issue cites.
   if (stage === "spec") input.cited_paths = citedPathsText(issue.title, issue.body, claim.worktree);
   // Spec 305 AC-2, spec 307 AC-2: the plan and the spec run get the globs the scope gate is given.
@@ -1911,6 +1923,37 @@ async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName,
   switch (stage) {
     case "plan": {
       const plan = result as PlanOutcome;
+      // Spec 391 AC-3: classify fresh and kept waiting results alike, before the domain check.
+      if ("verdict" in plan && plan.verdict === "waiting") {
+        const classes: { issue: number; class: WaitClass }[] = [];
+        for (const n of [...new Set(plan.waits_for)].sort((a, b) => a - b)) {
+          let kind: WaitClass;
+          if (n === claim.issue) kind = "self";
+          else {
+            const issue = await deps.gh.issue(n);
+            if (issue === null) kind = "unknown";
+            else if (issue.state === "closed") kind = issue.labels.includes("abandoned") ? "abandoned" : "done";
+            else {
+              // Only absence means no reciprocal wait: permission, I/O and JSON errors are driver errors.
+              let record: { condition: import("./types.ts").BlockCondition } | null = null;
+              try {
+                record = JSON.parse(await readFile(join(deps.paths.blocked, `${n}.json`), "utf8"));
+              } catch (e) {
+                if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+              }
+              kind = record?.condition.kind === "issues" && record.condition.issues.includes(claim.issue) ? "mutual" : "open";
+            }
+          }
+          classes.push({ issue: n, class: kind });
+        }
+        const issues = classes.filter((c) => c.class === "open").map((c) => c.issue);
+        if (!issues.length || classes.some((c) => c.class === "abandoned" || c.class === "mutual")) {
+          return { type: "stage_failed", stage: "plan", reason: `waiting: ${classes.map((c) => describeWait(c.issue, c.class)).join("; ")}. Plan on main as it is; wait only for an open issue that carries the missing work, and return spec_gap when none does.` };
+        }
+        const dropped = classes.filter((c): c is DroppedWait => c.class === "self" || c.class === "unknown" || c.class === "done");
+        await deps.fetchOrigin();
+        return { type: "stage_ok", stage: "plan", result: plan, wait: { issues, dropped, main_sha: await originMain(deps) } };
+      }
       // Spec 200 AC-6: `spec_first` refuses the correction track; it has no domain to check.
       if ("verdict" in plan && plan.verdict === "spec_first") {
         if (trackFromIssueBody(issueBody) !== "correction") return { type: "stage_failed", stage: "plan", reason: "result: spec_first on an issue not on the correction track" };
