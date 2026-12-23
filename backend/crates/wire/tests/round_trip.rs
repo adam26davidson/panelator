@@ -97,6 +97,37 @@ fn cbor_decode(schema: &str, bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>), &'stati
     }
 }
 
+/// Metadata classifies even malformed relay fixtures without decoding them (spec 410 AC-1).
+#[test]
+fn emitted_index_classifies_every_relay_fixture() {
+    let files = panelator_wire::emit::files();
+    let index = files
+        .iter()
+        .find(|f| f.path == "fixtures/index.json")
+        .expect("index");
+    let index: Value = serde_json::from_slice(&index.bytes).expect("index JSON");
+    for entry in index["fixtures"].as_array().expect("fixtures") {
+        let file = entry["file"].as_str().expect("file");
+        let relay = matches!(
+            entry["schema"].as_str(),
+            Some("backend-message.schema.json" | "board-message.schema.json")
+        );
+        if relay {
+            assert!(
+                entry["message_type"]
+                    .as_str()
+                    .is_some_and(|tag| !tag.is_empty()),
+                "{file}: message_type must be a nonempty string"
+            );
+        } else {
+            assert!(
+                entry.get("message_type").is_none(),
+                "{file}: non-relay message_type"
+            );
+        }
+    }
+}
+
 #[test]
 fn round_trip() {
     let index: Value = serde_json::from_slice(&read("index.json")).expect("the index");

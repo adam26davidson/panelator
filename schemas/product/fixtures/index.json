@@ -149,174 +149,203 @@
       "error": "limit",
       "expect": "reject",
       "file": "asset-begin-bytes-not-the-product.cbor",
+      "message_type": "asset_begin",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "asset-begin.cbor",
       "expect": "accept",
       "file": "asset-begin.cbor",
+      "message_type": "asset_begin",
       "schema": "backend-message.schema.json",
       "value": "asset-begin.json"
     },
     {
       "expect": "accept",
       "file": "asset-begin.json",
+      "message_type": "asset_begin",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "shape",
       "expect": "reject",
       "file": "asset-chunk-data-text.cbor",
+      "message_type": "asset_chunk",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "asset-chunk.cbor",
       "expect": "accept",
       "file": "asset-chunk.cbor",
+      "message_type": "asset_chunk",
       "schema": "backend-message.schema.json",
       "value": "asset-chunk.json"
     },
     {
       "expect": "accept",
       "file": "asset-chunk.json",
+      "message_type": "asset_chunk",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "asset-drop-empty.cbor",
+      "message_type": "asset_drop",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "asset-drop.cbor",
       "expect": "accept",
       "file": "asset-drop.cbor",
+      "message_type": "asset_drop",
       "schema": "backend-message.schema.json",
       "value": "asset-drop.json"
     },
     {
       "expect": "accept",
       "file": "asset-drop.json",
+      "message_type": "asset_drop",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "asset-result.cbor",
       "expect": "accept",
       "file": "asset-result.cbor",
+      "message_type": "asset_result",
       "schema": "board-message.schema.json",
       "value": "asset-result.json"
     },
     {
       "expect": "accept",
       "file": "asset-result.json",
+      "message_type": "asset_result",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "auth-non-canonical-signature.cbor",
+      "message_type": "auth",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "auth-short-public-key.cbor",
+      "message_type": "auth",
       "schema": "board-message.schema.json"
     },
     {
       "encoding": "auth.cbor",
       "expect": "accept",
       "file": "auth.cbor",
+      "message_type": "auth",
       "schema": "board-message.schema.json",
       "value": "auth.json"
     },
     {
       "expect": "accept",
       "file": "auth.json",
+      "message_type": "auth",
       "schema": "board-message.schema.json"
     },
     {
       "encoding": "challenge.cbor",
       "expect": "accept",
       "file": "challenge.cbor",
+      "message_type": "challenge",
       "schema": "backend-message.schema.json",
       "value": "challenge.json"
     },
     {
       "expect": "accept",
       "file": "challenge.json",
+      "message_type": "challenge",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "claim-code-lower-case.cbor",
+      "message_type": "claim_code",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "claim-code.cbor",
       "expect": "accept",
       "file": "claim-code.cbor",
+      "message_type": "claim_code",
       "schema": "backend-message.schema.json",
       "value": "claim-code.json"
     },
     {
       "expect": "accept",
       "file": "claim-code.json",
+      "message_type": "claim_code",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "claimed.cbor",
       "expect": "accept",
       "file": "claimed.cbor",
+      "message_type": "claimed",
       "schema": "backend-message.schema.json",
       "value": "claimed.json"
     },
     {
       "expect": "accept",
       "file": "claimed.json",
+      "message_type": "claimed",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "config-push-17-placements.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "config-push-empty.cbor",
       "expect": "accept",
       "file": "config-push-empty.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json",
       "value": "config-push-empty.json"
     },
     {
       "expect": "accept",
       "file": "config-push-empty.json",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "config-push-one-placement.cbor",
       "expect": "accept",
       "file": "config-push-one-placement.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json",
       "value": "config-push-one-placement.json"
     },
     {
       "expect": "accept",
       "file": "config-push-one-placement.json",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "shape",
       "expect": "reject",
       "file": "config-push-text-x.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "config-push-three-placements.cbor",
       "expect": "accept",
       "file": "config-push-three-placements-reordered.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json",
       "value": "config-push-three-placements.json"
     },
@@ -324,84 +353,98 @@
       "encoding": "config-push-three-placements.cbor",
       "expect": "accept",
       "file": "config-push-three-placements.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json",
       "value": "config-push-three-placements.json"
     },
     {
       "expect": "accept",
       "file": "config-push-three-placements.json",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "trailing-bytes",
       "expect": "reject",
       "file": "config-push-trailing-byte.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "malformed",
       "expect": "reject",
       "file": "config-push-truncated.cbor",
+      "message_type": "config_push",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "factory-reset.cbor",
       "expect": "accept",
       "file": "factory-reset.cbor",
+      "message_type": "factory_reset",
       "schema": "backend-message.schema.json",
       "value": "factory-reset.json"
     },
     {
       "expect": "accept",
       "file": "factory-reset.json",
+      "message_type": "factory_reset",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "hello-assets-empty.cbor",
       "expect": "accept",
       "file": "hello-assets-empty.cbor",
+      "message_type": "hello",
       "schema": "board-message.schema.json",
       "value": "hello-assets-empty.json"
     },
     {
       "expect": "accept",
       "file": "hello-assets-empty.json",
+      "message_type": "hello",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "hello-assets-name-twice.cbor",
+      "message_type": "hello",
       "schema": "board-message.schema.json"
     },
     {
       "encoding": "hello-assets.cbor",
       "expect": "accept",
       "file": "hello-assets.cbor",
+      "message_type": "hello",
       "schema": "board-message.schema.json",
       "value": "hello-assets.json"
     },
     {
       "expect": "accept",
       "file": "hello-assets.json",
+      "message_type": "hello",
       "schema": "board-message.schema.json"
     },
     {
       "error": "shape",
       "expect": "reject",
       "file": "hello-without-panel.cbor",
+      "message_type": "hello",
       "schema": "board-message.schema.json"
     },
     {
       "encoding": "hello.cbor",
       "expect": "accept",
       "file": "hello.cbor",
+      "message_type": "hello",
       "schema": "board-message.schema.json",
       "value": "hello.json"
     },
     {
       "expect": "accept",
       "file": "hello.json",
+      "message_type": "hello",
       "schema": "board-message.schema.json"
     },
     {
@@ -445,132 +488,154 @@
       "error": "unknown-type",
       "expect": "reject",
       "file": "telemetry.cbor",
+      "message_type": "telemetry",
       "schema": "board-message.schema.json"
     },
     {
       "encoding": "time-america-sao-paulo.cbor",
       "expect": "accept",
       "file": "time-america-sao-paulo.cbor",
+      "message_type": "time",
       "schema": "backend-message.schema.json",
       "value": "time-america-sao-paulo.json"
     },
     {
       "expect": "accept",
       "file": "time-america-sao-paulo.json",
+      "message_type": "time",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "time-asia-kolkata.cbor",
       "expect": "accept",
       "file": "time-asia-kolkata.cbor",
+      "message_type": "time",
       "schema": "backend-message.schema.json",
       "value": "time-asia-kolkata.json"
     },
     {
       "expect": "accept",
       "file": "time-asia-kolkata.json",
+      "message_type": "time",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "time-europe-berlin.cbor",
       "expect": "accept",
       "file": "time-europe-berlin.cbor",
+      "message_type": "time",
       "schema": "backend-message.schema.json",
       "value": "time-europe-berlin.json"
     },
     {
       "expect": "accept",
       "file": "time-europe-berlin.json",
+      "message_type": "time",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "time-rule-space.cbor",
+      "message_type": "time",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "time-rule-too-long.cbor",
+      "message_type": "time",
       "schema": "backend-message.schema.json"
     },
     {
       "error": "shape",
       "expect": "reject",
       "file": "time-unix-ms-text.cbor",
+      "message_type": "time",
       "schema": "backend-message.schema.json"
     },
     {
       "encoding": "widget-error-load.cbor",
       "expect": "accept",
       "file": "widget-error-load.cbor",
+      "message_type": "widget_error",
       "schema": "board-message.schema.json",
       "value": "widget-error-load.json"
     },
     {
       "expect": "accept",
       "file": "widget-error-load.json",
+      "message_type": "widget_error",
       "schema": "board-message.schema.json"
     },
     {
       "encoding": "widget-error-overruns.cbor",
       "expect": "accept",
       "file": "widget-error-overruns.cbor",
+      "message_type": "widget_error",
       "schema": "board-message.schema.json",
       "value": "widget-error-overruns.json"
     },
     {
       "expect": "accept",
       "file": "widget-error-overruns.json",
+      "message_type": "widget_error",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "widget-error-unknown-error.cbor",
+      "message_type": "widget_error",
       "schema": "board-message.schema.json"
     },
     {
       "error": "shape",
       "expect": "reject",
       "file": "widget-error-without-screen.cbor",
+      "message_type": "widget_error",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "widget-logs-17-lines.cbor",
+      "message_type": "widget_logs",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "widget-logs-long-text.cbor",
+      "message_type": "widget_logs",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "widget-logs-no-lines.cbor",
+      "message_type": "widget_logs",
       "schema": "board-message.schema.json"
     },
     {
       "error": "limit",
       "expect": "reject",
       "file": "widget-logs-unknown-level.cbor",
+      "message_type": "widget_logs",
       "schema": "board-message.schema.json"
     },
     {
       "encoding": "widget-logs.cbor",
       "expect": "accept",
       "file": "widget-logs.cbor",
+      "message_type": "widget_logs",
       "schema": "board-message.schema.json",
       "value": "widget-logs.json"
     },
     {
       "expect": "accept",
       "file": "widget-logs.json",
+      "message_type": "widget_logs",
       "schema": "board-message.schema.json"
     },
     {
