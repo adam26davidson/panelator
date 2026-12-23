@@ -128,6 +128,7 @@ wh_placement_state_t wh_scene_state(const wh_scene_t* scene, size_t index) {
 }
 
 uint64_t stub_last_tick;
+uint64_t stub_composed_tick;
 
 void wh_scene_step(wh_scene_t* scene, uint64_t tick) {
   (void)scene;
@@ -137,6 +138,7 @@ void wh_scene_step(wh_scene_t* scene, uint64_t tick) {
 void wh_scene_compose(wh_scene_t* scene, pc_fb_t* fb) {
   (void)scene;
   (void)fb;
+  stub_composed_tick = stub_last_tick;
 }
 
 wh_call_interval_t wh_scene_take_interval(wh_scene_t* scene, size_t index) {

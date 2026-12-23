@@ -15,6 +15,7 @@ extern size_t stub_event_count;
 
 extern bool stub_no_platform;
 extern uint64_t stub_last_tick;
+extern uint64_t stub_composed_tick;
 extern bool stub_start_fails;
 /* This many of the next scene creations fail. */
 extern unsigned stub_create_failures;

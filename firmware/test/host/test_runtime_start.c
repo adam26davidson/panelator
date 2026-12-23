@@ -110,13 +110,20 @@ static void test_a_scene_replaced_late_counts_ticks_from_its_start(void) {
   TEST_ASSERT_TRUE(pn_runtime_start());
   (void)pn_runtime_frame(0, NULL);
   TEST_ASSERT_EQUAL_UINT64(0, stub_last_tick);
-  (void)pn_runtime_frame(600, NULL);
-  TEST_ASSERT_EQUAL_UINT64(600, stub_last_tick);
   TEST_ASSERT_TRUE(pn_runtime_set_scene(&pn_conformance_scenes[0]));
-  (void)pn_runtime_frame(601, NULL);
+  /* Installation and the first frame need not be adjacent to the previous boot-loop frame. */
+  (void)pn_runtime_frame(600, NULL);
   TEST_ASSERT_EQUAL_UINT64(0, stub_last_tick);
-  (void)pn_runtime_frame(605, NULL); /* skipped frames still count */
-  TEST_ASSERT_EQUAL_UINT64(4, stub_last_tick);
+  TEST_ASSERT_EQUAL_UINT64(0, stub_composed_tick);
+  (void)pn_runtime_frame(601, NULL);
+  TEST_ASSERT_EQUAL_UINT64(1, stub_last_tick);
+  TEST_ASSERT_EQUAL_UINT64(1, stub_composed_tick);
+  (void)pn_runtime_frame(622, NULL); /* skipped frames still count */
+  TEST_ASSERT_EQUAL_UINT64(22, stub_last_tick);
+  TEST_ASSERT_EQUAL_UINT64(22, stub_composed_tick);
+  (void)pn_runtime_frame(660, NULL);
+  TEST_ASSERT_EQUAL_UINT64(60, stub_last_tick);
+  TEST_ASSERT_EQUAL_UINT64(60, stub_composed_tick);
 }
 #else
 static void test_success(void) {

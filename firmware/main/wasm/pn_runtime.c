@@ -28,10 +28,10 @@
 #endif
 
 static wh_scene_t* s_scene;
-/* The render frame the loop runs next, and the one at which the running scene started: a scene's ticks count from its
- * own start, as its pn_init saw them (tick 0), so a scroll or a fade begun there is anchored where the scene is. */
-static uint64_t s_next_frame;
+/* Anchor a newly installed scene at its first actual render frame, even when pacing skipped frames before it.
+ * pn_init and that frame both see tick zero; later steps retain every elapsed boot-loop tick. */
 static uint64_t s_epoch;
+static bool s_epoch_pending;
 #if CONFIG_PANELATOR_CONTENT_WIDGETS
 /* The table of the running scene: its name and placements, for the lines. */
 static const wh_scene_table_t* s_table = &pn_live_scene;
@@ -121,7 +121,7 @@ static bool create_scene(const wh_scene_table_t* table) {
   }
   s_table = table;
   portENTER_CRITICAL(&s_calls_lock);
-  s_epoch = s_next_frame;
+  s_epoch_pending = true;
   s_scene = scene;
   portEXIT_CRITICAL(&s_calls_lock);
   return true;
@@ -277,7 +277,6 @@ void pn_runtime_loop_begins(void) {
 
 pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb) {
   pn_frame_t out = {0};
-  s_next_frame = frame;
   /* A screen the relay task handed over is applied between frames (spec 224 AC-9). */
   pn_screen_poll();
   const int64_t start = esp_timer_get_time();
@@ -285,8 +284,11 @@ pn_frame_t pn_runtime_frame(uint64_t frame, pc_fb_t* fb) {
     pc_fb_fill(fb, (pc_rgb_t){0, 0, 0});
     return out;
   }
+  if (s_epoch_pending) {
+    s_epoch = frame;
+    s_epoch_pending = false;
+  }
   wh_scene_step(s_scene, frame >= s_epoch ? frame - s_epoch : 0U);
-  s_next_frame = frame + 1U;
   const int64_t stepped = esp_timer_get_time();
   wh_scene_compose(s_scene, fb);
   out.widgets_us = (uint32_t)(stepped - start);
