@@ -49,7 +49,10 @@ describe("the built-in widgets' manifests (spec 216 AC-9 a)", () => {
     });
 
     it(`widgets/${dir}: its config_schema compiles and accepts {} and its scenes' configs`, () => {
-      const config = new Ajv2020({ allErrors: true, strict: true }).compile(manifest.config_schema);
+      // `x-picker` is an annotation for the config form (spec 349 AC-14), not a constraint.
+      const config = new Ajv2020({ allErrors: true, strict: true })
+        .addKeyword({ keyword: "x-picker", schemaType: "string" })
+        .compile(manifest.config_schema);
       expect(config({}), "{}").toBe(true);
       for (const { where, config: c } of sceneConfigs(manifest.name)) {
         const invalid = (c as { timezone?: string }).timezone === "Mars/Olympus";
@@ -62,5 +65,18 @@ describe("the built-in widgets' manifests (spec 216 AC-9 a)", () => {
     const configs = sceneConfigs("clock");
     expect(configs.length).toBe(14);
     expect(configs.filter((c) => (c.config as { timezone?: string }).timezone === "Mars/Olympus").length).toBe(1);
+  });
+
+  it("the image widget's config takes an ImageAsset and an ImageFrames under image, and nothing else", () => {
+    const manifest = JSON.parse(readFileSync(join(widgetsDir, "image", "manifest.json"), "utf8")) as Manifest;
+    const config = new Ajv2020({ allErrors: true, strict: true })
+      .addKeyword({ keyword: "x-picker", schemaType: "string" })
+      .compile(manifest.config_schema);
+    const asset = { asset: "6f1c1c2e-5a0b-4f0e-9d52-0c7a4f7f2b11", fit: "cover" };
+    expect(config({ image: asset })).toBe(true);
+    expect(config({ image: { name: "a-8x8-cover", width: 8, height: 8, frames: 1, delays_ms: [] } })).toBe(true);
+    expect(config(asset)).toBe(false);
+    expect(config({ image: "x" })).toBe(false);
+    expect(sceneConfigs("image").length).toBe(8);
   });
 });
