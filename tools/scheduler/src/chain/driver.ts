@@ -16,7 +16,8 @@ import type { PullRequestInfo } from "../github/types.ts";
 import type { Notifier } from "../notify/types.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
 import { runCheck, type CheckContext } from "../credentials/check.ts";
-import type { Question } from "../types.ts";
+import type { BoardRun, Question } from "../types.ts";
+import { boardRunsReason } from "./board-runs.ts";
 import { approveParty } from "../contacts/approve.ts";
 import { mentionAccounts } from "../contacts/mentions.ts";
 import { actOnAnswer, approvedAnswer, doneAnswer } from "./question.ts";
@@ -2149,6 +2150,13 @@ async function codeEvent(
     return stage === "implement" ? { type: "stage_ok", stage, result: result as ImplementOutcome, head } : { type: "stage_ok", stage, result: result as FixOutcome, head };
   }
   const r = result as ImplementResult | { head_sha: string; spec_path?: string };
+  // Spec 406 AC-1: `board_runs` is for the issue track only, and its entries must name distinct runs other than the PR's own `hil`.
+  const boardRuns = (result as { board_runs?: BoardRun[] }).board_runs;
+  if (boardRuns !== undefined) {
+    if (state.track === "spec" || state.track === "design") return { type: "stage_failed", stage, reason: "result: invalid board_runs: not allowed on the spec and design tracks" };
+    const bad = boardRunsReason(boardRuns);
+    if (bad) return { type: "stage_failed", stage, reason: bad };
+  }
   const prNumber = stage === "implement" ? (r as ImplementResult).pr_number : state.pr?.number;
   const bound = prNumber === undefined ? null : await prBound(deps, claim, { prNumber, branch: branchOf(state) }, r.head_sha);
   if (prNumber === undefined || !bound) {
