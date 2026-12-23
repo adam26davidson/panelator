@@ -58,6 +58,25 @@ function moveMain(pair: ReturnType<typeof repoPair>, file = "other.txt"): void {
 }
 
 describe("driver: a refused merge on an unchanged head (spec 352)", () => {
+  it("updates stale approved heads with a plain two-parent merge before any PUT (spec 403)", async () => {
+    const t = await chain("feature.txt", 2);
+    t.world.refuse = null;
+    let c = t.claim;
+    for (let i = 0; i < 10 && c.state.stage !== "merge"; i++) c = (await step(t.deps, c)).claim;
+    expect(c.state.stage).toBe("merge");
+    const head = t.originHead();
+    moveMain(t.pair);
+    const main = git(t.pair.origin, "rev-parse", "main").trim();
+    c = (await step(t.deps, c)).claim;
+    const after = t.originHead();
+    expect(t.world.puts).toEqual([]);
+    expect(git(c.worktree, "show", "-s", "--format=%P", after).trim()).toBe(`${head} ${main}`);
+    expect(c.state).toMatchObject({ stage: "verify", pr: { head_sha: after }, approvals: null, mainUpdate: { approved_head: head, head: after, patch_unchanged: true } });
+    c = await drive(t.deps, c);
+    expect(c.state.stage).toBe("done");
+    expect(t.world.puts).toEqual([after]);
+    expect(t.adapter.ran.filter((r) => r.startsWith("review"))).toHaveLength(2);
+  }, 120_000);
   it.each([["a plain", "feature.txt", 1, "body"], ["a sensitive", "backend/x/auth/y.txt", 2, "http"]] as const)(
     "%s PR waits without a review or a second PUT, keeps its approvals over a restart, and merges on a changed state", async (_name, file, reviews, refuse) => {
       const t = await chain(file, reviews);

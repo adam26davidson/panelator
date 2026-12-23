@@ -31,7 +31,7 @@ import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
 import {
-  checkoutBranch, commitsPatch, deleteLocalBranch, diffFilesAgainstBase, discardUncommitted, keptOn, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
+  checkoutBranch, commitsPatch, deleteLocalBranch, diffFilesAgainstBase, discardUncommitted, keptOn, mergeMain, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
 } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
@@ -73,6 +73,7 @@ import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-a
 import { namedEntries, namesEntry } from "./named-answers.ts";
 import { describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
+import { containsMain, docsOnlyCanSkip, exclusivelyMerge, mergeBase, patchUnchanged } from "./merge-freshness.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
@@ -2403,6 +2404,20 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   const summary = await deps.gh.checks(pr.head_sha, deps.cfg.required_checks, fw?.hil_check);
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
   const files = await diffFilesAgainstBase(claim.worktree);
+  if (claim.state.mainUpdateScope === pr.head_sha) {
+    const issue = await fetchIssue(deps, claim.issue);
+    const specPath = specPathFromIssueBody(issue.body);
+    let scope: ScopeResult = { ok: true };
+    if (claim.state.track === "spec") scope = await specTrackScope(deps, claim, files, specPath);
+    else if (claim.state.track === "design") scope = designScopeGate(files, specPath ?? "");
+    else if (claim.state.plan) {
+      const newAdrs = (await addedDecisionFiles(claim.worktree)).filter((f) => f.endsWith(".md"));
+      const extra = [...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issue.body))];
+      scope = scopeGate(files, claim.state.plan, parseSpec(specOnMain(deps.repoDir, specPath)), readSensitiveGlobs(deps.agentsDir), extra);
+    }
+    if (!scope.ok) return { type: "verify_scope_failed", scope };
+    claim.state.mainUpdateScope = null;
+  }
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
   const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null }) : null;
   if (gate && "behind" in gate) {
@@ -2601,6 +2616,37 @@ async function draftEpisodeEvent(deps: DriverDeps, claim: Claim, refusal: Refusa
 }
 
 async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
+  return exclusivelyMerge(() => mergeEventExclusive(deps, claim));
+}
+
+/** Called immediately before each PUT, while holding the process-wide merge exclusion. */
+async function ensureMergeFreshness(deps: DriverDeps, claim: Claim): Promise<ChainEvent | null> {
+  const pr = claim.state.pr!;
+  await deps.fetchOrigin();
+  const main_sha = await originMain(deps);
+  const log = (result: "fresh" | "docs_only" | "updated" | "conflict") => deps.log({ kind: "merge-freshness", issue: claim.issue, pr: pr.number, head: pr.head_sha, main_sha, result });
+  if (await containsMain(claim.worktree, pr.head_sha, main_sha)) { log("fresh"); return null; }
+  const base = await mergeBase(claim.worktree, pr.head_sha, main_sha);
+  if (await docsOnlyCanSkip(claim.worktree, base, pr.head_sha, main_sha)) { log("docs_only"); return null; }
+  // Production fetchOrigin fetches main only. Explicitly refresh the PR ref before synchronization.
+  const branch = branchOf(claim.state);
+  await gitOut(claim.worktree, "fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+  await syncWorktree(deps, claim);
+  const moved = await toBoundHead(deps, claim);
+  if (moved) return { type: "head_moved", head_sha: moved };
+  const merged = await mergeMain(claim.worktree, main_sha, botIdentity(deps));
+  if (!merged.ok) { log("conflict"); return { type: "rebase_conflict", detail: merged.conflict }; }
+  const after = await worktreeHead(claim.worktree);
+  const patch_unchanged = await patchUnchanged(claim.worktree, base, pr.head_sha, main_sha, after, !!merged.resolved?.length);
+  // No force or lease. A rejected push leaves the bound claim alone; the next read detects movement.
+  await gitOut(claim.worktree, "push", "origin", `HEAD:refs/heads/${branch}`);
+  const payload = { pr: pr.number, before: pr.head_sha, after, base, main_sha, patch_unchanged };
+  await record(deps.paths, "merge.main_update", deps.now(), payload, { issue: claim.issue });
+  log("updated");
+  return { type: "main_update", before: pr.head_sha, after, base, main_sha, patch_unchanged };
+}
+
+async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`merge without a PR (issue ${claim.issue})`);
   let info = await deps.gh.pullRequest(pr.number);
@@ -2627,6 +2673,8 @@ async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
     }
     if (!info.merged) {
       if (info.mergeable === false) return refused(deps, claim, info, null);
+      const freshness = await ensureMergeFreshness(deps, claim);
+      if (freshness) return freshness;
       let r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
       if (!r.merged && isDraftRefusal(r.message)) {
         // Spec 387 AC-6: the first draft refusal of this PR is recorded; later ones are not, even after a restart.
@@ -2640,6 +2688,8 @@ async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
         const fresh: PullRequestInfo = info;
         if (!fresh.merged) {
           if (fresh.mergeable === false) return refused(deps, claim, fresh, null);
+          const freshness = await ensureMergeFreshness(deps, claim);
+          if (freshness) return freshness;
           r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
           if (!r.merged && isDraftRefusal(r.message)) return readinessFailed(deps, pr.number, `merge retried after ${READY_OP}`, r.message);
           if (!r.merged) return refused(deps, claim, fresh, r.message);

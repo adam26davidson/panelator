@@ -1568,6 +1568,12 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       }
       break;
     case "verify":
+      if (event.type === "verify_scope_failed") {
+        const text = `Diff touches files outside the plan's file scope:\n${violationList(event.scope.violations)}`;
+        const noted = note({ ...state, mainUpdate: null, mainUpdateScope: null }, text);
+        if (state.scopeViolations >= 1) return escalate(noted, "fix", "scope violated a second time", text);
+        return toFix(noted, text, { scopeViolations: 1 });
+      }
       if (event.type === "checks") return verifyChecks(state, event, bounds);
       if (event.type === "readiness_failed") return readinessFailed(state, event);
       if (event.type === "draft_cleared") return draftCleared(state);
@@ -1585,7 +1591,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           security: state.approvals!.security,
         } : null;
         return { state: { ...state, stage: "verify", attempt: 1,
-          pr: { ...state.pr, head_sha: event.after }, mainUpdate,
+          pr: { ...state.pr, head_sha: event.after }, mainUpdate, mainUpdateScope: event.after,
           approvals: null, refusal: null, resumeSession: null, securityPass: false,
           pendingSince: null, checksRerun: false, checkRerun: null, hilJudged: null,
           mainRetest: null, unchangedWithoutVerdict: false,

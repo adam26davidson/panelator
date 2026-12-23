@@ -150,6 +150,7 @@
         "conflictRound": {
           "type": "boolean"
         },
+        "mainUpdateScope": { "type": ["string", "null"] },
         "mainUpdate": {
           "oneOf": [
             { "type": "null" },
