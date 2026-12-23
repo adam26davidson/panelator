@@ -2219,11 +2219,13 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
   }, 60_000);
 
   it("after a spec-track merge deletes spec-7 locally and on GitHub, records no merge, and implements on issue-7 (AC-4, review focus 7)", async () => {
-    const { deps, claim, adapter, gh, paths, sha } = await setup(() => ({ plan: [plan], implement: [] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: sha } } }), (pair, wt) => {
+    let landNotes: () => void;
+    const { deps, claim, adapter, gh, paths, sha } = await setup(() => ({ plan: [plan], implement: [] }), (sha) => ghRoutes(sha, { mergeHook: () => landNotes(), prs: { 12: { headRef: "spec-7", head: sha } } }), (pair, wt) => {
       onSpec7(pair, wt);
-      // The squash merge: the spec PR's content lands on main as a new commit.
-      commitIn(pair.repo, { "specs/010-thing/notes.md": "notes\n" }, "spec PR (squash)");
-      git(pair.repo, "push", "-q", "origin", "main");
+      landNotes = () => {
+        commitIn(pair.repo, { "specs/010-thing/notes.md": "notes\n" }, "spec PR (squash)");
+        git(pair.repo, "push", "-q", "origin", "main");
+      };
     });
     const c = at(claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: sha } });
     await writeClaim(paths, c);
@@ -2261,15 +2263,17 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
   describe("a split spec merged (spec 031 AC-9)", () => {
     const design = "Parent: docs/delivery-system-design.md\n\n## Children\n\n- planned: a\n  title: A\n  brief: Part a.\n- planned: b\n  title: B\n  brief: Part b.\n  after: a\n";
     const splitFiles = { "docs/designs/split.md": design, "specs/011-split/README.md": "This spec was split: see docs/designs/split.md.\n" };
+    let landSplit: () => void;
     const onSplit7 = (pair: ReturnType<typeof repoPair>, wt: string) => {
       git(wt, "checkout", "-q", "-b", "spec-7");
       commitIn(wt, splitFiles, "spec work: a split");
       git(wt, "push", "-q", "-u", "origin", "spec-7");
-      // The squash merge: the spec PR's content lands on main.
-      commitIn(pair.repo, splitFiles, "spec PR (squash)");
-      git(pair.repo, "push", "-q", "origin", "main");
+      landSplit = () => {
+        commitIn(pair.repo, splitFiles, "spec PR (squash)");
+        git(pair.repo, "push", "-q", "origin", "main");
+      };
     };
-    const route = (sha: string) => ghRoutes(sha, { issueBody: "Spec: specs/011-split/spec.md", prs: { 12: { headRef: "spec-7", head: sha } } });
+    const route = (sha: string) => ghRoutes(sha, { mergeHook: () => landSplit(), issueBody: "Spec: specs/011-split/spec.md", prs: { 12: { headRef: "spec-7", head: sha } } });
 
     it("comments, closes the issue, removes the claim label, records a debt system merge and ends done", async () => {
       const { deps, claim, gh, paths, sha } = await setup(() => ({}), route, onSplit7);
@@ -2318,8 +2322,10 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
         git(w, "checkout", "-q", "-b", "spec-7");
         commitIn(w, flatFiles, "spec work: a flat split");
         git(w, "push", "-q", "-u", "origin", "spec-7");
-        commitIn(pair.repo, flatFiles, "spec PR (squash)");
-        git(pair.repo, "push", "-q", "origin", "main");
+        landSplit = () => {
+          commitIn(pair.repo, flatFiles, "spec PR (squash)");
+          git(pair.repo, "push", "-q", "origin", "main");
+        };
       };
       const { deps, claim, gh, paths, sha } = await setup(() => ({}), route, prepare, base);
       const c = at(claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: sha } });
@@ -2345,8 +2351,10 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
           git(wt, "checkout", "-q", "-b", "spec-7");
           commitIn(wt, files, "spec work");
           git(wt, "push", "-q", "-u", "origin", "spec-7");
-          commitIn(pair.repo, files, "spec PR (squash)");
-          git(pair.repo, "push", "-q", "origin", "main");
+          landSplit = () => {
+            commitIn(pair.repo, files, "spec PR (squash)");
+            git(pair.repo, "push", "-q", "origin", "main");
+          };
         };
         const { deps, claim, paths, sha } = await setup(() => ({ spec: [] }), route, prepare);
         const c = at(claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: sha } });
