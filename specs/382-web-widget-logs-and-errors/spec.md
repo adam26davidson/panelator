@@ -6,7 +6,9 @@ parent design needs no maintainer approval (delivery-system design section
 11). It marks as amended
 [spec 241](../241-web-login-and-boards/spec.md) AC-9 (a board's entry also
 says that the board stopped a widget; AC-14 here) and AC-12 (the board's
-cached reports are dropped with it; AC-15 here), and the UI design sections
+cached reports are dropped with it; AC-15 here), and
+[spec 230](../230-layout-editor/spec.md) AC-14 (in the `Applied` view a
+placement the board stopped is drawn with its mark; AC-12 here), and the UI design sections
 (section 7) of [spec 230](../230-layout-editor/spec.md),
 [spec 241](../241-web-login-and-boards/spec.md),
 [spec 249](../249-editor-preview-in-board-timezone/spec.md),

@@ -259,7 +259,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   message is shown beside the panel, editing continues, and the next change
   of the draft or the control `Run again` rebuilds the preview.
 
-- AC-14. **Draft or applied.** A switch chooses what the panel view runs:
+- AC-14. Amended by [382-web-widget-logs-and-errors](../382-web-widget-logs-and-errors/spec.md) AC-12: in the `Applied` view a placement the board stopped is drawn with its mark at its place on the panel (still no other outlines, selection or editing). **Draft or applied.** A switch chooses what the panel view runs:
   `Draft` (the default) or `Applied`, the board's applied screen's config
   through the same `screenScene`. While `Applied` is shown, the panel view
   is read-only: no outlines, no selection, no editing, and the switch says
