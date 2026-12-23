@@ -494,6 +494,31 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(readme).toContain("rewrites the siblings' `after:` references from the slug to the spec's path");
     expect(readme).toContain("requires `issue #<n>` on a spec bullet named by an `after:`");
   });
+  it("spec.md, the spec review criteria and specs/README.md give both forms of a split (spec 388 AC-6)", () => {
+    const flat = (t: string) => t.replace(/\s+/g, " ");
+    const spec = flat(read("spec"));
+    const start = spec.indexOf("**A split.**");
+    const end = spec.indexOf("**Recording a maintainer answer.**");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const para = spec.slice(start, end);
+    for (const p of [
+      "A split takes one of two forms",
+      "rules a nested sub-design out for its children",
+      "`docs/designs/product-v0-build.md`",
+      "Write no sub-design",
+      "No new bullet records this issue's number",
+      "to the slugs of the new bullets",
+      "keeping this issue's number",
+      "rewrite every sibling `after:` that names the split child to the sub-design's path",
+      "stay blocked until every child of the sub-design is done",
+    ]) expect(para).toContain(p);
+    expect(spec.split("**A split.**")).toHaveLength(2);
+    const criteria = flat(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8"));
+    expect(criteria).toContain("takes the form its parent design gives");
+    expect(criteria).toContain("The other form is a finding under this criterion");
+    expect(flat(readFileSync(`${agentsDir}/../specs/README.md`, "utf8"))).toContain("sibling planned bullets in that parent");
+  });
   it("plan.md shows section 4's paths and the sensitive globs and says what the plan need not open (spec 305 AC-5 to AC-9)", () => {
     const t = read("plan").replace(/\s+/g, " ");
     const order = ["A `files` entry satisfies the plan's file scope only", "{{listed_paths}}", "{{sensitive_globs}}", "Set `domain` to the profile"].map((p) => t.indexOf(p));
