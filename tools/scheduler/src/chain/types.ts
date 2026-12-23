@@ -1,8 +1,22 @@
 import type { ScopeResult } from "../gates/scope.ts";
 import type {
   AgentStageName, AskingStage, Finding, FixOutcome, ImplementOutcome, NoChangeCheckResult, NoChangeClaim, PendingAnswer, NonWaitingPlanResult, PlanOutcome, Question, QuestionCheckResult, ReviewResult, SpecMode,
-  SpecResult, DesignResult,
+  SpecResult, DesignResult, BoardRun,
 } from "../types.ts";
+
+/** Spec 406 AC-5: the result of a board run's check: its conclusion, the workflow run's id and URL (null when none reported). */
+export interface BoardFacts { conclusion: string | null; run_id: number | null; url: string | null }
+/** Spec 406 AC-4, AC-5: one requested run; `conclusion` is null until it has ended. `dispatched_at` is the last dispatch. */
+export interface BoardEntry extends BoardFacts { run: BoardRun; check: string; dispatches: number; dispatched_at: string | null }
+/** Spec 406 AC-4: the wait on head `head`; `hil` is the head's own `hil` check. */
+export interface BoardWait { head: string; entries: BoardEntry[]; hil: BoardFacts }
+/** Spec 406 AC-1: what the last implement or fix result asked for, on the head it returned. */
+export interface BoardRequest { head: string; runs: BoardRun[] }
+
+/** Whether every entry of the wait has ended. */
+export const boardEnded = (w: BoardWait): boolean => w.entries.every((e) => e.conclusion !== null);
+/** Whether every entry of the wait has ended with conclusion `success`. */
+export const boardAllSuccess = (w: BoardWait): boolean => w.entries.every((e) => e.conclusion === "success");
 
 export type ChainStage =
   | "claimed" | "plan" | "implement" | "verify" | "review" | "fix" | "merge" | "spec" | "design" | "question-check" | "no-change-check"
@@ -169,6 +183,14 @@ export interface ChainState {
   droppedWork: DroppedWork[];
   /** Spec 070 AC-5: how often this issue's own head bricked the test board; absent until it has; kept in the ledger. */
   board_bricks?: number;
+  /** Spec 406 AC-1: the board runs the last implement or fix result asked for; null once handled. */
+  boardRequest?: BoardRequest | null;
+  /** Spec 406 AC-4: the open or last ended board wait of this PR. */
+  boardWait?: BoardWait | null;
+  /** Spec 406 AC-8: the board waits the PR has had (`MAX_BOARD_WAITS`). */
+  boardWaits?: number;
+  /** Spec 406 AC-7: the current fix run is the evidence run. */
+  boardEvidenceRun?: boolean;
 }
 
 /** Spec 113: a PR closed at abandonment; `patch` is the saved `closed-pr` patch's path and `at` the time the driver closed it. */
@@ -236,6 +258,12 @@ export type ChainEvent =
   | { type: "conflict_gone" }
   /** Spec 387 AC-5: the PR could not be made ready for review; valid in stages verify and merge. `operation` names what was attempted, `failure` is the exact failure. */
   | { type: "readiness_failed"; repository: string; pr: number; operation: string; failure: string }
+  /**
+   * Spec 406 AC-2 to AC-7: what the board wait did in this step. `refused` and `dropped` go on to the review as a green
+   * check would (`comment` says why); `wait` keeps verify polling (`dispatch`: the entry to dispatch now); `evidence` starts
+   * the evidence run with `input`. `wait` is the new state of the wait, `counted` that this step began it.
+   */
+  | { type: "board"; action: "refused" | "dropped" | "wait" | "evidence"; sensitive: boolean; at: string; wait?: BoardWait; counted?: boolean; comment?: string; dispatch?: number; note?: string; input?: string }
   /** Spec 387 AC-4: a persisted draft-only refusal episode is cleared (the PR is ready); valid in stage verify. */
   | { type: "draft_cleared" }
   /** The PR head moved; valid in stages verify, review and merge (spec 352 AC-5), which go (back) to verify. */
@@ -276,5 +304,9 @@ export type Action =
   | { type: "rerun_check"; id: number }
   | { type: "block"; condition: BlockCondition; /** Spec 229 AC-2: the fix verdict's cause, recorded on block.started. */ cause?: string }
   | { type: "rebase_push" }
+  /** Spec 406 AC-4: dispatch the entry's run of the hil workflow on the PR's branch; the claim is written first. */
+  | { type: "board_dispatch"; run: BoardRun }
+  /** Spec 406: a comment on the pull request. */
+  | { type: "pr_comment"; text: string }
   /** Spec 070 AC-6: after a board block's rebase, re-run the head's HIL run if the head is still `head`. */
   | { type: "rerun_hil"; head: string };

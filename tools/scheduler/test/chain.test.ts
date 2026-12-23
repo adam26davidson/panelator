@@ -1394,6 +1394,7 @@ describe("chain: every event in every stage (AC-27)", () => {
       case "stage_ok":
       case "stage_failed": return e.stage === stage;
       case "checks": return stage === "verify";
+      case "board": return stage === "verify";
       case "merge_result": return stage === "merge";
       // Spec 352 AC-5: a sync in verify or before a review can see it too.
       case "head_moved": return ["verify", "review", "merge"].includes(stage);

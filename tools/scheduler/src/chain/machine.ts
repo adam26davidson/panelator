@@ -1,8 +1,9 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
 import { noChangeComment } from "./no-change.ts";
-import type { NoChangeClaim, Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, ReviewFinding, SpecMode } from "../types.ts";
+import type { BoardRun, NoChangeClaim, Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, ReviewFinding, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
-import { describeWait, type Action, type BlockCondition, type ChainEvent, type ChainStage, type ChainState, type ClosedWork, type DroppedWork, type Refusal } from "./types.ts";
+import { boardCheckName } from "./board-runs.ts";
+import { boardAllSuccess, boardEnded, describeWait, type Action, type BlockCondition, type ChainEvent, type ChainStage, type ChainState, type ClosedWork, type DroppedWork, type Refusal } from "./types.ts";
 
 export const CLAIM_LABEL = "in-progress";
 export const ABANDONED_LABEL = "abandoned";
@@ -270,7 +271,7 @@ function toFix(state: ChainState, fixInput: string, patch: Partial<ChainState> =
   const merged = { ...state, ...patch };
   const gate = fixLoopGate({ ...merged, rescueActive: rescueActive(merged) });
   if (!gate.ok) return escalate(merged, "fix", gate.reason, fixInput);
-  return run(state, "fix", { fixInput }, { conflictRound: false, ...patch, pendingFixInput: fixInput });
+  return run(state, "fix", { fixInput }, { conflictRound: false, boardEvidenceRun: false, ...patch, pendingFixInput: fixInput });
 }
 
 /** The stuck stage once more, fresh; the driver reads `rescueRun` and the history from the state. */
@@ -771,7 +772,13 @@ function stageOk(state: ChainState, event: StageOk): Step {
       // Spec 024 as amended 2026-11-22: a conflict fix spends a conflict round, not a fix.
       // The owed work run after a conflict was found gone (`conflictRound` without `conflictPending`) had its round counted then.
       const conflictFix = event.stage === "fix" && (state.conflictPending || state.conflictRound);
-      const fixes = event.stage === "fix" && !conflictFix ? state.fixes + 1 : state.fixes;
+      // Spec 406 AC-7: an evidence run after runs that all concluded `success` repairs nothing and spends no fix.
+      const freeEvidence = event.stage === "fix" && state.boardEvidenceRun === true && !!state.boardWait && boardAllSuccess(state.boardWait);
+      const fixes = event.stage === "fix" && !conflictFix && !freeEvidence ? state.fixes + 1 : state.fixes;
+      // Spec 406 AC-1, AC-4, AC-8: the result's request is held on its head; an open wait is dropped, an ended one kept for AC-9; the count belongs to the PR.
+      const boardRuns = (result as { board_runs?: BoardRun[] }).board_runs;
+      const keptWait = state.boardWait && boardEnded(state.boardWait) ? state.boardWait : null;
+      if (state.boardWait && !keptWait) state = note(state, `board wait on ${state.boardWait.head.slice(0, 12)} dropped: the stage returned another head`);
       const conflictRounds = event.stage === "fix" && state.conflictPending ? state.conflictRounds + 1 : state.conflictRounds;
       // Spec 101 AC-3: one re-run per head; only a new head clears it.
       const headUnchanged = event.stage === "fix" && result.head_sha === state.pr?.head_sha;
@@ -783,6 +790,8 @@ function stageOk(state: ChainState, event: StageOk): Step {
       const done = {
         ...unholdIfBound(settle(state, event.stage)), pr, fixes, conflictRounds, conflictPending: false, conflictRound: false,
         checkRerun: headUnchanged ? state.checkRerun : null, unchangedWithoutVerdict: unverdicted,
+        boardRequest: boardRuns && pr ? { head: pr.head_sha, runs: boardRuns } : null, boardWait: keptWait, boardEvidenceRun: false,
+        boardWaits: event.stage === "implement" && state.pr?.number !== pr?.number ? 0 : state.boardWaits ?? 0,
         ...(owed?.planned ? { specChange: null } : {}),
       };
       const bodyText = badBody !== null && pr ? descriptionFixText(pr.number, badBody) : null;
@@ -979,6 +988,10 @@ function refusalPoll(state: ChainState, event: Extract<ChainEvent, { type: "refu
 
 /** Spec 352 AC-5: nothing judged on the old head carries over: no approval, and no waiting session that a review of the new head would resume. */
 function headMoved(state: ChainState, head_sha: string): Step {
+  // Spec 406 AC-6: a request or an open wait on another head is dropped, with a note; the runs already dispatched are left to end.
+  const openWait = state.boardWait && !boardEnded(state.boardWait) ? state.boardWait : null;
+  const stale = (state.boardRequest && state.boardRequest.head !== head_sha) || (openWait && openWait.head !== head_sha);
+  if (stale) state = { ...note(state, `board runs dropped: the head moved to ${head_sha.slice(0, 12)}`), boardRequest: null, boardWait: openWait ? null : state.boardWait };
   return { state: { ...state, stage: "verify", checkRerun: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
 }
 
@@ -1151,6 +1164,10 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
   }
   // Verify moves on: the window closes, and a reply that resumed verify is no longer an input (AC-18).
   const moved: ChainState = { ...checked, pendingSince: null, checksRerun: false, answer: null, securityPass: false };
+  // Spec 406 AC-3: a failed check drops the request; the fix that follows is told why the runs were not dispatched.
+  const request = event.status === "failed" ? state.boardRequest ?? null : null;
+  if (request) moved.boardRequest = null;
+  const requestText = request ? `\n\nThe board runs the last result asked for (${request.runs.map(boardCheckName).join(", ")}) were not dispatched because that check failed on ${request.head}.` : "";
   if (state.track === "issue") Object.assign(moved, { answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null });
   if (event.status === "failed") {
     const log = event.log ?? "(no log excerpt)";
@@ -1173,13 +1190,36 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
         };
       }
       const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
-      return toFix(bounded, `A required check failed:\n${log}`);
+      return toFix(bounded, `A required check failed:\n${log}${requestText}`);
     }
-    return toFix(note(moved, checkFailureEntry(log)), `A required check failed:\n${log}`);
+    return toFix(note(moved, checkFailureEntry(log)), `A required check failed:\n${log}${requestText}`);
   }
   // Spec 352 AC-1: after a refused merge, approvals of this head that cover it are not asked for again.
   if (moved.refusal && approvalsCover(moved)) return { state: { ...moved, stage: "merge" }, actions: [{ type: "merge" }] };
   return run(moved, "review", reviewProfile(moved));
+}
+
+/** Spec 406 AC-2 to AC-8: the step the driver took on a board request or wait, in the state's terms. */
+function boardStep(state: ChainState, event: Extract<ChainEvent, { type: "board" }>, bounds: Bounds): Step {
+  const noted = event.note ? note(state, event.note) : state;
+  const base: ChainState = {
+    ...noted, boardRequest: null, boardWait: event.wait ?? noted.boardWait ?? null, boardWaits: (noted.boardWaits ?? 0) + (event.counted ? 1 : 0),
+    sensitive: event.sensitive, pendingSince: null, checksRerun: false,
+  };
+  const comment: Action[] = event.comment ? [{ type: "pr_comment", text: event.comment }] : [];
+  if (event.action === "refused" || event.action === "dropped") {
+    const step = verifyChecks(base, { type: "checks", status: "green", sensitive: event.sensitive, at: event.at }, bounds);
+    return { state: step.state, actions: [...comment, ...step.actions] };
+  }
+  if (event.action === "wait") {
+    const dispatch: Action[] = [];
+    if (event.dispatch !== undefined && event.wait) dispatch.push({ type: "board_dispatch", run: event.wait.entries[event.dispatch]!.run });
+    return { state: { ...base, stage: "verify" }, actions: [...comment, ...dispatch, { type: "wait", seconds: PENDING_WAIT_S }] };
+  }
+  const input = event.input ?? "";
+  const evidence = { boardEvidenceRun: true };
+  const step = base.boardWait && boardAllSuccess(base.boardWait) ? run(base, "fix", { fixInput: input }, { conflictRound: false, ...evidence, pendingFixInput: input }) : toFix(base, input, evidence);
+  return { state: step.state, actions: [...comment, ...step.actions] };
 }
 
 /** Spec 352 AC-1: adds a completed, successful review of the active head to its evidence. */
@@ -1539,6 +1579,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "verify":
       if (event.type === "checks") return verifyChecks(state, event, bounds);
+      if (event.type === "board") return boardStep(state, event, bounds);
       if (event.type === "readiness_failed") return readinessFailed(state, event);
       if (event.type === "draft_cleared") return draftCleared(state);
       // Spec 352 AC-5: synchronization saw another head; it is bound, and verified, before anything else.
