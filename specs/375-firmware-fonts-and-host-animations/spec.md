@@ -363,7 +363,7 @@ full-panel layer, under `spike-load`'s conditions)
   may have (32,768 pixels). The empty text of z 3 is the cost of a call that
   draws no glyph. A static test asserts each of these facts against
   `spike.json`, as spec 191 AC-1's does.
-- AC-13. **Two measurement runs.** On the implementation's branch, once
+- AC-13. Amended by [406-chain-waits-for-board-runs](../406-chain-waits-for-board-runs/spec.md) AC-11, applying once 406 is built: the stage returns C with a `board_runs` request, the scheduler dispatches and awaits the three additional runs, a later evidence-only fix run records them, and the set is repeated only when a measured input differs between C and the head. **Two measurement runs.** On the implementation's branch, once
   AC-1 to AC-12 are in place and the `hil` check has passed on that commit,
   the implement stage freezes C and dispatches two flashing runs of the
   `hil` workflow in the default mode with no budget input, one with scene
@@ -658,7 +658,7 @@ these firmware settings.
   and ELF section/symbols, inside the same container after linking, and
   AC-5's fit; ESP-IDF's own size check fails an image larger than the
   partition.
-- **On the board**: the `hil` check of the pull request's head concludes
+- **On the board**: Amended by [406-chain-waits-for-board-runs](../406-chain-waits-for-board-runs/spec.md) AC-11, applying once 406 is built: the scheduler, not the implement or fix stage, dispatches and awaits the two runs of AC-13 and the `aot` run, and the evidence run records them. the `hil` check of the pull request's head concludes
   `success` with `golden-frames`, `spike-load` and the existing relay tests
   passed with constants in flash (AC-4, AC-10, AC-14); it is among the
   conclusions the review is handed. Before that final evidence-only head,
