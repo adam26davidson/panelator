@@ -284,6 +284,14 @@ describe("specScopeGate (AC-21, AC-22)", () => {
     expect(specScopeGate([SPEC, "docs/delivery-system-design.md"], SPEC, TOP, before, before, true)).toEqual({ ok: true });
     expect(specScopeGate(["docs/charter.md"], SPEC, TOP, before, before, true).ok).toBe(false);
   });
+  it("allows docs/design-tree.md only while recording a product answer (spec 397 AC-2)", () => {
+    const tree = "docs/design-tree.md";
+    expect(specScopeGate([SPEC, tree], SPEC, TOP, before, before, true)).toEqual({ ok: true });
+    expect(specScopeGate([SPEC, tree], SPEC, TOP, before, before, false)).toEqual({ ok: false, violations: [`${tree}: outside spec PR scope`] });
+    const charter = { ok: false, violations: ["docs/charter.md: the charter is never changed by a spec PR"] };
+    expect(specScopeGate(["docs/charter.md"], SPEC, TOP, before, before, true)).toEqual(charter);
+    expect(specScopeGate(["docs/charter.md"], SPEC, TOP, before, before, false)).toEqual(charter);
+  });
   describe("another spec's spec.md (spec 039 AC-1 to AC-3)", () => {
     const S006 = "specs/006-no-human-stops/spec.md";
     const gate = (files: string[], text: string) => specScopeGate(files, SPEC, TOP, before, childrenOnly, false, text);

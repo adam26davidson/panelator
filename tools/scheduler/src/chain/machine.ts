@@ -1322,7 +1322,9 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
       return { state: next.state, actions: [...close, ...next.actions] };
     }
     if (s.track === "spec") {
-      return toFix(s, `Record the maintainer's decision in this spec PR, marked ${marks}, then apply it:\n${decision}`);
+      // Spec 397 AC-4: a product answer also gets its design-tree entry in this spec PR.
+      const entry = recordKind === "product" ? `, and add its entry under "## Later decisions" in docs/design-tree.md (the question, the options offered, the decision with the same mark, and why)` : "";
+      return toFix(s, `Record the maintainer's decision in this spec PR, marked ${marks}${entry}, then apply it:\n${decision}`);
     }
     if (recordKind === "product") return toSpec({ ...s, parkedPr: s.pr, pr: null }, "record");
     return toFix(s, `Record the maintainer's decision as an ADR under docs/decisions/, marked ${marks}, then apply it:\n${decision}`, { recordAnswer: true });
