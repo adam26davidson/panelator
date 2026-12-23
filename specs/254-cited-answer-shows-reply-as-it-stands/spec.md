@@ -58,6 +58,8 @@ verifies a citation (spec 006 AC-10, spec 145 AC-6).
 
 ## 2. Out of scope
 
+> Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-1: for an answer given on another issue that the chain's issue body names, the reply comment read from GitHub decides whether the id is verified, and the question check's line for it may carry the reply as it stands.
+
 - Which ids are verified. Nothing read from GitHub makes an id verified or
   unverified; the rule of spec 006 AC-10 as extended by spec 145 stands.
 - Rewriting the questions log. The `answered` entry keeps the answer as the
@@ -126,7 +128,7 @@ below means that line, unchanged. `<maintainer>` is `cfg.maintainer`.
   In none of these cases does the review fail, wait or retry: the line is
   written and the review runs.
 
-- AC-4. **Verification is unchanged.** Given the cases of spec 006 AC-10 and
+- AC-4. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-3: `citedAnswer` reads the reply comment of an answer the issue's body names, and that read decides whether the id is verified. **Verification is unchanged.** Given the cases of spec 006 AC-10 and
   spec 145 AC-3 and AC-4, then each id is listed verified or not exactly as
   today, whatever GitHub returns for its reply comment. `citedAnswer` reads
   nothing from GitHub, and `verifiedDecisionFiles` is unchanged.

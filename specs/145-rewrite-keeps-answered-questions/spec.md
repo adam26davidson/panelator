@@ -172,7 +172,7 @@ already does. It does not mark AC-10 or change `specs/006-no-human-stops/spec.md
   `#101: verified (asked on #103; rewritten as #200). Question: …`. An answer
   on the chain's own issue keeps today's line,
   `#<id>: verified. Question: <question>. Answer: <answer>`, unchanged.
-- AC-4. **Everything else stays unverified.** Given the chain's issue is #7,
+- AC-4. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-1: an id answered on an issue outside the lineage is verified when the chain's issue body names it and the maintainer's reply stands. **Everything else stays unverified.** Given the chain's issue is #7,
   then each of these cited ids is listed as
   `#<id>: NOT verified; treat as no citation`, as today:
   - an id with no log entry, or only a `sent` entry;
@@ -190,7 +190,7 @@ already does. It does not mark AC-10 or change `specs/006-no-human-stops/spec.md
   the answer was on an unrelated issue, or only `sent`, or not logged, then
   the fix fails with `docs/decisions/<file>: outside plan file scope`, as
   today.
-- AC-6. **One rule in one place.** Both `answeredQuestions` and
+- AC-6. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-3: the one function is also given the issue's body and reads a named answer's reply comment from GitHub. **One rule in one place.** Both `answeredQuestions` and
   `verifiedDecisionFiles` decide verification through the same function, which
   reads `findings/triage.jsonl` and `questions/log.jsonl` through the
   scheduler's existing readers and writes nothing.
