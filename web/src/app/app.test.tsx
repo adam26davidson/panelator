@@ -186,7 +186,7 @@ const SIGNED_IN: Record<string, Handler> = {
   }),
 };
 
-/** Serves `routes` with the account signed in (spec 241 AC-2) unless a route says otherwise; account reads are counted, not listed. */
+/** Serves `routes` with the account signed in (spec 241 AC-2) unless a route says otherwise; account reads are counted, not listed, and the reports reads are neither. */
 function serve(routes: Record<string, Handler>) {
   requests = [];
   accountReads = 0;
@@ -197,6 +197,8 @@ function serve(routes: Record<string, Handler>) {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(init.body as string) : undefined;
       if (method === "GET" && path === "/api/v0/account") accountReads += 1;
+      // The reports reads of the boards page and the editor (spec 382) are no part of what these tests list either.
+      else if (method === "GET" && /^\/api\/v0\/boards\/[^/]+\/reports$/.test(path)) undefined;
       else requests.push({ method, path, ...(body === undefined ? {} : { body }) });
       const handler = routes[`${method} ${path}`];
       return handler
@@ -243,6 +245,32 @@ describe("the boards page (AC-5)", () => {
     serve({ "GET /api/v0/boards": json(200, { boards: [BOARD] }) });
     await userEvent.click(screen.getByRole("button", { name: "Load again" }));
     expect(await screen.findByRole("link", { name: "kitchen" })).toBeTruthy();
+  });
+});
+
+describe("the boards page and the widgets a board stopped (spec 382 AC-14)", () => {
+  const error = (placement: string) => ({ error: "trap", placement, detail: "", reported_at: "2026-12-13T08:00:00Z" });
+  const reports = (n: number) => json(200, { errors: Array.from({ length: n }, (_, i) => error(`p${i}`)), logs: [] });
+  const two = {
+    "GET /api/v0/boards": json(200, {
+      boards: [BOARD, { ...BOARD, id: "b2", name: "hall", connected: false }],
+    }),
+  };
+  it("says how many widgets a board stopped, for one and for three, offline or not, with the link as it was", async () => {
+    serve({ ...two, "GET /api/v0/boards/b1/reports": reports(1), "GET /api/v0/boards/b2/reports": reports(3) });
+    await renderApp(createAppRouter, "/boards");
+    expect(await screen.findByText("Stopped 1 widget")).toBeTruthy();
+    expect(await screen.findByText("Stopped 3 widgets")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "kitchen" }).getAttribute("href")).toBe("/boards/b1");
+    expect(screen.getByRole("link", { name: "hall" }).getAttribute("href")).toBe("/boards/b2");
+  });
+  it("leaves the entry as it was for none, and for a read that failed, and does not fail the list", async () => {
+    serve({ ...two, "GET /api/v0/boards/b1/reports": reports(0) });
+    await renderApp(createAppRouter, "/boards");
+    expect(await screen.findByText("2 boards")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(/^Stopped/)).toBeNull());
+    expect(screen.queryByText("The boards could not be loaded")).toBeNull();
+    expect(screen.queryByText(/Could not check for changes/)).toBeNull();
   });
 });
 
@@ -803,6 +831,18 @@ describe("board settings and the factory reset (AC-10 to AC-12)", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/boards"));
     expect(resets()).toHaveLength(1);
     expect(await screen.findByText("kitchen was reset")).toBeTruthy();
+  });
+  it("drops the board's reports with the other caches after a reset, and after a not_found (spec 382 AC-15)", async () => {
+    for (const reset of [json(200, { sent: true }), json(404, { error: "not_found", message: "x" })]) {
+      serve({ "GET /api/v0/boards/b1": json(200, BOARD), ...BOARDS, "POST /api/v0/boards/b1/factory-reset": reset });
+      const { queryClient, unmount } = await renderApp(createAppRouter, "/boards/b1/settings");
+      queryClient.setQueryData(["reports", "b1"], { errors: [], logs: [] });
+      await userEvent.type(await openDialog(), "kitchen");
+      await userEvent.click(screen.getByRole("button", { name: "Factory reset" }));
+      await waitFor(() => expect(queryClient.getQueryData(["reports", "b1"])).toBeUndefined());
+      expect(resets()).toHaveLength(1);
+      unmount();
+    }
   });
   it("says offline for sent false, and gone for not_found", async () => {
     serve({
