@@ -669,7 +669,7 @@ and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
   them): over the cap, then a scale down inside the window, gives two delivered `aws-forecast`
   notices, the over-cap one and the recovery, and a further `judge` with no
   change of state sends nothing.
-- AC-8. **Infra health gets the ledger and the alarm.**
+- AC-8. Amended by [396-aws-cost-pull-records-services](../396-aws-cost-pull-records-services/spec.md) AC-6: the finding for a cost the ledger cannot explain also lists the services of `aws.cost.by_service` and says which of them no open reservation names. **Infra health gets the ledger and the alarm.**
   `agents/standing/infra-health.md` (spec 064 AC-5) gains `credentials:
   [aws-sso]` (spec 030 AC-2's optional key; the shim exists per spec 030
   AC-3, and the agent, which reads only, spawns nothing) and `aws_scale` in

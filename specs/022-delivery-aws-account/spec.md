@@ -135,7 +135,7 @@ the open reservations in the ledger (AC-6).
 
 **The daily pull and the forecast** (design section 8)
 
-- AC-4. Amended by [050-infra-alarm-kind-and-aws-cap-zero](../050-infra-alarm-kind-and-aws-cap-zero/spec.md) AC-5: while the cap is 0 the scheduled pull is skipped and only the identity check runs (AC-6 for a forced pull). **Actual spend is pulled once a day and recorded.** Given AWS on and
+- AC-4. Amended by [396-aws-cost-pull-records-services](../396-aws-cost-pull-records-services/spec.md) AC-1: the call is grouped by service, `actual_usd` is the sum of the groups over every page (AC-2, AC-3 there), and the record and the event gain `by_service` (AC-4 there). Amended by [050-infra-alarm-kind-and-aws-cap-zero](../050-infra-alarm-kind-and-aws-cap-zero/spec.md) AC-5: while the cap is 0 the scheduled pull is skipped and only the identity check runs (AC-6 for a forced pull). **Actual spend is pulled once a day and recorded.** Given AWS on and
   the last successful pull older than `pull_interval_h` (or none yet), then
   the tick runs `aws ce get-cost-and-usage` for the current month at
   `MONTHLY` granularity, metric `UnblendedCost`, filtered to the configured
