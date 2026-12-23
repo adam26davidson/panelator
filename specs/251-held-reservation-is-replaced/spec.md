@@ -119,7 +119,7 @@ the service loop where a pause and a resume are named.
   kind's reservation is null, then spec 065 AC-1 and AC-2 and spec 071 AC-1
   apply to it unchanged. Given a read fails, then nothing is reserved or
   replaced and the run is postponed as spec 065 AC-1 says.
-- AC-3. **The run gets the new number and the result is checked against
+- AC-3. Amended by [400-resumed-spec-prompt-carries-reservations](../400-resumed-spec-prompt-carries-reservations/spec.md) AC-1: the answered session's short continuation explicitly carries the current reservations and the earlier-work move instruction. **The run gets the new number and the result is checked against
   it.** Given AC-2 replaced `reserved.spec` from 65 with 67, when the spec
   run starts, then its input and prompt have `spec_number: "067"`. Given its
   result's `spec_path` is `specs/065-*/spec.md`, then the run fails with
@@ -141,7 +141,7 @@ the service loop where a pause and a resume are named.
   `agents/stages/implement.md` and `agents/stages/fix.md`, which are given
   `{{adr_number}}`, then each says the same of an ADR the branch already has
   under another number.
-- AC-5. **The paused chain, end to end.** A test drives this world: `main`
+- AC-5. Amended by [400-resumed-spec-prompt-carries-reservations](../400-resumed-spec-prompt-carries-reservations/spec.md) AC-3: the resumed stage derives its destination from the delivered prompt and one gate-accepted post-answer run advances without a rescue. **The paused chain, end to end.** A test drives this world: `main`
   ends at `specs/064-*`; chain A (issue 7) runs its spec stage with no
   `Spec:` line, is given `"065"` and returns a question, so the service
   loop pauses it (the claim is removed and the paused record holds
