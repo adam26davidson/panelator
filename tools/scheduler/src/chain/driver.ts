@@ -67,7 +67,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
+import { MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
@@ -2336,15 +2336,29 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
 }
 
 /** Spec 060 AC-1: the required checks failed on origin/main's head; a read that fails is logged and blocks nothing. */
-async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: string; failed: string[] }> {
+async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: string; failed: string[]; pending: string[]; stale: string[] }> {
   const sha = await originMain(deps);
   try {
     const summary = await deps.gh.checks(sha, deps.cfg.required_checks);
     await recordChecks(deps.paths, deps.now(), { sha }, summary);
-    return { sha, failed: summary.failed.map((f) => f.name) };
+    const failed = summary.failed.map((f) => f.name);
+    // Spec 398 AC-1: which required checks have a run in progress on main's head, and which have a result there older than a day.
+    const names = deps.cfg.required_checks.length ? deps.cfg.required_checks : [...new Set(summary.runs.map((r) => r.name))];
+    const pending: string[] = [];
+    const stale: string[] = [];
+    const nowMs = deps.now().getTime();
+    for (const n of names) {
+      const runs = summary.runs.filter((r) => r.name === n);
+      if (runs.length === 0) continue;
+      if (runs.some((r) => r.status !== "completed")) { pending.push(n); continue; }
+      if (failed.includes(n)) continue;
+      const times = runs.map((r) => Date.parse(r.completed_at ?? "")).filter((t) => !Number.isNaN(t));
+      if (times.length > 0 && nowMs - Math.max(...times) > MAIN_CHECK_STALE_S * 1000) stale.push(n);
+    }
+    return { sha, failed, pending, stale };
   } catch (e) {
     deps.log({ kind: "main-checks-unknown", issue, error: (e as Error).message });
-    return { sha, failed: [] };
+    return { sha, failed: [], pending: [], stale: [] };
   }
 }
 
@@ -2362,7 +2376,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
-  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
+  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null }) : null;
   if (gate && "behind" in gate) {
     deps.log({ kind: "hil-workflow-behind", issue: claim.issue, pr: pr.number, path: gate.path, main_sha: gate.main_sha });
     return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
@@ -2378,7 +2392,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     if (error !== null) refused = ` (its last result needs a re-run of workflow run ${run_id}, which was refused: ${error.split("\n")[0]})`;
   }
   if (summary.status !== "failed" && gate?.hil === "failed") {
-    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: null };
+    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id };
   }
   if (summary.status === "failed") {
     const first = summary.failed[0];
@@ -2699,6 +2713,37 @@ async function rerunCheck(deps: DriverDeps, claim: Claim, id: number): Promise<v
   }
 }
 
+/** Spec 398 AC-6: re-runs main's workflow run once for a check whose result there is old. Never throws, never re-runs failed jobs. */
+async function retestMain(deps: DriverDeps, claim: Claim, check: string, sha: string): Promise<void> {
+  const issue = claim.issue;
+  const refuse = (reason: string, extra: Record<string, unknown> = {}) => deps.log({ kind: "main-retest-refused", issue, sha, check, ...extra, reason });
+  try {
+    if ((await originMain(deps)) !== sha) { refuse("main moved"); return; }
+    const summary = await deps.gh.checks(sha, deps.cfg.required_checks);
+    const runs = summary.runs.filter((r) => r.name === check);
+    if (runs.some((r) => r.status !== "completed")) { refuse("already running"); return; }
+    let best: { runId: number; at: number } | null = null;
+    for (const r of runs) {
+      const runId = workflowRunId(r.details_url);
+      if (runId === null) continue;
+      const parsed = Date.parse(r.completed_at ?? "");
+      const at = Number.isNaN(parsed) ? -Infinity : parsed;
+      if (best === null || at > best.at) best = { runId, at };
+    }
+    if (best === null) { refuse("no workflow run in details_url"); return; }
+    try {
+      await deps.gh.rerunWorkflowRun(best.runId);
+      deps.log({ kind: "main-retest", issue, sha, check, run_id: best.runId });
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (status === 403 || status === 404 || status === 409 || status === 422) refuse("not re-runnable", { run_id: best.runId });
+      else deps.log({ kind: "main-retest-error", issue, sha, check, error: (e as Error).message });
+    }
+  } catch (e) {
+    deps.log({ kind: "main-retest-error", issue, sha, check, error: (e as Error).message });
+  }
+}
+
 /** Spec 229 AC-2: why the chain blocked, on which check, and what ends the block. */
 function blockStartedPayload(state: ChainState, a: Extract<Action, { type: "block" }>): Record<string, unknown> {
   const c = a.condition;
@@ -2771,7 +2816,7 @@ async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?
  * Spec 361 AC-1: asks GitHub for the re-run and records its acceptance; returns the refusal's message, or null. The write is
  * outside the catch: a failed state write is not a refusal.
  */
-async function askRerun(deps: DriverDeps, claim: Claim, head: string, rerun: HilRerun, cause?: "rig" | "stale"): Promise<string | null> {
+async function askRerun(deps: DriverDeps, claim: Claim, head: string, rerun: HilRerun, cause?: "rig" | "stale" | "judged"): Promise<string | null> {
   try {
     await deps.gh.rerunWorkflowRun(rerun.run_id);
   } catch (e) {
@@ -3016,6 +3061,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         break;
       case "rerun_check":
         await rerunCheck(deps, claim, a.id);
+        break;
+      case "retest_main":
+        await retestMain(deps, claim, a.check, a.sha);
         break;
       case "rebase_push": {
         const r = await rebasePush(deps, claim);

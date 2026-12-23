@@ -47,6 +47,8 @@ export interface CheckRun {
   conclusion: string | null;
   /** The URL of the workflow run's job (spec 101 AC-2); null when the API omits it. */
   details_url: string | null;
+  /** Spec 398 AC-2: when the run completed; null when the API gives none. Optional so existing literals stay as they are. */
+  completed_at?: string | null;
 }
 
 /** Spec 070: one HIL check run with its output. */

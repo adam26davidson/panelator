@@ -697,3 +697,74 @@ describe("end to end: a limited or unstarted run costs the chain nothing (spec 3
     expect(w.mergeRequests).toEqual([9]);
   }, 180_000);
 });
+
+describe("end to end: a stale result on main is re-tested before the PR's failed jobs are re-run (spec 398 AC-7)", () => {
+  const FAILED = { status: "completed", conclusion: "failure" };
+  const GREEN = { status: "completed", conclusion: "success" };
+  const blockedRecord = (w: ChainWorld): BlockedRecord | null => (existsSync(join(w.paths.blocked, "7.json")) ? JSON.parse(readFileSync(join(w.paths.blocked, "7.json"), "utf8")) : null);
+  const specFiles = { "specs/010-thing/spec.md": specOf() };
+  const MAIN_RUN = 600;
+  /** A spec-track chain whose PR's `test` failed while the one `test` run on main's head is green and 48 hours old. */
+  const staleWorld = async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    let bad = "";
+    const spec = a.spec(12, specFiles);
+    w = await chainWorld({
+      files: repoFiles({ spec: null }),
+      results: { plan: [PLAN], review: [APPROVE, APPROVE], spec: [(run: StageRun) => { const r = spec(run); bad = r.head_sha; return r; }], fix: [OUT_OF_SCOPE()], implement: [a.implement(13, { "a.txt": "pr 13\n" })] },
+    });
+    const mainSha = git(w.pair.origin, "rev-parse", "main").trim();
+    const old = () => new Date(Date.now() - 48 * 3_600_000).toISOString();
+    const mainReports = (r: { status: string; conclusion: string | null; completed_at?: string | null }) =>
+      w.setChecks((sha) => (sha === bad ? FAILED : sha === mainSha ? r : GREEN));
+    w.setMainRun(77, MAIN_RUN);
+    mainReports({ ...GREEN, completed_at: old() });
+    return { w, mainSha, mainReports, old };
+  };
+
+  it("one re-run of main's run, a wait while it runs, and a block on main_green with no fix when it fails", async () => {
+    const { w, mainSha, mainReports } = await staleWorld();
+    await w.tick();
+    expect(w.adapter.ran).toEqual(["spec"]);
+    expect(w.reruns).toEqual([MAIN_RUN]);
+    expect(w.rerunFailedJobs).toEqual([]);
+    expect(w.writes().filter((x) => x.includes("rerun-failed-jobs"))).toEqual([]);
+    expect((await listClaims(w.paths))[0].state).toMatchObject({ stage: "verify", mainRetest: { asked: mainSha } });
+
+    mainReports({ status: "in_progress", conclusion: null });
+    await w.tick();
+    expect(w.reruns).toEqual([MAIN_RUN]);
+    expect(w.rerunFailedJobs).toEqual([]);
+    expect(w.adapter.ran).toEqual(["spec"]);
+
+    mainReports({ ...FAILED, completed_at: new Date().toISOString() });
+    await w.tick();
+    expect(w.adapter.ran).toEqual(["spec"]);
+    expect(w.rerunFailedJobs).toEqual([]);
+    expect(w.reruns).toEqual([MAIN_RUN]);
+    expect(blockedRecord(w)).toMatchObject({ condition: { kind: "main_green", check: "test" }, state: { fixes: 0 } });
+  }, 120_000);
+
+  it("main's re-run green: the PR's failed jobs are re-run once, and main's run is not", async () => {
+    const { w, mainReports } = await staleWorld();
+    await w.tick();
+    expect(w.reruns).toEqual([MAIN_RUN]);
+    mainReports({ ...GREEN, completed_at: new Date().toISOString() });
+    await w.tick();
+    expect(w.rerunFailedJobs).toEqual([500]);
+    expect(w.reruns).toEqual([MAIN_RUN]);
+    expect(w.adapter.ran).toEqual(["spec"]);
+  }, 120_000);
+
+  it("main's run refused with 403: logged, the PR's failed jobs are re-run next, and main's rerun URL is requested once in all", async () => {
+    const { w } = await staleWorld();
+    w.setRerunStatus(403);
+    await w.tick();
+    expect(w.logs.filter((r) => r.kind === "main-retest-refused")).toEqual([expect.objectContaining({ reason: "not re-runnable", check: "test", run_id: MAIN_RUN })]);
+    await w.tick();
+    expect(w.rerunFailedJobs).toEqual([500]);
+    expect(w.reruns).toEqual([MAIN_RUN]);
+    expect(w.logs.filter((r) => r.kind === "error")).toEqual([]);
+  }, 120_000);
+});

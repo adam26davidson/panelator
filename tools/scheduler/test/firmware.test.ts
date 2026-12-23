@@ -5,7 +5,7 @@ import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
 import { firmwareHold } from "../src/firmware/tick.ts";
-import { failureLines, parseHil, readHilReads, recordRerun, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
+import { failedTests, failureLines, parseHil, readHilReads, recordRerun, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
 import { criteria } from "../src/firmware/promote.ts";
 import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
 import { defaultConfigPath, loadConfig } from "../src/config.ts";
@@ -126,6 +126,16 @@ describe("the board (spec 070 AC-4)", () => {
         if (!absentLater && !absentFirst) expect(evs(p).includes('"to":"absent"')).toBe(false);
       }
     }
+  });
+});
+
+describe("failed test names (spec 405 AC-4)", () => {
+  it("joins the failed tests in order, and is null for none or an invalid output", () => {
+    const t = (name: string, status: "pass" | "fail") => ({ name, status, duration_ms: 1 });
+    const r: HilResult = { ...hilResult("fail"), tests: [t("a", "fail"), t("m", "pass"), t("b", "fail")] };
+    expect(failedTests(parseHil(JSON.stringify(r)))).toBe("a, b");
+    expect(failedTests(parseHil(JSON.stringify({ ...r, tests: [t("m", "pass")] })))).toBeNull();
+    expect(failedTests(parseHil("{}"))).toBeNull();
   });
 });
 
