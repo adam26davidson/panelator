@@ -183,6 +183,8 @@ export async function chainWorld(opts: {
   freeSpace?: (path: string) => Promise<FreeSpace>;
   /** Spec 065 AC-7: a second open issue (#8) with this body, and how many chains the loop may run at once. */
   second?: { body: string };
+  /** Spec 391: independently controlled prerequisite issues, assigned so intake leaves them alone. */
+  predecessors?: { number: number; title: string; body?: string; state?: "open" | "closed"; labels?: string[] }[];
   slots?: number;
   /** Spec 100: the host probe's answer as a function of the tick count (1 for the first): its cause, or null when the host can work. Passing when unset. */
   host?: (tick: number) => string | null | Promise<string | null>;
@@ -201,6 +203,11 @@ export async function chainWorld(opts: {
   // A rescue model distinct from every stage model, so a run shows whether it was the rescue (AC-1).
   const labels = new Set(opts.labels ?? ["validated", "class:product"]);
   // Spec 126 AC-6: #8 has its own labels, so what a claim or a block puts on #7 does not make #8 ineligible.
+  const predecessors = new Map((opts.predecessors ?? []).map((p) => [p.number, { ...p, state: p.state ?? "open", labels: new Set(p.labels ?? []) }]));
+  const predecessorIssue = (p: (typeof predecessors extends Map<number, infer P> ? P : never)) => ({
+    number: p.number, title: p.title, body: p.body ?? "", state: p.state, labels: [...p.labels].map((name) => ({ name })),
+    user: { login: BOT, type: "Bot" }, assignees: [{ login: cfg.maintainer }], created_at: "2026-10-01T00:00:00Z",
+  });
   const secondLabels = new Set(labels);
   const labelsOf = (n: string) => (n === "7" ? labels : n === "8" ? secondLabels : null);
   const labelLog: string[] = [];
@@ -221,6 +228,7 @@ export async function chainWorld(opts: {
   let issueBody = opts.issueBody ?? "Spec: specs/010-thing/spec.md";
   let issueOpen = true;
   let secondBody = opts.second?.body ?? "";
+  let secondOpen = true;
   let nextId = 100;
   // Spec 031: issues the children scan created, in order; the first becomes #7 when `issueFromScan`, the rest are #8 and up.
   let issue7Exists = !opts.issueFromScan;
@@ -230,8 +238,9 @@ export async function chainWorld(opts: {
   const listing = (state: string) => {
     const seven = issue7Exists && (state === "all" || (state === "open") === issueOpen) ? [issue()] : [];
     const others = state === "closed" ? [] : otherIssues().map((f) => ({ number: f.number, title: f.title, body: f.body, user: { login: f.author, type: "Bot" }, labels: f.labels.map((name) => ({ name })), created_at: "2026-10-01T00:00:00Z", state: "open" }));
-    const second = opts.second && state !== "closed" ? [secondIssue()] : [];
-    return [...seven, ...second, ...others];
+    const second = opts.second && (state === "all" || (state === "open") === secondOpen) ? [secondIssue()] : [];
+    const before = [...predecessors.values()].filter((p) => state === "all" || p.state === state).map(predecessorIssue);
+    return [...seven, ...second, ...others, ...before];
   };
 
   const originRef = (branch: string): string | null => {
@@ -248,7 +257,7 @@ export async function chainWorld(opts: {
     created_at: "2026-10-01T00:00:00Z", updated_at: new Date().toISOString(),
   });
   const secondIssue = () => ({
-    number: 8, title: "Other thing", body: secondBody, user: { login: BOT, type: "Bot" }, labels: [...secondLabels].map((name) => ({ name })), state: "open",
+    number: 8, title: "Other thing", body: secondBody, user: { login: BOT, type: "Bot" }, labels: [...secondLabels].map((name) => ({ name })), state: secondOpen ? "open" : "closed",
     created_at: "2026-10-01T00:00:00Z", updated_at: new Date().toISOString(),
   });
   const logLabel = (n: number, entry: string) => labelLog.push(n === 7 ? entry : `#${n} ${entry}`);
@@ -272,6 +281,10 @@ export async function chainWorld(opts: {
     { method: "PATCH", path: /^\/repos\/o\/r\/issues\/8$/, reply: (_m, b) => { const u = b as { body?: string }; if (u.body !== undefined) secondBody = u.body; return { body: secondIssue() }; } },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: issue() }) },
     { method: "PATCH", path: /^\/repos\/o\/r\/issues\/7$/, reply: (_m, b) => { const u = b as { body?: string; state?: string }; if (u.body !== undefined) issueBody = u.body; if (u.state === "closed") issueOpen = false; return { body: issue() }; } },
+    { method: "GET", path: /^\/repos\/o\/r\/issues\/(\d+)$/, reply: (m) => {
+      const p = predecessors.get(Number(m[1]));
+      return p ? { body: predecessorIssue(p) } : { status: 404, body: { message: "Not Found" } };
+    } },
     {
       method: "POST", path: /^\/repos\/o\/r\/issues\/(\d+)\/labels$/, reply: (m, b) => {
         for (const l of (b as { labels: string[] }).labels) {
@@ -344,6 +357,7 @@ export async function chainWorld(opts: {
         Object.assign(pr, { sha, state: "closed", merged: true });
         // The issue PR's "Closes #7" closes the issue; a spec PR closes nothing (AC-21).
         if (pr.head === "issue-7") issueOpen = false;
+        if (pr.head === "issue-8") secondOpen = false;
         return { body: { merged: true, message: "ok" } };
       },
     },
@@ -420,6 +434,13 @@ export async function chainWorld(opts: {
     get issueOpen() { return issueOpen; },
     get issueBody() { return issueBody; },
     get secondBody() { return secondBody; },
+    /** Spec 391: a predecessor closes independently of this world's own implementation PR. */
+    closePredecessor(n: number, abandoned = false) {
+      const p = predecessors.get(n);
+      if (!p) throw new Error(`unknown predecessor ${n}`);
+      p.state = "closed";
+      if (abandoned) p.labels.add("abandoned");
+    },
     /** One tick, then wait for the chains it started to stop (ended, paused or waiting). */
     async tick() {
       ticks++;
