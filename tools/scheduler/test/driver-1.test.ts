@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Adapter, StageRun } from "../src/adapters/types.ts";
-import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
+import { descriptionFixText, initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
 import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, launchOutlook, step, type DriverDeps } from "../src/chain/driver.ts";
 import { agentsDir } from "../src/config.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
@@ -2022,6 +2022,30 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
   });
 });
 describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
+  describe("spec 389: a fix result's description is checked", () => {
+    const bad = "Refs #7\n\nResolves #490's review finding";
+    const reason = "it holds a closing keyword before an issue reference: `Resolves #490`";
+    it("sends a spec PR whose description closes an issue back to the fix stage", async () => {
+      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: sha, body: bad } } }), onSpec7);
+      const c = at(env.claim, { stage: "fix", track: "spec", pr: { number: 12, head_sha: "0".repeat(40) }, fixes: 0, pendingFixInput: "Review requested changes" });
+      await writeClaim(env.paths, c);
+      const s = (await step(env.deps, c)).claim.state;
+      expect(s).toMatchObject({ stage: "fix", fixes: 1, pr: { number: 12, head_sha: env.sha } });
+      expect(s.pendingFixInput).toBe(descriptionFixText(12, reason));
+      expect(s.history).toContain(`fix: the description of PR #12 fails its check: ${reason}`);
+      expect(s.history.some((h) => h.includes("failed:"))).toBe(false);
+    }, 60_000);
+
+    it("leaves an issue-track fix's description alone", async () => {
+      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "issue-7", head: sha, body: "Fixes #3" } } }));
+      const c = at(env.claim, { stage: "fix", track: "issue", plan: plan as never, pr: { number: 12, head_sha: "0".repeat(40) }, fixes: 0, pendingFixInput: "Review requested changes" });
+      await writeClaim(env.paths, c);
+      const s = (await step(env.deps, c)).claim.state;
+      expect(s.stage).toBe("verify");
+      expect(s.history.some((h) => h.includes("the description of PR"))).toBe(false);
+    }, 60_000);
+  });
+
   it("fails a spec-PR fix that records a product answer without its mark (AC-18)", async () => {
     const { deps, claim, paths, sha } = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: sha } } }), onSpec7);
     const c = at(claim, { stage: "fix", track: "spec", pr: { number: 12, head_sha: sha }, answer: "keep it local", answerQuestionId: 555, answerQuestionIds: [555], answerKind: "product", recordIds: [555], recordKind: "product", pendingFixInput: "Record the decision." });
@@ -2266,8 +2290,23 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       expect(r.claim.state.pendingFixInput).toContain("docs/x.md: outside design PR scope");
     }, 60_000);
 
+    it("sends a design PR whose description lacks Refs back to the fix stage; one that has it goes to verify (spec 389)", async () => {
+      for (const body of ["The design", "Refs #7"]) {
+        const env = await setup(() => ({ fix: [(run: StageRun) => ({ head_sha: head(run.worktree), addressed: [0] })] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "design-7", head: sha, body } } }), onDesign7, uiFiles);
+        const c = at(env.claim, { stage: "fix", track: "design", pr: { number: 12, head_sha: env.sha }, fixes: 0, pendingFixInput: "Review requested changes" });
+        await writeClaim(env.paths, c);
+        const s = (await step(env.deps, c)).claim.state;
+        if (body === "Refs #7") { expect(s.stage).toBe("verify"); continue; }
+        const reason = "it does not start with `Refs #7`";
+        expect(s).toMatchObject({ stage: "fix", fixes: 1 });
+        expect(s.pendingFixInput).toBe(descriptionFixText(12, reason));
+        expect(s.history).toContain(`fix: the description of PR #12 fails its check: ${reason}`);
+        expect(s.history.some((h) => h.includes("failed:"))).toBe(false);
+      }
+    }, 120_000);
+
     it("runs the fix on the design PR under the design profile and the design stage's model (AC-3)", async () => {
-      const env = await setup(() => ({ fix: [(run: StageRun) => ({ head_sha: head(run.worktree), addressed: [0] })] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "design-7", head: sha } } }), onDesign7, uiFiles);
+      const env = await setup(() => ({ fix: [(run: StageRun) => ({ head_sha: head(run.worktree), addressed: [0] })] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "design-7", head: sha, body: "Refs #7" } } }), onDesign7, uiFiles);
       const c = at(env.claim, { stage: "fix", track: "design", pr: { number: 12, head_sha: env.sha }, pendingFixInput: "Review requested changes" });
       await writeClaim(env.paths, c);
       await step(env.deps, c);
