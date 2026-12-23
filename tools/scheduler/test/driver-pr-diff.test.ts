@@ -1,5 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { transition } from "../src/chain/machine.ts";
@@ -36,6 +38,12 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
     const w = await world();
     await run(w, review(w, state));
     const input = inputOf(w.paths, "7-review-");
+    expect(input.review_tree).toContain(`Bound PR head (remote PR/CI identity): ${w.sha}`);
+    expect(input.review_tree).toContain(`Review worktree HEAD (readable source): ${head(w.claim.worktree)}`);
+    expect(input.review_tree).toContain(`Comparison origin/main (whole diff and file list): ${git(w.claim.worktree, "rev-parse", "origin/main").trim()}`);
+    expect(input.review_tree).toContain("Preparation left HEAD unchanged");
+    expect(input.review_tree).not.toContain("was not pushed");
+    expect(input.pr).toMatchObject({ head_sha: w.sha });
     expect(input.pr_files).toBe(STATUS);
     expect(input.pr_diff_path).toBe(join(runDirOf(w, "7-review-"), "pr.diff"));
     expect(diffIn(w)).toBe(worktreeDiff(w));
@@ -57,7 +65,17 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
     const w = await world(prBehindMain);
     await run(w, review(w));
     expect(head(w.claim.worktree)).not.toBe(w.sha);
-    expect(inputOf(w.paths, "7-review-").pr_files).toBe("A\tfeature.txt\n");
+    const input = inputOf(w.paths, "7-review-");
+    const main = git(w.claim.worktree, "rev-parse", "origin/main").trim();
+    expect(input.review_tree).toContain(`Bound PR head (remote PR/CI identity): ${w.sha}`);
+    expect(input.review_tree).toContain(`Review worktree HEAD (readable source): ${head(w.claim.worktree)}`);
+    expect(input.review_tree).toContain(`Comparison origin/main (whole diff and file list): ${main}`);
+    expect(input.review_tree).toContain(`PR head rebased onto origin/main ${main}`);
+    expect(input.review_tree).toContain("was not pushed");
+    expect(input.pr).toMatchObject({ head_sha: w.sha });
+    expect(git(w.pair.origin, "rev-parse", "refs/heads/issue-7").trim()).toBe(w.sha);
+    expect(readFileSync(join(w.claim.worktree, "main.txt"), "utf8")).toBe("main moved\n");
+    expect(input.pr_files).toBe("A\tfeature.txt\n");
     expect(diffIn(w)).toBe(worktreeDiff(w));
     expect(diffIn(w)).not.toContain("main moved");
   }, 60_000);
@@ -89,17 +107,18 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
   }, 60_000);
 
   it("postpones the review when the diff cannot be read (AC-8)", async () => {
-    const w = await world();
-    const read = w.deps.gh.pullRequest.bind(w.deps.gh);
-    // The description is read directly before the two git commands.
-    w.deps.gh.pullRequest = async (n) => {
-      const pr = await read(n);
-      git(w.claim.worktree, "update-ref", "-d", "refs/remotes/origin/main");
-      return pr;
-    };
+    const w = await world(prBehindMain);
+    const bin = mkdtempSync(join(tmpdir(), "git-shim-"));
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "--name-status" ] && { echo diff-unreadable >&2; exit 128; }; done\nexec ${real} "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
     const logs: Record<string, unknown>[] = [];
     w.deps.log = (l) => { logs.push(l); };
-    const r = await run(w, review(w));
+    const path = process.env.PATH;
+    let r: Awaited<ReturnType<typeof run>>;
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    try { r = await run(w, review(w)); } finally { process.env.PATH = path; }
+    expect(head(w.claim.worktree)).toBe(w.sha);
     expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "review" });
     expect(events.at(-1)).toMatchObject({ type: "stage_failed", postpone: true, reason: expect.stringMatching(/^pr diff: /) });
     expect(logs.at(-1)).toMatchObject({ kind: "transition", event: "stage_failed", status: "waiting" });

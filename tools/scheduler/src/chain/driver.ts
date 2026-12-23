@@ -1492,7 +1492,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   }
   const postponed = async (reason: string, at?: string, quota = true, plan = false): Promise<ChainEvent> => {
     // Spec 015 AC-1: a postponed run leaves no unpushed rebase behind.
-    await undoRebase();
+    await undoRef.fn();
     const until = at ?? await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
     return { type: "stage_failed", stage, reason, postpone: true, until, ...(quota ? { quota: true as const } : {}), ...(plan ? { plan: true as const } : {}) };
   };
@@ -1522,6 +1522,18 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // A resumed review keeps the tree it was prepared with.
   const moved = stage === "review" && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
   if (moved) return { type: "head_moved", head_sha: moved };
+  // Spec 401: pin the comparison commit once, before a fresh review's rebase. Both artifacts below use this
+  // immutable main/worktree pair, even if a fetch elsewhere moves the remote-tracking ref during preparation.
+  const reviewCommit = async (ref: string): Promise<string> => {
+    const sha = (await gitOut(claim.worktree, "rev-parse", "--verify", `${ref}^{commit}`)).trim();
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`invalid review commit for ${ref}`);
+    return sha;
+  };
+  let reviewMain: string | undefined;
+  if (stage === "review" && state.pr && !state.conversation) {
+    try { reviewMain = await reviewCommit("origin/main"); }
+    catch (e) { return postponed(`pr diff: ${(e as Error).message}`, undefined, false); }
+  }
   // Spec 015 AC-1: the head before the driver's own rebase, to go back to when the run ends without a result.
   let beforeRebase: string | null = null;
   // The head the failed check ran on, when this fix's rebase moved it (spec 149 AC-1); the out-of-scope block's base comes from it.
@@ -1536,7 +1548,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const before = await worktreeHead(claim.worktree);
     // Spec 355: the PR's head on origin when the worktree holds commits on top of it, read before the rebase moves HEAD.
     const remote = stage === "fix" ? await keptOn(claim.worktree, `origin/${branchOf(claim.state)}`) : null;
-    const rebase = await rebaseOntoMain(claim.worktree, "origin/main", botIdentity(deps));
+    const rebase = await rebaseOntoMain(claim.worktree, reviewMain ?? "origin/main", botIdentity(deps));
     // Spec 201 AC-4: Children appends the rebase resolved are recorded; the rebase is otherwise any clean one that moved.
     if (rebase.ok && rebase.resolved) deps.log({ kind: "rebase-children-resolved", issue: claim.issue, stage, paths: rebase.resolved });
     if (state.conflictPending) {
@@ -1612,10 +1624,27 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // above may have moved the worktree without pushing.
   let prFiles: string | undefined;
   let prDiff: string | undefined;
+  let reviewTree: string | undefined;
   if (stage === "review" && state.pr && !state.conversation) {
     try {
-      prFiles = await gitOut(claim.worktree, "diff", "--name-status", "origin/main...HEAD");
-      prDiff = await gitOut(claim.worktree, "diff", "origin/main...HEAD");
+      const head = await reviewCommit("HEAD");
+      if (!reviewMain) throw new Error("missing review comparison main");
+      const range = `${reviewMain}...${head}`;
+      prFiles = await gitOut(claim.worktree, "diff", "--name-status", range);
+      prDiff = await gitOut(claim.worktree, "diff", range);
+      const preparation = state.resumeSession
+        ? "Preparation preserved the already prepared worktree for this resumed session; no new rebase was performed. The named origin/main is this run's current comparison reference, not a claim about the base of an earlier rebase."
+        : beforeRebase !== null
+          ? `Preparation made an unpushed rebase: the worktree is the PR head rebased onto origin/main ${reviewMain}. This rebase was not pushed.`
+          : "Preparation left HEAD unchanged; it did not move HEAD by rebasing.";
+      reviewTree = [
+        "Review tree context:",
+        `Bound PR head (remote PR/CI identity): ${state.pr.head_sha}`,
+        `Review worktree HEAD (readable source): ${head}`,
+        `Comparison origin/main (whole diff and file list): ${reviewMain}`,
+        preparation,
+        "The review worktree and the whole supplied diff/file list are the review source. The PR head remains the remote PR/CI identity. A difference explained by this preparation is expected, not itself a PR defect; genuine inconsistencies between this context and the supplied artifacts are still findings. Do not fetch, check out, push, rebase or reconcile commits.",
+      ].join("\n");
     } catch (e) {
       return postponed(`pr diff: ${(e as Error).message}`, undefined, false);
     }
@@ -1662,6 +1691,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (stage === "plan" || stage === "spec") input.sensitive_globs = sensitiveGlobsText(sensitiveGlobs);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
   input.pr_files = prFiles;
+  if (reviewTree !== undefined) input.review_tree = reviewTree;
   // Spec 353 AC-5: the plan of an owed spec change reads what the kept PR holds, on the tree the rebase above left.
   if (stage === "plan" && state.specChange && state.pr) {
     try {
