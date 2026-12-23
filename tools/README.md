@@ -30,10 +30,13 @@ A strong-tier Claude stage that is not independent runs as follows (specs 013, 2
 - A model-scope limit: a stage whose peer is Astra takes Astra first. When Astra is limited, and for any other stage, it takes the Claude fallback model (`quota.model_limit_fallback_model`). When that model is the stage's own or is itself limited, as for a review (`claude-opus-5-5`) under an Opus limit, the stage takes its approved OpenAI peer (`openai/gpt-6.1-sol` for a stage whose peer is Astra). With `quota.model_limit_fallback` off, the stage waits.
 - A session or weekly limit on Claude: the stage's approved OpenAI peer; a stage whose peer is Astra takes `openai/gpt-6.1-sol` when Astra is limited.
 - A session window the plan finds full (`quota.plan_windows`): the same peer.
+- A week the plan forecasts full: the same peer, as a weekly limit routes a stage (spec 380).
 
 ChatGPT's subscription usage limit blocks every `openai/` model at once (key `pi:openai` in the quota book). Its message names no reset, so the scheduler retries with backoff (15 minutes, doubling to 4 hours). A chain run that met a limit, or that never started (its process could not be spawned), is run again later and spends no attempt, rescue, re-plan or spec revision (spec 344).
 
 A stage with no peer that is not limited, a rescue and a standing agent have no OpenAI route: under a session or weekly limit, or a full window, they wait (a rescue and a standing agent still take the Claude fallback model under a model limit). A full window's wait lasts to the window's end, or to the reset of a limited peer when that is sooner. An independent stage takes its own `fallback` (spec 006 AC-26). Each move is a `quota-fallback` line in the service log, with `cause: "window"` when the plan made it.
+
+The plan measures the five-hour window and the week in the utilisation Claude reports (spec 380): a stage is deferred when the reported utilisation of either, plus a rate in points per dollar times the dollars since the last report, the runs in flight and the stage's own estimate, would pass the full window. Dollars serve only from the last report on. A week forecast full routes a stage as a weekly limit does and otherwise waits to the reported weekly reset, once per stage per week; a full five-hour window waits to its reported reset. With no rate yet, or no current report, the plan compares dollars as before, and the `quota-measure` line in the service log says which measure is in use whenever it changes.
 
 ## The design stage
 
