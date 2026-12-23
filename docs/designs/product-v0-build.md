@@ -89,9 +89,13 @@ spike's result can move all of it.
   that turns out to be larger than one chain does not become a nested
   sub-design: its spec PR replaces its planned bullet in this document with
   several planned bullets, each with its own `after:`, and leaves a
-  `README.md` in its spec directory. A nested design's issue closes when the
-  design merges, which would release every sibling waiting on it before any
-  of its work exists (ADR 0016).
+  `README.md` in its spec directory (the flat form of the spec stage's
+  split, spec 388). A child of a nested design could not name a child of
+  this design in its `after:`, and a child of this design could wait only on
+  the whole nested design, never on one part of it, so the order would leave
+  this list (ADR 0016). When ADR 0016 was written, a nested design's issue
+  also closed when the design merged and released every sibling waiting on
+  it; spec 209 ended that, and the rule rests on the order alone.
 - **Geometry is configuration.** No child hard-codes 128×64, a chain length
   or a driver chip in the renderer, the relay messages, the simulator or the
   web app (product spec 2). Board pins and peripherals stay behind the one
