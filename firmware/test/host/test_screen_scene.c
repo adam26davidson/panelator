@@ -54,10 +54,12 @@ static const wh_scene_table_t* conformance_scene(const char* name) {
 }
 
 /* The built-in table comes from the manifest. */
-static void the_clock_is_in_the_table(void) {
-  TEST_ASSERT_EQUAL_size_t(1, pn_builtin_count);
+static void the_clock_and_the_image_widget_are_in_the_table(void) {
+  TEST_ASSERT_EQUAL_size_t(2, pn_builtin_count);
   TEST_ASSERT_EQUAL_STRING("panelator", pn_builtins[0].widget_namespace);
   TEST_ASSERT_EQUAL_STRING("clock", pn_builtins[0].name);
+  TEST_ASSERT_EQUAL_STRING("panelator", pn_builtins[1].widget_namespace);
+  TEST_ASSERT_EQUAL_STRING("image", pn_builtins[1].name);
 }
 
 /* AC-16 (b): a screen of the clock gives the golden frames of clock-default. */
@@ -414,7 +416,7 @@ int main(void) {
     return 1;
   }
   UNITY_BEGIN();
-  RUN_TEST(the_clock_is_in_the_table);
+  RUN_TEST(the_clock_and_the_image_widget_are_in_the_table);
   RUN_TEST(a_clock_screen_gives_the_golden_frames);
   RUN_TEST(the_compositor_orders_by_z_and_then_message_order);
   RUN_TEST(a_missing_widget_draws_nothing);
