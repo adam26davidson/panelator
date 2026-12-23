@@ -399,6 +399,15 @@ describe("driver: quota (spec 013)", () => {
     expect(reads).toBe(1);expect(w.adapter.ran).toEqual([]);expect(readdirSync(w.paths.usage)).toEqual([]);
     expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2,rescues:1,postponedUntil:'2026-10-29T03:58:53.000Z'});
   },30000);
+  it('381: an OpenAI forecast wait uses existing deferral diagnostics without a run or actual limit',async()=>{
+    const w=await world({},'2026-10-29T02:58:53Z'),model='openai/gpt-6.3-astra',now=w.deps.now();
+    w.deps.stages.plan={...w.deps.stages.plan,harness:'pi',model,fallback:undefined};
+    const f=fullFigures(now);f.reading.five_hour.usedPercent=98;
+    const samples=Array.from({length:5},(_,i)=>({duration:300,model:null,earlier:new Date(now.getTime()-(6-i)*60000).toISOString(),later:new Date(now.getTime()-(5-i)*60000).toISOString(),resetsAt:f.reading.five_hour.resetsAt,points:2,usd:1,runs:1,rate:2}));
+    writeFileSync(w.paths.quota,JSON.stringify({seeded:true,limits:{},backoff:{},costs:{[`plan|${model}`]:[2]},openai_usage:{reading:f.reading,samples,source:'usable'}}));
+    const r=await step(w.deps,at(w.claim,{stage:'plan',attempt:2}));expect(w.adapter.ran).toEqual([]);expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2});
+    expect(w.logs.filter(l=>l.kind==='quota-defer')).toMatchObject([{key:'pi:openai',estimate:2,windows:[{projection:102}]}]);expect(JSON.parse(readFileSync(w.paths.quota,'utf8')).limits).toEqual({});
+  },30000);
   it('381: an owed OpenAI fallback is checked again after a hold and waits without consuming its continuation',async()=>{
     const w=await world({'openai/gpt-6.3-astra':[plan]},'2026-10-29T02:58:53Z');
     const c=at(w.claim,{stage:'plan',attempt:2});c.pending_invocation={kind:'fallback',stage:'plan',attempt:2,head:'',run_id:'owed',model:'openai/gpt-6.3-astra',harness:'pi',reason:'limited primary'};

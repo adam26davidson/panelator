@@ -134,12 +134,12 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    if(afterFallback(def as unknown as StageDefinition,result.judgement).kind==='postpone')await postpone('rate limited (429)');
   } else if(!authFailed) {
    const retryProbe=(def.independent||def.tier!=='strong')&&def.fallback?{what,stage:def.name,tier:def.tier,harness:harnessForModel(def.fallback),model:def.fallback}:launchReq;
-   if(rateLimited(result.judgement))await refreshOpenAIForLaunch(d.paths,retryProbe,quota,d.now(),openai);
+   const prepared=rateLimited(result.judgement)&&await refreshOpenAIForLaunch(d.paths,retryProbe,quota,d.now(),openai);
    const toModel=modelLimitFallback(await readBook(d.paths),{tier:def.tier,harness:def.harness,model:def.model},quota,d.now());
    const retry=retryDecision(def as unknown as StageDefinition,result.judgement,result.usage.cost_usd??0,d.cfg.retry_cost_limit_usd,toModel);
    if(retry.kind==='fallback') {
     const candidateReq=def.tier==='strong'&&!def.independent&&def.harness==='claude'?launchReq:{what,stage:def.name,tier:def.tier,harness:retry.harness,model:retry.model};
-    const gate=await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared:true});
+    const gate=await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared});
     if(gate.kind==='wait'){
      d.log({kind:gate.defer||gate.openai?'quota-defer':'quota-wait',agent:def.name,model:retry.model,key:gate.key,until:gate.until,reason:gate.reason,...gate.defer,...gate.openai});
      await postpone(gate.reason,gate.until);

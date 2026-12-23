@@ -635,6 +635,7 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
 /** Side-effect-free reachability probe, deliberately ignoring stale OpenAI limits and projections. */
 async function openAICandidateReachable(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date): Promise<boolean> {
   if (req.harness === 'pi' && req.model.startsWith('openai/')) return true;
+  if (!req.fallback?.startsWith('openai/')) return false;
   const view = routingView(await readBook(paths));
   await seed(paths, view);
   delete view.openai_usage;
@@ -744,10 +745,14 @@ export async function admitPinnedRun(paths: StatePaths, req: LaunchRequest & { p
   }, log, { sessionWindowMs: params.sessionWindowMs });
 }
 
-export async function refreshOpenAIForLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, context: OpenAIContext = {}): Promise<void> {
+export async function refreshOpenAIForLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, context: OpenAIContext = {}): Promise<boolean> {
   try {
-    if (await openAICandidateReachable(paths, req, params, now)) await refreshOpenAIUsage(paths, { ...context, now: context.now ?? (() => now), mode: 'launch' });
+    if (await openAICandidateReachable(paths, req, params, now)) {
+      await refreshOpenAIUsage(paths, { ...context, now: context.now ?? (() => now), mode: 'launch' });
+      return true;
+    }
   } catch { /* Missing source/evidence preserves ordinary routing. */ }
+  return false;
 }
 
 /** AC-6 to AC-9: the launch decision for one stage or agent run. */

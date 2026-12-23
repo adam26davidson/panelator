@@ -144,6 +144,10 @@ describe('OpenAI candidate freshness and forecasting (381 AC-4, AC-5, AC-7, AC-9
   expect((await planLaunch(paths,openaiReq,DEFAULT_QUOTA_PARAMS,now,undefined,ctx)).kind).toBe('run');
   b.costs['review|openai/test']=[2];writeFileSync(paths.quota,JSON.stringify(b));
   for(const tier of ['strong','standard'] as const){const d=await planLaunch(paths,{...openaiReq,tier},DEFAULT_QUOTA_PARAMS,now,undefined,ctx);expect(d).toMatchObject({kind:'wait',key:'pi:openai',openai:{estimate:2,windows:[{projection:102,rate:2}]}});}
+  const routed=await planLaunch(paths,{...openaiReq,fallback:'claude-test'},DEFAULT_QUOTA_PARAMS,now,undefined,ctx);
+  expect(routed).toMatchObject({kind:'run',model:'claude-test',note:{cause:'window',key:'pi:openai',openai:{model:'openai/test',estimate:2}}});
+  const events=readdirSync(paths.events).flatMap(f=>readFileSync(join(paths.events,f),'utf8').trim().split('\n').map(l=>JSON.parse(l)));
+  expect(events.filter(e=>e.kind==='quota.limit')).toEqual([]);expect(events.filter(e=>e.kind==='quota.deferred')).toMatchObject([{payload:{cause:'window',key:'pi:openai',estimate:2,windows:[{projection:102}]}},{payload:{cause:'window',key:'pi:openai'}}]);
   expect(calls).toBe(0);expect((await readBook(paths)).limits).toEqual({});expect((await readBook(paths)).backoff).toEqual({});
   expect((await planLaunch(paths,openaiReq,{...DEFAULT_QUOTA_PARAMS,planWindows:false},now,undefined,ctx)).kind).toBe('run');
  });

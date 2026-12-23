@@ -1719,7 +1719,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     } else {
       const retryReq = { ...retryDef, what, stage, harness: primaryHarness, model: primaryModel };
       const retryProbe = (retryDef.independent || retryDef.tier !== 'strong') && retryDef.fallback ? { what, stage, tier, harness: harnessForModel(retryDef.fallback), model: retryDef.fallback } : retryReq;
-      if (rateLimited(out.judgement)) await refreshOpenAIForLaunch(deps.paths, retryProbe, quota, deps.now(), openai);
+      const prepared = rateLimited(out.judgement) && await refreshOpenAIForLaunch(deps.paths, retryProbe, quota, deps.now(), openai);
       const toModel = modelLimitFallback(await readBook(deps.paths), { ...retryDef, harness: primaryHarness, model: primaryModel }, quota, deps.now());
       const retry = retryDecision(retryDef, out.judgement, out.usage.cost_usd ?? 0, deps.cfg.retry_cost_limit_usd, toModel);
       if (retry.kind === "postpone") { keepCut(out); return limited(); }
@@ -1742,7 +1742,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       }
       if (retry.kind === "fallback") {
         const candidateReq = retryDef.tier === 'strong' && !retryDef.independent && primaryHarness === 'claude' ? retryReq : { what, stage, tier, harness: retry.harness, model: retry.model };
-        const launch = await planLaunch(deps.paths, candidateReq, quota, deps.now(), deps.log, { ...openai, prepared: true });
+        const launch = await planLaunch(deps.paths, candidateReq, quota, deps.now(), deps.log, { ...openai, prepared });
         if (launch.kind === 'wait') {
           deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: retry.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
           return limited(launch.until);

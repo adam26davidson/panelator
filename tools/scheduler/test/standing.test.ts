@@ -404,6 +404,14 @@ describe('OpenAI standing candidates (381 AC-4, AC-5, AC-7)',()=>{
   expect(reads).toBe(1);expect(w.adapter.runs).toEqual([]);const after=(await readAgentState(w.paths,AGENT))!;
   expect(after).toMatchObject({failures:1,failed_runs:2,pending_events:state.pending_events,next_run:state.next_run,postponed_until:new Date(w.deps.now().getTime()+3600000).toISOString()});
  },30000);
+ it('forecasts a standing wait without consuming pending events or recording an actual limit',async()=>{
+  const w=await standingWorld({[AGENT]:[{summary:'never'}]}),now=w.deps.now(),model='openai/test';
+  const def={...w.registry[AGENT]!,harness:'pi' as const,model,fallback:undefined};const f=full(now);f.reading.five_hour.usedPercent=98;
+  const samples=Array.from({length:5},(_,i)=>({duration:300,model:null,earlier:new Date(now.getTime()-(6-i)*60000).toISOString(),later:new Date(now.getTime()-(5-i)*60000).toISOString(),resetsAt:f.reading.five_hour.resetsAt,points:2,usd:1,runs:1,rate:2}));
+  writeFileSync(w.paths.quota,JSON.stringify({seeded:true,limits:{},backoff:{},costs:{[`${AGENT}|${model}`]:[2]},openai_usage:{reading:f.reading,samples,source:'usable'}}));
+  const state={...(await readAgentState(w.paths,AGENT))!,failures:1,pending_events:[{event:'merge',payload:{},at:now.toISOString()}]};await writeAgentState(w.paths,AGENT,state);
+  await runStandingAgent({...w.deps,parameters:w.parameters},def,state);expect(w.adapter.runs).toEqual([]);expect((await readAgentState(w.paths,AGENT))!).toMatchObject({failures:1,pending_events:state.pending_events,next_run:state.next_run,postponed_until:new Date(now.getTime()+3600000).toISOString()});expect(JSON.parse(readFileSync(w.paths.quota,'utf8')).limits).toEqual({});
+ },30000);
  it('checks a standard-tier OpenAI retry before executing it',async()=>{
   const w=await standingWorld({[AGENT]:[RATE_LIMITED,{summary:'never'}]});let reads=0;w.deps.openaiReader=async()=>{reads++;return full(w.deps.now());};
   const def={...w.registry[AGENT]!,tier:'standard' as const,harness:'claude' as const,fallback:'openai/test'};
