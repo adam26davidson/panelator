@@ -9,6 +9,11 @@ import { recordedNotifier } from "../../src/notify/recorded.ts";
 import { ensureStateDirs, statePaths } from "../../src/state/paths.ts";
 
 export const ACCOUNT = "123456789012";
+export const SERVICE = "Amazon CloudFront";
+const grouped = (groups: [string, number | string][], token?: string) => ({
+  ResultsByTime: [{ Total: {}, Groups: groups.map(([k, a]) => ({ Keys: [k], Metrics: { UnblendedCost: { Amount: String(a), Unit: "USD" } } })) }],
+  ...(token ? { NextPageToken: token } : {}),
+});
 export const fakeAwsCommand = join(import.meta.dirname, "fake-aws");
 
 export interface AwsWorld {
@@ -23,6 +28,8 @@ export interface AwsWorld {
   calls: () => string[][];
   setIdentity: (account: string) => void;
   setCost: (amount: number) => void;
+  /** Pages of the grouped answer: a page is a list of [service, amount] or a raw object. A page after the first is answered to `--next-page-token page<n>`. */
+  setPages: (pages: ([string, number | string][] | Record<string, unknown>)[]) => void;
   fail: (what: "sts" | "ce" | "lambda" | "cloudfront" | "dynamodb", on: boolean) => void;
   events: (kind: string) => Record<string, any>[];
   cleanup: () => void;
@@ -38,7 +45,7 @@ export async function awsWorld(opts: { start?: string; cap?: number; config?: Pa
   const world = { cap: { value: opts.cap ?? 100 }, clock: { now: new Date(opts.start ?? "2026-11-10T12:00:00Z") } };
   const write = (name: string, v: unknown) => writeFileSync(join(fixtures, name), JSON.stringify(v));
   write("identity.json", { Account: ACCOUNT, Arn: `arn:aws:sts::${ACCOUNT}:assumed-role/PanelatorDelivery/adam`, UserId: "AROAFAKE:adam" });
-  write("ce.json", { ResultsByTime: [{ Total: { UnblendedCost: { Amount: "0", Unit: "USD" } } }] });
+  write("ce.json", grouped([[SERVICE, 0]]));
   writeFileSync(join(fixtures, "calls.log"), "");
   const config: AwsConfig | undefined = opts.config === null ? undefined : { profile: "panelator-delivery", account_id: ACCOUNT, region: "us-east-2", pull_interval_h: 24, ...opts.config };
   const notes: Notification[] = [];
@@ -58,7 +65,12 @@ export async function awsWorld(opts: { start?: string; cap?: number; config?: Pa
     dir, ctx, notes, logs, alarms, ...world,
     calls: () => readFileSync(join(fixtures, "calls.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)),
     setIdentity: (account) => write("identity.json", { Account: account, Arn: `arn:aws:sts::${account}:assumed-role/Other/x`, UserId: "x" }),
-    setCost: (amount) => write("ce.json", { ResultsByTime: [{ Total: { UnblendedCost: { Amount: String(amount), Unit: "USD" } } }] }),
+    setCost: (amount) => write("ce.json", grouped([[SERVICE, amount]])),
+    setPages: (pages) => pages.forEach((page, i) => {
+      const token = i + 1 < pages.length ? `page${i + 1}` : undefined;
+      const body = Array.isArray(page) ? grouped(page, token) : page;
+      write(i === 0 ? "ce.json" : `ce-page${i}.json`, body);
+    }),
     fail: (what, on) => (on ? writeFileSync(join(fixtures, `fail-${what}`), "") : existsSync(join(fixtures, `fail-${what}`)) && rmSync(join(fixtures, `fail-${what}`))),
     events: (kind) => {
       const file = join(paths.events, `${world.clock.now.toISOString().slice(0, 7)}.jsonl`);

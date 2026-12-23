@@ -20,7 +20,7 @@ import { StateFileError } from "../src/state/json-file.ts";
 import { applyAction, loadActionLevels, type ActionContext } from "../src/actions/index.ts";
 import { awsScaleKind } from "../src/actions/aws-scale.ts";
 import { validate } from "../src/schema/validate.ts";
-import { ACCOUNT, awsWorld } from "./helpers/aws.ts";
+import { ACCOUNT, SERVICE, awsWorld } from "./helpers/aws.ts";
 
 const HOUR = 3_600_000;
 const advance = (w: { clock: { now: Date } }, ms: number) => { w.clock.now = new Date(w.clock.now.getTime() + ms); };
@@ -248,12 +248,14 @@ describe("the daily pull (spec 022 AC-4)", () => {
     w.setCost(20);
     const field = await awsTick(w.ctx);
     const cost = JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"));
-    expect(cost).toEqual({ month: "2026-11", actual_usd: 20, as_of: "2026-11-10T12:00:00.000Z", cap_usd: 100, reserved_usd: 0, forecast_usd: 60, days_elapsed: 10, days_in_month: 30, source: "ce" });
+    expect(cost).toEqual({ month: "2026-11", actual_usd: 20, as_of: "2026-11-10T12:00:00.000Z", cap_usd: 100, reserved_usd: 0, forecast_usd: 60, days_elapsed: 10, days_in_month: 30, source: "ce", by_service: [{ service: SERVICE, usd: 20 }] });
     expect(validate("aws-cost", cost).ok).toBe(true);
     expect(field).toEqual({ actual_usd: 20, forecast_usd: 60, cap_usd: 100, reserved_usd: 0, as_of: "2026-11-10T12:00:00.000Z" });
     const [call] = ceCalls(w);
     expect(call).toContain("MONTHLY");
     expect(call).toContain("UnblendedCost");
+    expect(call[call.indexOf("--group-by") + 1]).toBe("Type=DIMENSION,Key=SERVICE");
+    expect(ceCalls(w)).toHaveLength(1);
     expect(call).toContain("Start=2026-11-01,End=2026-12-01");
     expect(call.join(" ")).toContain(`"Values":["${ACCOUNT}"]`);
     expect(w.events("aws.cost")).toHaveLength(1);
@@ -884,5 +886,119 @@ describe("the aws book's readers (spec 132 AC-2)", () => {
       await expect(result).rejects.toBeInstanceOf(StateFileError);
       await expect(result).rejects.toMatchObject({ file, message: `${file}: not a JSON object` });
     }
+  });
+});
+
+describe("the pull's breakdown by service (spec 396)", () => {
+  const page = (groups: unknown[], extra: Record<string, unknown> = {}) => ({ ResultsByTime: [{ Total: {}, Groups: groups }], ...extra });
+  const grp = (key: unknown, amount: unknown) => ({ Keys: key === undefined ? [] : [key], Metrics: { UnblendedCost: { Amount: amount, Unit: "USD" } } });
+
+  it("sums the groups and records each service, largest first", async () => {
+    const w = await awsWorld();
+    w.setPages([[["Amazon CloudFront", "1.204"], ["AWS Cost Explorer", "0.22"]]]);
+    const res = await pull(w.ctx);
+    expect(res.ok).toBe(true);
+    const cost = JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"));
+    expect(cost.actual_usd).toBe(1.42);
+    expect(cost.by_service).toEqual([{ service: "Amazon CloudFront", usd: 1.2 }, { service: "AWS Cost Explorer", usd: 0.22 }]);
+    expect(validate("aws-cost", cost).ok).toBe(true);
+    expect(w.events("aws.cost")).toHaveLength(1);
+    expect(w.events("aws.cost")[0].payload).toEqual(cost);
+  });
+
+  it("orders ties by name and leaves out a service that rounds to 0", async () => {
+    const w = await awsWorld();
+    w.setPages([[["Z", 0.5], ["tiny", 0.001], ["B", 0.5], ["A", 0.1]]]);
+    await pull(w.ctx);
+    expect(JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8")).by_service).toEqual([{ service: "B", usd: 0.5 }, { service: "Z", usd: 0.5 }, { service: "A", usd: 0.1 }]);
+  });
+
+  it("an empty Groups is a cost of 0 and no services", async () => {
+    const w = await awsWorld();
+    w.setPages([[]]);
+    await pull(w.ctx);
+    const cost = JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"));
+    expect(cost.actual_usd).toBe(0);
+    expect(cost.by_service).toEqual([]);
+  });
+
+  it.each([
+    ["no ResultsByTime", { Foo: 1 }],
+    ["an entry without Groups", { ResultsByTime: [{ Total: { UnblendedCost: { Amount: "3" } } }] }],
+    ["a group without a key", page([grp(undefined, "1")])],
+    ["an empty key", page([grp("", "1")])],
+    ["an amount that is not a number", page([grp("S", "abc")])],
+    ["a missing amount", page([{ Keys: ["S"], Metrics: {} }])],
+    ["an empty amount", page([grp("S", "")])],
+  ])("%s fails the pull and keeps the old record", async (_n, bad) => {
+    const w = await awsWorld();
+    w.setCost(5);
+    await pull(w.ctx);
+    const before = readFileSync(w.ctx.paths.awsCost, "utf8");
+    w.setPages([bad as Record<string, unknown>]);
+    advance(w, 2 * HOUR);
+    const res = await pull(w.ctx);
+    expect(res.ok).toBe(false);
+    expect(readFileSync(w.ctx.paths.awsCost, "utf8")).toBe(before);
+    expect(w.logs.some((l) => l.kind === "aws-pull-failed")).toBe(true);
+    expect(w.events("aws.cost")).toHaveLength(1);
+  });
+
+  it("follows a further page and adds a service that is on both", async () => {
+    const w = await awsWorld();
+    w.setPages([[["A", 1], ["B", 2]], [["A", 0.5], ["C", 0.25]]]);
+    await pull(w.ctx);
+    const calls = ceCalls(w);
+    expect(calls).toHaveLength(2);
+    expect(calls[1][calls[1].indexOf("--next-page-token") + 1]).toBe("page1");
+    const cost = JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"));
+    expect(cost.actual_usd).toBe(3.75);
+    expect(cost.by_service).toEqual([{ service: "B", usd: 2 }, { service: "A", usd: 1.5 }, { service: "C", usd: 0.25 }]);
+  });
+
+  it("fails after 10 pages when the token never ends", async () => {
+    const w = await awsWorld();
+    const loop = page([grp("S", "1")], { NextPageToken: "page1" });
+    w.setPages([loop, loop]);
+    const res = await pull(w.ctx);
+    expect(res.ok).toBe(false);
+    expect(ceCalls(w)).toHaveLength(10);
+    expect(w.events("aws.cost")).toHaveLength(0);
+  });
+
+  it("a recompute without a pull keeps by_service; a record without it stays without", async () => {
+    const w = await awsWorld();
+    w.setPages([[["A", 3], ["B", 1]]]);
+    await awsTick(w.ctx);
+    w.cap.value = 50;
+    await awsTick(w.ctx);
+    const cost = JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"));
+    expect(cost.cap_usd).toBe(50);
+    expect(cost.by_service).toEqual([{ service: "A", usd: 3 }, { service: "B", usd: 1 }]);
+    expect(ceCalls(w)).toHaveLength(1);
+    const { by_service: _drop, ...old } = cost;
+    writeFileSync(w.ctx.paths.awsCost, JSON.stringify(old));
+    expect(validate("aws-cost", old).ok).toBe(true);
+    w.cap.value = 60;
+    await awsTick(w.ctx);
+    const after = JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"));
+    expect(after.cap_usd).toBe(60);
+    expect("by_service" in after).toBe(false);
+  });
+
+  it("the schema holds the by_service entry to service and usd", () => {
+    const base = { month: "2026-11", actual_usd: 1, as_of: "2026-11-10T12:00:00.000Z", cap_usd: 5, reserved_usd: 0, forecast_usd: 1, days_elapsed: 10, days_in_month: 30, source: "ce" };
+    const ok = (by_service: unknown) => validate("aws-cost", { ...base, by_service }).ok;
+    expect(ok([{ service: "A", usd: 1, extra: 1 }])).toBe(false);
+    expect(ok([{ service: "", usd: 1 }])).toBe(false);
+    expect(ok([{ service: "A", usd: "1" }])).toBe(false);
+    expect(ok([{ service: "A", usd: -0.5 }])).toBe(true);
+  });
+
+  it("aws-check prints the sum of a grouped answer", async () => {
+    const w = await awsWorld();
+    w.setPages([[["A", 10], ["B", 2.5]]]);
+    const out = await awsCheck(w.ctx, { HOME: tmpdir() });
+    expect(out.lines).toContain("month-to-date cost: 12.50 USD");
   });
 });

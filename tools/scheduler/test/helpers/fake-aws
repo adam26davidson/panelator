@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for the `aws` CLI (spec 022 section 6): answers `sts get-caller-identity` and `ce get-cost-and-usage` from
-// fixture files in $FAKE_AWS_DIR (identity.json, ce.json) and appends every invocation's argv to calls.log.
+// fixture files in $FAKE_AWS_DIR (identity.json, ce.json; a ce call with --next-page-token <t> reads ce-<t>.json) and appends every invocation's argv to calls.log.
 // A file named fail-sts or fail-ce makes that call exit 255 with a message that carries a fake secret.
 // fail-cf fails describe-stacks (with its content as the message, when it has any); fail-delete and fail-wait fail those calls.
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -52,4 +52,5 @@ if (existsSync(join(dir, `fail-${key}`))) {
 if (key === "lambda") process.stdout.write(JSON.stringify({ FunctionName: args[args.indexOf("--function-name") + 1], ReservedConcurrentExecutions: Number(args[args.indexOf("--reserved-concurrent-executions") + 1]) }));
 else if (service === "cloudfront get-distribution-config") process.stdout.write(existsSync(join(dir, "dist.json")) ? readFileSync(join(dir, "dist.json"), "utf8") : JSON.stringify({ ETag: "ETAG-1", DistributionConfig: { CallerReference: "r", Enabled: true } }));
 else if (key === "cloudfront" || key === "dynamodb") process.stdout.write("{}");
+else if (key === "ce" && args.includes("--next-page-token")) process.stdout.write(readFileSync(join(dir, `ce-${args[args.indexOf("--next-page-token") + 1].replace(/[^A-Za-z0-9_-]/g, "")}.json`), "utf8"));
 else process.stdout.write(readFileSync(join(dir, key === "sts" ? "identity.json" : "ce.json"), "utf8"));

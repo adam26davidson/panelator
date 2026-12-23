@@ -26,36 +26,70 @@ export async function pullDue(ctx: AwsContext, cost: AwsCost | null, notices: Aw
   return now.getTime() - Date.parse(cost.as_of) >= ctx.config!.pull_interval_h * HOUR;
 }
 
-function sumCost(res: unknown): number {
-  const rows = (res as { ResultsByTime?: { Total?: { UnblendedCost?: { Amount?: string } } }[] }).ResultsByTime;
+const MAX_PAGES = 10;
+
+/** What one grouped Cost Explorer answer adds to the month's per-service sums (spec 396 AC-2). */
+function readPage(res: unknown, sums: Map<string, number>): number {
+  const rows = (res as { ResultsByTime?: unknown } | null)?.ResultsByTime;
   if (!Array.isArray(rows)) throw new Error("aws ce get-cost-and-usage returned no ResultsByTime");
-  const total = rows.reduce((a, r) => a + Number(r.Total?.UnblendedCost?.Amount ?? 0), 0);
-  if (!Number.isFinite(total)) throw new Error("aws ce get-cost-and-usage returned a cost that is not a number");
+  let total = 0;
+  for (const row of rows) {
+    const groups = (row as { Groups?: unknown } | null)?.Groups;
+    if (!Array.isArray(groups)) throw new Error("aws ce get-cost-and-usage returned an entry without Groups");
+    for (const g of groups) {
+      const name = (g as { Keys?: unknown[] } | null)?.Keys?.[0];
+      if (typeof name !== "string" || name === "") throw new Error("aws ce get-cost-and-usage returned a group without a service name");
+      const raw = (g as { Metrics?: { UnblendedCost?: { Amount?: unknown } } }).Metrics?.UnblendedCost?.Amount;
+      const amount = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : Number.NaN;
+      if (!Number.isFinite(amount)) throw new Error("aws ce get-cost-and-usage returned a cost that is not a number");
+      total += amount;
+      sums.set(name, (sums.get(name) ?? 0) + amount);
+    }
+  }
   return total;
 }
 
-/** Month-to-date cost of the configured account, MONTHLY, UnblendedCost (AC-4). */
-export async function fetchActual(ctx: AwsContext): Promise<number> {
+/**
+ * Month-to-date cost of the configured account, MONTHLY, UnblendedCost, grouped by SERVICE (spec 396 AC-1 to AC-4):
+ * the only place that builds the call. `actual` is the unrounded sum of every group; `by_service` is rounded, largest first.
+ */
+export async function fetchCost(ctx: AwsContext): Promise<{ actual: number; by_service: { service: string; usd: number }[] }> {
   const now = ctx.now();
   const start = `${monthOf(now)}-01`;
   const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
-  const res = await ctx.cli!.run([
+  const args = [
     "ce", "get-cost-and-usage",
     "--time-period", `Start=${start},End=${next}`,
     "--granularity", "MONTHLY",
     "--metrics", "UnblendedCost",
     "--filter", JSON.stringify({ Dimensions: { Key: "LINKED_ACCOUNT", Values: [ctx.config!.account_id] } }),
-  ]);
-  return sumCost(res);
+    "--group-by", "Type=DIMENSION,Key=SERVICE",
+  ];
+  const sums = new Map<string, number>();
+  let actual = 0;
+  let token: string | undefined;
+  for (let page = 1; ; page++) {
+    const res = await ctx.cli!.run(token ? [...args, "--next-page-token", token] : args);
+    actual += readPage(res, sums);
+    const nextToken = (res as { NextPageToken?: unknown }).NextPageToken;
+    if (typeof nextToken !== "string" || nextToken === "") break;
+    if (page >= MAX_PAGES) throw new Error(`aws ce get-cost-and-usage still had a further page after ${MAX_PAGES} pages`);
+    token = nextToken;
+  }
+  if (!Number.isFinite(actual)) throw new Error("aws ce get-cost-and-usage returned a cost that is not a number");
+  const by_service = [...sums].map(([service, usd]) => ({ service, usd: round(usd) })).filter((e) => e.usd !== 0)
+    .sort((x, y) => y.usd - x.usd || (x.service < y.service ? -1 : x.service > y.service ? 1 : 0));
+  return { actual, by_service };
 }
 
-/** The cost record for a pulled `actual` at the context's time. */
-async function figures(ctx: AwsContext, actual: number, cap: number): Promise<AwsCost> {
+/** The cost record for a pulled cost at the context's time. */
+async function figures(ctx: AwsContext, pulled: { actual: number; by_service: { service: string; usd: number }[] }, cap: number): Promise<AwsCost> {
+  const { actual, by_service } = pulled;
   const now = ctx.now();
   const dim = daysInMonth(now);
   const elapsed = now.getUTCDate();
   const reserved = reservedUsd(await readLedger(ctx.paths));
-  return { month: monthOf(now), actual_usd: round(actual), as_of: now.toISOString(), cap_usd: cap, reserved_usd: reserved, forecast_usd: forecastUsd(actual, reserved, elapsed, dim), days_elapsed: elapsed, days_in_month: dim, source: "ce" };
+  return { month: monthOf(now), actual_usd: round(actual), as_of: now.toISOString(), cap_usd: cap, reserved_usd: reserved, forecast_usd: forecastUsd(actual, reserved, elapsed, dim), days_elapsed: elapsed, days_in_month: dim, source: "ce", by_service };
 }
 
 /**
@@ -67,9 +101,9 @@ export async function pull(ctx: AwsContext): Promise<{ ok: true; cost: AwsCost }
   if (!id.on) return { ok: false, reason: id.reason ?? "aws is off" };
   const now = ctx.now();
   let notices = await readNotices(ctx.paths, monthOf(now));
-  let actual: number;
+  let pulled: Awaited<ReturnType<typeof fetchCost>>;
   try {
-    actual = await fetchActual(ctx);
+    pulled = await fetchCost(ctx);
   } catch (e) {
     const day = now.toISOString().slice(0, 10);
     const prev = notices.pull_failures;
@@ -79,7 +113,7 @@ export async function pull(ctx: AwsContext): Promise<{ ok: true; cost: AwsCost }
     return { ok: false, reason: (e as Error).message };
   }
   const cap = await readCap(ctx);
-  const cost = await figures(ctx, actual, cap);
+  const cost = await figures(ctx, pulled, cap);
   await writeCost(ctx.paths, cost);
   await record(ctx.paths, "aws.cost", now, { ...cost });
   notices = { ...notices, pull_failures: null };
