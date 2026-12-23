@@ -234,6 +234,8 @@ export async function chainWorld(opts: {
   type CheckReport = { status: string; conclusion: string | null; completed_at?: string | null };
   let checkFor: (sha: string) => CheckReport = () => ({ status: "completed", conclusion: "success" });
   const rerequested: number[] = [];
+  /** Spec 404: the shas whose check runs were requested, in order. */
+  const checkRequests: string[] = [];
   const rerunFailedJobs: number[] = [];
   /** Spec 398: the workflow runs asked to re-run whole, and the status the mock answers (202 unless a test sets another). */
   const reruns: number[] = [];
@@ -395,6 +397,7 @@ export async function chainWorld(opts: {
     {
       method: "GET", path: /^\/repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/,
       reply: (m) => {
+        checkRequests.push(m[1]);
         const onMain = mainRun !== null && git(pair.origin, "rev-parse", "main").trim() === m[1];
         const ids = onMain ? mainRun! : { id: 41, run: 500 };
         return { body: { total_count: 1, check_runs: [{ id: ids.id, name: "test", details_url: `https://github.com/o/r/actions/runs/${ids.run}/job/600`, ...checkFor(m[1]) }] } };
@@ -439,7 +442,7 @@ export async function chainWorld(opts: {
 
   return {
     harnessProbes,deps,scheduler,pair, paths, cfg, gh, filed, adapter, notifications, clears, logs, labels, labelLog, comments, prComments, prs, addedByPr, mergeRequests,
-    rerequested, rerunFailedJobs, reruns,
+    rerequested, rerunFailedJobs, reruns, checkRequests,
     /** Spec 352: refuse the next `n` merge PUTs, reporting `state` as the PR's `mergeable_state`. */
     refuseMerges(n: number, state: string) { refusals = n; mergeableState = state; },
     /** Spec 352: what `mergeable_state` is from now on. */

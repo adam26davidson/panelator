@@ -993,7 +993,7 @@
           "type": "object",
           "required": ["type", "main_sha"],
           "additionalProperties": false,
-          "properties": { "type": { "const": "unblocked" }, "main_sha": { "type": "string" }, "by": { "enum": ["age", "abandoned"] }, "abandoned": { "type": "array", "items": { "type": "integer" } } }
+          "properties": { "type": { "const": "unblocked" }, "main_sha": { "type": "string" }, "by": { "enum": ["age", "abandoned", "stops_pipeline"] }, "abandoned": { "type": "array", "items": { "type": "integer" } } }
         },
         {
           "type": "object",

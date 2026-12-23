@@ -305,3 +305,20 @@ export async function countFindings(git: Git, result: ReviewResult, record: Revi
     return NO_COUNTS;
   }
 }
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Spec 407 AC-1: a review handed no record carried nothing, so an entry of `criteria` without its own `carried` gets
+ * `false`. Nothing else changes; an entry that has `carried` with any value is left for the schema to judge.
+ */
+export function fillCarried(result: unknown): { result: unknown; filled: number } {
+  if (!isObject(result) || !Array.isArray(result.criteria)) return { result, filled: 0 };
+  let filled = 0;
+  const criteria = result.criteria.map((e: unknown) => {
+    if (!isObject(e) || Object.hasOwn(e, "carried")) return e;
+    filled++;
+    return { ...e, carried: false };
+  });
+  return filled === 0 ? { result, filled } : { result: { ...result, criteria }, filled };
+}

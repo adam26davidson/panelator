@@ -5,6 +5,7 @@ import { join, relative, resolve } from "node:path";
 import { finished } from "node:stream/promises";
 import { JsonlSplitter } from "../adapters/jsonl.ts";
 import { normalizeFilerResult } from "../filer/normalize.ts";
+import { fillCarried } from "../chain/review-record.ts";
 import type { Adapter, Judgement, RunOutcome, StageRun } from "../adapters/types.ts";
 import { FRESH_WITH_ANSWER_NOTE, renderCutResumePrompt, renderReplyPrompt, renderPrompt, type StageInput } from "../stages/prompt.ts";
 import { appendFindings } from "../state/findings.ts";
@@ -77,6 +78,12 @@ export interface StageRequest {
    * before the harness starts, and the input and prompts name that file.
    */
   prDiff?: string;
+  /** Spec 407 AC-2: a repair turn keeps the refused run's `pr_diff_path` and writes no new `pr.diff`. Ignored when `prDiff` is set. */
+  keepPrDiffPath?: string;
+  /** Spec 407 AC-5: a resume whose session is lost starts no fresh run; the outcome says `sessionLost`. */
+  noFreshAfterLostSession?: boolean;
+  /** Spec 407 AC-6: queue none of this run's `findings`. */
+  skipFindings?: boolean;
 }
 
 export interface StageOutcome {
@@ -102,6 +109,10 @@ export interface StageOutcome {
   limit?: Limit | null;
   /** Spec 059 AC-2: the label (`ENOSPC`) when the harness refused every shell command of the run, else null. */
   hostRefusal: string | null;
+  /** Spec 407: the result file parsed as JSON, valid or not. */
+  resultParsed: boolean;
+  /** Spec 407 AC-5: a resume found its session lost and `noFreshAfterLostSession` was set. */
+  sessionLost?: boolean;
 }
 
 const rec = (e: unknown): Record<string, unknown> => (typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {});
@@ -174,7 +185,10 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
   const input: StageInput = { ...req.input, result_path: resultPath, profile_instructions: profileInstructions };
   // Spec 300 AC-5: the runner alone names the diff file, as it does the result file.
   const prDiffPath = req.prDiff === undefined ? undefined : join(dir, "pr.diff");
-  if (prDiffPath === undefined) delete input.pr_diff_path;
+  if (prDiffPath === undefined) {
+    if (req.keepPrDiffPath !== undefined) input.pr_diff_path = req.keepPrDiffPath;
+    else delete input.pr_diff_path;
+  }
   else {
     input.pr_diff_path = prDiffPath;
     await writeFile(prDiffPath, req.prDiff!);
@@ -307,6 +321,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
   let parsed: unknown = null;
   let resultErrors: string[] = [];
   let normalised: string[] = [];
+  let resultParsed = false;
   if (spawned !== null && judgement.outcome !== "timeout" && judgement.outcome !== "bounds") {
     let raw = await readFile(resultPath, "utf8").catch(() => null);
     // T1: a read-only stage on a harness that gives it no write tool returns its result in the final text.
@@ -318,8 +333,18 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
     else {
       try {
         parsed = JSON.parse(raw);
+        resultParsed = true;
         // Spec 025 AC-2: the recorded shapes are put right first; result.json keeps what the model returned.
         if (req.def.output === "filer-result") ({ result: parsed, notes: normalised } = normalizeFilerResult(parsed));
+        // Spec 407 AC-1: a review handed no record carried nothing; result.json keeps what the model wrote.
+        if (req.def.output === "review-result" && req.input.re_review === undefined) {
+          const f = fillCarried(parsed);
+          parsed = f.result;
+          if (f.filled > 0) {
+            normalised = [...normalised, `criteria: carried set to false on ${f.filled} entries (no record was handed)`];
+            ctx.log?.({ kind: "review-carried-filled", issue: req.issue, run_id: runId, entries: f.filled });
+          }
+        }
         const v = validate(req.def.output, parsed);
         // Spec 044 AC-1: the conversation shape is a result only for a conversation turn.
         if (v.ok && req.def.kind !== 'standing' && req.conversation !== true && typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'conversation')) resultErrors = [OUTSIDE_CONVERSATION];
@@ -334,7 +359,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
 
   // Findings are a side channel: queued from any result that parsed, valid or not (AC-28).
   const findingsIn = req.def.kind !== 'standing' && Array.isArray(rec(parsed).findings) ? (rec(parsed).findings as unknown[]) : [];
-  const findings = await appendFindings(ctx.paths, { issue: req.issue, stage: req.def.name, run_id: runId, timestamp: now().toISOString() }, findingsIn);
+  const findings = await appendFindings(ctx.paths, { issue: req.issue, stage: req.def.name, run_id: runId, timestamp: now().toISOString() }, req.skipFindings ? [] : findingsIn);
 
   const endedAt = now();
   const u = ctx.adapter.usage(events);
@@ -392,6 +417,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
     if(!turn&&(!init||(namesSession&&judgement.outcome==='failed'))){
       const fallback=!init?'resume: no init event':'resume: session unavailable';
       await writeFile(join(dir,'outcome.json'),JSON.stringify({...persisted,resume_fallback:fallback},null,2));
+      if (req.noFreshAfterLostSession) return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, neverStarted: spawned === null, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal, resultParsed, sessionLost: true };
       const cont: FreshContinuation = { runId: runId + '-fresh', resumeFallback: fallback, resumedSessionId: req.resume.sessionId };
       try {
         if (ctx.freshHeld && !req.priorityExempt && await ctx.freshHeld(req)) throw new PriorityHold("reserved-headroom", cont);
@@ -402,7 +428,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
       }
     }
   }
-  return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, neverStarted: spawned === null, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal };
+  return { sessionId:stageRun.sessionId,runId, outcome: judgement.outcome, reason, result, resultErrors, judgement, neverStarted: spawned === null, stopped, usage, findings, eventsPath, malformed, ioErrors: ioMessages, limit, hostRefusal, resultParsed };
 }
 
 /**
