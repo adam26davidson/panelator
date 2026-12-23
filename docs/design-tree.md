@@ -342,7 +342,10 @@ unless blocked. Maintainer requested a flow diagram of the whole agent design
 (process spec section 8).
 
 **R8.Q5 Security findings.** **Decision:** private vulnerability reporting
-plus Telegram, never public.
+plus Telegram, private while exploitable: a finding judged safe to disclose
+is fixed by the public chain, and every other finding is fixed in private
+(maintainer answer, question #8005139165). This replaced "never public";
+L2 holds the question and the answer.
 
 **R8.Q6 Prioritisation.** **Decision:** priority label wins, else 2:1
 feature to debt, ratio measured.
@@ -398,3 +401,30 @@ the first hosted product has only a clock on one screen. In every order
 the marketplace follows the hosted launch, because publishing exists only
 on the hosted instance (product spec 9.3). Recorded here for issue #970
 (maintainer answer, question #7635194379).
+
+**L2 Security findings are private while exploitable (2026-12-23).** Asked
+for issue #1024. Under R8.Q5 a security finding went to "private
+vulnerability reporting plus Telegram, never public", so each ended as a
+draft advisory that nothing read: 38 were open. The repository is public,
+so every branch, spec and pull request the chain makes is public, and no
+automated fix path kept R8.Q5 as it stood with the access the App had. The
+question was whether the pipeline may build the fix for a security finding
+in public, as an ordinary issue, spec and pull request, once an independent
+check has judged that finding safe to disclose. The options it offered:
+"Yes: build the fix in public once an independent check judges the finding
+safe to disclose"; "No: keep every fix private, built in the advisory's
+temporary private fork"; "No automated path: the fix of a security finding
+stays with me". **Decision:** "Option 1 for findings that are safe to
+disclose, plus a private, autonomous path for the ones that are not. Both
+are required." "This changes R8.Q5 from "never public" to "private while
+exploitable"." (maintainer answer, question #8005139165). Why, in the
+maintainer's words: "An exploitable finding must not end as a draft waiting
+for me", and "The private path is critical to the project, not a later
+improvement." Of the temporary private fork: "Option 2 does not fit:
+GitHub's documentation says integrations, including CI, cannot access
+temporary private forks, that branch protection is not enforced on their
+merges, and that someone with admin permission to the advisory merges
+them." The answer names the mechanism to start from, "a private repository
+with the App installed", allows one-time setup by the maintainer and no
+work per finding, and sets what the private path must do; its whole text
+is in `docs/designs/security-fix-paths.md` section 2.
