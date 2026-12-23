@@ -236,7 +236,7 @@ is the state of section 3's AC-4.
   `paths` a non-empty array of strings); `FixResult` gains the field;
   `agents/stages/fix.md` documents it in a few lines. The paragraph is not
   added on the issue track.
-- AC-6. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-1: the verdict's condition carries source: "fix". Amended by [101-out-of-scope-check-failure-costs-nothing](../101-out-of-scope-check-failure-costs-nothing/spec.md) AC-5: the block sets fixes to 0 and returns the rescue the verdict's run spent. **An out-of-scope verdict blocks instead of counting.** Given a
+- AC-6. Amended by [125-paths-block-ends-by-age](../125-paths-block-ends-by-age/spec.md) AC-1: the verdict's condition carries source: "fix". Amended by [101-out-of-scope-check-failure-costs-nothing](../101-out-of-scope-check-failure-costs-nothing/spec.md) AC-5: the block sets fixes to 0 and returns the rescue the verdict's run spent. Amended by [389-fix-result-checks-pr-body](../389-fix-result-checks-pr-body/spec.md) AC-3: the verdict is not honoured when the fix's pull request description fails its check. **An out-of-scope verdict blocks instead of counting.** Given a
   `stage_ok` for `fix` on the spec or design track whose result carries
   `out_of_scope`, whose `head_sha` equals the PR's head, and whose every
   path is outside the PR's scope, when `state.blocked?.blocks ?? 0` (the
