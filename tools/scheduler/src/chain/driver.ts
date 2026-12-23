@@ -1521,9 +1521,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (stage === "plan" && !state.conversation && !state.resumeSession) await pushHeldForPlan(deps, claim);
   // The preparation may have replaced the state object (a hold kept, advanced, dropped or pushed; issue #1384).
   state = claim.state;
-  // Spec 352 AC-5: a moved head is verified before it is reviewed.
-  // A resumed review keeps the tree it was prepared with.
-  const moved = stage === "review" && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
+  // Spec 352 AC-5, spec 406 AC-7: a moved head is verified before a review or an evidence fix.
+  // Skipping the evidence fix's rebase is not enough: sync may have advanced the branch since C was measured.
+  // A resumed run keeps the tree it was prepared with, but still checks the remote head.
+  const boundStage = stage === "review" || (stage === "fix" && state.boardEvidenceRun === true);
+  const moved = boundStage && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
   if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 401: pin the comparison commit once, before a fresh review's rebase. Both artifacts below use this
   // immutable main/worktree pair, even if a fetch elsewhere moves the remote-tracking ref during preparation.

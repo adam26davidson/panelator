@@ -125,7 +125,7 @@ export function evidenceInput(wait: BoardWait, allSuccess: boolean): string {
   const lines = [
     `Board runs on ${wait.head} have ended. The scheduler did not rebase the branch onto origin/main: this run starts on ${wait.head}, and its push fast-forwards.`,
     "",
-    `- hil (the pull request's own check): ${factsText(wait.hil)}`,
+    `- hil (the pull request's own check; ${inputsOf({ mode: "interp", scene: "spike" })}, no budget): ${factsText(wait.hil)}`,
     ...wait.entries.map((e) => `- ${e.check} (${inputsOf(e.run)}): ${factsText(e)}`),
     "",
     "Your work is to retrieve each run's result and console and write the record the spec asks for" +

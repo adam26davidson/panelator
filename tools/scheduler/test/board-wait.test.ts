@@ -133,7 +133,7 @@ describe("board dispatch and wait (spec 406 AC-3 to AC-5)", () => {
     expect(c.state.boardEvidenceRun).toBe(true);
     expect(c.state.fixes).toBe(0);
     expect(c.state.boardWait!.entries[0]).toMatchObject({ conclusion: "success", run_id: 30, url: "https://github.com/o/r/actions/runs/30" });
-    expect(c.state.pendingFixInput).toContain("hil (the pull request's own check): workflow run 900 https://github.com/o/r/actions/runs/900, conclusion success");
+    expect(c.state.pendingFixInput).toContain("hil (the pull request's own check; mode interp, scene spike, no budget): workflow run 900 https://github.com/o/r/actions/runs/900, conclusion success");
     expect(c.state.pendingFixInput).toContain("hil-aot (mode aot, scene spike): workflow run 30 https://github.com/o/r/actions/runs/30, conclusion success");
   }, 60_000);
 
@@ -229,7 +229,7 @@ describe("the evidence run (spec 406 AC-7)", () => {
     expect(c.state.stage).toBe("fix");
     expect(c.state.pendingFixInput).toContain("did not rebase");
     expect(c.state.pendingFixInput).toContain("hil-aot (mode aot, scene spike): workflow run 70 https://github.com/o/r/actions/runs/70, conclusion success");
-    expect(c.state.pendingFixInput).toContain("hil (the pull request's own check): workflow run 4");
+    expect(c.state.pendingFixInput).toContain("hil (the pull request's own check; mode interp, scene spike, no budget): workflow run 4");
     const after = await w.once(c);
     expect(w.adapter.ran).toEqual([expect.stringMatching(/^fix:/)]);
     expect(head(w.claim.worktree)).toBe(w.C);
@@ -239,6 +239,23 @@ describe("the evidence run (spec 406 AC-7)", () => {
     const next = await w.once(after);
     expect(next.state.stage).toBe("review");
     expect(next.state.boardWait!.head).toBe(w.C);
+  }, 120_000);
+
+  it("verifies a moved head instead of launching a queued evidence fix on it", async () => {
+    const w = await world();
+    const waiting = at(w.claim, { boardRequest: null, boardWait: waitOf(w.C, null) });
+    w.namedRuns.push(named(7, "hil-aot", "success", 1));
+    const queued = await w.once(waiting);
+    expect(queued.state.boardEvidenceRun).toBe(true);
+    commitIn(w.claim.worktree, { "firmware/main/x.c": "new measured input\n" });
+    const advanced = head(w.claim.worktree);
+    git(w.claim.worktree, "push", "-q", "origin", "HEAD:refs/heads/issue-7");
+    // Leave the local worktree on C: preparation must notice the remote advance after syncing.
+    git(w.claim.worktree, "reset", "--hard", w.C);
+    const after = await w.once(queued);
+    expect(w.adapter.ran).toEqual([]);
+    expect(after.state).toMatchObject({ stage: "verify", pr: { head_sha: advanced }, boardEvidenceRun: false, boardWait: null, pendingFixInput: null, fixes: 0 });
+    expect(after.state.history.join("\n")).toContain("board runs dropped: the head moved");
   }, 120_000);
 
   it("counts one fix when a conclusion is not success, none when all are", async () => {

@@ -995,8 +995,11 @@ function refusalPoll(state: ChainState, event: Extract<ChainEvent, { type: "refu
 function headMoved(state: ChainState, head_sha: string): Step {
   // Spec 406 AC-6: a request or an open wait on another head is dropped, with a note; the runs already dispatched are left to end.
   const openWait = state.boardWait && !boardEnded(state.boardWait) ? state.boardWait : null;
-  const stale = (state.boardRequest && state.boardRequest.head !== head_sha) || (openWait && openWait.head !== head_sha);
-  if (stale) state = { ...note(state, `board runs dropped: the head moved to ${head_sha.slice(0, 12)}`), boardRequest: null, boardWait: openWait ? null : state.boardWait };
+  // A queued evidence fix has not recorded its completed wait yet. If the branch advances, abandon that fix too:
+  // its input promises to start on C, and must not survive into verification or a later fix on the new head.
+  const staleEvidence = state.boardEvidenceRun === true && state.boardWait?.head !== head_sha;
+  const stale = (state.boardRequest && state.boardRequest.head !== head_sha) || (openWait && openWait.head !== head_sha) || staleEvidence;
+  if (stale) state = { ...note(state, `board runs dropped: the head moved to ${head_sha.slice(0, 12)}`), boardRequest: null, boardWait: openWait || staleEvidence ? null : state.boardWait, ...(staleEvidence ? { boardEvidenceRun: false, pendingFixInput: null } : {}) };
   return { state: { ...state, stage: "verify", checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
 }
 
@@ -1496,8 +1499,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     const text = "Claim released: no run in flight and no activity for the liveness window. Uncommitted work was saved as a patch in the scheduler state directory.";
     return releaseClaim(state, "by liveness", text, null, "liveness expired");
   }
-  // Spec 352 AC-5: a review never starts on a head other than the bound one.
-  if (event.type === "head_moved" && state.stage === "review") return headMoved(state, event.head_sha);
+  // Spec 352 AC-5, spec 406 AC-7: neither a review nor an evidence fix starts on a different head.
+  if (event.type === "head_moved" && (state.stage === "review" || (state.stage === "fix" && state.boardEvidenceRun === true))) return headMoved(state, event.head_sha);
   if (event.type === "rebase_conflict") {
     if (!["plan", "implement", "review", "fix", "verify", "merge"].includes(state.stage)) invalid(state, event);
     // Spec 352 AC-2: a refused merge whose rebase conflicts spends the refusal's conflict round too, as it always has.
