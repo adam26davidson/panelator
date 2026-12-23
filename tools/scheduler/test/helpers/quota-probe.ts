@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { claudeAdapter } from "../../src/adapters/claude.ts";
-import type { Book } from "../../src/quota/book.ts";
+import type { Book, Limit } from "../../src/quota/book.ts";
 import { startQuotaProbe } from "../../src/quota/probe.ts";
 import { emptyUsage, type Report } from "../../src/quota/utilisation.ts";
 import { statePaths } from "../../src/state/paths.ts";
@@ -18,7 +18,7 @@ export function world() {
   for (const d of [paths.usage, paths.runs, dirname(paths.quota)]) mkdirSync(d, { recursive: true });
   return paths;
 }
-export const lim = (key: string, scope: string, resets_at: string, source = "backoff") => ({ key, scope, resets_at, source, reason: "r", hit_at: T("03:00"), run_id: "x" });
+export const lim = (key: string, scope: Limit["scope"], resets_at: string, source: Limit["source"] = "backoff"): Limit => ({ key, scope, resets_at, source, reason: "r", hit_at: T("03:00"), run_id: "x" });
 export const report = (atIso: string, five = T("04:00"), seven = "2026-12-24T10:00:00.000Z"): Report => ({
   at: atIso, run_id: "old", five_hour: { utilization: 0.5, resets_at: five }, seven_day: { utilization: 0.2, resets_at: seven },
 });
