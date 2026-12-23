@@ -58,19 +58,25 @@ export interface StageInput {
   profile_instructions: string;
 }
 
-/** Spec 300 AC-7: the line a resumed review holds about this run's diff file; nothing without a path. */
-const diffNote = (path?: string): string[] => path ? [`The pull request's diff against its merge base with \`main\`, at its current head, is the file ${path}.`] : [];
+/** Specs 300 AC-7, 401 AC-4: only a working review gets its current tree and diff, after any resume-tree note. */
+const reviewNotes = (input: { stage: string; conversation?: boolean; review_tree?: string; pr_diff_path?: string }): string[] => {
+  if (input.stage !== "review" || input.conversation) return [];
+  return [
+    ...(input.review_tree ? [input.review_tree, "For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head."] : []),
+    ...(input.pr_diff_path ? [`The review worktree's diff against its merge base with the declared comparison origin/main, at the declared review worktree head, is the file ${input.pr_diff_path}.`] : []),
+  ];
+};
 
 /** Spec 387 AC-1: the writing stages never open or leave their pull request as a draft; other stages and conversation turns are unchanged. */
 const NO_DRAFT_RULE = "Never open or leave your pull request as a draft: create it without the draft flag, and if your existing pull request is a draft, mark it ready (`gh pr ready <number>`) before you return a completed result. A question may leave committed and pushed work with no pull request; it is never a reason to open a draft.";
 const noDraft = (stage: string): string[] => (["spec", "design", "implement", "fix"].includes(stage) ? [NO_DRAFT_RULE] : []);
-export function renderReplyPrompt(input:{answer:string;mode:string;result_path:string;conversation?:boolean;stage:string;resume_tree?:string;pr_diff_path?:string}):string {
+export function renderReplyPrompt(input:{answer:string;mode:string;result_path:string;conversation?:boolean;stage:string;resume_tree?:string;pr_diff_path?:string;review_tree?:string}):string {
  // Spec 205 AC-4: the tree note is its own paragraph after the answer; without it the prompt is unchanged.
- return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),...diffNote(input.pr_diff_path),`Continue ${input.stage} in ${input.mode} mode.`,...(input.conversation?[]:noDraft(input.stage)),input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+ return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),...reviewNotes(input),`Continue ${input.stage} in ${input.mode} mode.`,...(input.conversation?[]:noDraft(input.stage)),input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
 /** Spec 260 AC-6: the prompt of a session a usage limit stopped, resumed after the reset; it carries no answer and no conversation instruction. */
-export function renderCutResumePrompt(input:{stage:string;mode:string;result_path:string;resume_tree?:string;pr_diff_path?:string}):string {
- return ['The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.',...(input.resume_tree?[input.resume_tree]:[]),...diffNote(input.pr_diff_path),`Continue ${input.stage} in ${input.mode} mode.`,...noDraft(input.stage),`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+export function renderCutResumePrompt(input:{stage:string;mode:string;result_path:string;resume_tree?:string;pr_diff_path?:string;review_tree?:string}):string {
+ return ['The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.',...(input.resume_tree?[input.resume_tree]:[]),...reviewNotes(input),`Continue ${input.stage} in ${input.mode} mode.`,...noDraft(input.stage),`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
 const NONE = "(none)";
 

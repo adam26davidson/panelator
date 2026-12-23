@@ -833,7 +833,7 @@ describe("review tree input (spec 401 AC-5)", () => {
 describe("the pull request's diff (spec 300)", () => {
   const base = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
   const render = (over: Partial<Parameters<typeof renderPrompt>[1]>) => renderPrompt("<{{pr_files}}|{{pr_diff_path}}>", { ...base, ...over });
-  const line = "The pull request's diff against its merge base with `main`, at its current head, is the file /runs/x/pr.diff.";
+  const line = "The review worktree's diff against its merge base with the declared comparison origin/main, at the declared review worktree head, is the file /runs/x/pr.diff.";
   it("renders the list and the path, and (none) without them (AC-5)", () => {
     expect(render({})).toBe("<(none)|(none)>");
     expect(render({ pr_files: "", pr_diff_path: "/d" })).toBe("<(none)|/d>");
@@ -853,12 +853,30 @@ describe("the pull request's diff (spec 300)", () => {
         const reply = { answer: "A", mode: "work", result_path: "/r", conversation, stage: "review", resume_tree };
         const without = renderReplyPrompt(reply);
         expect(without).not.toContain("merge base");
-        expect(renderReplyPrompt({ ...reply, pr_diff_path: "/runs/x/pr.diff" })).toBe(without.replace("Continue review", `${line}\n\nContinue review`));
+        expect(renderReplyPrompt({ ...reply, pr_diff_path: "/runs/x/pr.diff" })).toBe(conversation ? without : without.replace("Continue review", `${line}\n\nContinue review`));
       }
       const cut = { stage: "review", mode: "work", result_path: "/r", resume_tree };
       const without = renderCutResumePrompt(cut);
       expect(without).not.toContain("merge base");
       expect(renderCutResumePrompt({ ...cut, pr_diff_path: "/runs/x/pr.diff" })).toBe(without.replace("Continue review", `${line}\n\nContinue review`));
+    }
+  });
+});
+
+describe("review context in short prompts (spec 401 AC-4)", () => {
+  const base = { answer: "ANSWER", stage: "review", mode: "work", result_path: "/r", resume_tree: "RESUME-TREE", review_tree: "REVIEW-TREE {{spec}}", pr_diff_path: "/runs/current/pr.diff" };
+  it.each([renderReplyPrompt, renderCutResumePrompt])("orders the tree, evidence rule and run-specific diff note", (render) => {
+    const text = render(base);
+    expect(text).toContain("RESUME-TREE\n\nREVIEW-TREE {{spec}}\n\nFor findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head.");
+    expect(text.indexOf("remote PR head.")).toBeLessThan(text.indexOf("is the file /runs/current/pr.diff."));
+    expect(text).toContain("at the declared review worktree head");
+    expect(text.indexOf("is the file")).toBeLessThan(text.indexOf("Continue review"));
+  });
+  it("omits review context and diff notes for a conversation or another stage", () => {
+    for (const text of [renderReplyPrompt({ ...base, conversation: true }), renderReplyPrompt({ ...base, stage: "plan" }), renderCutResumePrompt({ ...base, stage: "plan" })]) {
+      expect(text).not.toContain("REVIEW-TREE");
+      expect(text).not.toContain("For findings and newly judged criteria");
+      expect(text).not.toContain("/runs/current/pr.diff");
     }
   });
 });
