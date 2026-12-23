@@ -9,7 +9,11 @@ section 6, spec 006 section 4), and the design's rows on abandonment and on
 questions stay as they are. Marks, all on built specs:
 [spec 001](../001-scheduler-core/spec.md) section 6 (the plan result),
 [spec 006](../006-no-human-stops/spec.md) AC-21 (the spec stage's contract)
-and section 4 (the chain's transitions).
+and section 4 (the chain's transitions),
+[spec 046](../046-agents-md-conditions-pnpm-test-on-a-shell/spec.md) AC-1 and
+AC-3 (the sentence naming the sessions without a shell), and
+[spec 300](../300-read-only-stages-have-no-shell/spec.md) AC-3 (the adapter's
+read-only decision).
 Class: tooling. Domain: backend.
 Parent: docs/delivery-system-design.md
 Derives from: [ADR 0047](../../docs/decisions/0047-no-change-claim-is-checked-before-it-closes.md);
