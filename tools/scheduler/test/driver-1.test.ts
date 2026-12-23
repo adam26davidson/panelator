@@ -2294,13 +2294,15 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
 
     it("sends a design PR whose description lacks Refs back to the fix stage; one that has it goes to verify (spec 389)", async () => {
       for (const body of ["The design", "Refs #7"]) {
-        const env = await setup(() => ({ fix: [(run: StageRun) => ({ head_sha: head(run.worktree), addressed: [0] })] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "design-7", head: sha, body } } }), onDesign7, uiFiles);
+        let returned = "";
+        const env = await setup(() => ({ fix: [(run: StageRun) => { returned = head(run.worktree); return { head_sha: returned, addressed: [0] }; }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "design-7", head: sha, body } } }), onDesign7, uiFiles);
         const c = at(env.claim, { stage: "fix", track: "design", pr: { number: 12, head_sha: env.sha }, fixes: 0, pendingFixInput: "Review requested changes" });
         await writeClaim(env.paths, c);
         const s = (await step(env.deps, c)).claim.state;
         if (body === "Refs #7") { expect(s.stage).toBe("verify"); continue; }
         const reason = "it does not start with `Refs #7`";
-        expect(s).toMatchObject({ stage: "fix", fixes: 1 });
+        expect(returned).toMatch(/^[0-9a-f]{40}$/);
+        expect(s).toMatchObject({ stage: "fix", fixes: 1, pr: { number: 12, head_sha: returned } });
         expect(s.pendingFixInput).toBe(descriptionFixText(12, reason));
         expect(s.history).toContain(`fix: the description of PR #12 fails its check: ${reason}`);
         expect(s.history.some((h) => h.includes("failed:"))).toBe(false);
