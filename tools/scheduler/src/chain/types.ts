@@ -148,6 +148,8 @@ export interface ChainState {
   checksRerun: boolean;
   /** Spec 060 AC-3: the PR head whose failed check was re-run once; a new head clears it. */
   checkRerun: string | null;
+  /** Spec 398 AC-3: main's head whose run was re-run for a stale result (null: none asked, or only waiting), and when the wait began. */
+  mainRetest: { asked: string | null; since: string } | null;
   /** Spec 101 AC-4: the last fix for a failed required check returned the head unchanged without an `out_of_scope` verdict; the next fix's input says so. */
   unchangedWithoutVerdict: boolean;
   /** Spec 200 AC-6: the plan stage refused this chain's correction track; a later `correction` verdict fails. */
@@ -212,7 +214,7 @@ export type ChainEvent =
   /** `at`: when the checks were read; `pending`: the required checks still pending or missing. */
   | { type: "checks"; status: "green" | "failed" | "pending"; log?: string; sensitive: boolean; at: string; pending?: string[];
       /** Spec 060 AC-1: on a spec or design PR, main's head and the required checks failed on it; `failedId` is the failed check run's id. */
-      main?: { sha: string; failed: string[] }; failedId?: number;
+      main?: { sha: string; failed: string[]; pending?: string[]; stale?: string[] }; failedId?: number;
       /** Spec 229 AC-1: the names of the failed required checks, and the first failed step of the first one's job. */
       failed?: string[]; step?: string | null;
       /** Spec 097 AC-1: on a pending result with no run for a required check, GitHub reports the PR not mergeable (`mergeable: false`). */
@@ -274,6 +276,7 @@ export type Action =
   | { type: "rerun_checks"; sha: string }
   /** Spec 060: re-request one failed check run, and the block and resume of a chain waiting on main. */
   | { type: "rerun_check"; id: number }
+  | { type: "retest_main"; check: string; sha: string }
   | { type: "block"; condition: BlockCondition; /** Spec 229 AC-2: the fix verdict's cause, recorded on block.started. */ cause?: string }
   | { type: "rebase_push" }
   /** Spec 070 AC-6: after a board block's rebase, re-run the head's HIL run if the head is still `head`. */
