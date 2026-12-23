@@ -1,6 +1,9 @@
 import { useId, useState } from "react";
 import { Tag } from "@/shared/ui";
 import { checkValue, type Kind, kindOf, type Schema } from "../model/checks";
+import { ColorField } from "./ColorField";
+import { FontField } from "./FontField";
+import { type ImageContext, ImageField } from "./ImageField";
 
 type Config = Record<string, unknown>;
 const INPUT =
@@ -167,6 +170,12 @@ function Field({
   );
 }
 
+/** What the pickers need from the editor (spec 379 AC-8): the widget's abi and, for an image, the placement. */
+export interface PickerContext {
+  abi: string;
+  image?: ImageContext;
+}
+
 /**
  * The form generated from a manifest's config schema (spec 230 AC-11). It covers the properties of a root object whose
  * shapes it can edit; the others are listed as edited as JSON, and keys the schema does not name are kept untouched.
@@ -178,7 +187,9 @@ export function ConfigForm({
   problems,
   onChange,
   onOpenJson,
+  pickers,
 }: {
+  pickers?: PickerContext | undefined;
   properties: [string, Schema][];
   config: Config;
   problems: Record<string, string>;
@@ -189,7 +200,42 @@ export function ConfigForm({
     <div className="flex flex-col">
       {properties.map(([name, prop]) => {
         const kind = kindOf(prop);
-        if (kind === null)
+        if (kind === "font" && pickers)
+          return (
+            <FontField
+              key={name}
+              name={name}
+              prop={prop}
+              config={config}
+              abi={pickers.abi}
+              problem={problems[name]}
+              onChange={onChange}
+            />
+          );
+        if (kind === "color")
+          return (
+            <ColorField
+              key={name}
+              name={name}
+              prop={prop}
+              config={config}
+              problem={problems[name]}
+              onChange={onChange}
+            />
+          );
+        if (kind === "image-asset" && pickers?.image)
+          return (
+            <ImageField
+              key={name}
+              name={name}
+              prop={prop}
+              config={config}
+              problem={problems[name]}
+              ctx={pickers.image}
+              onChange={onChange}
+            />
+          );
+        if (kind === null || kind === "font" || kind === "image-asset")
           return (
             <div
               key={name}
