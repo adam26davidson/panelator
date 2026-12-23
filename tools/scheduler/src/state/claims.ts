@@ -31,6 +31,8 @@ export interface Claim {
   /** Spec 015 AC-5: the claim's consecutive transient failures; the chain is not started again before `retry_at`. */
   outage?: Outage;
   /** Spec 370 AC-6: local timing of a scheduler-imposed priority hold; liveness excludes it. Old claims lack it. */
+  /** Spec 386 AC-3: the claim waits on a limit and the tick judges it against the quota book; old claims lack it. */
+  limit_wait?: boolean;
   priority_hold?: PriorityHold;
   /** Spec 370 AC-6: the owed invocation a priority hold interrupted inside a stage. Old claims lack it. */
   pending_invocation?: PendingInvocation;
