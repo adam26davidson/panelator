@@ -990,7 +990,7 @@ export class Scheduler {
   }
 
   /** Whether a record's condition holds on main's head; the record comes back changed when a read was made. */
-  async #blockHolds(rec: BlockedRecord, head: string, open: Set<number> | null): Promise<{ holds: boolean; rec: BlockedRecord; by?: "age" | "abandoned"; abandoned?: number[] }> {
+  async #blockHolds(rec: BlockedRecord, head: string, open: Set<number> | null): Promise<{ holds: boolean; rec: BlockedRecord; by?: "age" | "abandoned" | "stops_pipeline"; abandoned?: number[] }> {
     const d = this.#deps;
     const c = rec.condition;
     if (c.kind === "issues") {
@@ -1018,6 +1018,8 @@ export class Scheduler {
       const age = at - Date.parse(rec.since) - d.host!.downtimeMs(rec.since, at);
       return Number.isNaN(age) || age >= BLOCK_PATHS_MAX_S * 1000 ? { holds: true, rec, by: "age" } : { holds: false, rec };
     }
+    // Spec 404 AC-7: the chain of an issue that carries the stops-pipeline label is the work that clears main, so it is released.
+    if (rec.state.track === "issue" && open && this.#priority.isLabelled(rec.issue)) return { holds: true, rec, by: "stops_pipeline" };
     const now = d.now();
     // Spec 126 AC-3: a head not yet read is read at once; the same head is paced by what the last read found there.
     const interval = rec.check_pending ? BLOCK_PENDING_RECHECK_S : BLOCK_RECHECK_S;
