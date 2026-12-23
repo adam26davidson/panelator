@@ -149,7 +149,8 @@ fn validate_metadata(entries: &[Value]) -> Result<(), String> {
         if entry["expect"] != "accept" {
             continue;
         }
-        let value_file = if file.ends_with(".json") {
+        let extension = Path::new(file).extension().and_then(|ext| ext.to_str());
+        let value_file = if extension == Some("json") {
             file
         } else {
             entry["value"]
@@ -162,7 +163,7 @@ fn validate_metadata(entries: &[Value]) -> Result<(), String> {
                 "{file}: message_type mismatch with {value_file} type"
             ));
         }
-        if file.ends_with(".cbor") {
+        if extension == Some("cbor") {
             for field in ["value", "encoding"] {
                 let name = entry[field]
                     .as_str()
