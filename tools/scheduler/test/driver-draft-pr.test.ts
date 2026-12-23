@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
 import { openIndex } from "../src/events/index.ts";
+import { transition } from "../src/chain/machine.ts";
+import { listPaused } from "../src/state/paused.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { approve, commitIn, ghRoutes, impl, setup, spec } from "./helpers/driver-harness.ts";
 import { git, type repoPair, withTopDesign } from "./helpers/repo-pair.ts";
@@ -205,7 +207,10 @@ describe("driver: a draft PR is made ready (spec 387)", () => {
     expect(t.adapter.ran.some((r) => r.startsWith("question-check"))).toBe(true);
     expect(reviewsRun(t)).toBe(0);
     expect(t.world.puts).toEqual([]);
-    expect(c.state.stage === "paused" || c.state.stage === "question-check" || (await readClaim(t.paths, 7)) === null).toBe(true);
+    expect(c.state).toMatchObject({ fixes: 0, rescues: 0, conflictRounds: 0 });
+    expect(c.state.stage === "paused" || (await readClaim(t.paths, 7)) === null).toBe(true);
+    const [rec] = await listPaused(t.paths);
+    expect(rec!.state).toMatchObject({ stage: "paused", askingStage: "verify", pr: { number: 9 }, refusal: null, fixes: 0, rescues: 0, conflictRounds: 0 });
     expect(refusals(t.deps)).toEqual([]);
   }, 120_000);
 
@@ -234,30 +239,50 @@ describe("driver: a draft PR is made ready (spec 387)", () => {
     expect(refusals(t.deps)[0]).toMatchObject({ message: "Base branch was modified" });
   }, 120_000);
 
-  it("the draft refusal is recorded once per PR across a restart", async () => {
-    const t = await chain();
+  it("a capability pause after a draft refusal, its answer and a restart: one recorded refusal, re-verify, the reviews again, the SHA-guarded merge", async () => {
+    const t = await chain("feature.txt", 2, { "question-check": [{ verdict: "send", reasoning: "needs the maintainer" }] });
     t.world.draft = false;
+    // a draft refusal turns the PR back into a draft, as GitHub's refusal implies
+    const putRoute = t.gh.routes.find((r) => r.method === "PUT")!;
+    const reply = putRoute.reply;
+    let refuse = 0;
+    putRoute.reply = (m, b, u, h) => { const r = reply(m, b, u, h); if (refuse-- > 0) t.world.draft = true; return r; };
+    refuse = 1;
     t.world.putQueue = ["draft-body"];
-    const origRoute = t.gh.routes.find((r) => r.method === "PUT")!;
-    const reply = origRoute.reply;
-    let n = 0;
-    origRoute.reply = (m, b, u, h) => { const r = reply(m, b, u, h); if (n++ === 0) t.world.draft = true; return r; };
-    let c = await toVerify(t);
-    for (let i = 0; i < 6 && c.state.stage !== "merge"; i++) c = (await step(t.deps, c)).claim;
-    expect(c.state.stage).toBe("merge");
-    // the first merge is refused for draft and its repair fails to settle: the second invocation is a fresh driver reading the same store
     t.world.ready = "still-draft";
-    t.world.putQueue = ["draft-body"];
-    n = 0;
-    await step(t.deps, c);
+    const paused = await drive(t.deps, t.claim);
+    const head = t.originHead();
+    expect(t.world.puts).toEqual([head]);
     expect(refusals(t.deps)).toHaveLength(1);
+    // the pause: the persisted record holds the question, the PR and its head, and no budget was spent
+    const [rec] = await listPaused(t.paths);
+    expect(rec).toBeDefined();
+    expect(rec!.state).toMatchObject({ stage: "paused", askingStage: "verify", pr: { number: 9, head_sha: head }, refusal: null, fixes: 0, rescues: 0, conflictRounds: 0 });
+    expect(rec!.state.question?.kind).toBe("capability");
+    expect(rec!.state.question?.question).toContain("still a draft");
+    expect(paused.state.stage === "paused" || (await readClaim(t.paths, 7)) === null).toBe(true);
+    expect(t.adapter.ran.some((r) => r.startsWith("fix"))).toBe(false);
+    const reviewsBefore = reviewsRun(t);
+    // the maintainer marks the PR ready; the answer resumes a fresh step over the same state directory
     t.world.ready = "ok";
+    refuse = 1;
     t.world.putQueue = ["draft-body", "ok"];
-    n = 0;
-    t.world.draft = false;
-    const again = await step({ ...t.deps }, (await readClaim(t.paths, 7)) ?? c);
-    expect(refusals(t.deps).filter((r) => r.message === "Pull Request is still a draft")).toHaveLength(1);
-    expect(again.claim.state.stage).not.toBe("fix");
+    t.world.puts = [];
+    const answered = transition(rec!.state, { type: "answered", answer: "PR marked ready", questionId: 1 }).state;
+    expect(answered.stage).toBe("verify");
+    const resumed: Claim = { ...t.claim, state: answered };
+    await writeClaim(t.paths, resumed);
+    const mutationsBefore = mutations(t).length;
+    const done = await drive({ ...t.deps }, (await readClaim(t.paths, 7))!);
+    expect(done.state.stage).toBe("done");
+    // verify re-read the draft PR and marked it ready; the review ran again on the unchanged head
+    expect(mutations(t).length).toBeGreaterThan(mutationsBefore);
+    expect(reviewsRun(t) - reviewsBefore).toBe(1);
+    // a second merge invocation met the draft refusal again: it was repaired and merged with the approved SHA, with no new event
+    expect(t.world.puts).toEqual([head, head]);
+    expect(refusals(t.deps).filter((r) => r.pr === 9 && r.message === "Pull Request is still a draft")).toHaveLength(1);
+    expect(t.adapter.ran.some((r) => r.startsWith("fix"))).toBe(false);
+    expect(store(t.deps, "chain.transition").some((e) => e.event === "refusal_poll")).toBe(false);
   }, 120_000);
 
   it.each([["recovering"], ["waiting"], ["retry"]] as const)("a persisted draft refusal episode in phase %s is cleared before its deadline, with no poll, rebase or fix", async (phase) => {
