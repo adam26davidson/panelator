@@ -685,3 +685,41 @@ describe("runStage under pipeline priority (spec 370 AC-2, AC-6, AC-8)", () => {
     expect((await runStage(ctx, { ...req, runId: "r-plain" })).outcome).toBe("ok");
   });
 });
+
+
+describe("runner delivers current reservations (spec 400 AC-1, AC-2)", () => {
+  it.each([
+    ["spec", false, false, "067", "0020"],
+    ["spec", true, false, "067", "0020"],
+    ["implement", false, false, undefined, "0020"],
+    ["fix", true, false, undefined, "0020"],
+    ["spec", false, false, undefined, undefined],
+    ["spec", true, false, undefined, undefined],
+    ["spec", false, true, "067", "0020"],
+  ] as const)("%s cut=%s conversation=%s spec=%s ADR=%s", async (stage, cut, conversation, spec_number, adr_number) => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    req.def = { ...req.def, name: stage };
+    req.resume = { sessionId: "asking-session", harness: "fake", model: "m", cut };
+    req.conversation = conversation;
+    req.input = { ...req.input, spec_number, adr_number, answer: "Question #10: Use it", resume_tree: "TREE", mode: "answer", result_path: "/old/result.json" };
+    const build = ctx.adapter.buildCommand.bind(ctx.adapter);
+    let delivered = "";
+    ctx.adapter.buildCommand = (run) => { delivered = run.prompt; return build(run); };
+    const out = await runStage(ctx, req);
+    expect(delivered).toBe(readFileSync(join(paths.runs, out.runId, "prompt.md"), "utf8"));
+    expect(delivered).toContain(`Continue ${stage} in answer mode.`);
+    expect(delivered).toContain("TREE");
+    expect(delivered).toContain(join(paths.runs, out.runId, "result.json"));
+    expect(delivered).not.toContain("/old/result.json");
+    expect(delivered.includes("specs/067-<slug>/spec.md")).toBe(!!spec_number && !conversation);
+    expect(delivered.includes("docs/decisions/0020-<slug>.md")).toBe(!!adr_number && !conversation);
+    expect(delivered.includes("git mv")).toBe(!!(spec_number || adr_number) && !conversation);
+    if (!cut) expect(delivered).toContain("Question #10: Use it");
+    else expect(delivered).not.toContain("Question #10: Use it");
+    if (conversation) {
+      expect(delivered).toContain('"conversation":"settled"');
+      expect(delivered).toContain("change nothing in the worktree");
+    }
+  });
+});

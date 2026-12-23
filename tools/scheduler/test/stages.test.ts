@@ -1100,3 +1100,57 @@ describe("no draft pull requests (spec 387 AC-1)", () => {
     }
   });
 });
+
+
+describe("current reservations in short continuations (spec 400 AC-1, AC-2)", () => {
+  const base = { answer: "Question #10: Use it", stage: "spec", mode: "work", result_path: "/new/result.json", resume_tree: "TREE" };
+  for (const [kind, render] of [["reply", renderReplyPrompt], ["cut", renderCutResumePrompt]] as const) {
+    it.each([["065", "0019"], ["067", "0020"], ["067", "0019"], ["065", "0020"]])(`${kind} supplies both current reservations: %s, %s`, (spec_number, adr_number) => {
+      const text = render({ ...base, spec_number, adr_number });
+      expect(text).toContain(`specs/${spec_number}-<slug>/spec.md`);
+      expect(text).toContain(`docs/decisions/${adr_number}-<slug>.md`);
+      expect(text).toContain("replace earlier reservation instructions");
+      expect(text).toContain("git mv");
+      expect(text).toContain("update every reference to the old path");
+      expect(text).toContain("do not ask the maintainer to clear a held number");
+      expect(text.indexOf("Current reservations")).toBeGreaterThan(text.indexOf("Continue spec in work mode."));
+      expect(text).toContain("TREE");
+      expect(text).toContain("/new/result.json");
+      if (kind === "reply") expect(text).toContain(base.answer);
+      else {
+        expect(text).not.toContain(base.answer);
+        expect(text).not.toContain("conversation turn");
+      }
+    });
+    it(`${kind} omits missing kinds and keeps unrelated stages unchanged`, () => {
+      for (const stage of ["spec", "implement", "fix"]) {
+        const adr = render({ ...base, stage, adr_number: "0020" });
+        expect(adr).toContain("docs/decisions/0020-<slug>.md");
+        expect(adr).not.toContain("specs/");
+        expect(adr).not.toMatch(/undefined|null|\(none\)/);
+        expect(adr).not.toContain("spec directory");
+        const both = render({ ...base, stage, spec_number: "067", adr_number: "0020" });
+        expect(both.includes("specs/067-")).toBe(stage === "spec");
+      }
+      const spec = render({ ...base, spec_number: "067" });
+      expect(spec).toContain("specs/067-<slug>/spec.md");
+      expect(spec).not.toContain("docs/decisions/");
+      expect(spec).not.toContain("earlier ADR");
+      for (const stage of ["plan", "review", "design", "verify"]) {
+        expect(render({ ...base, stage, spec_number: "067", adr_number: "0020" })).toBe(render({ ...base, stage }));
+      }
+      expect(render(base)).not.toContain("Current reservations");
+      expect(render(base)).not.toContain("git mv");
+    });
+  }
+  it("never adds reservation-driven writes to a conversation", () => {
+    for (const stage of ["spec", "implement", "fix"]) {
+      const input = { ...base, stage, conversation: true };
+      const text = renderReplyPrompt({ ...input, spec_number: "067", adr_number: "0020" });
+      expect(text).toBe(renderReplyPrompt(input));
+      expect(text).toContain('"conversation":"settled"');
+      expect(text).toContain("read only; change nothing");
+      expect(text).toContain("/new/result.json");
+    }
+  });
+});

@@ -81,7 +81,18 @@ const refusedResult = { escalation: { kind: "capability", question: "The disk is
 export const AMPLE_SPACE = async (): Promise<FreeSpace> => ({ bytes: 20 * 2 ** 30, inodes: 1_000_000 });
 export const UNREACHABLE_REASON = "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)";
 
+/** Sanitised vendor records replayed through the real Claude judgement and per-run accounting. */
+class ClaudeReplay {
+  readonly events: unknown[];
+  constructor(events: unknown[]) { this.events = events; }
+}
+export const replayClaude = (events: unknown[]): unknown => new ClaudeReplay(events);
+const isClaudeReplay = (events: unknown[]) => events.some((e) => (e as { type?: string })?.type === "test_claude_replay");
+
 export interface RunSeen {
+  prompt: string;
+  runId: string;
+  resultPath: string;
   resume?:{sessionId:string};
   sessionId:string;
   conversation?:boolean;
@@ -102,21 +113,27 @@ export function scripted(results: Record<string, Scripted[]>): Adapter & { ran: 
     buildCommand(run) {
       ran.push(run.stage);
       runs.push({
+        prompt: run.prompt, runId: run.runId, resultPath: run.resultPath,
         resume:run.resume,sessionId:run.sessionId,conversation:run.conversation,
         stage: run.stage, model: run.model, branch: git(run.worktree, "rev-parse", "--abbrev-ref", "HEAD").trim(), profile: run.profile?.name ?? null,
         input: JSON.parse(readFileSync(join(dirname(run.resultPath), "input.json"), "utf8")) as StageInput,
       });
       const next = results[run.stage]?.shift();
       const r = typeof next === "function" ? (next as (run: StageRun) => unknown)(run) : next;
+      if (r instanceof ClaudeReplay) {
+        const stream = join(dirname(run.resultPath), "replay.jsonl");
+        writeFileSync(stream, [...r.events, { type: "test_claude_replay" }].map((e) => JSON.stringify(e)).join("\n") + "\n");
+        return { argv: [process.execPath, script, stream, run.resultPath, "1", "0"], env: {} };
+      }
       const refused = r === HOST_REFUSED;
       if (r === NEVER_STARTS) return { argv: ["/nonexistent-panelator-bin"], env: {} };
       const argv = [process.execPath, script, r === CHATGPT_LIMITED ? chatgptEvents : refused ? refusedEvents : r === AUTH_FAILED ? authEvents : events, run.resultPath, r === CHATGPT_LIMITED ? "5" : r === AUTH_FAILED ? "4" : r === RATE_LIMITED ? "2" : r === NETWORK_DOWN ? "3" : r === undefined ? "1" : "0", "0"];
       if (r !== undefined && r !== RATE_LIMITED && r !== NETWORK_DOWN && r !== AUTH_FAILED && r !== CHATGPT_LIMITED) argv.push(JSON.stringify(refused ? refusedResult : r));
       return { argv, env: {} };
     },
-    judge: (e, exit, t) => exit === 5 ? piAdapter.judge(e, 0, false) : exit === 4 ? claudeAdapter.judge(e, exit, t) : t ? { outcome: "timeout", reason: "t", apiErrorStatus: null, finalText: null } : exit === 0 ? { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" } : exit === 2 ? { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null } : exit === 3 ? { outcome: "failed", reason: UNREACHABLE_REASON, apiErrorStatus: null, finalText: null } : { outcome: "failed", reason: "exit", apiErrorStatus: null, finalText: null },
+    judge: (e, exit, t) => isClaudeReplay(e) ? claudeAdapter.judge(e, exit, t) : exit === 5 ? piAdapter.judge(e, 0, false) : exit === 4 ? claudeAdapter.judge(e, exit, t) : t ? { outcome: "timeout", reason: "t", apiErrorStatus: null, finalText: null } : exit === 0 ? { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" } : exit === 2 ? { outcome: "failed", reason: "429", apiErrorStatus: 429, finalText: null } : exit === 3 ? { outcome: "failed", reason: UNREACHABLE_REASON, apiErrorStatus: null, finalText: null } : { outcome: "failed", reason: "exit", apiErrorStatus: null, finalText: null },
     hostRefusal: claudeHostRefusal,
-    usage: () => ({ cost_usd: 0.1, input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
+    usage: (e) => isClaudeReplay(e) ? claudeAdapter.usage(e) : ({ cost_usd: 0.1, input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
   };
 }
 
