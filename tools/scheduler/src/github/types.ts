@@ -14,7 +14,14 @@ export interface PullRequestInfo {
   author: string;
   /** Spec 253 AC-5: the login of the account that merged the PR, null when it is not merged. */
   merged_by: string | null;
+  /** Spec 387: the PR is a draft. */
+  draft: boolean;
+  /** Spec 387: the PR's GraphQL node id as GitHub returns it, empty when absent. */
+  node_id: string;
 }
+
+/** Spec 387 AC-2: the result of marking a pull request ready for review. */
+export type MarkReadyResult = { ready: true } | { ready: false; failure: string };
 
 /** Spec 253 AC-5: a closed PR into a base branch, as the list returns it. */
 export interface ClosedPullRequest {
