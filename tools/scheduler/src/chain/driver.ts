@@ -1555,7 +1555,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       const out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
-          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
         },
         cont ? freshRequest(request, cont) : request,
       );
@@ -1660,7 +1660,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     await rejectTransient(out);
     await rejectUnstarted(out);
   }
-  if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
+  if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source, ...out.limit.openai_report });
   if(state.conversation){
     if((await worktreeHead(claim.worktree))!==start||(await uncommittedPatch(claim.worktree))!==beforePatch||(await gitOut(claim.worktree,'diff','--cached','--binary'))!==beforeIndex){
       await discardUncommitted(claim.worktree);await gitOut(claim.worktree,'reset','--hard',start);
@@ -1742,7 +1742,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         await rejectHostRefused(out);
         await rejectTransient(out);
         await rejectUnstarted(out);
-        if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source });
+        if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source, ...out.limit.openai_report });
         // Only afterFallback judges the fallback run (AC-26).
         if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
       }

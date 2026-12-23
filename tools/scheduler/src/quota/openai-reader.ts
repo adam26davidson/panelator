@@ -13,7 +13,7 @@ export interface OpenAIReading {
 }
 export type ReadFailure = 'spawn' | 'rpc' | 'protocol' | 'shape' | 'overflow' | 'exit' | 'timeout';
 export type OpenAIReadResult = { ok: true; reading: OpenAIReading } | { ok: false; reason: ReadFailure };
-export type OpenAIReader = () => Promise<OpenAIReadResult>;
+export type OpenAIReader = (signal?: AbortSignal) => Promise<OpenAIReadResult>;
 export const unavailableOpenAIReader: OpenAIReader = async () => ({ ok: false, reason: 'spawn' });
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -43,7 +43,7 @@ const DEADLINE_MS = 3000;
 const MAX_BYTES = 1024 * 1024;
 
 /** The entire process lifetime, including forced termination, fits inside three seconds. */
-export function readOpenAIUsage(options: { command?: string; env?: NodeJS.ProcessEnv; now?: () => Date } = {}): Promise<OpenAIReadResult> {
+export function readOpenAIUsage(options: { command?: string; env?: NodeJS.ProcessEnv; now?: () => Date; signal?: AbortSignal } = {}): Promise<OpenAIReadResult> {
   return new Promise(resolve => {
     let child: ReturnType<typeof spawn>;
     try { child = spawn(options.command ?? 'codex', ['app-server'], { shell: false, stdio: 'pipe', env: options.env ?? process.env }); }
@@ -57,6 +57,7 @@ export function readOpenAIUsage(options: { command?: string; env?: NodeJS.Proces
     const cleanup = () => {
       clearTimeout(deadline);
       clearTimeout(timeout);
+      options.signal?.removeEventListener('abort', abort);
       if (force) clearTimeout(force);
       child.stdout?.removeAllListeners(); child.stderr?.removeAllListeners();
       child.stdin?.removeAllListeners(); child.removeAllListeners();
@@ -116,6 +117,9 @@ export function readOpenAIUsage(options: { command?: string; env?: NodeJS.Proces
         else { answer = msg.result; stop(); }
       }
     });
-    child.stdin?.write(INITIALIZE);
+    const abort = () => stop('timeout');
+    options.signal?.addEventListener('abort', abort, { once: true });
+    if (options.signal?.aborted) abort();
+    else child.stdin?.write(INITIALIZE);
   });
 }

@@ -16,7 +16,7 @@ import { remainingInvocations, reservationFor, type Reservation, type Route } fr
 import type { Notifier } from "../notify/types.ts";
 import { readUsageRecord, type UsageRecord } from "../state/runs.ts";
 import { ASTRA, STRONG_OPENAI_FALLBACK, type AgentStageName, type Harness, type StageDefinition, type Tier } from "../types.ts";
-import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
+import { chatgptLimit, JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
 
 /** Spec 013: the quota book, `quota.json` in the state directory. */
 export interface Limit {
@@ -195,7 +195,7 @@ function fullOpenAILimit(reading: OpenAIReading, runId = ''): Limit | null {
 }
 
 /** Subprocess and usage I/O run outside the existing atomic book transaction. Errors are fail-open. */
-export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshOptions): Promise<OpenAIReadResult> {
+export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshOptions, deadlineAt = Date.now() + 3000): Promise<OpenAIReadResult> {
   const clock = opts.now ?? (() => new Date());
   const log: Log = r => { try { (opts.log ?? (x => new ServiceLog(paths.serviceLog).write(x)))(r); } catch { /* diagnostics cannot prevent a launch */ } };
   try {
@@ -204,7 +204,7 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
     if (ongoing) {
       // Do not reuse a pre-completion report for a failed run. The old attempt is already bounded.
       await ongoing.promise;
-      return refreshOpenAIUsage(paths, { ...opts, after: undefined });
+      return refreshOpenAIUsage(paths, { ...opts, after: undefined }, deadlineAt);
     }
     const started = clock();
     // Install the shared promise synchronously, before any book read yields to a second caller.
@@ -220,13 +220,18 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
       let result: OpenAIReadResult;
       let costs: UsageRecord[] = [];
       let evidenceOK = true;
+      const abort = new AbortController();
       try {
         const attempt = Promise.all([
-          (opts.reader ?? readOpenAIUsage)(),
+          (opts.reader ?? (signal => readOpenAIUsage({ signal })))(abort.signal),
           collectOpenAICosts(paths.usage).catch(() => { evidenceOK = false; return []; }),
         ]);
-        const got = await Promise.race([attempt, new Promise<null>(r => { timer = setTimeout(() => r(null), 3000); })]);
-        if (!got) result = { ok: false, reason: 'timeout' };
+        const got = await Promise.race([attempt, new Promise<null>(r => { timer = setTimeout(() => { abort.abort(); r(null); }, Math.max(0, deadlineAt - Date.now() - 70)); })]);
+        if (!got) {
+          // Give the production reader's forced-kill cleanup its reserved slice.
+          await new Promise(r => setTimeout(r, 60));
+          result = { ok: false, reason: 'timeout' };
+        }
         else {
           costs = got[1]; result = got[0];
           if (result.ok) {
@@ -236,7 +241,7 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
           } else if (!['spawn','rpc','protocol','shape','overflow','exit','timeout'].includes(result.reason)) result = { ok: false, reason: 'protocol' };
         }
       } catch { result = { ok: false, reason: 'protocol' }; }
-      finally { if (timer) clearTimeout(timer); }
+      finally { if (timer) clearTimeout(timer); abort.abort(); }
       const completed = clock();
       let changed: Limit | null = null;
       await update(paths, completed, book => {
@@ -321,7 +326,9 @@ function capReset(resetsAt: Date, scope: LimitScope, now: Date, sessionWindowMs:
 }
 
 /** AC-4, AC-8: every run ends here. Returns the limit a 429 recorded, or null. */
-export async function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: { log?: Log; what?: string } = {}): Promise<Limit | null> {
+export async function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: OpenAIContext & { what?: string } = {}): Promise<Limit | null> {
+  const subscriptionFailure = usage.harness === 'pi' && usage.model.startsWith('openai/') && judgement.apiErrorStatus === 429 && chatgptLimit(judgement.reason);
+  const refreshed = subscriptionFailure ? await refreshOpenAIUsage(paths, { ...opts, now: opts.now ?? (() => now), mode: 'force', after: usage.ended_at, runId: usage.run_id }) : null;
   let drift = null as Record<string, unknown> | null;
   const limit = await update(paths, now, async (book) => {
     await seed(paths, book);
@@ -331,6 +338,7 @@ export async function observeRun(paths: StatePaths, usage: UsageRecord, judgemen
       drift = checkReport(book, usage, now);
     }
     if (judgement.outcome === "ok") {
+      if (usage.harness === 'pi' && usage.model.startsWith('openai/') && book.openai_usage) book.openai_usage.disagreement = false;
       if (typeof usage.cost_usd === "number") book.costs[`${usage.stage}|${usage.model}`] = push(book.costs[`${usage.stage}|${usage.model}`] ?? [], usage.cost_usd, COST_SAMPLES);
       // AC-3: a run that worked proves the limits covering its model have lifted.
       for (const key of Object.keys(book.limits)) if (keyCovers(key, usage.harness, usage.model)) delete book.limits[key];
@@ -339,6 +347,17 @@ export async function observeRun(paths: StatePaths, usage: UsageRecord, judgemen
     }
     if (judgement.apiErrorStatus !== 429) return null;
     const parsed = parseLimit(judgement.reason, usage.harness, usage.model, now);
+    if (subscriptionFailure && refreshed?.ok && openAIUsable(book.openai_usage, (opts.now ?? (() => now))())) {
+      const reported = fullOpenAILimit(book.openai_usage!.reading!, usage.run_id);
+      if (reported) {
+        book.limits['pi:openai'] = reported;
+        return reported;
+      }
+      if (book.openai_usage && !book.openai_usage.disagreement) {
+        book.openai_usage.disagreement = true;
+        try { (opts.log ?? (r => new ServiceLog(paths.serviceLog).write(r)))({ kind: 'quota-openai-disagreement', provider: 'openai', read_at: refreshed.reading.at, run_id: usage.run_id }); } catch { /* diagnostic only */ }
+      }
+    }
     let resetsAt = parsed.resetsAt;
     let source: Limit["source"] = "stated";
     if (resetsAt && resetsAt.getTime() - now.getTime() <= JUST_RESET_WAIT_MS) {

@@ -113,8 +113,8 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   // Standing agents have no write or GitHub tool, even when a profile normally supplies one.
   const safeProfile=profile?{...profile,tools:['Read','Glob','Grep'],credentials:[]}:null;
   const req={def,input:{} as StageInput,standingInput:{agent:def.name,events:input?{events:received,input}:received,since:state.last_run?.at??null,parameters},issue:0,attempt,worktree,profile:safeProfile,runId,credentials:entriesFor(d.catalogue,def.credentials)};
-  const context={paths:d.paths,adapter:d.adapterFor(def.harness),systemdScope:d.systemdScope,systemdRunBin:d.systemdRunBin,now:d.now,binDir:d.binDir,configPath:d.configPath,cataloguePath:d.cataloguePath,sessionWindowMs:quota.sessionWindowMs};
-  const logLimit=(r:StageOutcome)=>{if(r.limit)d.log({kind:'quota-limit',agent:def.name,run_id:r.runId,key:r.limit.key,scope:r.limit.scope,resets_at:r.limit.resets_at,source:r.limit.source});};
+  const context={paths:d.paths,adapter:d.adapterFor(def.harness),systemdScope:d.systemdScope,systemdRunBin:d.systemdRunBin,now:d.now,binDir:d.binDir,configPath:d.configPath,cataloguePath:d.cataloguePath,sessionWindowMs:quota.sessionWindowMs,openaiReader:d.openaiReader,log:d.log};
+  const logLimit=(r:StageOutcome)=>{if(r.limit)d.log({kind:'quota-limit',agent:def.name,run_id:r.runId,key:r.limit.key,scope:r.limit.scope,resets_at:r.limit.resets_at,source:r.limit.source,...r.limit.openai_report});};
   let ran={harness:moved?.harness??def.harness,model:moved?.model??def.model};
   // Spec 370 AC-2: only the first invocation passes the coordinator; a retry, fallback or repair of a started run finishes under today's rules.
   // The check repeats the early one: an event subscriber is held for the whole episode, infra health only waits for a known unserved stopper (unknown labels do not hold it).
