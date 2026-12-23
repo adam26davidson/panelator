@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
@@ -94,5 +94,28 @@ describe("end to end: an issue that needs no change (spec 393)", () => {
     expect(w.comments.filter((c) => c.body.includes("needs no change"))).toEqual([]);
     expect(w.logs.filter((l) => l.kind === "no_change")).toEqual([{ kind: "no_change", issue: 7, by: "plan", ground: "closing_condition", outcome: "refused" }]);
     expect(w.mergeRequests).toEqual([9]);
+  }, 120_000);
+
+  it("4: the claiming stage's commit is still on its branch while the check judges, and a refusal loses none of it", async () => {
+    let w!: ChainWorld;
+    let sha = "";
+    const seen: { onBranch?: string; head?: string } = {};
+    w = await chainWorld({
+      files: repoFiles(), issueBody: BODY,
+      results: {
+        spec: [(run: StageRun) => { sha = w.push(run, { "only-on-branch.txt": "x\n" }, "branch only"); return claim(); }],
+        "no-change-check": [(_run: StageRun) => {
+          const claimTree = join(w.paths.worktrees, "issue-7");
+          seen.onBranch = git(claimTree, "rev-parse", "spec-7").trim();
+          seen.head = git(claimTree, "rev-parse", "HEAD").trim();
+          return { verdict: "refuse", reasoning: "not enough", findings: [] };
+        }],
+      },
+    });
+    await w.tick();
+    expect(seen).toEqual({ onBranch: sha, head: sha });
+    expect(w.adapter.ran.slice(0, 3)).toEqual(["spec", "no-change-check", "spec"]);
+    // The rerun's ordinary preparation saved the commit as a patch.
+    expect(readdirSync(w.paths.patches).some((f) => f.startsWith("7-") && f.includes("-commits"))).toBe(true);
   }, 120_000);
 });
