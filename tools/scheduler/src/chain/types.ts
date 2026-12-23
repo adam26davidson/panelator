@@ -247,7 +247,7 @@ export type ChainEvent =
   /** The PR head moved; valid in stages verify, review and merge (spec 352 AC-5), which go (back) to verify. */
   | { type: "head_moved"; head_sha: string }
   /** Spec 060 AC-8: the loop found the block's condition true on origin/main. */
-  | { type: "unblocked"; main_sha: string; by?: "age" | "abandoned"; /** Spec 390 AC-4: the issues closed as abandoned, with `by: "abandoned"`. */ abandoned?: number[] }
+  | { type: "unblocked"; main_sha: string; by?: "age" | "abandoned" | "stops_pipeline"; /** Spec 390 AC-4: the issues closed as abandoned, with `by: "abandoned"`. */ abandoned?: number[] }
   | { type: "answered"; answer: string; questionId: number }
   | { type: "liveness_expired" }
   /** C7: the driver failed MAX_CHAIN_FAILURES times in a row on this chain; `error` is the last error. */

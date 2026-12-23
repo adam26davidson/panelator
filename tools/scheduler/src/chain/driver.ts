@@ -2390,7 +2390,20 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     // Spec 229 AC-1: a failed read of the job never fails verify.
     const step = await deps.gh.failedStep(readId).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: readId, error: e.message }); return null; });
     const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step };
-    if (claim.state.track === "issue") return failed;
+    if (claim.state.track === "issue") {
+      // Spec 404 AC-1: the chain of an issue labelled stops-pipeline is never compared with main; unknown labels never block.
+      let labels: string[];
+      try {
+        labels = await deps.gh.issueLabels(claim.issue);
+      } catch (e) {
+        deps.log({ kind: "issue-labels-unknown", issue: claim.issue, error: (e as Error).message });
+        return failed;
+      }
+      if (labels.includes(deps.cfg.labels.stops_pipeline)) {
+        deps.log({ kind: "main-comparison-skipped", issue: claim.issue, reason: "stops-pipeline" });
+        return failed;
+      }
+    }
     return { ...failed, main: await mainChecks(deps, claim.issue) };
   }
   if (summary.status === "pending" || gate?.hil === "pending") {
