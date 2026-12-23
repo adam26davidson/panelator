@@ -148,6 +148,8 @@ export interface ChainState {
   checksRerun: boolean;
   /** Spec 060 AC-3: the PR head whose failed check was re-run once; a new head clears it. */
   checkRerun: string | null;
+  /** Spec 405 AC-1: the id of the HIL check run the chain last counted as failed; absent in a claim written before the spec (no judged result). */
+  hilJudged?: number | null;
   /** Spec 101 AC-4: the last fix for a failed required check returned the head unchanged without an `out_of_scope` verdict; the next fix's input says so. */
   unchangedWithoutVerdict: boolean;
   /** Spec 200 AC-6: the plan stage refused this chain's correction track; a later `correction` verdict fails. */
@@ -215,6 +217,8 @@ export type ChainEvent =
       main?: { sha: string; failed: string[] }; failedId?: number;
       /** Spec 229 AC-1: the names of the failed required checks, and the first failed step of the first one's job. */
       failed?: string[]; step?: string | null;
+      /** Spec 405 AC-1: the id of the HIL check run behind a HIL failure; the machine keeps it as `hilJudged`. */
+      hilRun?: number;
       /** Spec 097 AC-1: on a pending result with no run for a required check, GitHub reports the PR not mergeable (`mergeable: false`). */
       conflicts?: boolean;
       /** Spec 070 AC-3, AC-5: the board gate stops the chain; the rest of the event is not read. */

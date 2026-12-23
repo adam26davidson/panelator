@@ -1153,6 +1153,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
   const moved: ChainState = { ...checked, pendingSince: null, checksRerun: false, answer: null, securityPass: false };
   if (state.track === "issue") Object.assign(moved, { answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null });
   if (event.status === "failed") {
+    if (event.hilRun !== undefined) moved.hilJudged = event.hilRun;
     const log = event.log ?? "(no log excerpt)";
     if (state.track === "spec" || state.track === "design") {
       const name = log.split("\n")[0];
