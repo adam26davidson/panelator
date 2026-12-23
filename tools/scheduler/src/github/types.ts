@@ -57,6 +57,9 @@ export interface HilCheckRun {
   completed_at: string | null;
   html_url: string | null;
   output_text: string | null;
+  /** Spec 406 AC-5: when the check run started, and the URL of its workflow run (`details_url`). */
+  started_at?: string | null;
+  details_url?: string | null;
 }
 
 /** Spec 290: one run of the HIL workflow, as the run listing shows it. */

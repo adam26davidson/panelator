@@ -10,6 +10,11 @@ export const REPLAN_FIXES = 3;
 export const SPEC_REVISION_FIXES = 4;
 /** Conflict rounds per PR (spec 024 as amended): their own budget, never spent from the fix bound. */
 export const MAX_CONFLICT_ROUNDS = 20;
+/**
+ * Board waits per PR (spec 406 AC-8, a bound of the kind spec 006 AC-6 lists): each honoured `board_runs` request is one.
+ * Fixed in code: no stage definition or prompt changes it.
+ */
+export const MAX_BOARD_WAITS = 4;
 
 /** The chain state the fix bound reads; `rescueActive`: a rescue is in effect on the branch of the PR the chain works on. */
 export interface FixBoundState { fixes: number; rescueActive: boolean; replans: number; specRevisions: number }
