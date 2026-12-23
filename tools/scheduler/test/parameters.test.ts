@@ -114,3 +114,8 @@ it('defines console.auto_deploy as a boolean, true, in mode auto (spec 367 AC-6)
  const d=defs['console.auto_deploy'] as any;
  expect(d.type).toBe('boolean');expect(d.default).toBe(true);expect(d.mode).toBe('auto');
 });
+it('defines quota.probe_interval as a duration, 30m, 5m to 24h, in mode auto (spec 383 AC-1)',()=>{
+ const defs=loadParameterDefinitions('agents/parameters.yaml',{slots:1},{});
+ const d=defs['quota.probe_interval'] as any;
+ expect(d.type).toBe('duration');expect(d.default).toBe('30m');expect(d.min).toBe('5m');expect(d.max).toBe('24h');expect(d.mode).toBe('auto');
+});

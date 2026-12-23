@@ -50,7 +50,8 @@
             "firmware.demoted",
             "quota.limit",
             "quota.deferred",
-            "quota.drift"
+            "quota.drift",
+            "quota.probe"
           ]
         },
         "issue": {

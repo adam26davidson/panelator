@@ -14,7 +14,8 @@ describe("every event kind is recorded across the recorded chains (spec 026 AC-2
   /** The AWS kinds (spec 022) are produced only with an `aws` block, and are asserted in aws.test.ts; the F2 contact kinds are not asserted either. */
   // quota.limit and quota.deferred (spec 260) are asserted in run.test.ts, quota.test.ts and driver-1.test.ts.
   // quota.drift (spec 373) is asserted in quota.test.ts: no end-to-end chain produces a drift.
-  const RESERVED = ["aws.cost", "aws.reserve", "run.cost_corrected", "quota.limit", "quota.deferred", "quota.drift"];
+  // quota.probe (spec 383) is asserted in quota-probe.test.ts: no end-to-end chain produces a probe.
+  const RESERVED = ["aws.cost", "aws.reserve", "run.cost_corrected", "quota.limit", "quota.deferred", "quota.drift", "quota.probe"];
   it("finds each kind at least once in the events/ files the runs above left", () => {
     const recorded = recordedWorlds();
     expect(Object.keys(recorded).sort()).toEqual([...E2E_FILES].sort());

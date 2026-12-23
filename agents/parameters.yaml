@@ -52,6 +52,13 @@
   max: 24h
   mode: auto
   description: Length of a Claude subscription session window, from its first run (spec 013).
+- name: quota.probe_interval
+  type: duration
+  default: 30m
+  min: 5m
+  max: 24h
+  mode: auto
+  description: While a Claude limit is recorded and no Claude run is in flight, the scheduler runs one small probe on claude-haiku-5-5 when the latest reported utilisation is older than this, to refresh the report and the limit's reset (spec 383).
 - name: firmware.soak_hours
   type: duration
   default: 72h
