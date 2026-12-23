@@ -280,6 +280,43 @@ describe("the launch decision under the utilisation measure (spec 380 AC-4 to AC
     expect((await readBook(paths)).claude_usage!.since).toEqual(valid);
   });
 
+  it("forms pre-reset report pairs before expiring dollars when a completion is observed after the reset (spec 380 AC-1, AC-2)", async () => {
+    const paths = await rateBook({
+      r7: NOW.toISOString(), measure: "dollars",
+      since: [{ run_id: "between", model: FM, cost_usd: 40, ended_at: "2026-12-23T11:40:00Z" }],
+    });
+    const raw = JSON.parse(readFileSync(paths.quota, "utf8"));
+    // Each new span must become the fourth sample, making both rates available.
+    raw.claude_usage.samples.five_hour.pop();
+    raw.claude_usage.samples.seven_day.pop();
+    writeFileSync(paths.quota, JSON.stringify(raw));
+    const usage: UsageRecord = {
+      ...comp({
+        run_id: "delayed",
+        started_at: "2026-12-23T11:45:00Z", ended_at: "2026-12-23T11:55:00Z",
+      }),
+      cost_usd: 0, rate_limits: rl(0.72, 0.2, "2026-12-23T11:50:00Z", R5, NOW.toISOString()),
+      issue: 1, stage: "review", harness: "claude", outcome: "ok",
+      attempt: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0,
+      turns: 1, tool_calls: 0, wall_seconds: 600, events_path: "",
+    };
+    const lines: Record<string, unknown>[] = [];
+    await observeRun(paths, usage, { outcome: "ok", reason: null, apiErrorStatus: null, finalText: null }, at("2026-12-23T12:01:00Z"), params.sessionWindowMs, { log: (r) => lines.push(r) });
+    const cu = (await readBook(paths)).claude_usage!;
+    for (const window of ["five_hour", "seven_day"] as const) {
+      expect(cu.samples[window]).toHaveLength(4);
+      const closed = cu.samples[window].find((s) => s.closed_at === "2026-12-23T11:50:00.000Z")!;
+      expect(closed).toMatchObject({ usd: 40, model_usd: { [FM]: 40 }, bucket: FM });
+      expect(closed.points).toBeCloseTo(0.1);
+      expect(cu.open[window]).toBeNull();
+    }
+    expect(cu.report!.run_id).toBe("delayed");
+    // Step 4 still removes the old week's dollars, but only after the pairs used them.
+    expect(cu.since).toEqual([]);
+    expect(cu.measure).toBe("utilisation");
+    expect(lines.filter((r) => r.kind === "quota-measure")).toMatchObject([{ measure: "utilisation" }]);
+  });
+
   it("expires utilisation keys on non-Claude completions and other clocked updates (spec 380 AC-5)", async () => {
     const paths = await rateBook({});
     const raw = JSON.parse(readFileSync(paths.quota, "utf8"));

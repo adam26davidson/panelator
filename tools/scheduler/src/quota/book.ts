@@ -156,9 +156,12 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
         rebuilt_closed: book.capacity.filter((o) => o.kind === "closed").length, skipped_records: rebuilt.skipped,
       });
     }
+    if (now) prune(book, now);
+    const out = await fn(book);
     if (now) {
-      prune(book, now);
-      // Spec 380 AC-5: every clocked update expires keys, without seeding evidence.
+      // Spec 380 AC-1, AC-2, AC-5: apply completions before dropping expired-week
+      // dollars needed by their report pairs; every clocked update still expires keys,
+      // without seeding evidence.
       try {
         if (book.claude_usage) {
           book.claude_usage = normalizeUsage(book.claude_usage);
@@ -166,7 +169,6 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
         }
       } catch { /* malformed utilisation evidence never fails the existing update */ }
     }
-    const out = await fn(book);
     await writeBook(paths, book);
     return out;
   });
