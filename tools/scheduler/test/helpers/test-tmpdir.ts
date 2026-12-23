@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -32,7 +32,16 @@ export default function setup(): () => void {
   const harness = join(root, HARNESS_TMP);
   mkdirSync(harness);
   process.env.CLAUDE_CODE_TMPDIR = harness;
+  // Every scheduler constructed by a test (including real bin subprocesses) must
+  // fail open without touching the host's Codex login or network.
+  const beforePath = process.env.PATH;
+  const bin = join(root, 'read-only-provider-bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  process.env.PATH = `${bin}:${beforePath ?? ''}`;
   return () => {
+    if (beforePath === undefined) delete process.env.PATH;
+    else process.env.PATH = beforePath;
     if (beforeClaude === undefined) delete process.env.CLAUDE_CODE_TMPDIR;
     else process.env.CLAUDE_CODE_TMPDIR = beforeClaude;
     if (before === undefined) delete process.env.TMPDIR;
