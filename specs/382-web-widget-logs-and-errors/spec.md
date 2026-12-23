@@ -320,6 +320,11 @@ Changed:
   reports route: the mock leaves those reads out of the list as it does the
   account's, or the assertions on the list take them in; it gains the
   cases of AC-14 and AC-15.
+- `web/src/app/styles.css` — gains `--size-log: 264px` and
+  `--spacing-log: var(--size-log)` for the log list's bounded height via
+  `max-h-log` (AC-7).
+- `web/src/app/stories.test.tsx` — gains `EditorLog.stories.tsx` and
+  `EditorErrors.stories.tsx` in its expected story filenames (AC-18).
 - `web/src/shared/ui/` — only if section 7's design needs a shared part the
   kit lacks.
 
