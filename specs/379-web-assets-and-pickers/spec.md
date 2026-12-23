@@ -340,6 +340,13 @@ Changed:
 - `web/src/pages/editor/ui/`: stories of the picker states.
 - `web/src/shared/lib/`: a request that reports upload progress, beside
   `web/src/shared/lib/http.ts`, failing with the same `ApiFailure`.
+- `web/src/shared/ui/confirm-dialog/`:
+  `web/src/shared/ui/confirm-dialog/ConfirmDialog.tsx` (the type-to-confirm
+  field made optional for the delete of AC-7: without `label`, `expected`
+  and `matches` the dialog has no field, its confirm button is ready at once
+  and focus on opening goes to `Cancel`; a dialog given the three is as
+  before) and `web/src/shared/ui/confirm-dialog/ConfirmDialog.stories.tsx`
+  (the story `Plain`, the dialog without a field).
 - `web/README.md` (AC-17).
 
 Tests that change, found by searching the test files for spec 230, spec 241,
@@ -352,6 +359,9 @@ their criteria and the changed files' names:
 - `web/src/app/app.test.tsx` gains the boards entry's link and the page
   (AC-1 to AC-7). Its assertions on the entry's `Settings for <name>` link
   stay true.
+- `web/src/shared/ui/confirm-dialog/ConfirmDialog.test.tsx` gains the case of
+  the dialog without a field (AC-7). No assertion there becomes false: its
+  other cases give the three props, and a dialog given them is as before.
 - `web/src/app/stories.test.tsx` gains the new story files in its list
   (AC-17).
 - `web/src/widgets/screen-editor/ui/ScreenEditor.test.tsx` gains the
