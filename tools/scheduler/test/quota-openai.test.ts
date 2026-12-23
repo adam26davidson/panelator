@@ -77,6 +77,14 @@ describe('OpenAI refresh and reported limits (381 AC-3 to AC-5, AC-9, AC-10)',()
   for(const ms of [60001,61000])await refreshOpenAIUsage(paths,{...opts,now:()=>new Date(epoch+ms)});
   expect(calls).toBe(1);expect(logs.filter(l=>l.kind==='quota-openai-source')).toMatchObject([{state:'usable'},{state:'fallback',reason:'stale'}]);
  });
+ it.each(['force','launch'] as const)('a concurrent %s demand upgrades a not-due tick instead of sharing a skipped read',async mode=>{
+  const paths=await bookSetup();await refreshOpenAIUsage(paths,{mode:'force',now:()=>new Date(epoch),reader:async()=>({ok:true,reading:reading(0,10)})});
+  const now=new Date(epoch+31000);let calls=0;const r=reading(0,100);r.at=now.toISOString();
+  const opts={now:()=>now,reader:async()=>{calls++;return {ok:true as const,reading:r};}};
+  const tick=refreshOpenAIUsage(paths,{...opts,mode:'tick'});
+  const demand=refreshOpenAIUsage(paths,{...opts,mode,after:mode==='force'?now.toISOString():undefined,runId:mode==='force'?'run':undefined});
+  await Promise.all([tick,demand]);expect(calls).toBe(1);expect((await readBook(paths)).openai_usage?.reading).toEqual(r);
+ });
  it('a run joining an ongoing qualifying read owns the observation and prevents a duplicate synthetic event',async()=>{
   const paths=await bookSetup();let release!:(v:any)=>void;const logs:any[]=[];
   const opts={mode:'force' as const,now:()=>new Date(epoch),reader:()=>new Promise<any>(r=>release=r),log:(r:any)=>logs.push(r)};

@@ -181,7 +181,13 @@ export interface OpenAIRefreshOptions extends OpenAIContext {
   /** A run-owned observation emits its own event and log through the runner. */
   runId?: string;
 }
-const openAIRefreshes = new Map<string, { started: number; owner: { runId?: string }; promise: Promise<OpenAIReadResult> }>();
+interface OpenAIRefreshOwner {
+  runId?: string;
+  force: boolean;
+  launch: boolean;
+  phase: 'checking' | 'reading' | 'skipped';
+}
+const openAIRefreshes = new Map<string, { started: number; owner: OpenAIRefreshOwner; promise: Promise<OpenAIReadResult> }>();
 
 function sourceState(state: OpenAIUsageState, reason: OpenAIUsageState['reason'], log: Log): void {
   const source = reason ? 'fallback' : 'usable';
@@ -207,6 +213,15 @@ async function refreshOpenAIUsageBefore(paths: StatePaths, opts: OpenAIRefreshOp
   try {
     const ongoing = openAIRefreshes.get(paths.quota);
     if (ongoing && (!opts.after || ongoing.started >= Date.parse(opts.after))) {
+      // A cached tick result is not an attempt a forced or stale-candidate read
+      // can consume. Upgrade admission while it is being checked, or start a
+      // fresh attempt after an already-skipped check has left the coordinator.
+      if (ongoing.owner.phase === 'skipped' && opts.mode !== 'tick') {
+        await ongoing.promise;
+        return refreshOpenAIUsageBefore(paths, opts, deadlineAt);
+      }
+      if (opts.mode === 'force') ongoing.owner.force = true;
+      if (opts.mode === 'launch') ongoing.owner.launch = true;
       // A completion joining a tick/launch attempt owns its one limit record.
       if (opts.runId !== undefined) ongoing.owner.runId ??= opts.runId;
       return await ongoing.promise;
@@ -217,22 +232,26 @@ async function refreshOpenAIUsageBefore(paths: StatePaths, opts: OpenAIRefreshOp
       return refreshOpenAIUsageBefore(paths, { ...opts, after: undefined }, deadlineAt);
     }
     const started = clock();
-    const owner = { runId: opts.runId };
+    const owner: OpenAIRefreshOwner = { runId: opts.runId, force: opts.mode === 'force', launch: opts.mode === 'launch', phase: 'checking' };
     // Install the shared promise synchronously, before any book read yields to a second caller.
     const promise = (async (): Promise<OpenAIReadResult> => {
       const previous = await readBook(paths);
       const s = previous.openai_usage;
       const interval = opts.intervalMs ?? DEFAULT_QUOTA_PARAMS.openaiUsageIntervalMs!;
       const age = s?.reading ? started.getTime() - Date.parse(s.reading.at) : Infinity;
-      if (opts.mode === 'tick' && s?.attempted_at && started.getTime() - Date.parse(s.attempted_at) < interval) {
+      if (!owner.force && !owner.launch && s?.attempted_at && started.getTime() - Date.parse(s.attempted_at) < interval) {
+        owner.phase = 'skipped';
         if (s.source === 'usable' && !openAIUsable(s, started)) await update(paths, started, book => {
           const state = book.openai_usage;
           if (state?.source === 'usable' && !openAIUsable(state, started)) sourceState(state, OPENAI_WINDOWS.some(k => state.reading![k].resetsAt * 1000 <= started.getTime()) ? 'reset' : 'stale', log);
         }, log);
         return { ok: false, reason: 'timeout' };
       }
-      if (opts.mode === 'tick' && age < interval) return s?.reading ? { ok: true, reading: s.reading } : { ok: false, reason: 'shape' };
-      if (opts.mode === 'launch' && openAIUsable(s, started) && age <= 30_000) return { ok: true, reading: s!.reading! };
+      if ((!owner.force && !owner.launch && age < interval) || (!owner.force && owner.launch && openAIUsable(s, started) && age <= 30_000)) {
+        owner.phase = 'skipped';
+        return s?.reading ? { ok: true, reading: s.reading } : { ok: false, reason: 'shape' };
+      }
+      owner.phase = 'reading';
       let timer: ReturnType<typeof setTimeout> | undefined;
       let result: OpenAIReadResult;
       let costs: UsageRecord[] = [];
