@@ -209,8 +209,17 @@ This amends the rule that no issue is ever created for a security finding
 finding not judged `safe`, and the child's spec PR marks those criteria. The
 filer itself still decides `security` and creates the draft advisory exactly
 as today; only the check opens the public path. The child's implementation PR
-also brings `docs/process-spec.md` section 6 item 4 in line with design tree
-R8.Q5 as it now reads, citing the answer.
+also brings `docs/process-spec.md` section 4.2 item 4 in line with design tree
+R8.Q5 as it now reads, citing the answer. Item 4 says "Never the public tracker"
+and "Fixes go through the sensitive-path review (section 5)". The first sentence
+changes for a `safe` finding, as above. The second changes for the public path
+only: a public fix goes through the normal chain's review, and gets the security
+review only where its diff touches a sensitive path, as for any issue. It does
+not get it for every fix, because that would change what decides that a diff
+gets the security review, which is protected. The advisory's content is public
+once judged `safe`, so the security review's reason for a private fix (that
+nothing is yet disclosed) does not apply. Item 4 says so, and it keeps the
+sensitive-path review for every fix of a finding not judged `safe`.
 
 **The private verdicts.** For a `private` verdict the row becomes `waiting`
 and holds the severity and the proposed fix. The daily notice lists every
@@ -498,7 +507,9 @@ section 7; it covers private fixes from the day section 7 sets that state.
     `public`; for `private` the row becomes `waiting` and the daily notice lists it every day with
     severity and proposed fix until the private path takes it. The spec marks spec 008 AC-22, spec 014
     AC-9 and spec 019 AC-2, which now hold for findings not judged safe, and its implementation brings
-    `docs/process-spec.md` section 6 item 4 in line with design tree R8.Q5. It leaves the private
+    `docs/process-spec.md` section 4.2 item 4 in line with design tree R8.Q5, including its review
+    sentence: a public fix gets the security review only where its diff is sensitive, as for any
+    issue; every private fix still gets it. It leaves the private
     repository, the private chain, the targets and the end of an advisory to its siblings.
   after: security-advisory-ledger-and-daily-notice
   class: class:tooling
