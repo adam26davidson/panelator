@@ -16,7 +16,7 @@ const result = (c: unknown = claim) => ({ verdict: "no_change", no_change: c, fi
 const bad = (c: Record<string, unknown>) => ({ ...claim, ...c });
 const at = (stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainState => ({ ...initialChainState(9), stage, ...over });
 const types = (actions: Action[]) => actions.map((a) => a.type);
-const ok = (stage: "spec" | "plan", r: unknown): ChainEvent => ({ type: "stage_ok", stage, result: r as never });
+const ok = (stage: "spec" | "plan", r: unknown): ChainEvent => ({ type: "stage_ok", stage, result: r as never, head: "a".repeat(40) });
 
 describe("the no_change result (AC-1)", () => {
   for (const name of ["spec-result", "plan-result"]) {
@@ -133,6 +133,12 @@ describe("the machine (AC-3 to AC-7)", () => {
     const step = transition(s, ok("spec", result()));
     expect(step.state.answer).toBe("Question #4: yes");
     expect(step.actions.map((a) => a.type)).toEqual(["run_stage"]);
+  });
+  it("a claim holds the claiming run's head for its branch, which a refusal keeps and a confirm drops (AC-4)", () => {
+    const claimed = transition(specState(), ok("spec", result())).state;
+    expect(claimed.heldWork).toEqual([{ branch: "spec-9", head: "a".repeat(40) }]);
+    expect(transition(claimed, refuse()).state.heldWork).toEqual([{ branch: "spec-9", head: "a".repeat(40) }]);
+    expect(transition(claimed, confirm()).state.heldWork).toEqual([]);
   });
   it("confirm gives the branch deletion, the comment and close, the label and the end, in order", () => {
     const claimed = transition(specState(), ok("spec", result())).state;
