@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Spec 379: tokens added</title>
+    <style>
+      :root {
+        --color-bg: #0e1116;
+        --color-surface: #161b22;
+        --color-text: #e9edf2;
+        --color-muted: #a7b1be;
+        --color-accent: #6cb6ff;
+        --color-ok: #5fd39a;
+        --color-raised: #1f2630;
+        --color-border: #2b3340;
+        --color-border-strong: #7d8896;
+        --color-panel-off: #000000;
+        /* added by spec 379 */
+        --size-meter: 12px;
+        --size-thumb: 96px;
+        --size-chooser: 640px;
+      }
+      body {
+        margin: 0;
+        padding: 24px;
+        background: var(--color-bg);
+        color: var(--color-text);
+        font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+      h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+      p { max-width: 680px; margin: 0 0 16px; }
+      table { border-collapse: collapse; max-width: 960px; }
+      th, td { text-align: left; vertical-align: top; padding: 12px 16px 12px 0; border-bottom: 1px solid var(--color-border); }
+      th { color: var(--color-muted); font-size: 14px; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .track { width: 240px; height: var(--size-meter); border: 1px solid var(--color-border-strong); border-radius: 999px; background: var(--color-raised); overflow: hidden; }
+      .fill { width: 40%; height: 100%; background: var(--color-accent); }
+      .thumb { width: var(--size-thumb); height: var(--size-thumb); box-sizing: border-box; border: 1px solid var(--color-border-strong); border-radius: 6px; background: var(--color-panel-off); }
+      .chooser { width: min(var(--size-chooser), 100%); height: 24px; box-sizing: border-box; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-surface); }
+    </style>
+  </head>
+  <body>
+    <h1>Spec 379: tokens added</h1>
+    <p>
+      This design uses the app's token set (<code>web/src/app/styles.css</code>: spec 112's set with the additions of
+      specs 115, 230, 241 and 248) and adds three sizes. No colour, type, spacing, radius or breakpoint is added or
+      changed. The implementation adds them to <code>web/src/app/styles.css</code> with these names and values.
+    </p>
+    <table>
+      <thead>
+        <tr><th>Token</th><th>Value</th><th>Used for</th><th>Sample</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>--size-meter</code></td>
+          <td>12px</td>
+          <td>
+            The height of the budget meter's track and of the upload progress bar's. The track is
+            <code>--color-raised</code> edged <code>--color-border-strong</code>; the fill is
+            <code>--color-accent</code>, or <code>--color-ok</code> while an upload is checked.
+          </td>
+          <td><div class="track"><div class="fill"></div></div></td>
+        </tr>
+        <tr>
+          <td><code>--size-thumb</code></td>
+          <td>96px</td>
+          <td>
+            The square a thumbnail is drawn in, in the library's list and the chooser's, on
+            <code>--color-panel-off</code> with a <code>--color-border-strong</code> edge. The image field's smaller
+            box is the existing <code>--space-16</code>, 64px.
+          </td>
+          <td><div class="thumb"></div></td>
+        </tr>
+        <tr>
+          <td><code>--size-chooser</code></td>
+          <td>640px</td>
+          <td>The image chooser's width from 720px. Below 720px the chooser is a sheet that fills the viewport.</td>
+          <td><div class="chooser"></div></td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="margin-top: 16px">
+      A colour swatch's border is the existing <code>--color-border-strong</code> at <code>--line</code>, so that a
+      black swatch shows on the page.
+    </p>
+  </body>
+</html>

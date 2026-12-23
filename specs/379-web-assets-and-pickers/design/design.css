@@ -1,0 +1,51 @@
+/*
+ * The stylesheet of spec 379's design stories. It is the app's own token set (web/src/app/styles.css: spec 112's
+ * tokens.html with the additions of specs 115, 230, 241 and 248) plus the three sizes this design adds; tokens.html
+ * lists them. The implementation moves the additions into web/src/app/styles.css with the same names and values.
+ */
+@import "../../../web/src/app/styles.css";
+@source "../../../web/src/shared/ui";
+@source "./";
+
+/* Added by this design: sizes. No colour is added. */
+:root {
+  /* the height of the budget meter's and the upload progress bar's track */
+  --size-meter: 12px;
+  /* the square a thumbnail is drawn in, in the library's list and the chooser's (spec 379 AC-4's 96) */
+  --size-thumb: 96px;
+  /* the image chooser's width from 720px; below it the chooser is a full-height sheet */
+  --size-chooser: 640px;
+}
+
+@theme inline {
+  --spacing-meter: var(--size-meter);
+  --spacing-thumb: var(--size-thumb);
+  --container-chooser: var(--size-chooser);
+}
+
+/*
+ * The still of the LED look (spec 230 AC-15), as spec 230's design draws it: the app draws the look with a WebGL2
+ * shader; the stories approximate it with CSS over the same raw frame, a disc mask (inline in kit.tsx) and a blurred
+ * copy added on top for the glow. Story only, not for the app.
+ */
+.led-glow {
+  filter: blur(calc(var(--led) * 0.3));
+  mix-blend-mode: plus-lighter;
+  opacity: 0.55;
+}
+
+/*
+ * Renderer only, not a token and not for the app: the design renderer's preview loads its base tokens
+ * (tools/design-stage/src/tokens.css) outside any cascade layer, where they win over the app's theme layer. The
+ * stories' root restates the app's values for the seven colours the base set also names (as specs 230, 241 and 249 do).
+ */
+.design-root {
+  --color-bg: #0e1116;
+  --color-surface: #161b22;
+  --color-text: #e9edf2;
+  --color-muted: #a7b1be;
+  --color-accent: #6cb6ff;
+  --color-danger: #ff9189;
+  --color-ok: #5fd39a;
+  color-scheme: dark;
+}
