@@ -52,6 +52,19 @@ store's hello and before the connection is registered, is caught, and the board 
 `factory_reset` and closed with 1000 instead of `claimed` or a code. No log line holds a code, a nonce or a signature; a log line
 names a board by its id.
 
+**Handshake race bookkeeping** (spec 411). Apply, release and timezone generations live only
+while authenticated hellos are pending, from just before the store read through the registration
+decision. Concurrent hellos for one key share one constant-size record but each takes its own
+before-snapshot. Registration compares those generations and installs the existing connection
+signals under the same mutex, without a gap for lost notifications. Finishing, failing or cancelling
+a hello releases its ownership; the last owner removes the record even if a connection stays open.
+Notifications for keys with no pending hello retain no counter key, while still performing their
+normal connected signals and offline report side effects. Each pending hello holds one of the
+existing `RelayConfig::max_boards` connection slots, so there are at most that many records; retained
+hash-table capacity reflects the simultaneous-key high-water mark, not historical key churn.
+This transient memory is separate from the store's unchanged persistent released-key handling:
+a released key reconnecting later still gets `factory_reset` from the store's hello result.
+
 - After `auth`, when the board has an applied screen laid out for the hello's panel, it is sent
   one config push (`BackendMessage::config_push` of `BoardScreen::from_screen_config`). A screen for
   another panel is not sent and is logged as a warning naming both geometries.
