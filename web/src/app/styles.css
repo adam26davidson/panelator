@@ -93,6 +93,8 @@
   --size-thumb: 96px;
   --size-chooser: 640px;
   --size-entry-links: 208px;
+  /* spec 382: the most a source's list of log lines is tall before it scrolls, eleven lines of 14px text and its padding */
+  --size-log: 264px;
 
   --line: 1px;
   --line-focus: 2px;
@@ -120,6 +122,7 @@
   --spacing-side: var(--size-side);
   --spacing-control: var(--size-control);
   --spacing-inspector: var(--size-inspector);
+  --spacing-log: var(--size-log);
   --container-form: var(--size-form);
   --container-dialog: var(--size-dialog);
   --spacing-listbox: var(--size-listbox);

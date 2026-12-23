@@ -49,7 +49,7 @@ export class PreviewLog {
       if (!this.#held.has(id)) continue;
       const have = this.#entries.get(id) ?? NONE;
       if (have.at(-1)?.kind === "restart") continue;
-      this.#entries.set(id, [...have, { kind: "restart", at }].slice(-PREVIEW_LOG_CAP));
+      this.#entries.set(id, [...have, { kind: "restart", at } as PreviewEntry].slice(-PREVIEW_LOG_CAP));
       changed = true;
     }
     if (changed) this.#emit();

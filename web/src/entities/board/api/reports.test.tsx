@@ -9,7 +9,9 @@ class FakeSource {
   onmessage: ((event: { data: unknown }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
   closed = false;
-  constructor(public url: string) {
+  url: string;
+  constructor(url: string) {
+    this.url = url;
     FakeSource.all.push(this);
   }
   close() {
