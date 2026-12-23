@@ -723,3 +723,82 @@ describe("runner delivers current reservations (spec 400 AC-1, AC-2)", () => {
     }
   });
 });
+
+describe("runStage on a review result (spec 407 AC-1, AC-5, AC-6)", () => {
+  const entry = (n: number) => ({ criterion: `AC-${n}`, judged: "met", evidence: ["a.ts:1"] });
+  const review = (criteria: unknown) => ({ verdict: "approve", findings_on_pr: [], declined_to_judge: [], criteria });
+  async function reviewSetup(result: unknown, extra: Partial<StageRequest> = {}, input: Record<string, unknown> = {}) {
+    const w = setup({ result });
+    await ensureStateDirs(w.paths);
+    const logs: Record<string, unknown>[] = [];
+    w.ctx.log = (r) => logs.push(r);
+    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: "review", output: "review-result" }, runId: "7-review-1-x",
+      input: { ...w.req.input, ...input } as StageRequest["input"], ...extra };
+    return { ...w, req, logs, dir: join(w.paths.runs, "7-review-1-x") };
+  }
+
+  it("fills carried: false where no record was handed, keeping result.json as written and noting it", async () => {
+    const written = review([entry(1), entry(2)]);
+    const w = await reviewSetup(written);
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("ok");
+    expect((out.result as { criteria: { carried: boolean }[] }).criteria.map((c) => c.carried)).toEqual([false, false]);
+    expect(JSON.parse(readFileSync(join(w.dir, "result.json"), "utf8"))).toEqual(written);
+    const o = JSON.parse(readFileSync(join(w.dir, "outcome.json"), "utf8"));
+    expect(o.normalised).toEqual(["criteria: carried set to false on 2 entries (no record was handed)"]);
+    expect(w.logs.filter((l) => l.kind === "review-carried-filled")).toEqual([{ kind: "review-carried-filled", issue: 7, run_id: "7-review-1-x", entries: 2 }]);
+  });
+
+  it("fills nothing when a record was handed: a missing carried fails validation", async () => {
+    const w = await reviewSetup(review([entry(1)]), {}, { re_review: "RECORD" });
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("failed");
+    expect(out.reason).toBe("result: invalid");
+    expect(out.resultErrors.join("\n")).toContain("carried");
+    expect(w.logs.filter((l) => l.kind === "review-carried-filled")).toEqual([]);
+  });
+
+  it("leaves a present carried alone, whatever its value", async () => {
+    const w = await reviewSetup(review([{ ...entry(1), carried: "no" }, entry(2)]));
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("failed");
+    expect(out.reason).toBe("result: invalid");
+    expect(out.result).toBeNull();
+  });
+
+  it("notes nothing for a result without criteria", async () => {
+    const w = await reviewSetup({ verdict: "approve", findings_on_pr: [], declined_to_judge: [] });
+    const out = await runStage(w.ctx, w.req);
+    expect(out.outcome).toBe("ok");
+    expect(JSON.parse(readFileSync(join(w.dir, "outcome.json"), "utf8"))).not.toHaveProperty("normalised");
+  });
+
+  it("starts no fresh run after a lost session when told not to, and reports the loss", async () => {
+    const w = await reviewSetup(review([]), { resume: { sessionId: "s", harness: "claude", model: "m" }, noFreshAfterLostSession: true });
+    const adapter = w.ctx.adapter as ReturnType<typeof fakeAdapter>;
+    const empty = join(w.root, "empty.jsonl");
+    writeFileSync(empty, "");
+    adapter.opts.eventsFile = empty;
+    adapter.opts.exitCode = 1;
+    const out = await runStage(w.ctx, w.req);
+    expect(out.sessionLost).toBe(true);
+    expect(adapter.runs).toHaveLength(1);
+    expect(existsSync(join(w.paths.runs, "7-review-1-x-fresh"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(w.dir, "outcome.json"), "utf8")).resume_fallback).toBe("resume: no init event");
+  });
+
+  it("queues no findings with skipFindings and reports the parse", async () => {
+    const res = { ...review([]), findings: [validFinding] };
+    const w = await reviewSetup(res, { skipFindings: true });
+    const out = await runStage(w.ctx, w.req);
+    expect(out.findings).toEqual({ queued: 0, rejected: [] });
+    expect(out.resultParsed).toBe(true);
+  });
+
+  it("keeps the given pr_diff_path and writes no pr.diff with keepPrDiffPath", async () => {
+    const w = await reviewSetup(review([]), { keepPrDiffPath: "/elsewhere/pr.diff" });
+    await runStage(w.ctx, w.req);
+    expect(existsSync(join(w.dir, "pr.diff"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(w.dir, "input.json"), "utf8")).pr_diff_path).toBe("/elsewhere/pr.diff");
+  });
+});
