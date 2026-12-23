@@ -146,7 +146,7 @@ the one test board, with its state in `board.json` (AC-4).
 
 **The board gate** (process-spec 3 and 5)
 
-- AC-2. Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-8: a result whose outcome is `rig` counts as neither passed nor failed and its workflow run is re-run, at most `bounds.rig_reruns` times for a head, after which it counts as failed. **A firmware PR's verify requires the HIL check.** Given firmware on
+- AC-2. Amended by [405-failed-hil-result-is-judged-once](../405-failed-hil-result-is-judged-once/spec.md) AC-1: a failed result sends the chain to the fix stage once, and when a later verify finds the same check run still the latest on the head it counts as neither passed nor failed and its workflow run is re-run. Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-8: a result whose outcome is `rig` counts as neither passed nor failed and its workflow run is re-run, at most `bounds.rig_reruns` times for a head, after which it counts as failed. **A firmware PR's verify requires the HIL check.** Given firmware on
   and a chain at verify whose PR is a firmware PR, then the HIL check is
   read beside `required_checks` on the head SHA: pending or absent, verify
   waits as for any required check (spec 006 AC-17's six-hour rule applies

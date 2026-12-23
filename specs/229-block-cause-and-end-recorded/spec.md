@@ -116,7 +116,7 @@ reflection input carries all of it per issue.
 
 ## 3. Acceptance criteria
 
-- AC-1. **A transition on a failed check names it.** Given verify reads the
+- AC-1. Amended by [405-failed-hil-result-is-judged-once](../405-failed-hil-result-is-judged-once/spec.md) AC-4: for a HIL failure `failed_step` is the names of the result's failed tests, and `null` only when the result names none or is invalid. **A transition on a failed check names it.** Given verify reads the
   PR's required checks and the result is `failed` (a required check run
   failed, or the board gate reports the HIL check failed), when the
   driver builds the `checks` event, then the event carries `failed: string[]`,
