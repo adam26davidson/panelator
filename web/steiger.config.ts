@@ -33,4 +33,10 @@ export default defineConfig([
     ],
     rules: { "fsd/insignificant-slice": "off" },
   },
+  {
+    // Spec 379's upload feature has one consumer slice, the asset-library widget, which both the images page and the
+    // editor's chooser use (spec 379 section 4).
+    files: ["./src/features/asset-upload/**"],
+    rules: { "fsd/insignificant-slice": "off" },
+  },
 ]);

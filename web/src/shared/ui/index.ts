@@ -18,4 +18,5 @@ export { SectionHeading } from "./section-heading";
 export { Segmented } from "./segmented";
 export { SettingsLink } from "./settings-link";
 export { SignedOutMessage } from "./signed-out-message";
+export { Track } from "./track";
 export { GroupHeading, WideColumn } from "./wide-column";
