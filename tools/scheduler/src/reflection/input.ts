@@ -15,7 +15,7 @@ import { parseSpec } from "../spec/parse.ts";
 import { listAgentStates } from "../standing/state.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { StandingDefinition } from "../types.ts";
-import { pendingCount, readJsonLines, type TriageEntry } from "../filer/input.ts";
+import { oldestUnsettledAt, pendingCount, readJsonLines, type TriageEntry } from "../filer/input.ts";
 
 const DAY = 86_400_000;
 export const FIRST_RUN_DAYS = 28;
@@ -338,7 +338,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       open_questions: openQuestions(db),
       previous_plans: previous,
       open_bot_issues: issues.filter((i) => i.state === "open" && i.author === d.botLogin).map((i) => ({ number: i.number, title: i.title, labels: i.labels, age_days: Math.floor((now.getTime() - Date.parse(i.createdAt)) / DAY), pointed_by: pointedBy(i.number) })),
-      findings_pending: { queued: pendingCount(queue, cursor, triage), triage_by_outcome: outcomes },
+      findings_pending: { queued: pendingCount(queue, cursor, triage), triage_by_outcome: outcomes, ...oldestPending(queue, cursor, triage, now) },
       // Spec 342 AC-7: when no tick ran and when no chain moved, over the period (not the longer metrics history).
       ...(await readTickGaps(d.paths, db, { from: f, to: t })),
     };
@@ -365,4 +365,10 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
   } finally {
     db.close();
   }
+}
+
+/** Spec 385 AC-9: the earliest waiting record's own timestamp and its age in days (one decimal) at `now`. */
+function oldestPending(queue: unknown[], cursor: number, triage: TriageEntry[], now: Date): { oldest_queued_at: string | null; oldest_age_days: number | null } {
+  const at = oldestUnsettledAt(queue, cursor, triage);
+  return { oldest_queued_at: at, oldest_age_days: at === null ? null : Math.round((now.getTime() - Date.parse(at)) / DAY * 10) / 10 };
 }

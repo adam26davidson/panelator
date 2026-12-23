@@ -13,12 +13,12 @@ import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
 import { boardTick, firmwareHold, releaseTick } from "../firmware/tick.ts";
 import type { FirmwareTick } from "../firmware/promote.ts";
-import {eventsWake,initializeAgents,readAgentState,runningUnits,type OnUnreadable} from '../standing/state.ts';
+import {backlogWake,backlogWakePossible,eventsWake,initializeAgents,readAgentState,runningUnits,type OnUnreadable} from '../standing/state.ts';
 import { StateFileError } from "../state/json-file.ts";
 import {parseDuration} from '../standing/registry.ts';
 import {runStandingAgent,type StandingDeps} from '../standing/run.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
-import {CAPABILITY_CLOSED_MARKER,hasCapabilityClosedComment,isCapabilityIssue} from '../filer/input.ts';
+import {CAPABILITY_CLOSED_MARKER,filerBacklog,hasCapabilityClosedComment,isCapabilityIssue,readJsonLines as readFilerLines,type TriageEntry} from '../filer/input.ts';
 import type {StandingDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {hasSubscriber,watchMainChecks} from '../standing/events.ts';
@@ -1330,12 +1330,25 @@ export class Scheduler {
         await this.#reportUnreadable(unreadable);
         states.sort((a, b) => (a.state.next_run ?? "").localeCompare(b.state.next_run ?? ""));
         const debounceMs = parseDuration(String((await d.parameters.read("standing.event_debounce")).value));
+        const backlogThreshold = Number((await d.parameters.read("filer.backlog_wake")).value);
         for (const s of states) {
           // Spec 025 AC-12: a routine event waits out the debounce; the schedule never does.
           const due = (s.state.next_run && Date.parse(s.state.next_run) <= d.now().getTime()) || eventsWake(s.state, d.now().getTime(), debounceMs, s.def.trigger.min_events ?? 1, s.def.trigger.min_interval ? parseDuration(s.def.trigger.min_interval) : undefined);
           // Spec 013 AC-7: a standing agent postponed on a quota limit is skipped until then, whatever events arrive.
           if (s.state.postponed_until && Date.parse(s.state.postponed_until) > d.now().getTime()) continue;
-          if (!s.state.paused && !this.#activeStanding.has(s.def.name) && due) dueStanding.push(s);
+          if (s.state.paused || this.#activeStanding.has(s.def.name)) continue;
+          let wake = due;
+          // Spec 385 AC-2 to AC-5, AC-8: a full batch of waiting findings makes the filer due, whatever the debounce.
+          if (!wake && s.def.output === "filer-result" && backlogThreshold > 0 && backlogWakePossible(s.state, d.now().getTime(), s.def.trigger.min_interval ? parseDuration(s.def.trigger.min_interval) : undefined)) {
+            try {
+              const triage = await readFilerLines<TriageEntry>(d.paths.findingsTriage);
+              const queue = await readFilerLines<unknown>(d.paths.findingsQueue, { positional: true });
+              let cursor = 0;
+              try { cursor = JSON.parse(await readFile(d.paths.findingsCursor, "utf8")).line ?? 0; } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e; }
+              wake = backlogWake(s.state, filerBacklog(queue, cursor, triage), backlogThreshold, triage, d.now().getTime(), s.def.trigger.min_interval ? parseDuration(s.def.trigger.min_interval) : undefined);
+            } catch (e) { d.log({ kind: "filer-backlog-read-failed", error: String(e) }); }
+          }
+          if (wake) dueStanding.push(s);
         }
       }
       const grantStanding = async (): Promise<boolean> => {

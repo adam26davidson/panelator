@@ -54,8 +54,9 @@ On the service's first tick and on every tick where `origin/main` moved, the sch
 (minimum `1h`) and/or event subscriptions, harness/model, bounds, schemas, read-only or
 fresh worktree, profile and allowed action kinds. The body is its prompt. Files are
 validated at startup; adding/removing one through a reviewed PR reloads the registry
-at the next drained self-update. The shipped agents are `findings-filer` (daily plus
-queue/abandonment events) and `action-audit` (weekly). They share the configured slots
+at the next drained self-update. The shipped agents are `findings-filer` (daily; an abandonment at once; a queue event
+once `standing.event_debounce` has passed since its last run; and a full batch of waiting
+records at once, whatever the debounce, set by `filer.backlog_wake`, default 20, 0 turns it off; spec 385) and `action-audit` (weekly). They share the configured slots
 with issue chains, after answered questions and before new issue claims.
 
 Local commands run as the service user, using the same config/state directory. They do
