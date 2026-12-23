@@ -190,8 +190,11 @@ target_include_directories(test_pn_assets PRIVATE asset_stubs ${FIRMWARE}/main/w
 target_link_libraries(test_pn_assets PRIVATE panelator_core unity)
 target_compile_definitions(test_pn_assets PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 target_compile_options(test_pn_assets PRIVATE ${OURS})
-add_test(NAME pn_assets_boot COMMAND test_pn_assets)
-set_tests_properties(pn_assets_boot PROPERTIES TIMEOUT 5)
+# Separate processes isolate the production static state without exposing a test-only reset API.
+foreach(scenario boot drop replace)
+  add_test(NAME pn_assets_${scenario} COMMAND test_pn_assets ${scenario})
+  set_tests_properties(pn_assets_${scenario} PROPERTIES TIMEOUT 5)
+endforeach()
 
 add_executable(test_asset_store test_asset_store.c)
 target_link_libraries(test_asset_store PRIVATE panelator_core unity)
