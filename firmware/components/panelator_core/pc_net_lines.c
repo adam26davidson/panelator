@@ -152,7 +152,7 @@ int pc_format_auth(char* buf, size_t size, const char* key, uint32_t bytes) {
 
 int pc_format_message_refused(char* buf, size_t size, pc_backend_type_t type, pc_msg_kind_t kind) {
   int used = start(buf, size);
-  if (type == PC_BACKEND_CONFIG_PUSH || type > PC_BACKEND_FACTORY_RESET || kind == PC_MSG_OK) {
+  if (type == PC_BACKEND_CONFIG_PUSH || type > PC_BACKEND_TIME || kind == PC_MSG_OK) {
     used = -1;
   } else {
     append(buf, size, &used, "panelator message type=%s state=refused reason=%s", pc_backend_type_name(type), pc_msg_kind_name(kind));
