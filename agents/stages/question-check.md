@@ -136,12 +136,17 @@ The product and technical answers the maintainer has already given on this issue
 scheduler-recorded rewrites (id, kind, question, answer). An inherited line says where it was asked and the rewrites that
 carried it here, `(asked on #<source>; rewritten as #<successor>, then as #<next>)`. The rewrite carries the earlier
 answer, not any broader authority: judge whether that answer actually settles this question.
+The list also holds answers given on another issue that this issue's body names, marked
+`(asked on #<n>; named in this issue's body)`; being named carries the answer and no broader authority, so judge
+whether it settles this question.
 {{answered_questions}}
 When one of these already settles the question, return `decide_yourself` and cite it in the
 `reasoning` as `question #<id>`, with what the answer said: the asking agent applies it.
 
 Capability answers on this issue, and on the predecessors it replaced by scheduler-recorded rewrites, reported actions
-(id, when answered, question, answer). An inherited line says where it was asked and the rewrite path, as above; the
+(id, when answered, question, answer). The list also holds reports given on another issue that this issue's body
+names, marked `(asked on #<n>; named in this issue's body)`; being named carries the report and no broader authority,
+so judge whether it settles this question. An inherited line says where it was asked and the rewrite path, as above; the
 rewrite carries the report, not any broader authority, and the rules below apply to it as to this issue's own:
 {{reported_actions}}
 An answer to a capability question is not a decision (spec 006 AC-18): it reports or promises

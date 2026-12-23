@@ -67,8 +67,8 @@ import type {
 import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
-import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
-import type { CommentAsItStands } from "../github/types.ts";
+import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
+import { namedEntries, namesEntry } from "./named-answers.ts";
 import { describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
@@ -294,47 +294,103 @@ function inheritedVia(lineage: Lineage, entry: QuestionLogEntry): number[] | nul
 
 const provenance = (from: number, via: number[]) => ` (asked on #${from}; rewritten as ${via.map((n) => `#${n}`).join(", then as ")})`;
 
-/**
- * Spec 145 AC-6: the one rule for a cited answer. It is verified for `issue` when the questions log has an `answered`
- * entry for it on `issue`, or on an issue the filer's rewrite rows show was replaced (directly or through rewrites)
- * by `issue`, answered no later than that rewrite. Reads the log and `findings/triage.jsonl`; writes nothing.
- */
-async function citedAnswer(deps: DriverDeps, issue: number, id: number): Promise<{ entry: QuestionLogEntry; via?: { from: number; issues: number[] } } | null> {
-  const entry = await answeredEntry(deps.paths, id);
-  if (entry === null) return null;
-  if (entry.issue === issue) return { entry };
+type ReplyCache = Map<number, Promise<ReplyRead>>;
+
+/** Spec 395 AC-3: a reply comment is read at most once per cache (one stage input or one result). A failed read is a value, never a throw. */
+function readReply(deps: DriverDeps, cache: ReplyCache, id: number): Promise<ReplyRead> {
+  let p = cache.get(id);
+  if (!p) {
+    p = deps.gh.commentAsItStands(id).then(
+      (ok): ReplyRead => ({ ok }),
+      (e): ReplyRead => ({ error: e instanceof Error ? e.message : String(e) }),
+    );
+    cache.set(id, p);
+  }
+  return p;
+}
+
+/** Spec 145 rewrite rows -> lineage; an unreadable triage file establishes no lineage. */
+async function lineageOf(deps: DriverDeps, issue: number): Promise<Lineage> {
   let rows: TriageEntry[] = [];
   try {
     rows = await readJsonLines<TriageEntry>(deps.paths.findingsTriage);
   } catch {
-    return null;
+    // an unreadable triage file establishes no lineage
   }
-  const via = inheritedVia(rewriteLineage(rows, issue), entry);
-  return via ? { entry, via: { from: entry.issue, issues: via } } : null;
+  return rewriteLineage(rows, issue);
 }
 
-/** AC-10, C7: every id the diff cites, verified only by an `answered` entry in the questions log for this issue or an issue it replaced by rewrite (spec 145). */
-async function answeredQuestions(deps: DriverDeps, issue: number, worktree: string): Promise<string> {
+type NamedOutcome = { entry: QuestionLogEntry; read: ReplyRead | null } & ({ stands: true } | { stands: false; reason: string });
+
+/**
+ * Spec 395 section 3, rule 3: the answered entries that rules 1 and 2 do not verify for `issue` and that `body` names (only `only`, when given), each
+ * decided by whether the maintainer's reply still stands. At most ten are read; a later one is unverified. Reads the log, the
+ * triage file and the reply comments (through `cache`); writes nothing.
+ */
+async function namedOutcomes(deps: DriverDeps, cache: ReplyCache, issue: number, body: string, only?: number): Promise<NamedOutcome[]> {
+  const entries = await answeredEntries(deps.paths);
+  if (!entries.some((e) => namesEntry(body, e))) return [];
+  const lin = await lineageOf(deps, issue);
+  const named = namedEntries(body, entries, (e) => e.issue === issue || inheritedVia(lin, e) !== null);
+  const out: NamedOutcome[] = [];
+  for (const n of named) {
+    if (only !== undefined && n.entry.question_comment_id !== only) continue;
+    if (!n.read) {
+      out.push({ entry: n.entry, read: null, stands: false, reason: "more than ten answers are named" });
+      continue;
+    }
+    const id = replyToRead(n.entry);
+    const read = id === null ? null : await readReply(deps, cache, id);
+    out.push({ entry: n.entry, read, ...replyStands(n.entry, deps.cfg.maintainer, read) });
+  }
+  return out;
+}
+
+type Cited =
+  | { kind: "verified"; entry: QuestionLogEntry; via?: { from: number; issues: number[] }; named?: { read: ReplyRead | null } }
+  | { kind: "named-unverified"; entry: QuestionLogEntry; reason: string };
+
+/**
+ * Spec 145 AC-6, spec 395 section 3: the one rule for a cited answer. It is verified for `issue` when the questions log has an
+ * `answered` entry for it (1) on `issue`, (2) on an issue the filer's rewrite rows show was replaced (directly or through
+ * rewrites) by `issue`, answered no later than that rewrite, or (3) that `body` names while the maintainer's own reply still
+ * stands. Rules 1 and 2 read nothing from GitHub. Reads the log and `findings/triage.jsonl`; writes nothing.
+ */
+async function citedAnswer(deps: DriverDeps, cache: ReplyCache, issue: number, body: string, id: number): Promise<Cited | null> {
+  const entry = await answeredEntry(deps.paths, id);
+  if (entry === null) return null;
+  if (entry.issue === issue) return { kind: "verified", entry };
+  const via = inheritedVia(await lineageOf(deps, issue), entry);
+  if (via) return { kind: "verified", entry, via: { from: entry.issue, issues: via } };
+  const n = (await namedOutcomes(deps, cache, issue, body, id))[0];
+  if (!n) return null;
+  return n.stands ? { kind: "verified", entry: n.entry, named: { read: n.read } } : { kind: "named-unverified", entry: n.entry, reason: n.reason };
+}
+
+const namedProvenance = (from: number) => ` (asked on #${from}; named in this issue's body)`;
+
+/** AC-10, C7, spec 395: every id the diff cites, verified only by an `answered` entry in the questions log for this issue, an issue it replaced by rewrite (spec 145) or one its body names with the maintainer's reply standing. */
+async function answeredQuestions(deps: DriverDeps, issue: number, worktree: string, body: string, cache: ReplyCache): Promise<string> {
   const cited = ids(await addedLines(worktree), CITED);
   if (!cited.length) return "(none)";
   const lines: string[] = [];
   for (const id of cited) {
-    const c = await citedAnswer(deps, issue, id);
+    const c = await citedAnswer(deps, cache, issue, body, id);
     if (!c) {
       lines.push(`#${id}: NOT verified; treat as no citation`);
       continue;
     }
-    const how = c.via ? provenance(c.via.from, c.via.issues) : "";
+    if (c.kind === "named-unverified") {
+      lines.push(`#${id}: NOT verified; treat as no citation (asked on #${c.entry.issue} and named in this issue's body, but ${c.reason})`);
+      continue;
+    }
+    const how = c.named ? namedProvenance(c.entry.issue) : c.via ? provenance(c.via.from, c.via.issues) : "";
     let suffix = "";
-    const reply = replyToRead(c.entry);
-    if (reply !== null) {
-      let read: { ok: CommentAsItStands | null } | { error: string };
-      try {
-        read = { ok: await deps.gh.commentAsItStands(reply) };
-      } catch (e) {
-        read = { error: e instanceof Error ? e.message : String(e) };
-      }
-      suffix = replySuffix(c.entry, deps.cfg.maintainer, read);
+    if (c.named) {
+      if (c.named.read !== null) suffix = replySuffix(c.entry, deps.cfg.maintainer, c.named.read);
+    } else {
+      const reply = replyToRead(c.entry);
+      if (reply !== null) suffix = replySuffix(c.entry, deps.cfg.maintainer, await readReply(deps, cache, reply));
     }
     lines.push(`#${id}: verified${how ? how : "."}${how ? "." : ""} Question: ${(c.entry.question?.question ?? "(not logged)").split("\n")[0]}. Answer: ${oneLine(c.entry.answer ?? "")}${suffix}`);
   }
@@ -342,12 +398,13 @@ async function answeredQuestions(deps: DriverDeps, issue: number, worktree: stri
 }
 
 /** Task 6 ruling: an ADR an earlier fix recorded stays in scope on the issue PR when its added lines carry a mark verified for this issue (citedAnswer). */
-async function verifiedDecisionFiles(deps: DriverDeps, issue: number, worktree: string): Promise<string[]> {
+async function verifiedDecisionFiles(deps: DriverDeps, issue: number, worktree: string, body: string): Promise<string[]> {
+  const cache: ReplyCache = new Map();
   const out: string[] = [];
   for (const [file, lines] of await addedLinesByFile(worktree)) {
     if (!file.startsWith(DECISIONS)) continue;
     for (const id of ids(lines, MARKED)) {
-      if ((await citedAnswer(deps, issue, id)) !== null) {
+      if ((await citedAnswer(deps, cache, issue, body, id))?.kind === "verified") {
         out.push(file);
         break;
       }
@@ -431,21 +488,20 @@ async function recordsAnswer(worktree: string, questionIds: number[], start: str
  * whatever its kind. Spec 331: the issue's own entries and those its rewrite predecessors held when rewritten, in log
  * order. Reads the log and `findings/triage.jsonl`; writes nothing.
  */
-async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered: string; reported: string }> {
+async function issueAnswers(deps: DriverDeps, issue: number, body: string, cache: ReplyCache): Promise<{ answered: string; reported: string }> {
   const all = await answeredEntries(deps.paths);
-  let rows: TriageEntry[] = [];
-  try {
-    rows = await readJsonLines<TriageEntry>(deps.paths.findingsTriage);
-  } catch {
-    // an unreadable triage file establishes no lineage; the issue's own answers stand
-  }
-  const lineage = rewriteLineage(rows, issue);
+  const lineage = await lineageOf(deps, issue);
+  // Spec 395 AC-5: the named entries, by question id (the first answered entry of an id is the one named).
+  const named = new Map((await namedOutcomes(deps, cache, issue, body)).map((o) => [o.entry.question_comment_id, o] as const));
   const entries = all.flatMap((e) => {
-    if (e.issue === issue) return [{ ...e, from: "" }];
+    if (e.issue === issue) return [{ ...e, from: "", suffix: "" }];
     const via = inheritedVia(lineage, e);
-    return via ? [{ ...e, from: provenance(e.issue, via) }] : [];
+    if (via) return [{ ...e, from: provenance(e.issue, via), suffix: "" }];
+    const n = e.question_comment_id === undefined ? undefined : named.get(e.question_comment_id);
+    if (n?.stands && n.entry.issue === e.issue) return [{ ...e, from: namedProvenance(e.issue), suffix: n.read === null ? "" : replySuffix(e, deps.cfg.maintainer, n.read) }];
+    return [];
   });
-  const text = (e: (typeof entries)[number]) => `${e.from}: Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}`;
+  const text = (e: (typeof entries)[number]) => `${e.from}: Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(e.answer ?? "")}${e.suffix}`;
   const isReported = (e: (typeof entries)[number]) => e.question?.kind === "capability" && e.question.protected_change !== true;
   const reported = entries.filter(isReported);
   const decisions = entries.filter((e) => !isReported(e));
@@ -463,6 +519,31 @@ async function issueAnswers(deps: DriverDeps, issue: number): Promise<{ answered
 const EARLIER_ANSWER_MAX = 4000;
 const EARLIER_ANSWERS_SHOWN = 10;
 
+/** Spec 284 AC-4: an answer cut at `EARLIER_ANSWER_MAX`, with a note where the rest is. */
+function cutAnswer(e: QuestionLogEntry): string {
+  const raw = e.answer ?? "";
+  return raw.length > EARLIER_ANSWER_MAX
+    ? `${raw.slice(0, EARLIER_ANSWER_MAX)}${e.reply_comment_id !== undefined ? ` [cut; the rest is in reply comment #${e.reply_comment_id} on the issue]` : " [cut]"}`
+    : raw;
+}
+
+/**
+ * Spec 395 AC-7: the answers the maintainer gave on another issue that `body` names, for a spec, design, plan or implement
+ * stage, one line each in log order; undefined when the body names none. An entry that does not stand is listed as NOT verified.
+ */
+async function namedAnswersText(deps: DriverDeps, state: ChainState, issue: number, body: string, cache: ReplyCache): Promise<string | undefined> {
+  if (!["spec", "design", "plan", "implement"].includes(state.stage)) return undefined;
+  const named = await namedOutcomes(deps, cache, issue, body);
+  if (!named.length) return undefined;
+  return named.map((n) => {
+    const e = n.entry;
+    if (!n.stands) return `#${e.question_comment_id} (asked on #${e.issue}): NOT verified (${n.reason})`;
+    const kind = e.question ? `${e.question.kind}${e.question.protected_change === true ? ", protected change" : ""}` : "unknown";
+    const suffix = n.read === null ? "" : replySuffix(e, deps.cfg.maintainer, n.read);
+    return `#${e.question_comment_id} (${kind}, answered ${e.at}, asked on #${e.issue}): Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${oneLine(cutAnswer(e))}${suffix}`;
+  }).join("\n");
+}
+
 /**
  * Spec 284 AC-4: the answered questions of this issue that the chain does not hold as its answer, oldest first, the newest
  * ten, for a spec, design, plan or implement stage; undefined when there are none. An unreadable log throws.
@@ -474,11 +555,7 @@ async function earlierAnswersText(deps: DriverDeps, state: ChainState, issue: nu
   const shown = entries.slice(-EARLIER_ANSWERS_SHOWN);
   const lines = shown.map((e) => {
     const kind = e.question ? `${e.question.kind}${e.question.protected_change === true ? ", protected change" : ""}` : "unknown";
-    const raw = e.answer ?? "";
-    const answer = raw.length > EARLIER_ANSWER_MAX
-      ? `${raw.slice(0, EARLIER_ANSWER_MAX)}${e.reply_comment_id !== undefined ? ` [cut; the rest is in reply comment #${e.reply_comment_id} on the issue]` : " [cut]"}`
-      : raw;
-    return `#${e.question_comment_id} (${kind}, answered ${e.at}): Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${answer}`;
+    return `#${e.question_comment_id} (${kind}, answered ${e.at}): Question: ${oneLine(e.question?.question ?? "(not logged)")} Answer: ${cutAnswer(e)}`;
   });
   const older = entries.length - shown.length;
   return [...(older > 0 ? [`(${older} older answers are not shown; the issue's comments hold them.)`] : []), lines.join("\n\n")].join("\n");
@@ -597,7 +674,7 @@ function closedWorkPointer(claim: Claim): string | undefined {
 export const UNCHANGED_WITHOUT_VERDICT_PARAGRAPH = "The previous fix run returned the head unchanged and no `out_of_scope` verdict. On this PR that is a counted fix and the fix loop ends in the issue's abandonment. Either change a file inside this PR's scope that clears the failure, or return your head unchanged with `out_of_scope: { cause, paths }` as described below; a finding is not a verdict.";
 
 async function buildInput(
-  deps: DriverDeps, claim: Claim, issueTitle: string, issueBody: string, specText: string, ci: string | undefined, answered: string | undefined, reported?: string,
+  deps: DriverDeps, claim: Claim, issueTitle: string, issueBody: string, specText: string, ci: string | undefined, answered: string | undefined, reported: string | undefined, cache: ReplyCache,
 ): Promise<StageInput> {
   const s = claim.state;
   const pr = s.pr ? { number: s.pr.number, head_sha: s.pr.head_sha, url: `https://github.com/${deps.cfg.repo}/pull/${s.pr.number}` } : undefined;
@@ -641,6 +718,7 @@ async function buildInput(
     reported_actions: reported,
     held_work: claim.state.stage === "question-check" ? undefined : await heldWorkText(deps, claim),
     earlier_answers: await earlierAnswersText(deps, s, claim.issue),
+    named_answers: await namedAnswersText(deps, s, claim.issue, issueBody, cache),
     mention_accounts: await mentionAccounts(deps.paths, deps.cfg),
     result_path: "", profile_instructions: "",
   };
@@ -1540,9 +1618,10 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     }
   }
   // AC-10: review gets the diff's cited answers; C8: the question check gets the issue's answered questions.
-  const checkAnswers = stage === "question-check" ? await issueAnswers(deps, claim.issue) : undefined;
-  const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree) : checkAnswers?.answered;
-  const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
+  const replyCache: ReplyCache = new Map();
+  const checkAnswers = stage === "question-check" ? await issueAnswers(deps, claim.issue, issue.body, replyCache) : undefined;
+  const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree, issue.body, replyCache) : checkAnswers?.answered;
+  const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported, replyCache);
   if (keptReason !== null) input.fix_input = `The head of the worktree failed its check: ${keptReason}\n\n${input.fix_input ?? ""}`;
   // Spec 305 AC-1, AC-4: the plan alone gets the listed paths, from the spec text the scope gate is given.
   if (stage === "plan") {
@@ -2035,7 +2114,7 @@ async function codeEvent(
     // C6: an ADR the PR adds is in scope (design section 3 item 2: an agent records its own large decision); an edit to an
     // existing ADR is in scope only for a recording fix or with a verified mark.
     const newAdrs = (await addedDecisionFiles(claim.worktree)).filter((f) => f.endsWith(".md"));
-    const extra = [...(stage === "fix" && state.recordAnswer ? [DECISIONS] : []), ...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree))];
+    const extra = [...(stage === "fix" && state.recordAnswer ? [DECISIONS] : []), ...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issueBody))];
     scope = scopeGate(diff, state.plan, parseSpec(specText), sensitiveGlobs, extra);
   }
   if (stage === "implement") return { type: "stage_ok", stage, result: result as ImplementOutcome, scope };

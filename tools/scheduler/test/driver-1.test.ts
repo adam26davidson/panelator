@@ -1990,6 +1990,135 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
     }, 60_000);
   });
 
+  describe("a maintainer answer the issue's body names (spec 395 AC-1, AC-2, AC-4, AC-8)", () => {
+    const BODY = "Record the order.\nrecorded under question #101 on issue #447";
+    type Over = NonNullable<Parameters<typeof ghRoutes>[1]>["replyComments"];
+    const run = async (opts: { over?: Over; body?: string; entry?: Record<string, unknown>; extra?: number } = {}) => {
+      const { deps, claim, paths, sha, gh } = await setup(() => ({ review: [approve] }), (sha) => ghRoutes(sha, { replyComments: opts.over, issueBody: opts.body ?? BODY }), (_pair, wt) => {
+        commitIn(wt, { "notes.md": "per (maintainer answer, question #101)\n" });
+      });
+      for (let i = 0; i < (opts.extra ?? 0); i++) await appendQuestionLog(paths, { issue: 447, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 200 + i, reply_comment_id: 300 + i, answer: "x", question: Q, channel: "issue" });
+      await appendQuestionLog(paths, { issue: 447, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 101, reply_comment_id: 111, answer: "Local", question: { ...Q, question: "Where?" }, channel: "issue", ...opts.entry });
+      const before = { log: readFileSync(paths.questionsLog, "utf8"), triage: existsSync(paths.findingsTriage) ? readFileSync(paths.findingsTriage, "utf8") : null };
+      const c = at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } });
+      await writeClaim(paths, c);
+      const r = await step(deps, c);
+      const after = { log: readFileSync(paths.questionsLog, "utf8"), triage: existsSync(paths.findingsTriage) ? readFileSync(paths.findingsTriage, "utf8") : null };
+      expect(after).toEqual(before);
+      const reads = gh.calls.filter((x) => x.method === "GET" && /\/issues\/comments\/\d+$/.test(x.url)).map((x) => x.url);
+      return { line: inputOf(paths, "7-review-").answered_questions, reads, state: r.claim.state };
+    };
+    const base = "#101: verified (asked on #447; named in this issue's body). Question: Where?. Answer: Local";
+    const no = (why: string) => `#101: NOT verified; treat as no citation (asked on #447 and named in this issue's body, but ${why})`;
+    it("verifies a named answer whose reply stands", async () => {
+      const r = await run();
+      expect(r.line).toBe(base);
+      expect(r.reads).toEqual(["/repos/o/r/issues/comments/111"]);
+    }, 60_000);
+    it("shows the reply as it stands after the maintainer's edit", async () => {
+      expect((await run({ over: { 111: { body: "Local, on the host", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"] } } })).line).toBe(
+        `${base} | Reply #111 as it stands, edited by the maintainer (last edit 2026-11-22T10:31:00Z): Local, on the host`,
+      );
+    }, 60_000);
+    it("leaves the id unverified, with the reason, for each case that is not the maintainer's standing reply", async () => {
+      expect((await run({ entry: { channel: "telegram" } })).line).toBe(no("it has no reply comment of the maintainer's to read"));
+      expect((await run({ entry: { reply_comment_id: undefined } })).line).toBe(no("it has no reply comment of the maintainer's to read"));
+      expect((await run({ over: { 111: { body: "x", missing: true } } })).line).toBe(no("reply #111 no longer exists"));
+      const failed = await run({ over: { 111: { body: "x", fail: true } } });
+      expect(failed.line).toBe(no("reply #111 could not be read (boom)"));
+      expect(failed.state.stage).not.toBe("fix");
+      const notOwn = no("reply #111 is not the maintainer's own, or its edit history cannot be checked");
+      expect((await run({ over: { 111: { body: "x", author: "other" } } })).line).toBe(notOwn);
+      expect((await run({ over: { 111: { body: "x", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["bot"] } } })).line).toBe(notOwn);
+      expect((await run({ over: { 111: { body: "x", lastEditedAt: "2026-11-22T10:31:00Z", editors: [null] } } })).line).toBe(notOwn);
+      expect((await run({ over: { 111: { body: "x", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"], deletedBy: "other" } } })).line).toBe(notOwn);
+      expect((await run({ over: { 111: { body: "x", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"], editCount: 101 } } })).line).toBe(notOwn);
+    }, 240_000);
+    it("reads only ten named entries", async () => {
+      const ids = Array.from({ length: 10 }, (_, i) => `question #${200 + i}`).join(" ");
+      const r = await run({ extra: 10, body: `${BODY} ${ids}` });
+      // the ten entries before #101 in the log are read; #101 is the eleventh
+      expect(r.line).toBe(no("more than ten answers are named"));
+      expect(r.reads).not.toContain("/repos/o/r/issues/comments/111");
+    }, 60_000);
+    it("does not name an entry the body only half cites, and reads nothing for it", async () => {
+      for (const body of ["question #101", "on #447", "question #1012 on #447", "question #101 on #4470", "question #447 beside question #101"]) {
+        const r = await run({ body });
+        expect(r.line).toBe("#101: NOT verified; treat as no citation");
+        expect(r.reads).toEqual([]);
+      }
+    }, 120_000);
+  });
+
+  describe("named answers reach the question check and the asking stages (spec 395 AC-5, AC-7)", () => {
+    const BODY = "recorded under question #101 on issue #447, and question #102 and question #103 on #447";
+    type Over = NonNullable<Parameters<typeof ghRoutes>[1]>["replyComments"];
+    const ent = (id: number, over: Record<string, unknown> = {}) => ({
+      issue: 447, at: "2026-10-20T00:00:00Z", event: "answered" as const, asking_stage: "plan" as const, question_comment_id: id, reply_comment_id: id + 10,
+      answer: `A${id}`, question: { ...Q, kind: "technical" as const, question: `Q${id}?` }, channel: "issue" as const, ...over,
+    });
+    const go = async (stage: "question-check" | "plan" | "spec" | "design" | "implement" | "fix", log: ReturnType<typeof ent>[], over: Over = {}, body = BODY) => {
+      const t = await setup(() => ({ "question-check": [{ verdict: "send", reasoning: "x" }], plan: [], spec: [], design: [], implement: [], fix: [] }), (sha) => ghRoutes(sha, { issueBody: body, replyComments: over }));
+      for (const e of log) await appendQuestionLog(t.paths, e);
+      const answeredLines = () => readFileSync(t.paths.questionsLog, "utf8").split("\n").filter((l) => l.includes('"event":"answered"'));
+      const before = answeredLines();
+      const c = at(t.claim, stage === "question-check" ? { stage, question: Q, askingStage: "plan" } : { stage, plan: plan as never, pr: { number: 9, head_sha: t.sha } });
+      await writeClaim(t.paths, c);
+      await step(t.deps, c);
+      expect(answeredLines()).toEqual(before);
+      const dir = readdirSync(t.paths.runs).find((d) => d.startsWith(`7-${stage}-`))!;
+      return { ...t, input: inputOf(t.paths, `7-${stage}-`), prompt: readFileSync(join(t.paths.runs, dir, "prompt.md"), "utf8") };
+    };
+    const tag = (n: number) => ` (asked on #${n}; named in this issue's body)`;
+
+    it("lists named answers in the question check's lists, in log order, with edited replies and without unverified ones", async () => {
+      const log = [
+        ent(101, { answer: "Local", question: { ...Q, kind: "technical", question: "Where?" } }),
+        ent(7001, { issue: 7 }),
+        ent(102, { question: { ...Q, kind: "capability", question: "Access?" }, answer: "Done" }),
+        ent(103, { question: { ...Q, kind: "capability", question: "Q103?", protected_change: true } }),
+        ent(104),
+      ];
+      const t = await go("question-check", log, { 111: { body: "Local, on the host", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"] }, 113: { body: "x", missing: true } },
+        `${BODY} question #104`);
+      expect(t.input.answered_questions).toBe([
+        `#101 (technical)${tag(447)}: Question: Where? Answer: Local | Reply #111 as it stands, edited by the maintainer (last edit 2026-11-22T10:31:00Z): Local, on the host`,
+        "#7001 (technical): Question: Q7001? Answer: A7001",
+        `#104 (technical)${tag(447)}: Question: Q104? Answer: A104`,
+      ].join("\n"));
+      expect(t.input.answered_questions).not.toContain("#103");
+      expect(t.input.reported_actions).toBe(`#102 (capability, answered 2026-10-20T00:00:00Z)${tag(447)}: Question: Access? Answer: Done`);
+      expect(t.prompt).toContain(t.input.answered_questions!);
+    }, 60_000);
+
+    it("gives named answers to a plan stage, and to no other stage", async () => {
+      const long = "x".repeat(4100);
+      const log = [
+        ent(101, { answer: "Local", question: { ...Q, kind: "technical", question: "Where?" } }),
+        ent(102, { question: { ...Q, kind: "product", protected_change: true, question: "Q102?" }, answer: long }),
+        ent(103, { question: undefined }),
+      ];
+      const t = await go("plan", log, { 113: { body: "x", missing: true } });
+      expect(t.input.named_answers).toBe([
+        "#101 (technical, answered 2026-10-20T00:00:00Z, asked on #447): Question: Where? Answer: Local",
+        `#102 (product, protected change, answered 2026-10-20T00:00:00Z, asked on #447): Question: Q102? Answer: ${"x".repeat(4000)} [cut; the rest is in reply comment #112 on the issue]`,
+        "#103 (asked on #447): NOT verified (reply #113 no longer exists)",
+      ].join("\n"));
+      expect(t.prompt).toContain(`Answers the maintainer gave on another issue that this issue's body names, if any: ${t.input.named_answers}`);
+      expect(t.input.earlier_answers).toBeUndefined();
+      for (const stage of ["spec", "design", "implement"] as const) expect((await go(stage, log)).input.named_answers, stage).toBeDefined();
+      expect((await go("fix", log)).input.named_answers).toBeUndefined();
+    }, 120_000);
+
+    it("shows an unknown kind and the edited reply, and is absent when the body names nothing", async () => {
+      const t = await go("plan", [ent(101, { question: undefined })], { 111: { body: "A101, edited", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"] } });
+      expect(t.input.named_answers).toBe("#101 (unknown, answered 2026-10-20T00:00:00Z, asked on #447): Question: (not logged) Answer: A101 | Reply #111 as it stands, edited by the maintainer (last edit 2026-11-22T10:31:00Z): A101, edited");
+      const none = await go("plan", [ent(101)], {}, "Spec: specs/010-thing/spec.md");
+      expect(none.input.named_answers).toBeUndefined();
+      expect(none.prompt).toContain("names, if any: (none)");
+    }, 60_000);
+  });
+
   describe("across the rewrite lineage (spec 145 AC-3, AC-4)", () => {
     const run = async (rows: Record<string, unknown>[], answerAt = "2026-10-20T00:00:00Z") => {
       const { deps, claim, paths, sha } = await setup(() => ({ review: [approve] }), undefined, (_pair, wt) => {

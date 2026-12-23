@@ -26,6 +26,8 @@ export interface StageInput {
   held_work?: string;
   /** Spec 284 AC-4: the answers the maintainer gave to earlier questions on this issue that the chain does not hold as its answer. */
   earlier_answers?: string;
+  /** Spec 395 AC-7: the answers the maintainer gave on another issue that this issue's body names, for a spec, design, plan or implement stage. */
+  named_answers?: string;
   /** Spec 205 AC-2, AC-3: on a resumed step, how the worktree stands against the `origin/main` that moved while it waited. */
   resume_tree?: string;
   /** Spec 228 AC-4: the earlier review's record and the diff since its head, for a re-review. */
@@ -98,6 +100,7 @@ export function renderPrompt(template: string, input: StageInput): string {
     reported_actions: input.reported_actions ?? NONE,
     held_work: input.held_work ?? NONE,
     earlier_answers: input.earlier_answers ?? NONE,
+    named_answers: input.named_answers ?? NONE,
     re_review: input.re_review ?? NONE,
     spec_change: input.spec_change ?? NONE,
     pr_files: input.pr_files?.trim() ? input.pr_files.replace(/\n+$/, "") : NONE,

@@ -32,6 +32,7 @@ failure does not happen again.
 The question you asked earlier, if any: {{question}}
 The maintainer's answer, if any: {{answer}}
 Answers the maintainer gave to earlier questions on this issue, if any: {{earlier_answers}}
+Answers the maintainer gave on another issue that this issue's body names, if any: {{named_answers}}
 A spec change owed to an open pull request, if any: {{spec_change}}
 When this is present, the issue's spec was revised after a review of the pull request named
 there, which stays open, and you update the plan for that same pull request:
@@ -49,6 +50,14 @@ issue. They are not the answer to a question of this run, and nothing is recorde
 technical answer among them is on `main` with its mark, or is given above as the maintainer's answer). Do not
 ask a question this list already answers. A capability answer reports what the maintainer did on its date, so
 check that it still holds (the branch exists, the access works) before relying on it.
+
+A line listed under "another issue that this issue's body names" without `NOT verified` is a maintainer answer
+the scheduler verifies for this issue: work that only carries out what it decides (recording it where it
+belongs with the mark `(maintainer answer, question #<id>)`) cites it and asks no new question. A named answer
+that changes a statement in a top design is recorded in the spec and planned for the implementation PR, because
+the spec-scope gate opens the top designs only for the chain's own product answer. It authorizes nothing beyond
+what it says, and any further change to a recorded maintainer decision is still a question. A line marked
+`NOT verified` is no answer, and a change that needs it is asked as a question.
 When an answer is present it is a decision: plan on it and do not reopen it.
 
 The question check sent this back for you to decide: {{decide_input}}

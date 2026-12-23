@@ -47,12 +47,21 @@ History of earlier attempts: {{history}}
 The question, if any: {{question}}
 The maintainer's answer, if any: {{answer}}
 Answers the maintainer gave to earlier questions on this issue, if any: {{earlier_answers}}
+Answers the maintainer gave on another issue that this issue's body names, if any: {{named_answers}}
 Work of an earlier run of this issue (before your question, of an attempt whose branch the scheduler dropped, or of a chain that was abandoned and retried), if any: {{held_work}}
 Answers listed above under "earlier questions" were given to an earlier run or an earlier chain of this
 issue. They are not the answer to a question of this run, and nothing is recorded from them (a product or
 technical answer among them is on `main` with its mark, or is given above as the maintainer's answer). Do not
 ask a question this list already answers. A capability answer reports what the maintainer did on its date, so
 check that it still holds (the branch exists, the access works) before relying on it.
+
+A line listed under "another issue that this issue's body names" without `NOT verified` is a maintainer answer
+the scheduler verifies for this issue: work that only carries out what it decides (recording it where it
+belongs with the mark `(maintainer answer, question #<id>)`) cites it and asks no new question. A named answer
+that changes a statement in a top design is recorded in the spec and planned for the implementation PR, because
+the spec-scope gate opens the top designs only for the chain's own product answer. It authorizes nothing beyond
+what it says, and any further change to a recorded maintainer decision is still a question. A line marked
+`NOT verified` is no answer, and a change that needs it is asked as a question.
 The question check sent this back for you to decide: {{decide_input}}
 
 Every file, directory and spec that the issue's title and body name and that exists in this
