@@ -165,7 +165,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
   The board is never more lenient than `decode_backend_message` and the
   types' `validate`: a message the Rust side refuses is refused here.
 
-- AC-4. **Tested against the fixtures of `schemas/`.** The generator and
+- AC-4. Amended by [410-type-directed-firmware-fixtures](../410-type-directed-firmware-fixtures/spec.md) AC-2: the universal backend-fixture comparison is bounded to firmware-supported schema/type pairs, with unsupported entries handled by its AC-3. **Tested against the fixtures of `schemas/`.** The generator and
   test of spec 224 AC-4 cover the new variants with no fixture copied by
   hand: every accepted `.cbor` fixture of `backend-message.schema.json`
   decodes to the values of its twin (the nonce's bytes being its text

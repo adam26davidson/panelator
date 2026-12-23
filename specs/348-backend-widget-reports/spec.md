@@ -112,7 +112,7 @@ push that apply causes is being sent.
   passes it validates against the schema. The other variants are unchanged,
   and the crate gains no dependency.
 
-- AC-2. **The fixtures.** Given the emitter, when it runs, then
+- AC-2. Amended by [410-type-directed-firmware-fixtures](../410-type-directed-firmware-fixtures/spec.md) AC-3: unsupported board report fixtures are excluded by schema and message type rather than filename prefixes until their firmware encoders land. **The fixtures.** Given the emitter, when it runs, then
   `board-message.schema.json` is emitted again with both messages, and
   `schemas/product/fixtures/` gains, listed in the index with that schema,
   an accepted `.cbor` and `.json` pair for each of:

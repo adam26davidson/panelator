@@ -248,7 +248,7 @@ problem it finds, not only the first.
   is its root type's name. Given two runs of the emitter, then the bytes of
   every file are identical.
 
-- AC-9. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-3: the rejected fixture of too many placements is a config push of 17 placements. **The fixtures.** Given the emitter, when it runs, then
+- AC-9. Amended by [410-type-directed-firmware-fixtures](../410-type-directed-firmware-fixtures/spec.md) AC-1: every relay fixture index entry carries explicit message-type metadata, including rejected fixtures without twins. Amended by [227-wire-limits-are-the-boards](../227-wire-limits-are-the-boards/spec.md) AC-3: the rejected fixture of too many placements is a config push of 17 placements. **The fixtures.** Given the emitter, when it runs, then
   `schemas/product/fixtures/` holds the values the crate's `fixtures`
   module defines, and an `index.json` that lists every fixture file with
   its schema's file name and either `"expect": "accept"` or
@@ -303,7 +303,7 @@ problem it finds, not only the first.
   knip does not report its exports while nothing in `web/` imports them,
   with no other check of either tool switched off.
 
-- AC-12. **The TypeScript and the fixtures are checked by `pnpm test`.**
+- AC-12. Amended by [410-type-directed-firmware-fixtures](../410-type-directed-firmware-fixtures/spec.md) AC-4: the shared index tests also validate message-type metadata and accepted-entry relationships. **The TypeScript and the fixtures are checked by `pnpm test`.**
   Given the test `tools/schema-types/test/schema-types.test.ts`, which the
   root Vitest config already includes (`tools/**/*.test.ts`), when it runs,
   then (a) it generates the TypeScript from the committed schemas in memory

@@ -853,3 +853,4 @@ changed through the backend's API.
   class: class:product
 - `specs/392-screen-config-json-storage/spec.md` (issue #984)
 - `specs/408-screen-poll-keeps-a-save-made-during-a-fallback/spec.md` (issue #1059; after a fallback to the screen that ran before, the render task leaves the running record as it stands, so a save the relay task made meanwhile keeps its `stored` flag; a fix inside the part specs 224 and 237 cover, no new part of this design)
+- `specs/410-type-directed-firmware-fixtures/spec.md` (issue #1072; type-directed fixture metadata and firmware codec coverage inside the type-sharing and firmware-test parts, so backend-first relay families need no firmware filename carve-outs)
