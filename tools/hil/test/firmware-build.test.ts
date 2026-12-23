@@ -108,13 +108,17 @@ for w in spike-clock spike-scroll spike-image clock image; do : >"${checkout}/ta
   stub("bin/cargo", `${log}\nmkdir -p "\${@: -1}"\n: >"\${@: -1}/overrun.wasm"`);
   stub("firmware/scripts/build-wamrc.sh", log);
   stub("firmware/scripts/wasm/compile-aot.sh", log);
+  stub("bin/idf.py", `echo idf >>"${checkout}/container.log"\nexit "\${PANELATOR_TEST_BUILD_STATUS:-0}"`);
+  put("firmware/scripts/check_font_storage.py", `import os\nfrom pathlib import Path\nwith Path(${JSON.stringify(join(checkout, "container.log"))}).open("a") as log:\n    log.write("checker\\n")\nraise SystemExit(int(os.environ.get("PANELATOR_TEST_CHECK_STATUS", "0")))\n`);
 
   put(
     "bin/docker",
     `#!${process.execPath}
 const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
 const root = ${JSON.stringify(checkout)};
 const read = (p) => (fs.existsSync(root + "/" + p) ? fs.readFileSync(root + "/" + p, "utf8") : null);
+fs.appendFileSync(root + "/docker.log", "docker\\n");
 fs.writeFileSync(root + "/boundary.json", JSON.stringify({
   args: process.argv.slice(2),
   generated: ${JSON.stringify(GENERATED)}.filter((p) => fs.existsSync(root + "/" + p)),
@@ -123,6 +127,11 @@ fs.writeFileSync(root + "/boundary.json", JSON.stringify({
   run: read(${JSON.stringify(RUN)}),
   extraCa: read("firmware/build/extra-ca.pem"),
 }));
+const tail = process.argv.slice(-3);
+const result = spawnSync(tail[0], tail.slice(1), { cwd: root + "/firmware", env: process.env, encoding: "utf8" });
+process.stdout.write(result.stdout || "");
+process.stderr.write(result.stderr || "");
+process.exit(result.status ?? 99);
 `,
   );
   chmodSync(at("bin/docker"), 0o755);
@@ -131,7 +140,7 @@ fs.writeFileSync(root + "/boundary.json", JSON.stringify({
 afterEach(() => rmSync(dirname(checkout), { recursive: true, force: true }));
 
 function run(mode: Mode, overrides: Record<string, string> = {}) {
-  for (const path of ["boundary.json", "host.log"]) rmSync(at(path), { force: true });
+  for (const path of ["boundary.json", "host.log", "container.log", "docker.log"]) rmSync(at(path), { force: true });
   inputs = { defaults: readFileSync(at(DEFAULTS), "utf8"), defaultsAot: readFileSync(at(DEFAULTS_AOT), "utf8") };
   // Nothing of the caller's build settings reaches the script, which is run from outside the checkout.
   return spawnSync("bash", [at("firmware/scripts/build.sh")], {
@@ -161,7 +170,9 @@ function expectFresh(seen: Boundary, mode: Mode, wanted: string | null): void {
   expect(seen.defaultsAot).toBe(inputs.defaultsAot);
   expect(seen.run).toBe(wanted);
   expect(seen.args).toContain(`PANELATOR_WASM_MODE=${mode}`);
-  expect(seen.args.slice(-3)).toEqual(["idf.py", "reconfigure", "build"]);
+  expect(seen.args.slice(-3)).toEqual(["bash", "-euc", "idf.py reconfigure build; python3 scripts/check_font_storage.py"]);
+  expect(readFileSync(at("container.log"), "utf8")).toBe("idf\nchecker\n");
+  expect(readFileSync(at("docker.log"), "utf8")).toBe("docker\n");
 }
 
 describe("every configure starts without generated configuration (spec 326)", () => {
@@ -191,6 +202,17 @@ describe("every configure starts without generated configuration (spec 326)", ()
       expect(existsSync(at(RUN))).toBe(false);
     });
 
+    it(`${mode}: stops before the checker on a failed build and propagates a failed checker (spec 375 AC-4)`, () => {
+      const failedBuild = run(mode, { PANELATOR_TEST_BUILD_STATUS: "17" });
+      expect(failedBuild.status, failedBuild.stderr).toBe(17);
+      expect(readFileSync(at("container.log"), "utf8")).toBe("idf\n");
+      expect(readFileSync(at("docker.log"), "utf8")).toBe("docker\n");
+      const failedCheck = run(mode, { PANELATOR_TEST_CHECK_STATUS: "23" });
+      expect(failedCheck.status, failedCheck.stderr).toBe(23);
+      expect(readFileSync(at("container.log"), "utf8")).toBe("idf\nchecker\n");
+      expect(readFileSync(at("docker.log"), "utf8")).toBe("docker\n");
+    });
+
     it(`${mode}: builds a fresh checkout`, () => {
       const result = run(mode);
       expect(result.status, result.stderr).toBe(0);
@@ -207,7 +229,7 @@ describe("every configure starts without generated configuration (spec 326)", ()
       expect(args.slice(0, 4)).toEqual(["run", "--rm", "--user", `${process.getuid!()}:${process.getgid!()}`]);
       expect(args).toContain(`PANELATOR_COMMIT=${commit}`);
       expect(args).toContain(`${checkout}:/work`);
-      expect(args.slice(-4)).toEqual([image, "idf.py", "reconfigure", "build"]);
+      expect(args.slice(-4)).toEqual([image, "bash", "-euc", "idf.py reconfigure build; python3 scripts/check_font_storage.py"]);
 
       const host = readFileSync(at("host.log"), "utf8").trim().split("\n").map((line) => line.split(" ")[0]);
       const aot = mode === "aot" ? ["build-wamrc.sh", "compile-aot.sh"] : [];

@@ -131,4 +131,4 @@ fi
 # Reconfigure every time so a different PANELATOR_COMMIT always reaches the image.
 # The component manager writes under /opt/esp, which only root owns: give it a scratch directory.
 exec docker run --rm --user "$(id -u):$(id -g)" --tmpfs /opt/esp/root_managed_components:rw,mode=1777 "${env_args[@]}" -v "$root:/work" -w /work/firmware "$image" \
-  idf.py reconfigure build
+  bash -euc 'idf.py reconfigure build; python3 scripts/check_font_storage.py'

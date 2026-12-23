@@ -34,6 +34,8 @@ describe("the image file and the one build script (AC-1)", () => {
     expect(sh).toContain("PANELATOR_COMMIT");
     // spec 128 AC-12: the widgets, the fixtures and in aot the modules are built before the container.
     const container = sh.indexOf("exec docker run");
+    expect(sh.match(/docker run/g)).toHaveLength(1);
+    expect(sh.trimEnd()).toMatch(/bash -euc 'idf\.py reconfigure build; python3 scripts\/check_font_storage\.py'$/);
     for (const step of ["sdk/rust/build-widgets.sh", "panelator-assemble-fixtures", "build-wamrc.sh", "compile-aot.sh"]) {
       expect(sh.indexOf(step), step).toBeGreaterThan(-1);
       expect(sh.indexOf(step), step).toBeLessThan(container);
