@@ -4,9 +4,9 @@ Status: written 2026-12-23 from the delivery-system design for issue #992;
 specs derived from that design need no maintainer approval (design section
 11). Section 3 records the decision *(agent's call)*. It marks
 [145-rewrite-keeps-answered-questions](../145-rewrite-keeps-answered-questions/spec.md)
-AC-4 and AC-6,
+section 3, AC-4, AC-5 and AC-6,
 [254-cited-answer-shows-reply-as-it-stands](../254-cited-answer-shows-reply-as-it-stands/spec.md)
-section 2 and AC-4,
+section 2, section 3, AC-2 and AC-4,
 [331-question-check-inherits-rewrite-answers](../331-question-check-inherits-rewrite-answers/spec.md)
 AC-2 and AC-4, and
 [062-capability-answer-settles-nothing](../062-capability-answer-settles-nothing/spec.md)
@@ -267,6 +267,10 @@ names #970, and comment 111 was written by the maintainer and never edited.
   scheduler verifies for this issue, so work that only carries out what it
   decides (recording it where it belongs with the mark
   `(maintainer answer, question #<id>)`) cites it and asks no new question;
+  a named answer that changes a statement in a top design is recorded in
+  the spec and planned for the implementation PR, because the spec-scope
+  gate opens the top designs only for the chain's own product answer, which
+  this spec leaves unchanged;
   it authorizes nothing beyond what it says, and any further change to a
   recorded maintainer decision is still a question; a line marked
   `NOT verified` is no answer, and a change that needs it is asked as a

@@ -77,6 +77,8 @@ Every other answer outside the chain's issue is still refused, as it is today.
 
 ## 3. The decision and why the protection holds *(agent's call)*
 
+> Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) section 3: an id answered on an issue outside the lineage is also verified when the chain's issue body names it and the maintainer's reply stands, so "only if" and "an answer from an unrelated issue is refused" below hold except for that case.
+
 **The lineage.** The scheduler already writes the rewrite lineage. When the
 filer applies a `rewrite` decision, `applyDecisions` files the new issue,
 closes the old one with `Superseded by #<new>`, and only then appends its
@@ -182,7 +184,7 @@ already does. It does not mark AC-10 or change `specs/006-no-human-stops/spec.md
     that rewrote that predecessor, or whose `at` does not parse;
   - an id answered on an issue that would be a predecessor only through a row
     AC-2 rejects.
-- AC-5. **An edited ADR stays in scope on the same rule.** Given a fix that
+- AC-5. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-3: the same exception applies, so an ADR whose mark cites an answer on another issue that the body names and whose reply stands stays in scope. **An edited ADR stays in scope on the same rule.** Given a fix that
   adds lines carrying `(maintainer answer, question #<id>)` to an ADR on main,
   then `verifiedDecisionFiles` keeps the ADR in scope exactly when AC-3 would
   list that id as verified for the chain's issue. Given the answer was on a
