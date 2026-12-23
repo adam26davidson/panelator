@@ -50,6 +50,40 @@ describe("filer-result blocked_by and blocked_until (spec 066 AC-1)", () => {
   });
 });
 
+describe("plan waiting (spec 391)", () => {
+  const waiting = { verdict: "waiting", waits_for: [5], reason: "needs #5" };
+  const valid = (value: unknown) => validate("plan-result", value).ok;
+  it("accepts positive issue numbers, duplicates and optional findings without domain/tasks", () => {
+    expect(valid(waiting)).toBe(true);
+    expect(valid({ ...waiting, waits_for: [5, 5], findings: [] })).toBe(true);
+  });
+  it("rejects missing, empty and malformed prerequisites or reason", () => {
+    for (const waits_for of [undefined, [], [0], [-1], [1.5], ["5"], null]) expect(valid({ ...waiting, waits_for })).toBe(false);
+    for (const reason of [undefined, "", null, 2]) expect(valid({ ...waiting, reason })).toBe(false);
+  });
+  it("forbids every other field and waits_for on every other shape", () => {
+    for (const [key, value] of Object.entries({ domain: "backend", tasks: [], questions: [], escalation: {}, extra: "" })) {
+      expect(valid({ ...waiting, [key]: value })).toBe(false);
+    }
+    for (const shape of [
+      { verdict: "ready", domain: "backend", tasks: [] },
+      { verdict: "spec_gap", domain: "backend", tasks: [], questions: ["gap"] },
+      { verdict: "spec_first", reason: "new work" },
+      { escalation: { kind: "technical", question: "q", options: [{ label: "a", cost: "b" }], recommendation: "a" } },
+      { conversation: "settled", decision: "yes" },
+    ]) {
+      expect(valid(shape)).toBe(true);
+      expect(valid({ ...shape, waits_for: [5] })).toBe(false);
+    }
+  });
+  it("accepts only a string open_issues on stage input", () => {
+    const input = { issue: { number: 7, title: "t", body: "b" }, spec: "s", result_path: "/r/result.json", profile_instructions: "p" };
+    expect(validate("stage-input", input).ok).toBe(true);
+    expect(validate("stage-input", { ...input, open_issues: "#5 Type" }).ok).toBe(true);
+    expect(validate("stage-input", { ...input, open_issues: [] }).ok).toBe(false);
+  });
+});
+
 describe("result schemas", () => {
   it('accepts settled conversation turns only with a non-empty decision on every asking stage',()=>{
     for(const name of ['plan-result','implement-result','review-result','fix-result','spec-result','design-result'] as const){
