@@ -493,22 +493,53 @@ async fn the_sweep_runs_at_start_and_deletes_what_expired(pool: PgPool) {
         backend.relay.clone(),
         None,
         Arc::new(move || *clock.0.lock().unwrap()),
-        Duration::from_millis(50),
+        // Far longer than the wait below: only the pass made at start can delete.
+        Duration::from_secs(3600),
     ));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let count = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let mut sessions_left = None;
+    let mut links_left = None;
+    let waited = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            sessions_left = Some(count("SELECT count(*) FROM sessions").await);
+            links_left = Some(count("SELECT count(*) FROM login_links").await);
+            if sessions_left == Some(1) && links_left == Some(1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    })
+    .await;
     task.abort();
+    assert!(
+        waited.is_ok(),
+        "the sweep had not finished in 20 s: {sessions_left:?} sessions, {links_left:?} login links left"
+    );
     let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(sessions, 1, "only the fresh account's session is left");
-    let links: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM login_links WHERE created_at < now() - interval '1 day'",
-    )
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(links, 0);
+    let links_of = |email: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM login_links WHERE email = $1")
+                .bind(email)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(links_of("person@example.com").await, 0);
+    assert_eq!(links_of("fresh@example.com").await, 1);
     assert_eq!(
         request(
             a,
