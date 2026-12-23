@@ -25,6 +25,33 @@ endif()
 # What the image embeds (spec 128 AC-6, AC-9, AC-12): build.sh puts the modules under target/firmware/ before the build.
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   idf_build_get_property(python PYTHON)
+  # IDF 5.5's .flash.rodata also collects .ctors, whose input flags make the output writable in the ELF.
+  # Explicitly declare the output READONLY at link time (not by rewriting the ELF after linking). These bytes
+  # are already flash-mapped; constructors are read, never modified. Keep IDF's complete layout and ldgen
+  # mappings, changing only this output qualifier. Fail closed if the pinned IDF's template contract changes.
+  idf_build_get_property(idf_templates __LDGEN_TEMPLATES)
+  list(LENGTH idf_templates template_count)
+  if(NOT template_count EQUAL 1)
+    message(FATAL_ERROR "flash font storage: expected one IDF linker template, got ${idf_templates}")
+  endif()
+  list(GET idf_templates 0 idf_template)
+  set(readonly_template "${CMAKE_CURRENT_BINARY_DIR}/sections-readonly.ld.in")
+  set(readonly_script [=[
+import pathlib, re, sys
+source, target = map(pathlib.Path, sys.argv[1:])
+text, count = re.subn(r"(?m)^([ \t]*\.flash\.rodata)([ \t]*):", r"\1 (READONLY)\2:", source.read_text())
+if count != 1:
+    sys.exit(f"{source}: expected exactly one .flash.rodata output section, got {count}")
+target.write_text(text)
+]=])
+  set(readonly_generator "${CMAKE_CURRENT_BINARY_DIR}/flash_readonly.py")
+  file(WRITE "${readonly_generator}" "${readonly_script}")
+  add_custom_command(OUTPUT "${readonly_template}"
+    COMMAND ${python} "${readonly_generator}" "${idf_template}" "${readonly_template}"
+    DEPENDS "${idf_template}" "${readonly_generator}" VERBATIM)
+  add_custom_target(flash_readonly_template DEPENDS "${readonly_template}")
+  add_dependencies(${COMPONENT_LIB} flash_readonly_template)
+  idf_build_set_property(__LDGEN_TEMPLATES "${readonly_template}")
   set(root "${CMAKE_CURRENT_LIST_DIR}/../..")
   if(CONFIG_PANELATOR_WASM_MODE_AOT)
     set(modules "${root}/target/firmware/aot")
@@ -35,7 +62,7 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   endif()
   set(module_args "")
   set(module_files "")
-  foreach(m spike-clock spike-scroll spike-image clock overrun)
+  foreach(m spike-clock spike-scroll spike-image clock overrun conf-text conf-motion text-cost)
     if(NOT EXISTS "${modules}/${m}.${ext}")
       message(FATAL_ERROR "${modules}/${m}.${ext} is missing: build with firmware/scripts/build.sh")
     endif()

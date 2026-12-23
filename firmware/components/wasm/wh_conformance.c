@@ -28,6 +28,9 @@ void wh_print_placement(const wh_scene_table_t* table, const wh_scene_t* scene, 
                                       .detail = wh_error_token(state.error),
                                       .tick = tick};
   char line[LINE_BYTES];
+  if (state.import_name != NULL && pc_format_import(line, sizeof line, table->name, (uint32_t)index, state.import_name) > 0) {
+    print(ctx, line);
+  }
   if (pc_format_placement(line, sizeof line, &fields) > 0) {
     print(ctx, line);
   }
@@ -83,8 +86,10 @@ static uint32_t run_scene(run_t* run) {
   for (size_t captured = 0; captured < table->tick_count; captured++) {
     for (; tick <= table->ticks[captured]; tick++) {
       wh_scene_step(scene, tick);
-      wh_scene_compose(scene, &fb);
     }
+    /* Only a captured tick is composed: a frame is a function of the layers and the tick the scene was last stepped
+       at, so the frames between change no hash, and composing them made the boot some seconds longer. */
+    wh_scene_compose(scene, &fb);
     char hex[PC_SHA256_HEX];
     pc_sha256_hex(fb.pixels, bytes, hex);
     char line[LINE_BYTES];

@@ -51,21 +51,21 @@ describe("the registered imports are the document's (AC-5)", () => {
 
   it("has the same names and signatures", () => {
     const table = read("docs/widget-abi.md").split("## Imports")[1]!.split("\n## ")[0]!;
-    // The board implements 0.1: the rows whose Since is at most that (spec 347 AC-10).
-    const documented = [...table.matchAll(/^\| `panelator` \| `(\w+)` \|([^|]*)\|([^|]*)\|[^|]*\| 0\.1 \|$/gm)].map(([, name, params, result]) => {
+    // The board implements 0.2: all rows whose Since is at most that (spec 375 AC-1).
+    const documented = [...table.matchAll(/^\| `panelator` \| `(\w+)` \|([^|]*)\|([^|]*)\|[^|]*\| 0\.[12] \|$/gm)].map(([, name, params, result]) => {
       const types = (cell: string) => [...cell.matchAll(/\bi(?:32|64)\b/g)].map((m) => valtype[m[0]]).join("");
       return `${name} (${types(params!)})${types(result!)}`;
     });
     const registered = [...read("firmware/components/wasm/wh_imports.c").matchAll(/\bIMPORT\((\w+), "([^"]*)"\)/g)].map(
       ([, name, signature]) => `${name} ${signature}`,
     );
-    expect(documented).toHaveLength(16);
+    expect(documented).toHaveLength(19);
     expect(registered).toEqual(documented);
   });
 });
 
 describe("the image's memory layout (AC-2, AC-11)", () => {
-  it("selects the image's own partition table: nvs, phy_init, a 3 MB app and 4 MB of LittleFS last (spec 224 AC-1)", () => {
+  it("selects the image's own partition table: nvs, phy_init, a 5 MB app and 4 MB of LittleFS last (spec 224 AC-1)", () => {
     const settings = ["firmware/sdkconfig.defaults", "firmware/sdkconfig.defaults.aot"].flatMap((file) =>
       read(file)
         .split("\n")
@@ -79,11 +79,22 @@ describe("the image's memory layout (AC-2, AC-11)", () => {
     expect(rows.map((r) => r.slice(0, 5))).toEqual([
       ["nvs", "data", "nvs", "0x9000", "0x6000"],
       ["phy_init", "data", "phy", "0xf000", "0x1000"],
-      ["factory", "app", "factory", "0x10000", "3M"],
+      ["factory", "app", "factory", "0x10000", "5M"],
       ["storage", "data", "littlefs", "0xC00000", "4M"],
     ]);
     expect(0xc00000 + 4 * 1024 * 1024).toBe(16 * 1024 * 1024);
     expect(read("firmware/components/storage/idf_component.yml")).toContain("joltwallet/littlefs");
+  });
+
+  it("keeps constants in flash and instructions in PSRAM in both modes (spec 375 AC-4)", () => {
+    const common = read("firmware/sdkconfig.defaults");
+    expect(common).toMatch(/^CONFIG_SPIRAM_RODATA=n$/m);
+    expect(common).toMatch(/^CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y$/m);
+    expect(common).toMatch(/^CONFIG_SPIRAM_SPEED_80M=y$/m);
+    expect(common).toMatch(/^CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y$/m);
+    for (const later of [read("firmware/sdkconfig.defaults.aot")]) {
+      expect(later).not.toMatch(/^CONFIG_SPIRAM_(RODATA|FETCH_INSTRUCTIONS)=/m);
+    }
   });
 
   it.each(["os_mmap", "os_munmap", "os_get_dbus_mirror", "os_dcache_flush"])("replaces WAMR's %s for AOT code", (name) => {

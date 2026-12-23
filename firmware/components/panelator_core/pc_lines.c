@@ -25,6 +25,11 @@ int pc_format_runtime_error(char* buf, size_t size, const char* token) {
   return finish(buf, size, snprintf(buf, size, "panelator runtime error=%s", token));
 }
 
+int pc_format_import(char* buf, size_t size, const char* scene, uint32_t index, const char* function) {
+  return finish(buf, size,
+                snprintf(buf, size, "panelator import scene=%s i=%" PRIu32 " function=%s states=0.1 since=0.2", scene, index, function));
+}
+
 int pc_format_placement(char* buf, size_t size, const pc_placement_line_t* line) {
   const char* state = strcmp(line->detail, "ok") == 0 ? "running" : "error";
   const int n = snprintf(buf, size,

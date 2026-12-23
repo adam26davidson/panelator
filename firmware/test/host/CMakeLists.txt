@@ -58,8 +58,11 @@ set(CORE ${FIRMWARE}/components/panelator_core)
 set(FONTS ${ROOT}/sdk/conformance/fonts)
 set(FONTS_C ${CMAKE_BINARY_DIR}/pc_fonts_generated.c)
 add_custom_command(OUTPUT ${FONTS_C}
-  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf ${FONTS_C}
-  DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf VERBATIM)
+  COMMAND ${Python3_EXECUTABLE} ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf ${FONTS}/unifont-18.0.02.bdf.gz ${FONTS}/unscii-8.hex ${FONTS_C}
+  DEPENDS ${FIRMWARE}/scripts/gen_fonts.py ${FONTS}/spleen-5x8.bdf ${FONTS}/spleen-8x16.bdf ${FONTS}/unifont-18.0.02.bdf.gz ${FONTS}/unscii-8.hex VERBATIM)
+add_test(NAME gen_fonts COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_gen_fonts.py)
+add_test(NAME check_font_storage COMMAND ${Python3_EXECUTABLE} -B ${FIRMWARE}/scripts/test_check_font_storage.py)
+add_test(NAME flash_readonly COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_LIST_DIR}/test_flash_readonly.py)
 add_library(panelator_core STATIC ${CORE}/panelator_core.c ${CORE}/pc_panel.c ${CORE}/pc_fb.c ${CORE}/pc_pacing.c
   ${CORE}/pc_asset_store.c ${CORE}/pc_asset_receiver.c ${CORE}/pc_asset_lines.c ${CORE}/pc_pattern.c ${CORE}/pc_compose.c ${CORE}/pc_sha256.c ${CORE}/pc_lines.c ${CORE}/pc_net.c
   ${CORE}/pc_cbor.c ${CORE}/pc_cbor_msg.c ${CORE}/pc_store.c ${CORE}/pc_screen_lines.c ${CORE}/pc_config_depth.c ${CORE}/pc_net_lines.c ${CORE}/pc_clock.c ${CORE}/pc_tz.c ${CORE}/pc_read_ahead.c ${CORE}/pc_time_lines.c ${CORE}/pc_hub75.c ${CORE}/wasm/pc_layer.c
@@ -87,7 +90,7 @@ target_compile_options(widget_host PRIVATE ${OURS})
 target_compile_definitions(widget_host PRIVATE WH_PROFILE=1)
 
 # The tables of the scenes, with the widgets and the fixtures as modules.
-set(MODULES spike-clock spike-scroll spike-image clock)
+set(MODULES spike-clock spike-scroll spike-image clock conf-text conf-motion)
 set(MODULE_ARGS "")
 set(MODULE_FILES "")
 foreach(m ${MODULES})

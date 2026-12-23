@@ -56,6 +56,22 @@ static bool imports_ok(wasm_module_t module) {
   return count >= 0;
 }
 
+const char* wh_later_import(wasm_module_t module, uint32_t abi) {
+  if (abi >= 2U) {
+    return NULL;
+  }
+  const int32_t count = wasm_runtime_get_import_count(module);
+  for (int32_t i = 0; i < count; i++) {
+    wasm_import_t import;
+    memset(&import, 0, sizeof import);
+    wasm_runtime_get_import_type(module, i, &import);
+    if (strcmp(import.name, "layer_content") == 0 || strcmp(import.name, "layer_scroll") == 0 || strcmp(import.name, "layer_fade") == 0) {
+      return import.name;
+    }
+  }
+  return NULL;
+}
+
 static bool exports_ok(wasm_module_t module) {
   const int32_t count = wasm_runtime_get_export_count(module);
   /* Export names are unique, so the count and every name matching is the whole rule. */

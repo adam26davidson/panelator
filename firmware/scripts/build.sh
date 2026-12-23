@@ -111,7 +111,7 @@ embed="$root/target/firmware"
 "$root/sdk/rust/build-widgets.sh"
 (cd "$root" && cargo run -q -p panelator-assemble-fixtures -- firmware/test/host/fixtures "$embed/fixtures")
 mkdir -p "$embed/modules"
-cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$root/target/widgets/clock.wasm" "$embed/fixtures/overrun.wasm" "$embed/modules/"
+cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$root/target/widgets/clock.wasm" "$root/target/widgets/conf-text.wasm" "$root/target/widgets/conf-motion.wasm" "$embed/fixtures/overrun.wasm" "$embed/fixtures/text-cost.wasm" "$embed/modules/"
 if [ "$mode" = aot ]; then
   "$here/scripts/build-wamrc.sh"
   commit="$(tr -d '[:space:]' <"$here/wamr-commit.txt")"
@@ -131,4 +131,4 @@ fi
 # Reconfigure every time so a different PANELATOR_COMMIT always reaches the image.
 # The component manager writes under /opt/esp, which only root owns: give it a scratch directory.
 exec docker run --rm --user "$(id -u):$(id -g)" --tmpfs /opt/esp/root_managed_components:rw,mode=1777 "${env_args[@]}" -v "$root:/work" -w /work/firmware "$image" \
-  idf.py reconfigure build
+  bash -euc 'idf.py reconfigure build; python3 scripts/check_font_storage.py'

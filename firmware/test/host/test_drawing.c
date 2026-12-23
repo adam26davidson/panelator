@@ -148,7 +148,7 @@ static void text_advances(void) {
     TEST_ASSERT_EQUAL_INT32((int32_t)(5 * cells), pc_text(&s_layer, 1, 0, 0, (const uint8_t*)rows[i].bytes, len, W));
     TEST_ASSERT_EQUAL_INT(0, count_set());
   }
-  TEST_ASSERT_EQUAL_INT32(-1, pc_text(&s_layer, 3, 0, 0, (const uint8_t*)"A", 1, W));
+  TEST_ASSERT_EQUAL_INT32(-1, pc_text(&s_layer, 5, 0, 0, (const uint8_t*)"A", 1, W));
   TEST_ASSERT_EQUAL_INT32(-1, pc_font_height(0));
   TEST_ASSERT_EQUAL_INT32(16, pc_font_height(2));
   (void)pc_text(&s_layer, 2, INT32_MAX, INT32_MIN, (const uint8_t*)"A", 1, W);
@@ -161,9 +161,17 @@ static void reference_text(pc_layer_t* layer, const pc_font_t* font, int64_t x, 
   int64_t pen = x;
   for (const char* c = text; *c != '\0'; c++) {
     const pc_glyph_t* glyph = NULL;
-    for (size_t i = 0; i < font->count; i++) {
-      if (font->glyphs[i].code == (uint32_t)(uint8_t)*c) {
-        glyph = &font->glyphs[i];
+    pc_glyph_t uniform;
+    if (font->uniform_index != NULL) {
+      const uint32_t entry = font->uniform_index[(uint8_t)*c];
+      const uint8_t width = (entry & 1U) != 0U ? 16U : 8U;
+      uniform = (pc_glyph_t){.offset = entry >> 1U, .advance = (int8_t)width, .width = width, .height = 16, .y_off = -2};
+      glyph = &uniform;
+    } else {
+      for (size_t i = 0; i < font->count; i++) {
+        if (font->glyphs[i].code == (uint32_t)(uint8_t)*c) {
+          glyph = &font->glyphs[i];
+        }
       }
     }
     if (glyph == NULL) {
@@ -189,7 +197,7 @@ static void text_sets_the_pixels_of_each_glyph_at_every_clipping_offset(void) {
   static uint8_t expected[SIDE * SIDE * 4];
   pc_layer_t reference = {.width = SIDE, .height = SIDE, .pixels = expected};
   const char* const text = "Ag9:|";
-  for (int32_t font = 1; font <= 2; font++) {
+  for (int32_t font = 1; font <= 4; font++) {
     for (int32_t y = -18; y <= SIDE + 1; y++) {
       for (int32_t x = -40; x <= SIDE + 1; x++) {
         memset(s_pixels, 0x11, sizeof s_pixels);
@@ -200,6 +208,93 @@ static void text_sets_the_pixels_of_each_glyph_at_every_clipping_offset(void) {
       }
     }
   }
+}
+
+static void the_new_font_cells_and_missing_glyphs(void) {
+  const uint8_t latin[] = "panelator 60 Hz";
+  const uint8_t mixed[] = "Grüße, 東京 12:34";
+  TEST_ASSERT_EQUAL_INT32(120, pc_text(NULL, 3, 0, 0, latin, sizeof latin - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(120, pc_text(NULL, 4, 0, 0, latin, sizeof latin - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(136, pc_text(NULL, 3, 0, 0, mixed, sizeof mixed - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(120, pc_text(NULL, 4, 0, 0, mixed, sizeof mixed - 1U, W));
+  TEST_ASSERT_EQUAL_INT32(16, pc_font_height(3));
+  TEST_ASSERT_EQUAL_INT32(8, pc_font_height(4));
+  TEST_ASSERT_EQUAL_UINT32(57086, pc_fonts[2].count);
+  TEST_ASSERT_EQUAL_UINT32(3191, pc_fonts[3].count);
+  for (int32_t font = 3; font <= 4; font++) {
+    const uint8_t absent[] = "\xf0\x9f\x98\x80";
+    TEST_ASSERT_EQUAL_INT32(font == 3 ? 16 : 8, pc_text(&s_layer, font, 0, 0, absent, sizeof absent - 1U, W));
+    const uint8_t malformed[] = {0xC0, 0xAF, 0xED, 0xA0, 0x80};
+    TEST_ASSERT_EQUAL_INT32((font == 3 ? 16 : 8) * 5, pc_text(&s_layer, font, 0, 0, malformed, sizeof malformed, W));
+    TEST_ASSERT_EQUAL_INT(0, count_set());
+  }
+  /* The sparse font's one double-width glyph is U+0000, an empty cell. */
+  const uint8_t wide[] = {0};
+  TEST_ASSERT_EQUAL_INT32(16, pc_text(&s_layer, 4, 0, 0, wide, sizeof wide, W));
+  TEST_ASSERT_EQUAL_INT(0, count_set());
+}
+
+static void content_size_bounds(void) {
+  TEST_ASSERT_TRUE(pc_content_size(128, 16, 2048, 16));
+  TEST_ASSERT_FALSE(pc_content_size(128, 16, 2049, 16));
+  TEST_ASSERT_FALSE(pc_content_size(128, 16, 127, 16));
+  TEST_ASSERT_FALSE(pc_content_size(128, 16, 4097, 16));
+  TEST_ASSERT_TRUE(pc_content_size(256, 256, 256, 256));
+  TEST_ASSERT_FALSE(pc_content_size(256, 256, 257, 256));
+  TEST_ASSERT_FALSE(pc_content_size(1, 1, INT32_MIN, INT32_MAX));
+  TEST_ASSERT_FALSE(pc_content_size(1, 1, 0, 1));
+  TEST_ASSERT_FALSE(pc_content_size(1, 1, 4096, 4096));
+  TEST_ASSERT_TRUE(pc_content_size(4096, 4096, 4096, 4096));
+}
+
+static void scroll_anchors_and_fade_values(void) {
+  pc_motion_t motion;
+  pc_motion_init(&motion);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 0));
+  pc_motion_scroll(&motion, -30, 0, 128, 64, 0);
+  TEST_ASSERT_EQUAL_UINT32(0, pc_scroll_position(&motion.x, 128, 0));
+  TEST_ASSERT_EQUAL_UINT32(0, pc_scroll_position(&motion.x, 128, 1));
+  TEST_ASSERT_EQUAL_UINT32(127, pc_scroll_position(&motion.x, 128, 2));
+  TEST_ASSERT_EQUAL_UINT32(98, pc_scroll_position(&motion.x, 128, 60));
+  pc_motion_scroll(&motion, -30, 0, 128, 64, 1);
+  TEST_ASSERT_EQUAL_UINT64(0, motion.x.tick);
+  pc_motion_init(&motion);
+  pc_motion_scroll(&motion, 30, 7, 128, 64, 0);
+  pc_motion_scroll(&motion, -30, 7, 128, 64, 10);
+  TEST_ASSERT_EQUAL_UINT64(0, motion.y.tick);
+  TEST_ASSERT_EQUAL_UINT32(1, pc_scroll_position(&motion.x, 128, 18));
+  TEST_ASSERT_EQUAL_UINT32(2, pc_scroll_position(&motion.y, 64, 18));
+  pc_motion_scroll(&motion, 0, 0, 128, 64, 18);
+  TEST_ASSERT_EQUAL_UINT32(1, pc_scroll_position(&motion.x, 128, 600));
+  TEST_ASSERT_EQUAL_UINT32(2, pc_scroll_position(&motion.y, 64, 600));
+  pc_motion_scroll(&motion, INT32_MIN, INT32_MAX, 128, 64, 600);
+  TEST_ASSERT_EQUAL_INT32(-4096, motion.x.speed);
+  TEST_ASSERT_EQUAL_INT32(4096, motion.y.speed);
+  TEST_ASSERT_EQUAL_UINT32(1, pc_scroll_position(&motion.x, 128, 660));
+  TEST_ASSERT_EQUAL_UINT32(2, pc_scroll_position(&motion.y, 64, 660));
+  TEST_ASSERT_LESS_THAN_UINT32(128, pc_scroll_position(&motion.x, 128, UINT64_MAX));
+  pc_motion_fade(&motion, 0, 45, 0);
+  const uint64_t ticks[] = {0, 1, 22, 44, 45};
+  const uint8_t levels[] = {255, 250, 131, 6, 0};
+  for (size_t i = 0; i < 5; i++) {
+    TEST_ASSERT_EQUAL_UINT8(levels[i], pc_motion_level(&motion, ticks[i]));
+  }
+  pc_motion_fade(&motion, -1, 45, 22); /* same clamped target and duration */
+  TEST_ASSERT_EQUAL_UINT64(0, motion.fade_tick);
+  pc_motion_fade(&motion, 255, 10, 22); /* interrupted fade */
+  TEST_ASSERT_EQUAL_UINT8(131, pc_motion_level(&motion, 22));
+  TEST_ASSERT_EQUAL_UINT8(193, pc_motion_level(&motion, 27));
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 32));
+  pc_motion_fade(&motion, 42, 0, 33);
+  TEST_ASSERT_EQUAL_UINT8(42, pc_motion_level(&motion, 33));
+  pc_motion_fade(&motion, INT32_MAX, -1, 34);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 34));
+  pc_motion_fade(&motion, 0, INT32_MAX, 35);
+  pc_motion_reset_scroll(&motion);
+  TEST_ASSERT_EQUAL_INT32(0, motion.x.speed);
+  TEST_ASSERT_EQUAL_INT32(0, motion.y.speed);
+  TEST_ASSERT_EQUAL_UINT8(255, pc_motion_level(&motion, 35));
+  TEST_ASSERT_EQUAL_UINT8(0, pc_motion_level(&motion, UINT64_MAX));
 }
 
 static uint32_t s_rand = 99U;
@@ -426,6 +521,59 @@ static void the_composition_formula(void) {
   }
 }
 
+static void content_windows_wrap_clip_and_blend(void) {
+  uint8_t rgba[8 * 4 * 4];
+  for (size_t i = 0; i < sizeof rgba; i++) {
+    rgba[i] = (uint8_t)(i * 13U + 7U);
+  }
+  uint8_t actual[5 * 5 * 3];
+  uint8_t expected[sizeof actual];
+  pc_fb_t fb = {.width = 5, .height = 5, .pixels = actual};
+  for (int32_t y = -2; y <= 5; y++) {
+    for (int32_t x = -2; x <= 5; x++) {
+      for (uint32_t py = 0; py < 4; py++) {
+        for (uint32_t px = 0; px < 8; px++) {
+          for (int lazy = 0; lazy <= 1; lazy++) {
+            memset(actual, 0x33, sizeof actual);
+            memset(expected, 0x33, sizeof expected);
+            const pc_compose_layer_t layer = {.rgba = rgba,
+                                              .width = 4,
+                                              .height = 3,
+                                              .x = x,
+                                              .y = y,
+                                              .content_width = 8,
+                                              .content_height = 4,
+                                              .px = px,
+                                              .py = py,
+                                              .opacity = 101,
+                                              .lazy = lazy != 0,
+                                              .lazy_color = 0x12345678,
+                                              .lazy_y0 = 1,
+                                              .lazy_y1 = 3};
+            pc_compose_layer(&fb, &layer);
+            for (int j = 0; j < 5; j++) {
+              for (int i = 0; i < 5; i++) {
+                if (i < x || i >= x + 4 || j < y || j >= y + 3) {
+                  continue;
+                }
+                const uint32_t sx = ((uint32_t)(i - x) + 8U - px) % 8U;
+                const uint32_t sy = ((uint32_t)(j - y) + 4U - py) % 4U;
+                const uint8_t solid[] = {0x12, 0x34, 0x56, 0x78};
+                const uint8_t* source = lazy != 0 && (sy < 1U || sy >= 3U) ? solid : rgba + ((size_t)sy * 8U + sx) * 4U;
+                const uint32_t alpha = ((uint32_t)source[3] * 101U + 127U) / 255U;
+                for (size_t c = 0; c < 3; c++) {
+                  expected[((size_t)j * 5U + (size_t)i) * 3U + c] = (uint8_t)((source[c] * alpha + 0x33U * (255U - alpha) + 127U) / 255U);
+                }
+              }
+            }
+            TEST_ASSERT_EQUAL_MEMORY(expected, actual, sizeof actual);
+          }
+        }
+      }
+    }
+  }
+}
+
 static void z_order_and_clipping(void) {
   const int32_t z[] = {2, 1, 2, -5};
   size_t order[4];
@@ -486,7 +634,10 @@ int main(void) {
   RUN_TEST(circles_match_the_midpoint_loop);
   RUN_TEST(lines_and_rectangles);
   RUN_TEST(extreme_arguments_finish);
+  RUN_TEST(content_size_bounds);
+  RUN_TEST(scroll_anchors_and_fade_values);
   RUN_TEST(text_advances);
+  RUN_TEST(the_new_font_cells_and_missing_glyphs);
   RUN_TEST(a_lazy_fill_draws_what_a_written_fill_draws);
   RUN_TEST(text_sets_the_pixels_of_each_glyph_at_every_clipping_offset);
   RUN_TEST(the_image_blit);
@@ -494,6 +645,7 @@ int main(void) {
   RUN_TEST(image_areas_and_the_copy_outside);
   RUN_TEST(the_division_by_255);
   RUN_TEST(the_composition_formula);
+  RUN_TEST(content_windows_wrap_clip_and_blend);
   RUN_TEST(z_order_and_clipping);
   RUN_TEST(the_due_rule);
   RUN_TEST(sha256_vectors);

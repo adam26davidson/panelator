@@ -2,6 +2,73 @@
 
 #include <string.h>
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): window followed by requested content dimensions
+bool pc_content_size(uint32_t layer_width, uint32_t layer_height, int32_t width, int32_t height) {
+  if (width < 1 || height < 1 || width > (int32_t)PC_LAYER_MAX_SIDE || height > (int32_t)PC_LAYER_MAX_SIDE ||
+      (uint32_t)width < layer_width || (uint32_t)height < layer_height) {
+    return false;
+  }
+  const uint64_t area = (uint64_t)layer_width * layer_height;
+  return (uint64_t)(uint32_t)width * (uint32_t)height <= (area > 32768U ? area : 32768U);
+}
+
+void pc_motion_reset_scroll(pc_motion_t* motion) {
+  motion->x = (pc_scroll_t){0};
+  motion->y = (pc_scroll_t){0};
+}
+
+void pc_motion_init(pc_motion_t* motion) {
+  *motion = (pc_motion_t){.fade_from = 255, .fade_target = 255};
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): dimension then evaluation tick, as in pc_motion_scroll
+uint32_t pc_scroll_position(const pc_scroll_t* axis, uint32_t side, uint64_t tick) {
+  const uint64_t elapsed = tick >= axis->tick ? tick - axis->tick : 0U;
+  const uint64_t speed = (uint64_t)(axis->speed < 0 ? -(int64_t)axis->speed : axis->speed);
+  /* Reduce before multiplying, so even the last uint64 tick is well-defined. This is exactly
+   * floor(speed * elapsed / 60) mod side, with 64-bit intermediates and no overflow. */
+  const uint64_t steps = (((elapsed / 60U) % side) * speed + speed * (elapsed % 60U) / 60U) % side;
+  const int64_t position = (int64_t)axis->position + (axis->speed < 0 ? -(int64_t)steps : (int64_t)steps);
+  return (uint32_t)((position % side + side) % side);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): requested speed, content dimension, then anchor tick
+static void scroll_axis(pc_scroll_t* axis, int32_t speed, uint32_t side, uint64_t tick) {
+  speed = speed < -4096 ? -4096 : speed > 4096 ? 4096 : speed;
+  if (speed != axis->speed) {
+    axis->position = pc_scroll_position(axis, side, tick);
+    axis->tick = tick;
+    axis->speed = speed;
+  }
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's axis and content order
+void pc_motion_scroll(pc_motion_t* motion, int32_t vx, int32_t vy, uint32_t width, uint32_t height, uint64_t tick) {
+  scroll_axis(&motion->x, vx, width, tick);
+  scroll_axis(&motion->y, vy, height, tick);
+}
+
+uint8_t pc_motion_level(const pc_motion_t* motion, uint64_t tick) {
+  const uint64_t elapsed = tick >= motion->fade_tick ? tick - motion->fade_tick : 0U;
+  if (motion->fade_ticks <= 0 || elapsed >= (uint64_t)motion->fade_ticks) {
+    return motion->fade_target;
+  }
+  const int64_t delta = (int64_t)motion->fade_target - motion->fade_from;
+  return (uint8_t)(motion->fade_from + delta * (int64_t)elapsed / motion->fade_ticks);
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the ABI's level then duration
+void pc_motion_fade(pc_motion_t* motion, int32_t level, int32_t ticks, uint64_t tick) {
+  level = level < 0 ? 0 : level > 255 ? 255 : level;
+  if ((uint8_t)level == motion->fade_target && ticks == motion->fade_ticks) {
+    return;
+  }
+  motion->fade_from = pc_motion_level(motion, tick);
+  motion->fade_target = (uint8_t)level;
+  motion->fade_ticks = ticks;
+  motion->fade_tick = tick;
+}
+
 size_t pc_layer_bytes(const pc_layer_t* layer) {
   return (size_t)layer->width * layer->height * PC_LAYER_BYTES_PER_LED;
 }
