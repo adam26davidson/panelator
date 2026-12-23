@@ -231,7 +231,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   number generator. The modules are those `sdk/rust/build-widgets.sh`
   writes to `target/widgets/`, embedded unchanged (or their AOT files);
   none is committed.
-- AC-10. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: the run covers the eleven scenes of the suite, the three of 0.2 included. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-13: the run also covers the clock's four scenes. **The conformance run.** Given `PANELATOR_CONFORMANCE` is on
+- AC-10. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-10: the run covers the eleven scenes of the suite, the three of 0.2 included. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-13: the run also covers the clock's four scenes. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10: the run also covers the two scenes of the image widget. **The conformance run.** Given `PANELATOR_CONFORMANCE` is on
   (default on; a child that ships images to users decides its default then),
   when the render task has printed the panel line and before the content
   loop starts, then it runs each of the four scenes as the document's

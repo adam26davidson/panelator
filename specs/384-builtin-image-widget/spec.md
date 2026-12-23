@@ -3,10 +3,17 @@
 Status: written 2026-12-23 for issue #916, the planned child
 `builtin-image-widget` of the v0 build design; a spec derived from its parent
 design needs no maintainer approval (delivery-system design section 11). It
-marks one unit of
-[378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md):
-AC-13 (by AC-10). That spec is built (issue #910 closed), so the mark is plain
-and this spec's build carries out the amended text.
+marks four units:
+[378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md)
+AC-13, [374-abi-widget-storage-and-logs](../374-abi-widget-storage-and-logs/spec.md)
+AC-14 and [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md)
+AC-10 (each by AC-10), and
+[375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md)
+AC-10 (by AC-10, applying once 384 is built). Specs 378, 374 and 128 are
+built, so their marks are plain and this spec's build carries out the amended
+text. Spec 375 is not built: this spec's build adds the two scenes to `SCENES`
+and `tools/hil/board.json`, and 375's build then counts the scenes it finds
+(the ten of 384 plus its three) and updates the counts its AC-10 states.
 Class: product. Domain: widget (no sensitive path: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -73,8 +80,8 @@ The spike's image module (`widgets/spike-image/`) stays the test module it is.
   play-once switch, a position inside the layer. The fit is part of the
   picker's value, not a member of its own.
 - **The gif on the rig, and the load check on the built-in widgets**:
-  `hil-text-and-image-screen`. This spec changes nothing under tools/hil/ and
-  no HIL test.
+  `hil-text-and-image-screen`. This spec adds no HIL test; its only change under
+  `tools/hil/` is the scene list of `tools/hil/board.json` (AC-10).
 - **The plain text widget**: `builtin-text-widget`.
 - **The AssemblyScript SDK** (`sdk-assemblyscript`): AC-7's function is added
   to the Rust SDK only.
@@ -274,7 +281,11 @@ the member `image` of the placement's config. *`ImageAsset`* and
   - the firmware's scene list (`SCENES` in `firmware/scripts/gen_tables.py`)
     has the two scenes, so the firmware's host build runs them on the device
     runtime against the same golden files, their assets carried in the
-    tables as the spike image's is.
+    tables as the spike image's is. `expected.runtime.scenes` of
+    `tools/hil/board.json` lists the same two scenes after the eight it
+    holds, so the HIL test `golden-frames` has a hash for each frame of the
+    run, and the `conformance` timeout there is raised if the longer run
+    needs it.
 
   The implementation PR's description shows each golden PNG enlarged and
   says what it shows.
@@ -314,9 +325,10 @@ the member `image` of the placement's config. *`ImageAsset`* and
 
 ## 4. Interfaces and files
 
-No file this spec has the implementation change or add matches the list of
-sensitive paths: nothing under .github/, agents/, tools/scheduler/ or
-tools/hil/ changes; the firmware files below lie in no wasm, net, relay or
+One file this spec has the implementation change matches the list of
+sensitive paths: `tools/hil/board.json` (AC-10, the two scenes in
+`expected.runtime.scenes` and, if needed, the `conformance` timeout). Nothing
+else does: nothing under .github/, agents/ or tools/scheduler/ changes; the firmware files below lie in no wasm, net, relay or
 provisioning directory; no Vitest config is added or changed; and neither the
 root package.json nor pnpm-workspace.yaml changes.
 
@@ -355,6 +367,7 @@ Changed:
 - `firmware/main/CMakeLists.txt`, `firmware/test/host/CMakeLists.txt`,
   `firmware/scripts/build.sh`, `firmware/scripts/gen_tables.py`,
   `firmware/scripts/test_gen_tables.py` (AC-10, AC-11).
+- `tools/hil/board.json` (AC-10).
 
 The tests that pin what changes, found by searching for the module and scene
 lists: the test files above each hold a list of modules or scenes, or the
@@ -432,7 +445,7 @@ crate, names fixed and signatures as the implementation needs: `Settings` and
   job; the on-device proof is `hil-text-and-image-screen`'s.
 - AC-12 is carried by `modules.test.ts` (run by `pnpm test`).
 - The review checks by reading: that the list of changed files it is handed
-  holds no path under .github/, agents/ or tools/hil/, no path under
+  holds no path under .github/ or agents/, no path under tools/hil/ but `tools/hil/board.json`, no path under
   `widgets/spike-image/`, `widgets/spike-clock/`, `widgets/spike-scroll/` or
   `widgets/clock/`, and no existing file under `sdk/conformance/golden/`
   (AC-13); that the manifest is AC-6's table; and that the PR's description
