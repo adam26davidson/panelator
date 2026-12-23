@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { transientCause } from "../src/chain/transient.ts";
 import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
-import { writeLedger } from "../src/state/ledger.ts";
+import { readLedger, writeLedger } from "../src/state/ledger.ts";
 import type { Action, ChainState } from "../src/chain/types.ts";
 import { writeBlocked } from "../src/state/blocked.ts";
 import { writePaused } from "../src/state/paused.ts";
@@ -2300,5 +2300,46 @@ describe("driver: a stage that builds starts only when its volume has room (spec
     await writeClaim(paths, turn);
     await step(deps, turn).catch(() => undefined);
     expect(admit).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe("driveChain: a next invocation held on priority inside a drive (spec 370 AC-2, AC-6)", () => {
+  it("runs the plan, yields before the implement run with budgets unchanged, and finishes the chain once released; the ordinary control runs straight through", async () => {
+    const control = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
+    // the matched no-hold fixture, stopped at the same pre-invocation boundary after the plan's transition
+    const stoppedControl = await driveChain(control.deps, control.claim, () => control.adapter.ran.length >= 1);
+    expect(stoppedControl.state.stage).toBe("implement");
+    const controlBoundaryLedger = await readLedger(control.paths, 7);
+    // every counter and flag of the chain state (not its shas or ids): attempt, fixes, failure/retry/rescue/replan/revision budgets
+    const budget = (st: object) => Object.fromEntries(Object.entries(st).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || v === null).sort(([a], [b]) => a.localeCompare(b)));
+    const controlFinal = await driveChain(control.deps, (await readClaim(control.paths, 7))!, () => false);
+    expect(controlFinal.state.stage).toBe("done");
+
+    const t = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
+    let holding = true;
+    t.deps.priority = {
+      mustHold: () => (t.adapter.ran.length >= 1 && holding ? "launch-order" : null), beginLaunch: () => ({ started() {}, notStarted() {} }), childExited() {}, stoppersFor: () => [],
+      markReady() {}, markNotReady() {}, settleNotStarted() {},
+    };
+    const yielded = await driveChain(t.deps, t.claim, () => false);
+    expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+    expect(yielded.state.stage).toBe("implement");
+    expect(yielded.priority_hold).toMatchObject({ reason: "launch-order" });
+    expect(budget(yielded.state)).toEqual(budget(stoppedControl.state));
+    expect(yielded.state.chainFailures ?? null).toBeNull();
+    // the saved claim and the saved ledger equal the matched no-hold boundary's: the hold wrote no retry/rescue/revision budget
+    expect(budget((await readClaim(t.paths, 7))!.state)).toEqual(budget(stoppedControl.state));
+    expect(await readLedger(t.paths, 7)).toEqual(controlBoundaryLedger);
+    // only the plan run exists: the held implement run has no directory and no usage record
+    expect(readdirSync(t.paths.runs).filter((d) => d.startsWith("7-implement-"))).toEqual([]);
+    expect(readdirSync(t.paths.usage).filter((d) => d.includes("implement"))).toEqual([]);
+
+    holding = false;
+    const final = await driveChain(t.deps, (await readClaim(t.paths, 7))!, () => false);
+    expect(final.state.stage).toBe("done");
+    expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
+    expect(budget(final.state)).toEqual(budget(controlFinal.state));
+    expect(final.priority_hold).toBeUndefined();
+    expect(await readLedger(t.paths, 7)).toEqual(await readLedger(control.paths, 7));
   }, 60_000);
 });

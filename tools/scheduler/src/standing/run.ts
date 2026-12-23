@@ -12,6 +12,9 @@ import type {StandingDefinition,StageDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {runStage,type StageOutcome} from '../runner/run.ts';
 import {retryDecision,afterFallback,promptTooLong,costBoundReached} from '../runner/retry.ts';
+import {PriorityHold} from '../runner/run.ts';
+import type {PriorityAdmission} from '../service/pipeline-priority.ts';
+import type {PipelinePriority} from '../service/pipeline-priority.ts';
 import {modelLimitFallback,planLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
 import {resolveProfile} from '../profiles/resolve.ts';
@@ -35,7 +38,7 @@ import {applyReflectionResult,rankingOf,type ReflectionResult} from '../reflecti
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
 const exec=promisify(execFile);
-export interface StandingDeps extends DriverDeps {aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
+export interface StandingDeps extends DriverDeps {/** Spec 370 AC-3: the pipeline-priority coordinator; without it nothing is held. */pipelinePriority?:PipelinePriority;aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
 /** The end of the agent's latest successful run: its state record, else its latest `ok` agent.run event (a failed pair of attempts leaves `last_run` failed). */
 function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):string|null {
  if(state.last_run?.outcome==='ok')return state.last_run.at;
@@ -55,6 +58,9 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  const received=state.pending_events;
  const now=d.now(),attempt=state.failures+1,runId=`standing-${def.name}-${attempt}-${now.getTime()}`;
  // Spec 013 AC-7 to AC-9: the quota book decides whether the agent starts now and on which model; a wait starts no run.
+ // Spec 370 AC-3: an event-subscribing agent is held, and any agent waits behind an unserved stopper, before anything is consumed or written.
+ const pp=d.pipelinePriority,infra=def.input==='infra-health-input';
+ if(pp&&(pp.standingHeld(def)||(!infra&&pp.mustHold(null)!==null)||(infra&&pp.known()&&pp.mustHold(null)!==null))){d.log({kind:'priority-hold',agent:def.name});return;}
  const quota=await quotaParams(d.parameters),what=`agent:${def.name}`;
  const launch=await planLaunch(d.paths,{what,stage:def.name,tier:def.tier,harness:def.harness,model:def.model,fallback:def.fallback,independent:def.independent},quota,now,d.log);
  if(launch.kind==='run')decided.what=what;
@@ -110,7 +116,15 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   const context={paths:d.paths,adapter:d.adapterFor(def.harness),systemdScope:d.systemdScope,systemdRunBin:d.systemdRunBin,now:d.now,binDir:d.binDir,configPath:d.configPath,cataloguePath:d.cataloguePath,sessionWindowMs:quota.sessionWindowMs};
   const logLimit=(r:StageOutcome)=>{if(r.limit)d.log({kind:'quota-limit',agent:def.name,run_id:r.runId,key:r.limit.key,scope:r.limit.scope,resets_at:r.limit.resets_at,source:r.limit.source});};
   let ran={harness:moved?.harness??def.harness,model:moved?.model??def.model};
-  let result=moved?await runStage({...context,adapter:d.adapterFor(moved.harness)},{...req,model:moved.model,harness:moved.harness,runId:runId+'-fallback'}):await runStage(context,req);
+  // Spec 370 AC-2: only the first invocation passes the coordinator; a retry, fallback or repair of a started run finishes under today's rules.
+  // The check repeats the early one: an event subscriber is held for the whole episode, infra health only waits for a known unserved stopper (unknown labels do not hold it).
+  const gate:PriorityAdmission|undefined=pp&&{
+   mustHold:(i)=>pp.standingHeld(def)?'event-agent':infra?(pp.known()?pp.mustHold(i):null):pp.mustHold(i),
+   beginLaunch:(i)=>pp.beginLaunch(i),childExited:(i)=>pp.childExited(i),stoppersFor:(i)=>pp.stoppersFor(i),
+   markReady:(i)=>pp.markReady(i),markNotReady:(i)=>pp.markNotReady(i),settleNotStarted:(i)=>pp.settleNotStarted(i),
+  };
+  const gated=gate?{priority:gate}:{};
+  let result=moved?await runStage({...context,...gated,adapter:d.adapterFor(moved.harness)},{...req,model:moved.model,harness:moved.harness,runId:runId+'-fallback'}):await runStage({...context,...gated},req);
   logLimit(result);
   // Spec 118 AC-3: a run whose login failed is classified before the retry rules: no fallback run and no repair turn follows it.
   const authFailed=transientRun(result.judgement)===HARNESS_AUTH;
@@ -199,6 +213,12 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   summary=body.summary;outcome='ok';
   await writeFile(join(d.paths.runs,result.runId,'summary.json'),JSON.stringify({summary}));
  }catch(e){
+  if(e instanceof PriorityHold){
+   // Spec 370 AC-6: held before its child started: nothing was consumed, so the agent's record is as it was.
+   d.log({kind:'priority-hold',agent:def.name,reason:e.reason});
+   await updateAgentState(d.paths,def.name,s=>{const next={...s};if(state.postponed_until!==undefined)next.postponed_until=state.postponed_until;if(state.reflection===undefined)delete next.reflection;return next;});
+   return;
+  }
   error=(e as Error).message;
   // Spec 045 AC-1: an error thrown around the run is transient when it names the network; a judged failure never reaches the classifier again.
   if(postponedUntil===null&&transient===null&&!judged)transient=transientCause(e);

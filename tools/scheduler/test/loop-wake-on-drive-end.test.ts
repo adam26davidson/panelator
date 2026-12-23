@@ -68,4 +68,29 @@ describe("wake on a drive's end (spec 199)", () => {
     const t = await gated(false);
     try { expect(t.wakes).toHaveLength(0); } finally { await t.server.close(); }
   }, 30_000);
+
+  it("spec 370 AC-6: a drive that yields on priority wakes nothing, and its claim is started again by the next tick", async () => {
+    const run = async (yields: boolean) => {
+      const starts: number[] = [];
+      const drive: Drive = async (_d, claim) => {
+        starts.push(claim.issue);
+        return yields && starts.length === 1 ? { ...claim, priority_hold: { held_since: t.deps.now().toISOString(), reason: "launch-order" as const, accumulated_ms: 0 } } : claim;
+      };
+      const t = await setup(routes([]), 1, drive);
+      const wakes: number[] = [];
+      t.s.wake = () => { wakes.push(1); };
+      await readyClaim(t, 3);
+      await t.s.tick();
+      await settled(t.s);
+      expect(wakes).toHaveLength(0);
+      expect(await readClaim(t.paths, 3)).not.toBeNull();
+      await t.s.tick();
+      await settled(t.s);
+      expect(starts).toEqual([3, 3]);
+      expect(wakes).toHaveLength(0);
+      return (await readClaim(t.paths, 3))!;
+    };
+    expect((await run(true)).state.stage).toBe("implement");
+    expect((await run(false)).state.stage).toBe("implement");
+  }, 30_000);
 });

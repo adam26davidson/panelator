@@ -7,7 +7,8 @@ import { piAdapter } from "../src/adapters/pi.ts";
 import { claudeAdapter, claudeTimeoutDiagnosis } from "../src/adapters/claude.ts";
 import { validate } from "../src/schema/validate.ts";
 import { spawnBounded } from "../src/runner/process.ts";
-import { lastJsonObject, runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
+import { PriorityHold, freshRequest, lastJsonObject, runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
+import type { HoldReason, PriorityAdmission } from "../src/service/pipeline-priority.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
 import { FRESH_WITH_ANSWER_NOTE } from "../src/stages/prompt.ts";
@@ -533,5 +534,97 @@ describe("runStage and the pull request's diff (spec 300)", () => {
     const r = await reviewRun(over, stage);
     expect(r.read("prompt.md")).not.toContain("merge base with");
     expect(existsSync(r.path)).toBe(false);
+  });
+});
+
+describe("runStage under pipeline priority (spec 370 AC-2, AC-6, AC-8)", () => {
+  function admission(opts: { hold?: () => HoldReason | null; gate?: Promise<void> } = {}) {
+    const log: string[] = [];
+    const a: PriorityAdmission = {
+      mustHold: () => { const w = opts.hold?.() ?? null; if (w) log.push("hold"); return w; },
+      beginLaunch: () => { log.push("begin"); return { started: () => log.push("started"), notStarted: () => log.push("notStarted") }; },
+      childExited: () => log.push("exited"),
+      stoppersFor: () => [],
+      markReady: () => {}, markNotReady: () => {}, settleNotStarted: () => {},
+    };
+    return { a, log };
+  }
+  const dirs = (paths: ReturnType<typeof statePaths>) => (existsSync(paths.runs) ? readdirSync(paths.runs) : []);
+
+  it("refuses before allocating a directory, a prompt, a command or a usage record", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const { a } = admission({ hold: () => "launch-order" });
+    await expect(runStage({ ...ctx, priority: a }, req)).rejects.toBeInstanceOf(PriorityHold);
+    expect(dirs(paths)).toEqual([]);
+    expect(readdirSync(paths.usage)).toEqual([]);
+  });
+
+  it("acknowledges the start after a real spawn, then the child's exit, and never returns a started grant", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const { a, log } = admission();
+    const out = await runStage({ ...ctx, priority: a }, req);
+    expect(out.outcome).toBe("ok");
+    expect(log).toEqual(["begin", "started", "exited", "notStarted"]);
+  });
+
+  it("returns the grant without a start when preparation throws or the spawn fails", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const bad = admission();
+    const adapter = ctx.adapter as ReturnType<typeof fakeAdapter>;
+    const build = adapter.buildCommand.bind(adapter);
+    adapter.buildCommand = () => { throw new Error("prep failed"); };
+    await expect(runStage({ ...ctx, priority: bad.a }, req)).rejects.toThrow("prep failed");
+    expect(bad.log).toEqual(["begin", "notStarted"]);
+    adapter.buildCommand = (r) => ({ ...build(r), argv: ["/nonexistent/panelator-binary"] });
+    const spawnFail = admission();
+    const out = await runStage({ ...ctx, priority: spawnFail.a }, { ...req, runId: "r-spawn-fail" });
+    expect(out.neverStarted).toBe(true);
+    expect(spawnFail.log).toEqual(["begin", "notStarted"]);
+  });
+
+  it("holds the recursive fresh run after a failed resume before its directory exists, keeps the resume's records and carries the continuation", async () => {
+    const { paths, ctx, req, root } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const adapter = ctx.adapter as ReturnType<typeof fakeAdapter>;
+    const build = adapter.buildCommand.bind(adapter);
+    const empty = join(root, "empty.jsonl");
+    writeFileSync(empty, "");
+    const good = adapter.opts.eventsFile;
+    let calls = 0;
+    adapter.buildCommand = (run) => { calls++; adapter.opts.exitCode = run.resume ? 1 : 0; adapter.opts.eventsFile = run.resume ? empty : good; return build(run); };
+    req.resume = { sessionId: "old-session", harness: "fake", model: "m" };
+    req.input.answer = "Question #10: done";
+    req.input.question = "Please enable it";
+    req.runId = "r-resume";
+    let holdFresh = false;
+    const { a, log } = admission({ hold: () => (holdFresh ? "launch-order" : null) });
+    a.childExited = () => { log.push("exited"); holdFresh = true; };
+    const err = await runStage({ ...ctx, priority: a }, req).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PriorityHold);
+    const hold = err as PriorityHold;
+    expect(hold.continuation).toEqual({ runId: "r-resume-fresh", resumeFallback: "resume: no init event", resumedSessionId: "old-session" });
+    expect(calls).toBe(1);
+    expect(dirs(paths)).toEqual(["r-resume"]);
+    expect(JSON.parse(readFileSync(join(paths.runs, "r-resume", "outcome.json"), "utf8")).resume_fallback).toBe("resume: no init event");
+    // On reconsideration the fresh invocation starts exactly once and the resume is not repeated.
+    holdFresh = false;
+    const out = await runStage({ ...ctx, priority: a }, freshRequest(req, hold.continuation!));
+    expect(calls).toBe(2);
+    expect(out.runId).toBe("r-resume-fresh");
+    expect(out.outcome).toBe("ok");
+    expect(out.usage.resumed_session_id).toBe("old-session");
+    expect(dirs(paths).sort()).toEqual(["r-resume", "r-resume-fresh"]);
+  });
+
+  it("does not gate an exempt in-run continuation, and a direct call without a hook is unchanged", async () => {
+    const { paths, ctx, req } = setup({ result: goodPlan });
+    await ensureStateDirs(paths);
+    const { a, log } = admission({ hold: () => "launch-order" });
+    expect((await runStage({ ...ctx, priority: a }, { ...req, priorityExempt: true })).outcome).toBe("ok");
+    expect(log).toEqual([]);
+    expect((await runStage(ctx, { ...req, runId: "r-plain" })).outcome).toBe("ok");
   });
 });

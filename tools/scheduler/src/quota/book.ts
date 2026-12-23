@@ -8,11 +8,12 @@ import { withStateLock } from "../parameters/store.ts";
 import { parseDuration } from "../standing/registry.ts";
 import { listAgentStates } from "../standing/state.ts";
 import { record } from "../events/store.ts";
-import { listClaims } from "../state/claims.ts";
+import { listClaims, type Claim } from "../state/claims.ts";
 import type { StatePaths } from "../state/paths.ts";
+import { remainingInvocations, reservationFor, type Reservation, type Route } from "./pipeline-reservation.ts";
 import type { Notifier } from "../notify/types.ts";
-import type { UsageRecord } from "../state/runs.ts";
-import { ASTRA, STRONG_OPENAI_FALLBACK, type Harness, type Tier } from "../types.ts";
+import { readUsageRecord, type UsageRecord } from "../state/runs.ts";
+import { ASTRA, STRONG_OPENAI_FALLBACK, type AgentStageName, type Harness, type StageDefinition, type Tier } from "../types.ts";
 import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
 
 /** Spec 013: the quota book, `quota.json` in the state directory. */
@@ -315,6 +316,19 @@ export interface LaunchRequest {
   independent?: boolean;
   /** Spec 306 AC-4: a launch the window plan defers may not take its session route: it waits for the window's end. */
   noSessionRoute?: boolean;
+  /** Spec 370 AC-5: protect the remaining work of these pipeline-stopping chains (the ones ahead of this candidate). */
+  priority?: PriorityContext;
+}
+export interface PriorityContext {
+  /** Issue numbers of the stoppers whose outstanding work is reserved, in priority order. */
+  stoppers: number[];
+  stages: Partial<Record<AgentStageName, StageDefinition>>;
+  rescueModel: string;
+}
+/** Spec 370 AC-8: what a reserved-headroom hold records. */
+export interface HeadroomHold {
+  window_end: string; spent: number; in_flight: number; estimate: number; capacity: number; reserved: number;
+  known: { key: string; usd: number }[]; unknown: string[]; stoppers: number[];
 }
 type Defer = { estimate: number; in_flight: number; spent: number; capacity: number };
 /** `cause` and `defer` only on a launch the window plan moved (spec 306 AC-1). */
@@ -322,6 +336,8 @@ type FallbackNote = { kind: "quota-fallback"; from: string; key: string; cause?:
 export type LaunchDecision =
   | { kind: "run"; model: string; harness: Harness; note?: FallbackNote }
   | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: Defer };
+/** Spec 370 AC-6: not a quota failure; no run, no in-flight entry, no deferral key, no event. */
+export type HoldDecision = { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold };
 
 const harnessOf = (model: string): Harness => (model.includes("/") ? "pi" : "claude");
 
@@ -418,15 +434,123 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   return note ? { kind: "run", model, harness, note } : { kind: "run", model, harness };
 }
 
+/**
+ * Spec 370 AC-4 to AC-5: with the book, the claims and the candidate's own in-flight write under one lock acquisition,
+ * a strong-Claude run with an estimate is held when `spent + other_in_flight + estimate + stopper_remaining > capacity`.
+ */
+/** The ordinary limit route (a standard-tier stage's own fallback included), without the window plan. */
+function ordinaryRoute(book: Book, issue: number, params: QuotaParams, now: Date): Route {
+  return (r) => {
+    // Only a model a limit blocks is routed; an unlimited one launches as defined.
+    const to = blocking(book, r.harness, r.model, now) ? limitRoute(book, { what: `issue:${issue}`, ...r }, params, now) : null;
+    return to ? { model: to, harness: harnessOf(to) } : { model: r.model, harness: r.harness };
+  };
+}
+
+async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest, model: string, params: QuotaParams, now: Date): Promise<HeadroomHold | null> {
+  const ctx = req.priority;
+  const w = book.window;
+  if (!ctx || !ctx.stoppers.length || !params.planWindows || req.tier !== "strong" || !w || Date.parse(w.end) <= now.getTime()) return null;
+  const costs = book.costs[`${req.stage}|${model}`];
+  if (!costs?.length) return null;
+  const estimate = highest(costs);
+  const own = inFlightKey(req.what, req.stage);
+  let inFlight = 0;
+  for (const [k, e] of Object.entries(book.in_flight)) {
+    if (k === own || harnessOf(e.model) !== "claude") continue;
+    const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
+    if (c?.length) inFlight += highest(c);
+  }
+  const claims = new Map((await listClaims(paths)).map((c) => [c.issue, c]));
+  const total: Reservation = { total: 0, byModel: {}, known: [], unknown: [] };
+  for (const issue of ctx.stoppers) {
+    const c = claims.get(issue);
+    if (!c) continue;
+    const inv = remainingInvocations({
+      state: c.state, running: c.run_id !== null, stages: ctx.stages, rescueModel: ctx.rescueModel,
+      pending: c.pending_invocation ?? null, pendingEvent: c.pendingEvent ?? null,
+      // The complete ordinary limit route (a standard-tier stage's own fallback included), without the window plan.
+      route: ordinaryRoute(book, issue, params, now),
+    });
+    const flightKey = Object.keys(book.in_flight).find((k) => k.startsWith(`issue:${issue}|`));
+    // The run's cost is in `spent` once its usage record exists, but the claim keeps no `stageRun` until the driver has
+    // judged it: that finished invocation is not reserved a second time (spec 370 AC-5).
+    const ended = !flightKey && !c.stageRun && c.run_id !== null ? await readUsageRecord(paths, c.run_id).catch(() => null) : null;
+    const endedAs = ended?.stage ?? (!flightKey && !c.stageRun && c.completed_run ? c.completed_run.stage : null);
+    const endedStage = endedAs && inv.length && inv[0]!.stage === endedAs ? { stage: inv[0]!.stage } : null;
+    const r = reservationFor(inv, book.costs, {
+      inFlightStage: flightKey ? flightKey.slice(flightKey.indexOf("|") + 1) : null,
+      recordedStage: c.stageRun ? { stage: c.stageRun.stage, ...(c.stageRun.stage === "review" ? { pass: c.stageRun.security ? "security" as const : "normal" as const } : {}) } : endedStage,
+    });
+    total.total += r.total;
+    for (const [m, usd] of Object.entries(r.byModel)) total.byModel[m] = (total.byModel[m] ?? 0) + usd;
+    total.known.push(...r.known);
+    total.unknown.push(...r.unknown);
+  }
+  if (total.total <= 0) return null;
+  let mix = addModelSpend(w.model_spend_usd ?? null, model, estimate);
+  for (const [k, e] of Object.entries(book.in_flight)) {
+    const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
+    if (k !== own && harnessOf(e.model) === "claude" && c?.length) mix = addModelSpend(mix, e.model, highest(c));
+  }
+  for (const [m, usd] of Object.entries(total.byModel)) mix = addModelSpend(mix, m, usd);
+  const capacity = selectCapacity(book.capacity, now, estimate, mix);
+  if (capacity === null || !exceedsCapacity(w.spent_usd, inFlight + total.total, estimate, capacity)) return null;
+  return { window_end: w.end, spent: w.spent_usd, in_flight: inFlight, estimate, capacity, reserved: total.total, known: total.known, unknown: total.unknown, stoppers: ctx.stoppers };
+}
+
+/**
+ * Spec 370 AC-6: whether the reservation would hold this launch now; reads the book and changes nothing. With the claim, the
+ * launch is the one the driver would make: the claim's own next invocation under its rescue, pending-invocation, resumed
+ * session and design-fix overrides and today's limit routing, not the base stage definition.
+ */
+export async function headroomHeldNow(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, model: string, params: QuotaParams, now: Date, claim?: Claim): Promise<boolean> {
+  const book = await readBook(paths);
+  if (claim) {
+    const issue = Number(req.what.slice(req.what.indexOf(":") + 1));
+    const first = remainingInvocations({
+      state: claim.state, running: false, stages: req.priority.stages, rescueModel: req.priority.rescueModel,
+      pending: claim.pending_invocation ?? null, pendingEvent: claim.pendingEvent ?? null, route: ordinaryRoute(book, issue, params, now),
+    })[0];
+    if (!first) return false;
+    if (first.harness !== "claude") return false;
+    return (await reservationHold(paths, book, { ...req, stage: first.stage, tier: first.tier }, first.model, params, now)) !== null;
+  }
+  if (harnessOf(model) !== "claude") return false;
+  return (await reservationHold(paths, book, req, model, params, now)) !== null;
+}
+
+/**
+ * Spec 370 AC-5: the extra gate alone, for a run that skips `planLaunch` (a resumed session, a conversation turn). On
+ * admit it writes the same unconfirmed in-flight entry the caller's exit path releases; the session's model is unchanged.
+ */
+export async function admitPinnedRun(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, model: string, params: QuotaParams, now: Date, log?: Log): Promise<{ kind: "run" } | { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold }> {
+  return update(paths, now, async (book) => {
+    if (harnessOf(model) === "claude") {
+      const detail = await reservationHold(paths, book, req, model, params, now);
+      if (detail) return { kind: "hold" as const, reason: "reserved-headroom" as const, detail };
+      book.in_flight[inFlightKey(req.what, req.stage)] = { model, started_at: now.toISOString() };
+    }
+    return { kind: "run" as const };
+  }, log, { sessionWindowMs: params.sessionWindowMs });
+}
+
 /** AC-6 to AC-9: the launch decision for one stage or agent run. */
-export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision> {
-  const d = await update(paths, now, async (book) => {
+export async function planLaunch(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision>;
+export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision>;
+export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision> {
+  const d: LaunchDecision | HoldDecision = await update(paths, now, async (book) => {
     await seed(paths, book);
-    const out = decide(book, req, params, now);
+    const out: LaunchDecision = decide(book, req, params, now);
+    if (out.kind === "run" && out.harness === "claude" && req.priority) {
+      const detail = await reservationHold(paths, book, req, out.model, params, now);
+      if (detail) return { kind: "hold" as const, reason: "reserved-headroom" as const, detail };
+    }
     // Spec 260 AC-1: a run decision on Claude holds its estimate in flight until the runner or the caller's exit settles it.
     if (out.kind === "run" && out.harness === "claude") book.in_flight[inFlightKey(req.what, req.stage)] = { model: out.model, started_at: now.toISOString() };
     return out;
   }, log, { sessionWindowMs: params.sessionWindowMs });
+  if (d.kind === "hold") return d;
   if (d.kind === "wait") {
     // Spec 260 AC-9: every launch wait is an event.
     const [kind, name] = [req.what.slice(0, req.what.indexOf(":")), req.what.slice(req.what.indexOf(":") + 1)];

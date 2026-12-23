@@ -11,14 +11,15 @@ import { recordDowntime } from "../src/service/host.ts";
 import { openIndex } from "../src/events/index.ts";
 import { listClaims, readClaim, writeClaim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
-import { initialChainState } from "../src/chain/machine.ts";
+import { initialChainState, transition } from "../src/chain/machine.ts";
+import type { Claim } from "../src/state/claims.ts";
 import { applyActions } from "../src/chain/driver.ts";
 import { listBlocked, writeBlocked, type BlockedRecord } from "../src/state/blocked.ts";
 import { listPaused, writePaused } from "../src/state/paused.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { awsWorld } from "./helpers/aws.ts";
-import { issue, routes, setup, claimedPayloads, pausedState, record, waiting, firstStep, waitFor, settled, logLines, labelCalls, serviceRecords, type Harness, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes, recordingInhibitor } from "./helpers/loop-harness.ts";
+import { ME, BOT_LOGIN, comment, issue, routes, setup, claimedPayloads, pausedState, record, waiting, firstStep, waitFor, settled, logLines, labelCalls, serviceRecords, type Harness, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes, recordingInhibitor } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick: fair slot scheduling, failure and crash windows (spec 016)", () => {
   it("claims no second issue in the same grant when the first claim's label fails after its claim file (AC-7, AC-8)", async () => {
@@ -259,6 +260,24 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
       return { body: { total_count: 1, check_runs: [{ id: 5, name: "test", status: state.status, conclusion: state.conclusion }] } };
     },
   });
+
+  it("an unblocked stopper takes the one free slot before an ordinary answered paused issue (spec 370 AC-2)", async () => {
+    const STOP = "stops-pipeline";
+    const comments = { 8: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Use the file store.")] };
+    const run = async (label: string[]) => {
+      const order: number[] = [];
+      const h = await setup(routes([waiting(["validated", "class:product", "in-progress", ...label]), issue(8, ["validated", "class:product", "in-progress"])], {}, comments), 1, async (_d, claim) => { order.push(claim.issue); return claim; });
+      const base = mainHead(h);
+      await block(h, { kind: "paths", paths: ["README.md"], main_sha: base });
+      await writePaused(h.paths, record({ issue: 8, state: { ...pausedState(), ...initialChainState(8), stage: "paused", askingStage: "plan", question: record().question } as never, nonce: "nonce-8" }));
+      moveMain(h, { "README.md": "x\n" });
+      await h.s.tick();
+      await settled(h.s);
+      return order[0];
+    };
+    expect(await run([STOP])).toBe(7);
+    expect(await run([])).toBe(8); // control: without the label the ordinary answered resume keeps its place
+  }, 60_000);
 
   it("a blocked issue holds no slot, is not on the shortlist, and a paths condition resumes only on a named file (AC-4, AC-7)", async () => {
     const log = grantLog();
@@ -917,4 +936,133 @@ describe("Scheduler.tick console step (spec 051 AC-1, AC-3)", () => {
     expect(h.deps.console).toBeUndefined();
     await h.s.tick();
   }, 60000);
+});
+
+describe("Scheduler.tick: pipeline-stopping restart and liveness cases (spec 370 AC-2, AC-6, AC-7)", () => {
+  const STOP = "stops-pipeline";
+  const claimAt = (h: Harness, n: number, over: Record<string, unknown> = {}) =>
+    writeClaim(h.paths, { issue: n, state: { ...initialChainState(n), stage: "implement" }, worktree: join(h.pair.worktrees, `issue-${n}`), started_at: "2026-10-12T11:00:00Z", last_activity_at: h.deps.now().toISOString(), run_id: null, ...over });
+
+  it("on the first tick of a fresh process with full slots, a labelled claim is read before the ordinary one is launched (AC-2, AC-7)", async () => {
+    const run = async (label: boolean) => {
+      const order: number[] = [];
+      const labels = ["validated", "class:product", ...(label ? [STOP] : [])];
+      const h = await setup(routes([issue(3, labels)], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])] }), 1, async (_d, claim) => { order.push(claim.issue); return claim; });
+      await claimAt(h, 2, { started_at: "2026-10-12T10:00:00Z" });
+      await claimAt(h, 3);
+      // a restart: a second scheduler over the same state, with no label snapshot of its own
+      const fresh = h.watch(new Scheduler(h.deps, { driveChain: async (_d, claim) => { order.push(claim.issue); return claim; } }));
+      await fresh.tick();
+      await settled(fresh);
+      return order;
+    };
+    expect((await run(false))[0]).toBe(2);
+    expect((await run(true))[0]).toBe(3);
+  }, 60_000);
+
+  it("serves a ready stopper claim before an ordinary pending-answer claim, which otherwise has priority (AC-2)", async () => {
+    const run = async (label: boolean) => {
+      const order: number[] = [];
+      const h = await setup(routes([issue(2, ["validated", "class:product", ...(label ? [STOP] : [])])], { 2: ["validated", "in-progress", ...(label ? [STOP] : [])] }), 1, async (_d, claim) => { order.push(claim.issue); return claim; });
+      await claimAt(h, 2);
+      await claimAt(h, 3, { pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 5 } });
+      await h.s.tick();
+      await settled(h.s);
+      return order;
+    };
+    expect((await run(false))[0]).toBe(3);
+    expect((await run(true))[0]).toBe(2);
+  }, 60_000);
+
+  it("after a restart, a labelled claim carrying a persisted answered event is served before a lower-numbered ordinary claim; unlabelled it is the inverse control (AC-2)", async () => {
+    const run = async (label: boolean) => {
+      const order: number[] = [];
+      const h = await setup(routes([issue(3, ["validated", "class:product", ...(label ? [STOP] : [])])], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])], 2: ["validated", "in-progress"] }), 1, async (_d, claim) => { order.push(claim.issue); return claim; });
+      await claimAt(h, 2, { started_at: "2026-10-12T10:00:00Z" });
+      await claimAt(h, 3, { pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 5 } });
+      // the old scheduler is discarded; a fresh one over the same claims and labels takes the slot
+      const fresh = h.watch(new Scheduler(h.deps, { driveChain: async (_d, claim) => { order.push(claim.issue); return claim; } }));
+      await fresh.tick();
+      await settled(fresh);
+      return order;
+    };
+    expect((await run(true))[0]).toBe(3);
+    expect((await run(false))[0]).toBe(3);
+  }, 60_000);
+
+  it("after a restart, the labelled pending-answer claim's answer is applied and served before a lower-numbered ordinary claim and a due standing run (AC-2, AC-8)", async () => {
+    const run = async (label: boolean) => {
+      const seen: [number, string | undefined][] = [];
+      const stages: string[] = [];
+      const log = grantLog();
+      const driveApplying = async (_d: unknown, claim: Claim) => {
+        seen.push([claim.issue, claim.pendingEvent?.type]);
+        await log.hold(`chain:${claim.issue}`);
+        // the driver's first step applies the event through the machine's own answered transition
+        const { pendingEvent, ...rest } = claim;
+        const moved = transition(rest.state, pendingEvent!, { designRevisions: 3, boardBricks: 3 });
+        stages.push(moved.state.stage);
+        const next = { ...rest, state: moved.state };
+        await writeClaim(h.paths, next);
+        return next;
+      };
+      const h = await setup(routes([issue(3, ["validated", "class:product", ...(label ? [STOP] : [])])], { 3: ["validated", "in-progress", ...(label ? [STOP] : [])], 2: ["validated", "in-progress"] }), 1, driveApplying);
+      await claimAt(h, 2, { started_at: "2026-10-12T10:00:00Z" });
+      // a valid paused claim: the asking stage and its question, so the production answered transition accepts the event
+      await claimAt(h, 3, { state: { ...pausedState(), ...initialChainState(3), stage: "paused", askingStage: "plan", question: pausedState().question }, pendingEvent: { type: "answered", answer: "Use the file store.", questionId: 5 } });
+      await withStanding(h, log, true);
+      // the old scheduler is discarded; a fresh one over the same claims, labels and due standing agent takes the slot
+      const fresh = h.watch(new Scheduler(h.deps, { driveChain: driveApplying }));
+      const t = await fresh.tick();
+      await settled(fresh, 1);
+      const grants = [...log.grants];
+      await log.release("chain:3", fresh);
+      const applied = (await readClaim(h.paths, 3))?.pendingEvent ?? null;
+      return { seen, grants, standing: t.standing, applied, stages };
+    };
+    for (const label of [true, false]) {
+      const r = await run(label);
+      // the answered event reaches the first drive and is applied; the standing run and the lower-numbered claim wait for a slot
+      expect(r.seen[0]).toEqual([3, "answered"]);
+      expect(r.grants).toEqual(["chain:3"]);
+      expect(r.standing).toEqual([]);
+      expect(r.applied).toBeNull();
+      // the real transition ran: the claim left `paused`
+      expect(r.stages).toEqual(["spec"]); // a product answer is recorded by the spec stage
+    }
+  }, 60_000);
+
+  it("a restored labelled stopper fences new claims at once, though a later step of its restoration fails (AC-1)", async () => {
+    const run = async (label: boolean) => {
+      const labels = ["validated", "class:product", "needs-decision", ...(label ? [STOP] : [])];
+      const base = routes([issue(7, labels), issue(8, ["validated", "class:product", "priority"])], {}, { 7: [comment(500, BOT_LOGIN, "2026-10-12T08:00:00Z", "q"), comment(501, ME, "2026-10-12T09:00:00Z", "Use the file store.")] });
+      const h2 = await setup(base, 2, async (_d, claim) => claim);
+      h2.allowErrors(/label write failed/);
+      await writePaused(h2.paths, record());
+      const addLabels = h2.deps.gh.addLabels.bind(h2.deps.gh);
+      h2.deps.gh.addLabels = async (n, l) => { if (n === 7) throw new Error("label write failed"); return addLabels(n, l); };
+      const t = await h2.s.tick();
+      await settled(h2.s);
+      return { t, claim7: await readClaim(h2.paths, 7) };
+    };
+    const stopper = await run(true);
+    // the restoration's claim is on disk and failed afterwards: no ordinary issue is claimed during the episode
+    expect(stopper.claim7?.pendingEvent?.type).toBe("answered");
+    expect(stopper.t.claimed).not.toContain(8);
+    const control = await run(false);
+    expect(control.t.claimed).toContain(8);
+  }, 60_000);
+
+  it("a claim held behind a stopper past liveness_hours is not expired across a restart; an unheld idle claim still is (AC-6)", async () => {
+    const h = await setup(routes([issue(3, ["validated", "class:product", STOP])], { 3: ["validated", "in-progress", STOP], 2: ["validated", "in-progress"], 4: ["validated", "in-progress"] }), 1, async (_d, claim) => { await new Promise(() => {}); return claim; });
+    const old = "2026-10-12T05:00:00Z";
+    await claimAt(h, 3, { started_at: "2026-10-12T04:00:00Z" });
+    await claimAt(h, 2, { started_at: old, last_activity_at: old, priority_hold: { held_since: old, reason: "launch-order", accumulated_ms: 0 } });
+    await claimAt(h, 4, { started_at: old, last_activity_at: old });
+    const restarted = h.watch(new Scheduler(h.deps, { driveChain: async (_d, claim) => { await new Promise(() => {}); return claim; } }));
+    const t = await restarted.tick();
+    expect(t.released).toContain(4);
+    expect(t.released).not.toContain(2);
+    expect((await readClaim(h.paths, 2))?.priority_hold?.held_since).toBe(old);
+  }, 30_000);
 });

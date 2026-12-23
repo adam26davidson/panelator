@@ -191,6 +191,21 @@ describe("result schemas", () => {
     expect(validate("claim", { ...base, slot: 0 }).ok).toBe(false);
   });
 
+  it("types the claim's priority hold and pending invocation, closed to unknown properties (spec 370 AC-6)", () => {
+    const base = { issue: 7, state: initialChainState(7), worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    const hold = { held_since: "2026-10-12T01:00:00Z", reason: "launch-order", accumulated_ms: 0 };
+    expect(validate("claim", { ...base, priority_hold: hold }).ok).toBe(true);
+    expect(validate("claim", { ...base, priority_hold: { ...hold, held_since: null } }).ok).toBe(true);
+    expect(validate("claim", { ...base, priority_hold: { ...hold, held_since: 5 } }).ok).toBe(false);
+    expect(validate("claim", { ...base, priority_hold: { ...hold, reason: "other" } }).ok).toBe(false);
+    expect(validate("claim", { ...base, priority_hold: { ...hold, accumulated_ms: "0" } }).ok).toBe(false);
+    expect(validate("claim", { ...base, priority_hold: { ...hold, extra: 1 } }).ok).toBe(false);
+    expect(validate("claim", { ...base, pending_invocation: { stage: "implement" } }).ok).toBe(false);
+    expect(validate("claim", { ...base, pending_invocation: 3 }).ok).toBe(false);
+    expect(validate("claim", { ...base, completed_run: { run_id: "r", stage: "review" } }).ok).toBe(true);
+    expect(validate("claim", { ...base, completed_run: { run_id: 1, stage: "review" } }).ok).toBe(false);
+  });
+
   it("does not know an issue.claimed slot field (spec 095 AC-2)", () => {
     const env = (payload: unknown) => ({ id: "e1", at: "2026-10-12T00:00:00.000Z", kind: "issue.claimed", issue: 7, payload });
     expect(validate("event", env({})).ok).toBe(true);
