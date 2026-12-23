@@ -734,3 +734,263 @@ async fn the_built_in_manifests_load() {
         .count();
     assert_eq!(catalogue.manifests().len(), expected);
 }
+
+// Spec 392: a config may hold U+0000, in a string or in a member name.
+
+/// A catalogue of one widget, `text`, whose config has a free string, an integer, and open and
+/// nested properties.
+fn text_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let mut manifest = fixture_json("widget-manifest-resizable.json");
+    manifest["name"] = json!("text");
+    manifest["version"] = json!("1.0.0");
+    manifest["feeds"] = json!([]);
+    manifest["events"] = json!([]);
+    manifest["config_schema"] = json!({
+        "type": "object",
+        "properties": {
+            "text": { "type": "string" },
+            "count": { "type": "integer" },
+            "nested": { "type": "object" },
+            "list": { "type": "array" }
+        }
+    });
+    manifest["config_ui"] = Value::Null;
+    let sub = dir.path().join("text");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::write(
+        sub.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    dir
+}
+
+fn text_config(inner: &Value) -> Value {
+    json!({
+        "panel": { "width": 64, "height": 32 },
+        "placements": [{
+            "id": "t",
+            "widget": { "namespace": "example", "name": "text", "version": "1.0.0" },
+            "x": 0, "y": 0, "width": 64, "height": 32, "z": 0, "config": inner
+        }]
+    })
+}
+
+fn nul_values() -> Value {
+    json!({
+        "text": "a\u{0}b",
+        "nested": { "deep": "\u{0}" },
+        "list": ["x\u{0}", { "k": "\u{0}y" }],
+        "literal": "\\u0000",
+        "control": "\u{1}\n",
+        "wide": "héllo ✓"
+    })
+}
+
+fn nul_names() -> Value {
+    json!({
+        "a\u{0}b": 1,
+        "nested": { "\u{0}": true },
+        "list": [{ "k\u{0}": "v" }],
+        "\\u0000": "literal",
+        "ctl\u{1}": "\n"
+    })
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_config_with_u0000_is_written_replaced_and_read(pool: PgPool) {
+    let dir = text_dir();
+    let backend = start_with(pool, Some(dir.path()), &[]).await;
+    let a = backend.addr;
+    let _ws = board(a, &backend.relay, "kitchen", 64, 32).await;
+    let b = board_id(a, "kitchen").await;
+    for (i, inner) in [nul_values(), nul_names()].iter().enumerate() {
+        let sent = text_config(inner);
+        let made = send_json(
+            a,
+            "POST",
+            &format!("/api/v0/boards/{b}/screens"),
+            &write(&format!("s{i}"), &sent),
+        )
+        .await;
+        assert_eq!(made.status, 201, "{}", made.body);
+        assert_eq!(
+            (made.body["revision"].clone(), made.body["config"].clone()),
+            (json!(1), sent.clone())
+        );
+        let path = format!(
+            "/api/v0/boards/{b}/screens/{}",
+            made.body["id"].as_str().unwrap()
+        );
+        assert_eq!(get(a, &path).await.body["config"], sent);
+
+        let again = text_config(&json!({ "nested": inner }));
+        let replaced = send_json(
+            a,
+            "PUT",
+            &path,
+            &json!({ "name": format!("s{i}"), "config": again, "revision": 1 }),
+        )
+        .await;
+        assert_eq!(replaced.status, 200, "{}", replaced.body);
+        assert_eq!(
+            (
+                replaced.body["revision"].clone(),
+                replaced.body["config"].clone()
+            ),
+            (json!(2), again.clone())
+        );
+        assert_eq!(get(a, &path).await.body["config"], again);
+    }
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn an_invalid_config_with_u0000_is_422_and_changes_nothing(pool: PgPool) {
+    let dir = text_dir();
+    let backend = start_with(pool, Some(dir.path()), &[]).await;
+    let a = backend.addr;
+    let _ws = board(a, &backend.relay, "kitchen", 64, 32).await;
+    let b = board_id(a, "kitchen").await;
+    let invalid = text_config(&json!({ "count": "x\u{0}", "text": "a\u{0}" }));
+    let r = send_json(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens"),
+        &write("bad", &invalid),
+    )
+    .await;
+    assert_eq!((r.status, r.body["error"].as_str()), (422, Some("invalid")));
+    let pointers: Vec<&str> = r.body["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["pointer"].as_str().unwrap())
+        .collect();
+    assert!(
+        pointers
+            .iter()
+            .any(|p| p.starts_with("/config/placements/0/config")),
+        "{pointers:?}"
+    );
+    assert_eq!(
+        get(a, &format!("/api/v0/boards/{b}/screens")).await.body,
+        json!({ "screens": [] })
+    );
+
+    // A replace keeps the screen as it was, and an apply state is untouched.
+    let good = text_config(&json!({ "text": "ok\u{0}" }));
+    let made = send_json(
+        a,
+        "POST",
+        &format!("/api/v0/boards/{b}/screens"),
+        &write("good", &good),
+    )
+    .await
+    .body;
+    let path = format!(
+        "/api/v0/boards/{b}/screens/{}",
+        made["id"].as_str().unwrap()
+    );
+    let r = send_json(
+        a,
+        "PUT",
+        &path,
+        &json!({ "name": "good", "config": invalid, "revision": 1 }),
+    )
+    .await;
+    assert_eq!((r.status, r.body["error"].as_str()), (422, Some("invalid")));
+    let now = get(a, &path).await.body;
+    assert_eq!(
+        (now["revision"].clone(), now["config"].clone()),
+        (json!(1), good)
+    );
+    assert_eq!(
+        get(a, &format!("/api/v0/boards/{b}/applied")).await.status,
+        404
+    );
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_config_with_u0000_is_applied_pushed_and_sent_again(pool: PgPool) {
+    use panelator_wire::{BackendMessage, BoardScreen, ConfigPush, decode_backend_message, encode};
+    let dir = text_dir();
+    let backend = start_with(pool, Some(dir.path()), &[]).await;
+    let a = backend.addr;
+    let mut ws = board(a, &backend.relay, "kitchen", 64, 32).await;
+    let player = ws.player.clone();
+    let b = board_id(a, "kitchen").await;
+    for inner in [nul_values(), nul_names()] {
+        let sent = text_config(&inner);
+        let made = send_json(
+            a,
+            "POST",
+            &format!("/api/v0/boards/{b}/screens"),
+            &write(&format!("n{}", inner.as_object().unwrap().len()), &sent),
+        )
+        .await
+        .body;
+        let path = format!(
+            "/api/v0/boards/{b}/screens/{}",
+            made["id"].as_str().unwrap()
+        );
+        assert_eq!(next_binary(&mut ws, NONE).await, None);
+        let r = send_json(
+            a,
+            "POST",
+            &format!("{path}/apply"),
+            &json!({ "revision": 1 }),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let got = next_binary(&mut ws, WAIT).await.expect("a push");
+        let screen: panelator_wire::ScreenConfig = serde_json::from_value(sent.clone()).unwrap();
+        let expected = encode(&BackendMessage::ConfigPush(ConfigPush {
+            screen: BoardScreen::from_screen_config(&screen).unwrap(),
+        }));
+        assert_eq!(got, expected);
+        let BackendMessage::ConfigPush(push) = decode_backend_message(&got).unwrap() else {
+            panic!("a config push")
+        };
+        let bytes = &push.screen.placements[0].config;
+        assert_eq!(
+            *bytes,
+            panelator_wire::canonical_json(inner.as_object().unwrap()).unwrap()
+        );
+        assert!(bytes.contains("\\u0000"), "{bytes}");
+        assert_eq!(
+            get(a, &format!("/api/v0/boards/{b}/applied")).await.body["config"],
+            sent
+        );
+
+        // Reconnecting is sent the same config.
+        drop(ws);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ws = reconnect(a, &backend.relay, &player, 64, 32).await;
+        assert_eq!(next_binary(&mut ws, WAIT).await, Some(expected));
+
+        // An edit sends nothing and leaves the applied config; a delete keeps it.
+        let edit = send_json(
+            a,
+            "PUT",
+            &path,
+            &json!({ "name": made["name"], "config": text_config(&json!({ "text": "later" })), "revision": 1 }),
+        )
+        .await;
+        assert_eq!(edit.status, 200, "{}", edit.body);
+        assert_eq!(next_binary(&mut ws, NONE).await, None);
+        assert_eq!(
+            get(a, &format!("/api/v0/boards/{b}/applied")).await.body["config"],
+            sent
+        );
+        assert_eq!(request(a, "DELETE", &path, &[], None).await.status, 204);
+        let after = get(a, &format!("/api/v0/boards/{b}/applied")).await.body;
+        assert_eq!(
+            (after["screen_id"].clone(), after["config"].clone()),
+            (Value::Null, sent)
+        );
+    }
+    backend.stop().await;
+}
