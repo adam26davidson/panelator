@@ -246,7 +246,14 @@ export function ScreenEditor({
           <div role="alert" className="flex flex-col gap-2 rounded-md border-(length:--line) border-danger p-4">
             <p className="font-semibold text-danger">An image could not be loaded</p>
             <p className="text-sm">
-              The rest of the screen runs. {imageError.placements.join(", ")} is shown without its image.
+              The rest of the screen runs. <span className="font-mono">{imageError.placements.join(", ")}</span> is
+              shown without its image
+              {imageError.images.length > 0 && (
+                <>
+                  , <span className="font-mono">{imageError.images.join(", ")}</span>
+                </>
+              )}
+              .
             </p>
             <p className="text-sm font-semibold">What the backend reported</p>
             <pre className="overflow-x-auto rounded-sm bg-surface p-2 font-mono text-sm whitespace-pre-wrap">

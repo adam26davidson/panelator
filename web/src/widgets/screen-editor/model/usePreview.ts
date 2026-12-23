@@ -233,7 +233,7 @@ function useFrames(config: ScreenConfig, images: PreviewImagesInput | undefined,
       };
     const keys = imageKeysOf(images.catalogue);
     const notes: Record<string, PreviewNote> = {};
-    const failures: { message: string; placements: string[] }[] = [];
+    const failures: { message: string; placements: string[]; image: string }[] = [];
     const placements = resolved.config.placements.map((p) => {
       const out = { ...p.config };
       for (const key of keys(p)) {
@@ -243,7 +243,9 @@ function useFrames(config: ScreenConfig, images: PreviewImagesInput | undefined,
         const message = failed.current.get(v.name);
         if (message !== undefined) {
           notes[p.id] = "image failed";
-          failures.push({ message, placements: [p.id] });
+          const asset = resolved.wanted.find((w) => w.name === v.name)?.asset;
+          const image = images.list?.assets.find((a) => a.id === asset)?.name ?? "";
+          failures.push({ message, placements: [p.id], image });
         } else if (notes[p.id] === undefined) notes[p.id] = "loading image";
       }
       return { ...p, config: out };
@@ -254,7 +256,11 @@ function useFrames(config: ScreenConfig, images: PreviewImagesInput | undefined,
       assets,
       notes,
       imageError: failures[0]
-        ? { message: failures[0].message, placements: failures.flatMap((f) => f.placements) }
+        ? {
+            message: failures[0].message,
+            placements: failures.flatMap((f) => f.placements),
+            images: [...new Set(failures.map((f) => f.image).filter((n) => n !== ""))],
+          }
         : null,
       retry: () => {
         failed.current.clear();

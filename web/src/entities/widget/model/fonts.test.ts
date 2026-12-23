@@ -9,10 +9,12 @@ describe("the host fonts", () => {
   it("have the ids and cell heights of docs/widget-abi.md", () => {
     expect(section).toMatch(/font \*\*1\*\* is\s+Spleen 5x8 \(cell height 8\)/);
     expect(section).toMatch(/font \*\*2\*\* is Spleen 8x16 \(cell height 16\)/);
-    expect(section).toMatch(/\*\*Font 3, Unifont\*\* \*\(version 0\.2\)\*/);
-    expect(section).toMatch(/cell height 16/);
-    expect(section).toMatch(/\*\*Font 4, Unscii-8\*\* \*\(version 0\.2\)\*/);
-    expect(section).toMatch(/`font_height\(4\)`/);
+    const f3 = section.slice(section.indexOf("**Font 3"), section.indexOf("**Font 4"));
+    const f4 = section.slice(section.indexOf("**Font 4"), section.indexOf("**What text costs"));
+    expect(f3).toMatch(/\*\*Font 3, Unifont\*\* \*\(version 0\.2\)\*/);
+    expect(f3).toMatch(/cell height 16/);
+    expect(f4).toMatch(/\*\*Font 4, Unscii-8\*\* \*\(version 0\.2\)\*/);
+    expect(f4).toMatch(/cell height is 8/);
     expect(HOST_FONTS.map((f) => [f.id, f.cell])).toEqual([
       [1, 8],
       [2, 16],
