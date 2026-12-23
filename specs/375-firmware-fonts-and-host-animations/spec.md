@@ -15,7 +15,11 @@ unchanged. All four specs are built (issues #431, #440, #905 and #433
 closed), so the marks are plain and this spec's build carries out the amended
 text. Revised 2026-12-22 in answer to the plan stage: AC-4's effective
 constant placement and same-container post-link check, their test fixtures,
-and the new configuration's measurement gates. The issue's text names
+and the new configuration's measurement gates. Revised 2026-12-23 after
+implementation review: preserve the measurement gates, define the measured
+commit and the evidence-only follow-up, require terminal run results before
+handoff, make the scene epoch explicit, and account for spec 384's landed
+scenes and the fake-console timing assertions. The issue's text names
 truffle-shuffle; the third font is Unscii-8
 (spec 347 AC-3, product spec 3.3).
 Class: product. Domain: firmware (sensitive paths: the widget host and the
@@ -46,6 +50,27 @@ The per-call budget stays 5500 µs.
 Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
 *speed* and *level* are its terms. *The published budget* is 5500 µs
 (`sdk/widget-budget.md`). *The default mode* is `interp` (ADR 0019).
+*The measurement commit*, C, is the code-complete implementation commit,
+already integrated with the current `main`, on which the default-scene
+`hil`, both measurement checks and `hil-aot` must all succeed. The runs
+record C's full SHA, not a branch name that may later move.
+
+Recording results necessarily makes a later commit. After C, only the
+AC-15 record in dev-logs/, the AC-15 edits to sdk/widget-budget.md and the
+single link sentence in docs/widget-abi.md may change without replacing C;
+PR-description updates are metadata, not code. The implement stage records
+C and the later evidence commit relationship, including the list of paths
+changed after C, in the PR description. The review reads that report as a
+claim and checks it against the supplied diff and run records: all firmware,
+modules, scenes, build inputs, dependencies, configuration, workflow and
+harness files must be unchanged after C. A rebase or merge that
+changes any of those inputs, or any optimisation or test/harness fix,
+requires a new C and a new complete run set. The commit-identity string
+embedded in an otherwise unchanged image is not a new performance input.
+The final PR head must still pass its required checks; an evidence-only
+follow-up does not excuse a failing head check. In AC-4 and the board
+measurement record, “head” means this identified code-complete firmware
+revision, not the later commit that transcribes its results.
 
 ## 2. Out of scope
 
@@ -173,9 +198,15 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
   addresses), and build-script tests cover the ordering and exit status.
 
   The dev-log gives the least `free_heap` and `free_psram` of the `hil` run
-  on this spec's head beside those of the latest `hil` run of `main` before
-  it, with both commits and their constant-placement settings. It explains
-  that the new font bytes occupy flash, not PSRAM pages reserved at boot;
+  on C beside those of the latest completed default-scene `hil` run of
+  `main` preceding C's default-scene run, with both full commits, run URLs,
+  times, conclusions and their effective constant-placement settings. A
+  baseline that failed or omitted these measurements is identified as such,
+  not silently replaced by an older successful run. A stale branch run,
+  a measurement-scene run or the last-good image's restored console is not
+  C's default-scene run. The same comparison and deltas appear in the budget
+  document. It explains that the new font bytes occupy flash, not PSRAM
+  pages reserved at boot;
   the measured memory delta also includes the other runtime changes, so it
   is not asserted to equal the font byte count.
 - AC-5. **A 5 MB app partition.** In `firmware/partitions.csv` the `factory`
@@ -209,12 +240,26 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
   position and level at every tick, with 64-bit intermediates and its clamps,
   including that a repeated call changes nothing and that one axis's change
   leaves the other's anchor. `T` is the true tick of the frame in which the
-  call ran (0 in the `pn_init` of a scene's start). The arithmetic is
+  call ran (0 in the `pn_init` of a scene's start). Scene ticks have one
+  epoch: given a new scene installed before boot-loop render tick B, its
+  first step and composition are at scene tick 0, and a later render tick
+  B + d steps and composes it at scene tick d, including skipped ticks.
+  This applies to the boot live scene, a stored screen and a pushed screen;
+  the boot-loop counter itself need not reset. Given a replacement at render
+  tick 600 whose `pn_init` requests scroll (-30, 0) and fade (0, 45), then
+  its first frame has position 0 and level 255, its frame at render tick 622
+  has scene tick 22 and level 131, and at render tick 660 it has moved 30
+  pixels left with level 0. Replacing an instance after an overrun does not
+  start a new scene epoch (AC-9). The arithmetic is
   portable code in `firmware/components/panelator_core/wasm/`, which knows
   nothing of WAMR. Host tests give the document's worked values: `vx = -30`
   moves 0, 0, 1 and 30 pixels at ticks 0, 1, 2 and 60; `(30, 7)` then
   `(-30, 7)` at tick 10 gives 1 right and 2 down at tick 18; `layer_fade(0,
-  45)` gives 255, 250, 131, 6 and 0 at ticks 0, 1, 22, 44 and 45.
+  45)` gives 255, 250, 131, 6 and 0 at ticks 0, 1, 22, 44 and 45. A
+  device-glue host regression compiles the production runtime over its
+  stubs, replaces a scene at a nonzero render tick, and checks the ticks
+  passed to the host for both ordinary and skipped frames. The arithmetic
+  tests establish the position and level at those same scene ticks.
 - AC-8. **Composition.** The compositor shows, for each layer, the window of
   its content at the frame's tick: layer pixel `(i, j)` is content pixel
   `((i - px) mod cw, (j - py) mod ch)`, and `o = (opacity * level + 127) /
@@ -225,7 +270,7 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
   `pn_init`, when 600 ticks run, then `pn_update` was called once. A layer
   whose level is 255 and whose content is the layer's size at position (0, 0)
   is composed exactly as before, by the same code path or one that costs no
-  more; the frames of the eight earlier scenes do not change.
+  more; the frames of the ten earlier scenes do not change.
 - AC-9. **A call over its budget leaves the whole layer as it was.** Spec 128
   AC-8 discards what such a call drew. It also discards what the call did
   through the three functions of 0.2: the content's size, the speeds and
@@ -246,22 +291,42 @@ Definitions. *The document* is `docs/widget-abi.md`; *content*, *position*,
 
 **Conformance on the board**
 
-- AC-10. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10, applying once 384 is built: `SCENES` and `tools/hil/board.json` then hold ten scenes (the eight, then `image-default` and `image-minimum`), so the counts here (eleven, 62 ticks, `scenes=11 frames=62`) are those of the scenes found plus the three, and the `conformance` timeout is the one 384 leaves. **The eleven scenes.** `SCENES` of `firmware/scripts/gen_tables.py`
-  and `expected.runtime.scenes` of `tools/hil/board.json` name the eleven
-  scenes of the suite: the eight they hold, in their order, then
-  `conf-fonts`, `conf-scroll` and `conf-fade`. The generator accepts a scene
+- AC-10. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10, applying once 384 is built: `SCENES` and `tools/hil/board.json` then hold ten scenes (the eight, then `image-default` and `image-minimum`), so the counts here (eleven, 62 ticks, `scenes=11 frames=62`) are those of the scenes found plus the three, and the `conformance` timeout is the one 384 leaves. **The scenes found plus three.** Spec 384 is now built: the applicable
+  totals are thirteen scenes and 72 captured ticks, not the earlier eleven
+  and 62. `SCENES` of `firmware/scripts/gen_tables.py` and
+  `expected.runtime.scenes` of `tools/hil/board.json` retain the ten scenes
+  now on `main`, in their order (the original eight, then `image-default`
+  and `image-minimum`), and append `conf-fonts`, `conf-scroll` and
+  `conf-fade`. No scene or module added by spec 384 or another landed child
+  is dropped when integrating this work. The generator accepts a scene
   whose `abi` is `"0.1"` or `"0.2"` and refuses any other value, naming the
   field. The image embeds the modules `conf-text` and `conf-motion` in both
   modes (in `aot`, compiled as the others are). Given a boot with
   `PANELATOR_CONFORMANCE`, then the board prints a frame line for each of the
-  62 captured ticks of the eleven scenes, each with the hash of
+  72 captured ticks of the thirteen scenes, each with the hash of
   `sdk/conformance/golden/<scene>/frames.json`, and
-  `panelator conformance scenes=11 frames=62 errors=0 ms=<n>` within
+  `panelator conformance scenes=13 frames=72 errors=0 ms=<n>` within
   `board.json`'s `conformance` timeout, which stays 120 s; the dev-log gives
-  `ms`. The host tests of spec 128 AC-14 item 1 run the eleven scenes through
-  the widget host and compare all 62 hashes. The HIL test `golden-frames`
-  passes in the `hil` check of the implementation's pull request: that check
-  is the evidence that the scenes pass on the board.
+  `ms`. The host tests of spec 128 AC-14 item 1 run the thirteen scenes through
+  the widget host and compare all 72 hashes (thirteen scenes); their
+  collector holds at least the 72 frame lines and the summary, rather than
+  overflowing its old 64-line array. The HIL test `golden-frames` passes
+  in the default `hil` check and the separately dispatched `hil-aot` run
+  of C: together these are the board evidence for both modes. A failed
+  `hil-aot` run is not supplied by a successful interpreter run.
+
+  The longer fake boot must not weaken unrelated harness assertions.
+  FakeSerial advances its clock by 50 ms per line. The settled-link test
+  retains its bounds `D + 3000` and `D + 6000`; its scripted retransmission
+  transition moves with the added frame lines, as spec 384 AC-10 already
+  requires (from D = 20500 for 50 frames to 21600 for 72). Deriving that
+  offset from the frame count is allowed. The link-summary sampling test
+  explicitly consumes the scripted Wi-Fi-up line before starting its
+  3500 ms sampling window, rather than relying on a real-time yield or
+  assuming that the longer boot fits inside that window. It still requires
+  four samples spaced by 1000 ms, the host kind and RSSI -51. These are
+  fixture changes, not permission to change the link-settling rule, sample
+  interval, RSSI behaviour or any production networking threshold.
 
 **The measurement** (the issue: a text call in each font, a scrolled
 full-panel layer, under `spike-load`'s conditions)
@@ -300,8 +365,9 @@ full-panel layer, under `spike-load`'s conditions)
   `spike.json`, as spec 191 AC-1's does.
 - AC-13. **Two measurement runs.** On the implementation's branch, once
   AC-1 to AC-12 are in place and the `hil` check has passed on that commit,
-  the implement stage dispatches two flashing runs of the `hil` workflow in
-  the default mode with no budget input, one with scene `host-still` and one
+  the implement stage freezes C and dispatches two flashing runs of the
+  `hil` workflow in the default mode with no budget input, one with scene
+  `host-still` and one
   with `host-scroll` (checks `hil-interp-host-still` and
   `hil-interp-host-scroll`). Each must conclude with `spike-load` passed:
   60 Hz held for the 120 s window with the relay's traffic flowing, no
@@ -313,11 +379,30 @@ full-panel layer, under `spike-load`'s conditions)
   measurements do not establish that. A run that does not report within
   30 minutes is dispatched once more; a run that
   fails for a reason that is not the rule is fixed and dispatched again;
-  neither counts. From the two `spike-load` messages:
+  neither counts. A successful `spike-load` subtest in an otherwise failed
+  measurement check is diagnostic evidence, not a passing run of record.
+
+  The implement stage waits for each dispatched run to finish, including
+  its build and board jobs and the named check's terminal conclusion, and
+  retrieves its result and console before handing the work to review.
+  Queued, in-progress, timed-out, failed or merely dispatched runs do not
+  satisfy this criterion. The 30-minute repeat is made at most once for an
+  unreported run; a queue is not evidence that the load passed, and repeated
+  queue-only dispatches must not create an unbounded backlog. Track both
+  run IDs and wait for an eligible terminal success. Serial dispatch and
+  collection of the three additional runs is allowed; the workflow and
+  its board lock own all flashing and serial access. If a repair changes
+  code or harness inputs, choose a new C and repeat the complete set.
+  All firmware work and integration finish before selecting C; only the
+  evidence recording remains afterward. From the two passing `spike-load`
+  messages:
   - *a text call in each font*: for the placements of z 4 to 8, the most of
-    `us_avg` and of `us_max`, and `us_avg` less that of z 3 (what the glyphs
-    cost), which divided by the string's glyph cell pixels (600 in Spleen
-    5x8, 1,920 in Spleen 8x16 and in Unifont, 960 in Unscii-8, 2,176 for the
+    `us_avg` and of `us_max`. For each run, subtract that run's z 3
+    `us_avg` from the placement's `us_avg` (what the glyphs cost), then
+    take the larger of those two differences; do not subtract extrema
+    belonging to different runs. That difference divided by the string's
+    glyph cell pixels (600 in Spleen 5x8, 1,920 in Spleen 8x16 and in
+    Unifont, 960 in Unscii-8, 2,176 for the
     Unifont line with Han) is the measured cost of a cell pixel;
   - *a scrolled full-panel layer*: the most of `frame_us_avg`,
     `compose_us_max` and `frame_us_max` and the least of `free_heap` and
@@ -342,13 +427,34 @@ full-panel layer, under `spike-load`'s conditions)
   into RAM, adding a font partition, relaxing a relay or frame-rate
   threshold, or raising the budget is not an optimisation within this spec.
   *(agent's call)* These measured gates, not an assumption that flash is as
-  fast as PSRAM, decide whether the implementation is ready.
+  fast as PSRAM, decide whether the implementation is ready. The dev-log
+  explicitly evaluates each gate from the passing run set of C: both
+  `spike-load` results; every measured text placement's longest call against
+  5500 µs in each run; z 6's mean divided by z 5's mean against 1.5 in each
+  run; and the default-scene rendering and relay results. An absent run is
+  an undecided gate, not a pass. Older firmware's numbers, a passing
+  default-scene run alone and an otherwise failed measurement check cannot
+  replace this evidence. Incomplete evidence blocks completion rather than
+  authorising a provisional budget table.
 - AC-15. **The record.** `dev-logs/<date>-firmware-fonts-and-host-animations.md`
   holds, for each run of AC-13 and for the `hil` run of the same commit, its
   URL, check name and conclusion, the runtime and conformance lines, the
   `spike-load` message and three status lines with their calls lines; the two
   tables of AC-13; what AC-4, AC-5 and AC-10 ask of it; every change under
   AC-14; and that the runs read the console and no panel was attached.
+  Its opening identifies this implementation PR, C and a four-row manifest
+  (`hil`, `hil-interp-host-still`, `hil-interp-host-scroll`, `hil-aot`), with
+  each run ID, full tested SHA, inputs, URL and terminal conclusion. The AOT
+  row includes its runtime/conformance lines and the mode's image size;
+  the other three rows have all the raw samples just listed. Image sizes,
+  partition headroom and conformance timings belong to these builds, not
+  an abandoned branch. The current record's two AC-13 tables and AC-4
+  comparison must be filled, and the PR description gives all four URLs
+  with conclusions. Earlier attempts, unfinished runs and failed-run
+  numbers may remain in an explicitly historical section, never as the
+  tables of record or as the published current costs. Writing “pending” or
+  “not a completion claim” describes unfinished work; it does not meet
+  AC-13 to AC-15 or permit handoff as complete.
   `sdk/widget-budget.md` gains a section "Text and host animations": the
   table of a text call in each font (mean and longest call, and the cost of a
   cell pixel), that a Unifont line costs what a Spleen 8x16 line of its width
@@ -368,7 +474,7 @@ full-panel layer, under `spike-load`'s conditions)
   with nineteen imports; "The image carries Spleen" becomes the three fonts,
   each with its release, licence and licence file under
   `sdk/conformance/fonts/`; the partition paragraph says 5 MB and why;
-  "Conformance at boot" names the eleven scenes; the lines section gains the
+  "Conformance at boot" names the thirteen scenes; the lines section gains the
   import line of AC-1; "The budget" says what AC-9 says; and the measurement
   section names the two scenes and `text-cost`. "What traffic costs the
   picture" and the networking settings table distinguish instructions
@@ -388,7 +494,9 @@ full-panel layer, under `spike-load`'s conditions)
   the text code, the content in the layer code, and the scroll and fade
   arithmetic (AC-2, AC-3, AC-6, AC-7).
 - `firmware/main/wasm/` (sensitive): the device's glue, where the scene, the
-  platform table or the runtime's lines need the change.
+  platform table or the runtime's lines need the change; in particular,
+  `firmware/main/wasm/pn_runtime.c` gives every newly installed scene its
+  epoch, used by all later steps and compositions (AC-7, AC-8).
 - `firmware/components/panelator_core/pc_compose.c`,
   `firmware/components/panelator_core/include/pc_compose.h`,
   `firmware/components/panelator_core/pc_lines.c` and
@@ -412,25 +520,43 @@ full-panel layer, under `spike-load`'s conditions)
 - `firmware/scenes/host-still.json` and `firmware/scenes/host-scroll.json`
   (new): AC-12.
 - `firmware/test/host/`: `firmware/test/host/fixtures/text-cost.wat` (new,
-  AC-11) and the host tests of AC-1 to AC-11.
+  AC-11) and the host tests of AC-1 to AC-11. In particular,
+  `firmware/test/host/test_runtime_start.c` and
+  `firmware/test/host/runtime_stubs/` gain the device-glue scene-replacement
+  regression (AC-7), recording the ticks the production runtime passes to
+  the host. `firmware/test/host/test_widget_host.c` updates the golden count,
+  summary and collector capacity for all 72 frames plus the summary
+  (AC-10), and tests content reset and overrun rollback separately (AC-6,
+  AC-9): after an in-budget content reset, dimensions, transparent pixels,
+  zero position/speed and unchanged fade must all hold; an overrun must
+  instead preserve every previously committed part of that state.
 - `firmware/README.md`: AC-16.
-- `tools/hil/board.json` (sensitive): the eleven scenes (AC-10).
+- `tools/hil/board.json` (sensitive): the thirteen scenes (AC-10); the
+  budget, slack and timeouts do not change.
 - `tools/hil/test/` (sensitive). Existing assertions that change:
   `tools/hil/test/firmware-wasm.test.ts` (sixteen imports at `Since` 0.1
   become nineteen at 0.2, AC-1; `3M` and the test's title become 5 MB,
   AC-5), `tools/hil/test/runtime-suite.test.ts` (its `toEqual` on
   the config's expected runtime, read from `tools/hil/board.json`, lists the
-  eleven scenes of AC-10 in place of the eight; its
-  `expect(frameLines()).toHaveLength(40)` becomes 62, since `frameLines()`
-  reads every frames.json of the listed scenes, AC-10) and `tools/hil/test/fakes.ts`
-  (the fake conformance line says `scenes=11 frames=62`, AC-10).
+  thirteen scenes of AC-10 in place of the ten; its frame-line assertion
+  changes from 50 to 72, since `frameLines()` reads every frames.json of the
+  listed scenes, AC-10) and `tools/hil/test/fakes.ts`
+  (the fake conformance line says `scenes=13 frames=72`, AC-10).
   `tools/hil/test/firmware-wasm.test.ts` also gains assertions that the
   common defaults disable read-only-data copying, keep instruction fetching
   from PSRAM, and neither mode's later defaults override those settings
   (AC-4).
+- `tools/hil/test/network.test.ts` (sensitive): only the settled-link
+  test's scripted transition D follows the longer fake boot (AC-10);
+  its bounds and the production relay rule stay unchanged. This is the
+  timing dependency already described by spec 384 AC-10, not a relaxation
+  of the wait for a settled link.
+- `tools/hil/test/run.test.ts` (sensitive): the link-summary sampling
+  fixture waits explicitly for its scripted Wi-Fi-up line before sampling
+  (AC-10). Its four samples, spacing, host and RSSI assertions stay.
 - `tools/hil/test/firmware-build.test.ts` (sensitive): its widget-build
-  stub also emits conf-text.wasm and conf-motion.wasm (AC-10), and its
-  fixture-assembly stub also emits text-cost.wasm (AC-11). Its final-command
+  stub keeps image.wasm and also emits conf-text.wasm and conf-motion.wasm
+  (AC-10), and its fixture-assembly stub also emits text-cost.wasm (AC-11). Its final-command
   assertions change from the bare idf.py arguments to AC-4's exact
   `bash -euc` command. The Docker stub still records the pre-build boundary
   (the generated configurations have been removed), then executes the shell
@@ -457,25 +583,35 @@ sdk/rust/, widgets/, web/ or backend/.
 
 The searches for the tests that pin the amended criteria (spec 128, 182,
 224 and 347 by number; the implementation file names; and the literals
-`3M`, `scenes=8`, `toHaveLength(16)`, `toHaveLength(40)`, the scene list,
-`SPIRAM_RODATA`, `SPIRAM_FETCH_INSTRUCTIONS` and `exec docker run`) found
-existing assertions to change or extend in the five tools/hil/test/ files
-named above:
-firmware-wasm.test.ts, runtime-suite.test.ts, fakes.ts,
-firmware-build.test.ts and workflows.test.ts. In the firmware scripts,
-`firmware/scripts/test_gen_tables.py` must also supply the added modules in
-its stub module maps for the eleven-scene generator (AC-10, AC-11).
+`3M`, `scenes=8`, `scenes=10`, `frames=50`, `toHaveLength(16)`,
+`toHaveLength(40)`, `toHaveLength(50)`, the scene list, `SPIRAM_RODATA`,
+`SPIRAM_FETCH_INSTRUCTIONS` and `exec docker run`) found the configuration,
+count and build assertions in firmware-wasm.test.ts, runtime-suite.test.ts,
+fakes.ts, firmware-build.test.ts and workflows.test.ts. Reading the fake
+clock and serial source and the cited link-test failures also found the
+boot-length-dependent scripts in network.test.ts and run.test.ts; those
+files must be in the implementation plan, not only in the spec's scope.
+The search for pn_runtime.c and scene installation found the production
+runtime's host target and its stubs listed above; it currently tests startup,
+not the frame epoch, so AC-7 adds that regression. The widget-host golden
+collector is only 64 lines on main: 72 frame lines plus the summary cannot
+fit without AC-10's capacity change. In the firmware scripts,
+`firmware/scripts/test_gen_tables.py` must also keep the image module and
+supply the added modules in its stub module maps for the thirteen-scene
+generator (AC-10, AC-11).
 The test_check_generator_targets.py test names the generated font file; it
 needs no edit if that file's name stays. The host tests of
 `firmware/test/host/` cover the runtime criteria. The searches for the new
 constant-placement settings found no existing assertion that pins them;
 the new assertions are in firmware-wasm.test.ts and the helper's tests.
-The spec 182 hits in network.test.ts hold the unchanged relay rule and need
-no edit; firmware-net.test.ts holds affinities, allocation and trust
-settings that this spec does not change. The scheduler profile tests name
+The spec 182 hits in network.test.ts hold the unchanged relay rule; only
+its synthetic boot-timing dependency changes, as specified above.
+firmware-net.test.ts holds affinities, allocation and trust settings that
+this spec does not change. The scheduler profile tests name
 files but do not assert their build command or these settings, so they
-need no edit. The other-host import-count assertions in web/ stay at 0.1;
-nothing in backend/, sdk/ or widgets/ needs a test change for these settings.
+need no edit. The other hosts' version and import assertions remain governed
+by their own specs; nothing in backend/, sdk/ or widgets/ needs a test change for
+these firmware settings.
 
 ## 5. Verification
 
@@ -483,11 +619,16 @@ nothing in backend/, sdk/ or widgets/ needs a test change for these settings.
   of CI): AC-1's version bounds, the refusal of a 0.1 module that imports a
   0.2 function with its line, and fonts 3 and 4 unknown to a 0.1 module;
   AC-2's and AC-3's widths, missing glyphs and counts; AC-6's bounds, the
-  reset and the refused allocation (a platform table that gives no memory);
+  reset and the refused allocation (a platform table that gives no memory),
+  including transparent reset pixels, stopped scroll and unchanged fade;
   AC-7's worked values, both signs, the clamps, a wrap, a change of speed, a
-  repeated call and a fade begun during another; AC-8's call count over 600
+  repeated call and a fade begun during another, plus the production
+  device-glue regression replacing a scene at render tick 600 and checking
+  scene ticks 0, 22 and 60 without dropping the skipped interval;
+  AC-8's call count over 600
   ticks; AC-9 with a module that sets a content, a scroll and a fade and then
-  overruns, and with one that returns in time; AC-10's 62 hashes; AC-11's
+  overruns, and with one that returns in time; AC-10's 72 hashes and
+  sufficiently sized collector; AC-11's
   six layers. The generator tests cover AC-2's refusals and size and AC-10's
   `abi` values. CTest also runs the new font-generator tests and
   `firmware/scripts/test_check_font_storage.py`. The storage-check tests
@@ -502,9 +643,12 @@ nothing in backend/, sdk/ or widgets/ needs a test change for these settings.
 - **`pnpm test`** (CI's required `test` check) runs
   `tools/hil/test/firmware-wasm.test.ts` (nineteen imports, AC-1; `5M`,
   AC-5; the common and per-mode storage settings, AC-4),
-  `tools/hil/test/runtime-suite.test.ts` (the eleven scenes and 62 frames,
-  AC-10), the harness tests with the fake line of AC-10, and the static
-  test of AC-12. `tools/hil/test/firmware-build.test.ts` runs the real build
+  `tools/hil/test/runtime-suite.test.ts` (the thirteen scenes and 72 frames,
+  AC-10), the harness tests with the fake line of AC-10,
+  `tools/hil/test/network.test.ts` (unchanged settling bounds with a
+  boot-aligned script) and `tools/hil/test/run.test.ts` (deterministic
+  Wi-Fi-before-sampling, the unchanged four-sample/RSSI expectations),
+  and the static test of AC-12. `tools/hil/test/firmware-build.test.ts` runs the real build
   script with the expanded module stubs and exercises the same-container
   post-link command's ordering and exit statuses in both modes (AC-4,
   AC-10, AC-11); `tools/hil/test/workflows.test.ts` holds its invocation
@@ -517,12 +661,21 @@ nothing in backend/, sdk/ or widgets/ needs a test change for these settings.
 - **On the board**: the `hil` check of the pull request's head concludes
   `success` with `golden-frames`, `spike-load` and the existing relay tests
   passed with constants in flash (AC-4, AC-10, AC-14); it is among the
-  conclusions the review is handed. The implement stage
-  dispatches the two runs of AC-13 and one `aot` run of scene `spike` (check
-  `hil-aot`, for AC-10 in that mode), and reports their URLs and conclusions
-  in the dev-log and the pull request's description. The review reads that
-  report as a claim. What it judges by reading: that the dev-log holds what
-  AC-15 lists and that its tables follow from the messages it quotes; that
+  conclusions the review is handed. Before that final evidence-only head,
+  the implement stage freezes C, verifies the default-scene `hil` on C,
+  dispatches and awaits the two runs of AC-13 and one `aot` run of scene
+  `spike` (check `hil-aot`, for AC-10 in that mode), with `soak=false` and
+  no budget override. It retrieves each terminal check conclusion and
+  result/console and records their URLs, tested SHA and conclusions in
+  the dev-log and PR description. All four checks on C must succeed;
+  `hil-aot` must include `golden-frames` passed in AOT mode. An interpreter
+  default-scene success does not stand in for any of the other three runs.
+  The implement or fix stage repeats ineligible failures as AC-13 says,
+  and repeats the whole set after any change to measured inputs. It does
+  not hand queued runs or empty tables to review as finished work.
+  The review reads the report as a claim and judges the record against
+  AC-4 and AC-13 to AC-15; it has no command to dispatch or poll runs.
+  What it judges by reading: that the dev-log holds what AC-15 lists and that its tables follow from the messages it quotes; that
   `sdk/widget-budget.md` still says 5500 µs and that the Kconfig default and
   `board.json`'s `budget_us` are unchanged in the diff (AC-14); that the
   list of changed files holds no file under sdk/conformance/, sdk/rust/,
