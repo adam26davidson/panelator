@@ -121,7 +121,7 @@ independent stage (spec 006 AC-26), each only when no limit blocks that
 model. A Claude model is never the session route, since it shares the
 window.
 
-- AC-1. **A deferred launch with a route runs on it.** Given a launch for
+- AC-1. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-6: under the utilisation measure the plan defers on a projection in points of utilisation, a week forecast full is routed as a weekly limit is, and the note's `defer` carries the projection's figures. **A deferred launch with a route runs on it.** Given a launch for
   which spec 289 AC-1 and AC-2 make the window plan defer
   (`window.spent_usd + in_flight + estimate > capacity`, the key not yet
   deferred in this window, planning on), whether its decided model is the
@@ -154,7 +154,7 @@ window.
   it off, a launch that a model limit blocks already waits before the plan
   is consulted.
 
-- AC-3. **Without a route the launch waits, and no longer than it must.**
+- AC-3. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-6: under the utilisation measure the wait goes to the reported reset of the window that deferred the launch, with scope `weekly` for the week, and the key is kept in the book's `claude_usage`. **Without a route the launch waits, and no longer than it must.**
   Given a launch the plan would defer that has no session route, then the
   decision is the `wait` of spec 289 AC-4, with the same `key`, `scope`,
   `reason` form and `defer` numbers, the `quota-defer` log line and exactly
@@ -176,7 +176,7 @@ window.
     decided afresh: AC-1 when Sol is free and the plan still defers, the
     Claude model when the plan no longer defers.
 
-- AC-4. **A stage whose fallback returned the wrong kind waits for the
+- AC-4. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-6: under the utilisation measure the key is kept in the book's `claude_usage` for the window that deferred the launch, not in `window.deferred`. **A stage whose fallback returned the wrong kind waits for the
   window.** Given a chain stage whose claim has `fallbackWrongKind` set
   (issue #467: a fallback run returned a conversation turn for this stage),
   when the plan would defer its launch, then the launch is not moved to the
@@ -187,7 +187,7 @@ window.
   is in the book. The handling of `fallbackWrongKind` for a launch a known
   limit moved is unchanged.
 
-- AC-5. **The chain runs the routed launch as it runs a limit's fallback.**
+- AC-5. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-8: under the utilisation measure the `quota-fallback` line carries `measure`, `window`, `estimate`, `in_flight`, `since_usd`, `utilization`, `ahead`, `projection` and `report_at` in place of `spent` and `capacity`. **The chain runs the routed launch as it runs a limit's fallback.**
   Given the driver receives AC-1's decision for a chain stage, then it logs
   one `quota-fallback` line with `issue`, `stage`, `from`, `to`, `key`
   (`claude`), `cause` (`window`) and the four numbers `estimate`,
@@ -211,7 +211,7 @@ window.
   route could change to. A `quota-fallback` line for a launch that a limit
   moved, and the plan did not, keeps its fields and gains none.
 
-- AC-6. **Everything else about the launch decision is as it was.** Given
+- AC-6. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-4: under the utilisation measure the plan does not read the capacity sample or `window.deferred`, so a book with no sample, or a key already in `window.deferred`, still defers on a projection above 1, and AC-1 adds the book key `claude_usage` and AC-8 the `quota.deferred` payload fields. **Everything else about the launch decision is as it was.** Given
   `quota.plan_windows` false, a standard-tier request, a decided harness
   that is not Claude (a launch a limit already moved, or a stage whose
   primary is not Claude), no eligible capacity sample, no cost history, or a

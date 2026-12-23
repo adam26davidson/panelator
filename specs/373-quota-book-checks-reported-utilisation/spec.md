@@ -39,7 +39,7 @@ After this spec:
 The issue leaves these to the spec.
 
 - **The reported utilisation corrects the book; it does not replace the
-  dollar measure.** Inside the margin the book stands as it is. Outside it,
+  dollar measure.** Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-4: the reported utilisation is the measure of the launch decision whenever a rate exists and the reports are current (the maintainer's direction, recorded in the design `docs/designs/quota-from-reported-usage.md` section 2), and the correction below stays for the dollar book. Inside the margin the book stands as it is. Outside it,
   the window's spend becomes the reported utilisation times the capacity the
   plan is using, so the plan goes on protecting the window on the account's
   own figure instead of deferring against a spend that exists only on paper.
@@ -76,6 +76,8 @@ The issue leaves these to the spec.
   event store.
 
 ## 2. Out of scope
+
+> Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-5 and AC-6: the launch comparison is measured in points of utilisation, counts the whole account's use, and forecasts the weekly limit from the seven-day utilisation.
 
 - The account above the book (see the decisions), and any plan that counts
   interactive use or runs in flight from the reported utilisation.

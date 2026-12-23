@@ -102,7 +102,7 @@ the same seven-day measurement period, without changing models or reviews.
   and window start on ties, so low unhit windows cannot evict real hits.
   Evidence stays separate even when its values are equal.
 
-- AC-2. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-5: the additional stopper-reservation comparison includes outstanding protected dollars in both its total and projected model mix. **Recent hits, qualified by later safe evidence.** Given a launch
+- AC-2. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-4: the capacity is computed, and the dollar comparison made, only when the plan has no rate or no current report from Claude. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-5: the additional stopper-reservation comparison includes outstanding protected dollars in both its total and projected model mix. **Recent hits, qualified by later safe evidence.** Given a launch
   that meets the existing strong-Claude planning eligibility checks, when
   `decide` computes capacity, then:
   1. Compute the candidate estimate and all other in-flight estimates
@@ -180,7 +180,7 @@ the same seven-day measurement period, without changing models or reviews.
   clear evidence or log another migration. A genuinely empty history has
   the documented cold-start limitation, not a fabricated capacity.
 
-- AC-5. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-5 and AC-6: priority adds a separate launch-admission hold without changing ordinary quota deferral routing or event payloads. **Leave the launch and reservation contracts intact.** Given
+- AC-5. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-6 and AC-8: a deferral under the utilisation measure also defers for the week, and its decision, log lines and event carry the projection's figures instead of `spent` and `capacity`. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-5 and AC-6: priority adds a separate launch-admission hold without changing ordinary quota deferral routing or event payloads. **Leave the launch and reservation contracts intact.** Given
   capacity from AC-2, when the comparison exceeds it, then use spec 306's
   existing session route, earliest-peer-reset wait, no-session-route
   behavior, once-per-window exception, logging and event payloads unchanged.
