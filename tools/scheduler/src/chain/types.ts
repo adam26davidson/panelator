@@ -174,7 +174,9 @@ export type ChainEvent =
   | { type: "stage_ok"; stage: "plan"; result: PlanOutcome; head?: string }
   | { type: "stage_ok"; stage: "implement"; result: ImplementOutcome; scope?: ScopeResult; head?: string }
   /** Spec 060: `mainSha` is origin/main before the run; `outOfScope` the driver's judgement of a result's `out_of_scope` verdict. */
-  | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string } }
+  | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string };
+      /** Spec 389: the driver's check of a spec or design PR's description after a fix; absent on the issue track and for an escalation. */
+      body?: { ok: true } | { ok: false; reason: string } }
   /** `security`: this run was the security review; `sensitive`: the reviewed diff touches a sensitive path (C5). */
   /** `ownSpec` (spec 353 AC-2), set when the result has `spec_change`: the issue has a `Spec:` line and is not on the correction track. */
   | { type: "stage_ok"; stage: "review"; result: ReviewResult; security: boolean; sensitive?: boolean; ownSpec?: boolean }

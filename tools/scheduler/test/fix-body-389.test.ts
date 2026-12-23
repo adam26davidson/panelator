@@ -7,7 +7,7 @@ const pr8 = { number: 8, head_sha: "f".repeat(40) };
 const sha = "9".repeat(40);
 const REASON = "it holds a closing keyword before an issue reference: `Resolves #490`";
 const FAILED = "A required check failed:\ntest\nFAIL x";
-const at = (over: Partial<ChainState> = {}): ChainState => ({ ...initialChainState(1), stage: "fix", track: "spec", pr: pr8, fixes: 1, rescueRun: false, pendingFixInput: FAILED, ...over });
+const at = (over: Partial<ChainState> = {}): ChainState => ({ ...initialChainState(1), stage: "fix", track: "spec", pr: pr8, fixes: 0, rescueRun: false, pendingFixInput: FAILED, ...over });
 const bodyBad = { ok: false as const, reason: REASON };
 const event = (extra: Record<string, unknown> = {}, head = "a".repeat(40)): ChainEvent => ({ type: "stage_ok", stage: "fix", scope: { ok: true }, result: { head_sha: head, addressed: [] }, ...extra } as ChainEvent);
 const verdictEvent = (extra: Record<string, unknown> = {}): ChainEvent => event({
@@ -38,9 +38,9 @@ describe("spec 389: prBodyFailures (AC-1)", () => {
 
 describe("spec 389: the fix case with a failing description (AC-3, AC-4, AC-6)", () => {
   it("an out_of_scope verdict that blocks without it is ignored and the result is applied as a fix", () => {
-    expect(transition(at({ rescueRun: true, rescueFirstRun: true }), verdictEvent()).state.stage).toBe("blocked");
-    const r = transition(at({ rescueRun: true, rescueFirstRun: true }), verdictEvent({ body: bodyBad }));
-    expect(r.state).toMatchObject({ stage: "fix", fixes: 2 });
+    expect(transition(at(), verdictEvent()).state.stage).toBe("blocked");
+    const r = transition(at(), verdictEvent({ body: bodyBad }));
+    expect(r.state).toMatchObject({ stage: "fix", fixes: 1 });
     expect(r.state.history).toContain("out_of_scope ignored: the pull request's description fails its check");
     expect(r.state.history).toContain(NOTE);
   });

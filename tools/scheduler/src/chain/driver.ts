@@ -158,6 +158,17 @@ export const CHARTER_REVERT_LINE = `Revert every change this PR makes to ${ROOT}
 export const DESIGN_VIEWPORTS = "mobile 390x844, tablet 820x1180, desktop 1440x900 CSS px at device scale 2";
 /** AC-21: a spec PR body must not close any issue, by number, by owner/repo#N or by URL (D8). */
 export const CLOSING_KEYWORD = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+(#\d+|[\w.-]+\/[\w.-]+#\d+|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/i;
+
+/** Spec 389 AC-1: the rules a spec or design PR's body must pass, in order; each failure has a stage-failure reason and a fix-input sentence. */
+export function prBodyFailures(track: "spec" | "design", issue: number, body: string): { reason: string; sentence: string }[] {
+  const out: { reason: string; sentence: string }[] = [];
+  if (track === "design" && !body.startsWith(`Refs #${issue}`)) {
+    out.push({ reason: `result: invalid: design PR body does not start with Refs #${issue}`, sentence: `it does not start with \`Refs #${issue}\`` });
+  }
+  const match = CLOSING_KEYWORD.exec(body);
+  if (match) out.push({ reason: `result: ${track} PR body closes an issue`, sentence: `it holds a closing keyword before an issue reference: \`${match[0].replace(/\s+/g, " ")}\`` });
+  return out;
+}
 const DECISIONS = "docs/decisions/";
 const CITED = /question #(\d+)/g;
 const MARKED = /\(maintainer answer, question #(\d+)\)/g;
@@ -1950,7 +1961,8 @@ async function codeEvent(
   }
   const r = result as ImplementResult | { head_sha: string; spec_path?: string };
   const prNumber = stage === "implement" ? (r as ImplementResult).pr_number : state.pr?.number;
-  if (prNumber === undefined || !(await prBound(deps, claim, { prNumber, branch: branchOf(state) }, r.head_sha))) {
+  const bound = prNumber === undefined ? null : await prBound(deps, claim, { prNumber, branch: branchOf(state) }, r.head_sha);
+  if (prNumber === undefined || !bound) {
     // Spec 171: the fix's PR is the claim's bound one, never a stray.
     if (stage === "implement" && prNumber !== undefined) await dropStrayPr(deps, claim, prNumber);
     return { type: "stage_failed", stage, reason: "result: pr mismatch" };
@@ -1988,9 +2000,15 @@ async function codeEvent(
     await moveSpecLine(deps, claim, issueBody, linePath!, movedTo);
     issueBody = withSpecPath(issueBody, movedTo);
   }
+  // Spec 389 AC-2: a spec or design PR's description is checked after every fix, on the body `prBound` already read.
+  let body: { ok: true } | { ok: false; reason: string } | undefined;
+  if (state.track === "spec" || state.track === "design") {
+    const failures = prBodyFailures(state.track, claim.issue, bound.body);
+    body = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };
+  }
   const verdict = "out_of_scope" in fix ? fix.out_of_scope : undefined;
-  if (!verdict) return { type: "stage_ok", stage, result: fix, scope };
-  return { type: "stage_ok", stage, result: fix, scope, mainSha: mainSha ?? (await originMain(deps)), outOfScope: await judgeOutOfScope(deps, claim, issueBody, r.head_sha, verdict.paths) };
+  if (!verdict) return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}) };
+  return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}), mainSha: mainSha ?? (await originMain(deps)), outOfScope: await judgeOutOfScope(deps, claim, issueBody, r.head_sha, verdict.paths) };
 }
 
 /** Main's head, or the merge base of `checked` and it when the fix's rebase moved the head off `checked`; main's head when that base cannot be read. */
@@ -2045,7 +2063,8 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
     if (r.pr_number !== undefined) await dropStrayPr(deps, claim, r.pr_number);
     return failed("result: pr mismatch");
   }
-  if (CLOSING_KEYWORD.test(pr.body)) return failed("result: spec PR body closes an issue");
+  const bodyFailure = prBodyFailures("spec", claim.issue, pr.body)[0];
+  if (bodyFailure) return failed(bodyFailure.reason);
   if (issueSpec === null) {
     const number = Number(/^specs\/(\d{3})-/.exec(specPath)?.[1]);
     if (number !== state.reserved.spec) return failed(`result: spec number ${fmtSpec(number)} is not the reserved ${state.reserved.spec === null ? "(none)" : fmtSpec(state.reserved.spec)}`);
@@ -2084,8 +2103,8 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
     if (r.pr_number !== undefined) await dropStrayPr(deps, claim, r.pr_number);
     return failed("result: pr mismatch");
   }
-  if (!pr.body.startsWith(`Refs #${claim.issue}`)) return failed(`result: invalid: design PR body does not start with Refs #${claim.issue}`);
-  if (CLOSING_KEYWORD.test(pr.body)) return failed("result: design PR body closes an issue");
+  const bodyFailure = prBodyFailures("design", claim.issue, pr.body)[0];
+  if (bodyFailure) return failed(bodyFailure.reason);
   const scope = designScopeGate(await diffFilesAgainstBase(claim.worktree), specPath);
   return { type: "stage_ok", stage: "design", result: r, scope };
 }

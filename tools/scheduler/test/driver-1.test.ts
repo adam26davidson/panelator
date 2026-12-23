@@ -2026,7 +2026,9 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     const bad = "Refs #7\n\nResolves #490's review finding";
     const reason = "it holds a closing keyword before an issue reference: `Resolves #490`";
     it("sends a spec PR whose description closes an issue back to the fix stage", async () => {
-      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: sha, body: bad } } }), onSpec7);
+      // The parent is a real top design, so the spec's scope gate passes and the fix input is the description's text alone.
+      const files = { "a.txt": "a\n", "specs/010-thing/spec.md": spec.replace("Parent: docs/top.md", "Parent: docs/product-spec.md"), "docs/product-spec.md": "# Product\n\n## Children\n\n- `specs/010-thing/spec.md`\n" };
+      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { issueBody: "Spec: specs/010-thing/spec.md", prs: { 12: { headRef: "spec-7", head: sha, body: bad } } }), onSpec7, files);
       const c = at(env.claim, { stage: "fix", track: "spec", pr: { number: 12, head_sha: "0".repeat(40) }, fixes: 0, pendingFixInput: "Review requested changes" });
       await writeClaim(env.paths, c);
       const s = (await step(env.deps, c)).claim.state;

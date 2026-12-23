@@ -662,6 +662,11 @@ function outOfScopeVerdict(
   return block(noted, { kind: "paths", paths: verdict.paths, main_sha: event.mainSha ?? "", source: "fix" }, verdict.cause);
 }
 
+/** Spec 389 AC-4: what a fix is told when the scheduler's check of a spec or design PR's description failed. */
+export function descriptionFixText(pr: number, reason: string): string {
+  return `The description of pull request #${pr} fails the scheduler's check: ${reason}. Edit the description to correct this, also when this run makes no commit, and change no file for this item. The description of a spec or design pull request holds no closing keyword (\`close\`, \`fix\`, \`resolve\` and their other forms) directly before an issue reference, because GitHub would close that issue when this pull request merges; reword such a sentence so that the keyword no longer stands before the reference.`;
+}
+
 /** Spec 353 AC-6: what a fix that applies an owed spec change is told; the driver adds it to the other fix inputs. */
 export function specChangeFixText(owed: NonNullable<ChainState["specChange"]>): string {
   return `The spec of this issue was revised to answer the objection below; the revision is merged and the plan updated for it. Bring pull request #${owed.pr} to both the revised spec and the plan. Undo a change to a file the plan no longer lists. When the head already meets both, change nothing and return it.\n\n${owed.objection}`;
@@ -721,7 +726,11 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (event.result.escalation) return ask(state, event.stage, event.result.escalation, event.head);
       const result = event.result as ImplementResult | { head_sha: string; out_of_scope?: { cause: string; paths: string[] } };
       if (event.stage === "fix" && state.conflictPending && result.head_sha === state.pr?.head_sha) return conflictUnresolved(state, result.head_sha);
-      if (event.stage === "fix" && "out_of_scope" in result && result.out_of_scope !== undefined) {
+      const badBody = event.stage === "fix" && event.body && !event.body.ok ? event.body.reason : null;
+      if (badBody !== null && "out_of_scope" in result && result.out_of_scope !== undefined) {
+        // Spec 389 AC-3: the verdict is not honoured while the description fails; honouring it would block with no fix result left to check.
+        state = note(state, "out_of_scope ignored: the pull request's description fails its check");
+      } else if (event.stage === "fix" && "out_of_scope" in result && result.out_of_scope !== undefined) {
         const verdict = outOfScopeVerdict(state, event, result.head_sha, result.out_of_scope);
         if ("actions" in verdict) return verdict;
         state = note(state, verdict.note);
@@ -747,12 +756,16 @@ function stageOk(state: ChainState, event: StageOk): Step {
         checkRerun: headUnchanged ? state.checkRerun : null, unchangedWithoutVerdict: unverdicted,
         ...(owed?.planned ? { specChange: null } : {}),
       };
+      const bodyText = badBody !== null && pr ? descriptionFixText(pr.number, badBody) : null;
+      const described = badBody !== null && pr ? note(done, `fix: the description of PR #${pr.number} fails its check: ${badBody}`) : done;
       if (!scope.ok) {
         const text = `Diff touches files outside the plan's file scope:\n${violationList(scope.violations)}`;
-        const noted = note(done, text);
-        if (state.scopeViolations >= 1) return escalate(noted, event.stage, "scope violated a second time", text);
-        return toFix(noted, text, { scopeViolations: 1 });
+        const noted = note(described, text);
+        const input = bodyText === null ? text : `${text}\n\n${bodyText}`;
+        if (state.scopeViolations >= 1) return escalate(noted, event.stage, "scope violated a second time", input);
+        return toFix(noted, input, { scopeViolations: 1 });
       }
+      if (bodyText !== null) return toFix(described, bodyText);
       if (owed && !owed.planned) return run({ ...done, pendingFixInput: null }, "plan");
       return { state: { ...done, stage: "verify", pendingFixInput: null }, actions: [{ type: "verify" }] };
     }
