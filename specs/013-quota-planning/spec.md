@@ -113,7 +113,7 @@ directory, written under the state lock.
   gives `claude:fable`. A limit that names no known family (`fable`, `opus`,
   `sonnet`, `haiku`) and is neither session nor weekly, such as `extra usage
   limit`, is key `<harness>:<model>`, scope `unknown`, as in AC-3.
-- AC-3. Amended by [381-openai-usage-read-through-codex](../381-openai-usage-read-through-codex/spec.md) AC-8: a usable full-window Codex read gives ChatGPT's subscription limit a stated reset without incrementing backoff; otherwise the existing backoff applies. Given a 429 whose reason is not recognised, an unknown time zone, or
+- AC-3. Amended by [383-claude-usage-probe-while-limited](../383-claude-usage-probe-while-limited/spec.md) AC-4: a probe run that succeeds also lifts the limits covering its model and clears their backoff counts, and one that is refused with a report gives a `claude` session or weekly limit the reported reset as a stated reset without raising a count. Amended by [381-openai-usage-read-through-codex](../381-openai-usage-read-through-codex/spec.md) AC-8: a usable full-window Codex read gives ChatGPT's subscription limit a stated reset without incrementing backoff; otherwise the existing backoff applies. Given a 429 whose reason is not recognised, an unknown time zone, or
   an unparseable time, then the limit is key `<harness>:<model>` (or the
   recognised key) with source `backoff`: the reset is now plus 15 minutes
   for the first consecutive hit of that key, doubling for each further hit,
