@@ -104,6 +104,8 @@ says. Every change is cheap to reverse; no ADR (design section 3, item 2).
 
 ## 2. Out of scope
 
+> Amended by [409-stage-build-output-stays-in-worktree](../409-stage-build-output-stays-in-worktree/spec.md) AC-2: a Cargo build output at the top of the temp directory that the scheduler's user owns is taken as a stage's and is swept, whoever made it.
+
 - Deleting records: `runs/`, `usage/` (beyond `pruneUsage` as it is),
   `patches/`, `events/`, `log/`, the findings queue, claims, ledgers. Design
   section 7 keeps raw events for ever; a retention policy for run records is
@@ -205,7 +207,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   check keeps refusing launches as it does today. Given a volume under a
   sweep floor but above the launch floors after the urgent sweep, then
   nothing is sent: the sweep logs its line and the next tick measures again.
-- AC-3. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-8: the leftovers it removes include the Cargo build output of a kept worktree with no run in it. **`sweep_volume` is a level-1 action.** `agents/actions.yaml` gains
+- AC-3. Amended by [409-stage-build-output-stays-in-worktree](../409-stage-build-output-stays-in-worktree/spec.md) AC-3: the leftovers it removes include a Cargo build output at the top of the temp directory, removed as a test root is. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-8: the leftovers it removes include the Cargo build output of a kept worktree with no run in it. **`sweep_volume` is a level-1 action.** `agents/actions.yaml` gains
   `sweep_volume` (level 1, "Remove stale leftovers the system created on a
   checked volume: leaked test roots and orphaned worktrees"), with a handler
   in `KINDS` so `registryActionsCheck` passes. Its `check` refuses (reason)
@@ -227,7 +229,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   agent's name when infra health does (AC-5). The audit input of spec 008
   groups it by kind like any other, so a `sweep_volume` that goes wrong
   repeatedly is moved to level 2 by the action audit's finding.
-- AC-4. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-8: the closed list also has the Cargo build output of a kept worktree with no run in it. **The sweep deletes nothing else.** Given a fixture temp directory
+- AC-4. Amended by [409-stage-build-output-stays-in-worktree](../409-stage-build-output-stays-in-worktree/spec.md) AC-2: the closed list also has a Cargo build output at the top of the temp directory that the scheduler's user owns. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-8: the closed list also has the Cargo build output of a kept worktree with no run in it. **The sweep deletes nothing else.** Given a fixture temp directory
   holding a stale test root, a fresh test root (`mtime` now), a directory
   `claude-1000/` with entries, a directory `node-compile-cache/`, an unrelated
   file, and a state root with a worktree `issue-7` registered with git and
