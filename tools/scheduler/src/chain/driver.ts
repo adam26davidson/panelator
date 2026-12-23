@@ -61,6 +61,7 @@ import { readJsonLines } from "../state/jsonl.ts";
 import type { TriageEntry } from "../filer/input.ts";
 import { rewriteLineage } from "../filer/lineage.ts";
 import { newRunId, runDir } from "../state/runs.ts";
+import { REPAIR_MAX_TURNS, reviewRepairPrompt } from "../runner/repair-prompt.ts";
 import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
@@ -1979,6 +1980,52 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         if (out.outcome !== "ok" && afterFallback(retryDef, out.judgement).kind === "postpone") return deferFallback();
       }
     }
+  }
+  // Spec 407 AC-2: a review result refused for its shape is sent back to the session that wrote it, once, before the
+  // refused run's trees change. A single `if`, never reached from the repair turn's own outcome (AC-5).
+  if (stage === "review" && out.outcome === "failed" && out.reason === "result: invalid") {
+    const refused = out;
+    const repairId = `${refused.runId}-repair`;
+    deps.log({ kind: "review-repair", issue: claim.issue, run_id: refused.runId, errors: refused.resultErrors.length });
+    claim.run_id = repairId;
+    await writeClaim(deps.paths, claim);
+    const prevCompleted = claim.completed_run;
+    delete claim.completed_run;
+    let rep: StageOutcome;
+    try {
+      rep = await runStage(
+        { paths: deps.paths, adapter: deps.adapterFor(refused.usage.harness), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log },
+        { def: { ...def, bounds: { ...def.bounds, max_turns: Math.min(def.bounds.max_turns, REPAIR_MAX_TURNS) } }, input, issue: claim.issue, attempt, worktree: claim.worktree, profile,
+          model: refused.usage.model, harness: refused.usage.harness, runId: repairId, credentials: entriesFor(deps.catalogue, profile?.credentials),
+          resume: { sessionId: refused.sessionId, harness: refused.usage.harness, model: refused.usage.model },
+          replyPrompt: reviewRepairPrompt(refused.resultErrors, join(runDir(deps.paths, repairId), "result.json")),
+          ...(prDiff === undefined ? {} : { keepPrDiffPath: join(runDir(deps.paths, refused.runId), "pr.diff") }),
+          priorityExempt: true, noFreshAfterLostSession: true, skipFindings: refused.resultParsed },
+      );
+      if ((rep.outcome === "timeout" || rep.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(repairId)).catch(() => {});
+      if (rep.outcome === "ok") {
+        const r = rep.result as { escalation?: unknown; question?: unknown };
+        if (r.escalation || r.question) claim.asking_session = { harness: rep.usage.harness, model: rep.usage.model, session_id: rep.sessionId, worktree: claim.worktree };
+        claim.completed_run = { run_id: repairId, stage };
+      } else if (prevCompleted) claim.completed_run = prevCompleted;
+    } finally {
+      claim.run_id = null;
+      await writeClaim(deps.paths, { ...claim, run_id: null, last_activity_at: deps.now().toISOString() });
+    }
+    deps.log({ kind: "stage", issue: claim.issue, stage, attempt, outcome: rep.outcome, reason: rep.reason, run_id: rep.runId, rescue: state.rescueRun || undefined });
+    await rejectHostRefused(rep);
+    await rejectTransient(rep);
+    await rejectUnstarted(rep);
+    if (rep.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: rep.runId, key: rep.limit.key, scope: rep.limit.scope, resets_at: rep.limit.resets_at, source: rep.limit.source, ...rep.limit.openai_report });
+    if (rep.sessionLost) {
+      // No fresh run: a fresh session cannot review a pull request in a repair turn's turns.
+      deps.log({ kind: "review-repair-lost", issue: claim.issue, run_id: refused.runId });
+      out = { ...rep, outcome: "failed", reason: "result: invalid", resultErrors: refused.resultErrors };
+    } else if (rep.outcome !== "ok" && rateLimited(rep.judgement)) {
+      // No failure is counted and no other model resumes this session: the next launch starts the review again.
+      return postponed(rep.reason ?? rep.outcome, undefined, true);
+    } else out = rep;
   }
   if (out.outcome !== "ok" && onFallback && (resumeBefore || state.answer) && out.reason === `result: invalid: ${OUTSIDE_CONVERSATION}`) {
     // Issue #467: a quota fallback of an answered run (the asking session's resume, or the fresh run after it) that
