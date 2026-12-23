@@ -51,13 +51,22 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
     expect(readFileSync(join(runDirOf(w, "7-review-"), "prompt.md"), "utf8")).toContain(`${STATUS}The pull request's whole diff`);
   }, 60_000);
 
-  it("gives a re-review both as well (AC-4)", async () => {
+  it.each([false, true])("gives a re-review its PR-head record and readable tree (main moved: %s)", async (behind) => {
     let reviewed = "";
-    const w = await world((_p, wt) => { reviewed = commitIn(wt, { "new.txt": "1\n" }, "first"); commitIn(wt, { "new.txt": "2\n" }, "fix"); });
+    const w = await world((p, wt) => {
+      reviewed = commitIn(wt, { "new.txt": "1\n" }, "first");
+      commitIn(wt, { "new.txt": "2\n" }, "fix");
+      if (behind) prBehindMain(p, wt);
+    });
     const record = { pr: 9, head_sha: reviewed, profile: "backend", run_id: "7-review-earlier", verdict: "approve" as const, findings_on_pr: [], criteria: [{ criterion: "AC-1", judged: "met" as const, evidence: ["a.txt:1"], carried: false }] };
     await run(w, { ...review(w), review_record: record });
-    expect(inputOf(w.paths, "7-review-").re_review).toBeDefined();
-    expect(inputOf(w.paths, "7-review-").pr_files).toBe("A\tnew.txt\n");
+    const input = inputOf(w.paths, "7-review-");
+    expect(input.re_review).toContain(`Reviewed head: ${reviewed}`);
+    expect(input.re_review).toContain(`Current head: ${w.sha}`);
+    expect(input.review_tree).toContain(`Bound PR head (remote PR/CI identity): ${w.sha}`);
+    expect(input.review_tree).toContain(`Review worktree HEAD (readable source): ${head(w.claim.worktree)}`);
+    expect(input.pr_files).toBe(behind ? "A\tfeature.txt\nA\tnew.txt\n" : "A\tnew.txt\n");
+    if (behind) expect(input.review_tree).toContain("was not pushed");
     expect(diffIn(w)).toBe(worktreeDiff(w));
   }, 60_000);
 
@@ -76,6 +85,16 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
     expect(git(w.pair.origin, "rev-parse", "refs/heads/issue-7").trim()).toBe(w.sha);
     expect(readFileSync(join(w.claim.worktree, "main.txt"), "utf8")).toBe("main moved\n");
     expect(input.pr_files).toBe("A\tfeature.txt\n");
+    expect(input.ci).toContain("test: success");
+    const checkCalls = w.gh.calls.filter((c) => c.url.includes("/check-runs"));
+    expect(checkCalls.length).toBeGreaterThan(0);
+    expect(checkCalls.every((c) => c.url.includes(`/commits/${w.sha}/check-runs`))).toBe(true);
+    const prompt = readFileSync(join(runDirOf(w, "7-review-"), "prompt.md"), "utf8");
+    expect(prompt).toContain(input.review_tree!);
+    expect(prompt).toContain("not itself a PR defect");
+    expect(prompt).toContain("genuine inconsistencies");
+    expect(prompt.replace(/\s+/g, " ")).toContain("For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree");
+    expect(prompt).not.toContain("{{review_tree}}");
     expect(diffIn(w)).toBe(worktreeDiff(w));
     expect(diffIn(w)).not.toContain("main moved");
   }, 60_000);
@@ -86,6 +105,7 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
     const input = inputOf(w.paths, "7-plan-");
     expect(input.pr_files).toBeUndefined();
     expect(input.pr_diff_path).toBeUndefined();
+    expect(input).not.toHaveProperty("review_tree");
     expect(existsSync(join(runDirOf(w, "7-plan-"), "pr.diff"))).toBe(false);
   }, 60_000);
 
@@ -102,8 +122,51 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
     const input = inputOf(w.paths, "7-review-");
     expect(input.pr_files).toBeUndefined();
     expect(input.pr_diff_path).toBeUndefined();
+    expect(input).not.toHaveProperty("review_tree");
     expect(existsSync(join(runDirOf(w, "7-review-"), "pr.diff"))).toBe(false);
     expect(readFileSync(join(runDirOf(w, "7-review-"), "prompt.md"), "utf8")).not.toContain("merge base with");
+  }, 60_000);
+
+  it("pins the rebase main, context and artifacts even if the comparison ref moves during preparation", async () => {
+    const w = await world(prBehindMain);
+    const main = git(w.claim.worktree, "rev-parse", "origin/main").trim();
+    const oldMain = git(w.claim.worktree, "merge-base", main, w.sha).trim();
+    const read = w.deps.gh.pullRequest.bind(w.deps.gh);
+    w.deps.gh.pullRequest = async (n) => {
+      const pr = await read(n);
+      // Description acquisition is after rebase but before the artifact/context reads.
+      git(w.claim.worktree, "update-ref", "refs/remotes/origin/main", oldMain);
+      return pr;
+    };
+    await run(w, review(w));
+    const input = inputOf(w.paths, "7-review-");
+    expect(input.review_tree).toContain(`Comparison origin/main (whole diff and file list): ${main}`);
+    expect(input.review_tree).toContain(`PR head rebased onto origin/main ${main}`);
+    expect(input.review_tree).toContain(`Review worktree HEAD (readable source): ${head(w.claim.worktree)}`);
+    expect(input.pr_files).toBe("A\tfeature.txt\n");
+    expect(diffIn(w)).toBe(git(w.claim.worktree, "diff", `${main}...${head(w.claim.worktree)}`));
+    expect(diffIn(w)).not.toContain("main.txt");
+    expect(git(w.claim.worktree, "merge-base", main, "HEAD").trim()).toBe(main);
+    expect(git(w.pair.origin, "rev-parse", "refs/heads/issue-7").trim()).toBe(w.sha);
+  }, 60_000);
+
+  it.each(["origin/main", "HEAD"])("postpones without launching when the review context cannot resolve %s", async (ref) => {
+    const w = await world(prBehindMain);
+    const bin = mkdtempSync(join(tmpdir(), "git-shim-"));
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ "$1" = "rev-parse" ] && [ "$2" = "--verify" ] && [ "$3" = "${ref}^{commit}" ]; then echo context-unreadable >&2; exit 128; fi\nexec ${real} "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    try {
+      const r = await run(w, review(w));
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "review" });
+    } finally { process.env.PATH = path; }
+    expect(events.at(-1)).toMatchObject({ type: "stage_failed", postpone: true, reason: expect.stringMatching(/^pr diff: .*context-unreadable/s) });
+    expect(events.at(-1)).not.toHaveProperty("quota");
+    expect(w.adapter.ran).toHaveLength(0);
+    expect(head(w.claim.worktree)).toBe(w.sha);
+    expect(git(w.pair.origin, "rev-parse", "refs/heads/issue-7").trim()).toBe(w.sha);
   }, 60_000);
 
   it("postpones the review when the diff cannot be read (AC-8)", async () => {
