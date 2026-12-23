@@ -85,6 +85,30 @@ describe("a flashing run (AC-12)", () => {
     expect(r.written).toHaveLength(1);
   });
 
+  it("checks reset-relay's three status lines after portal startup, not during conformance boot", async () => {
+    const lines = bootLines(SHA);
+    const reset = lines.findIndex((l) => l.startsWith("panelator reset source=relay "));
+    const portal = lines.findIndex((l, i) => i > reset && l.startsWith("panelator portal state=up "));
+    expect(reset).toBeGreaterThan(0);
+    expect(portal).toBeGreaterThan(reset);
+    // The longer conformance boot emits these before provisioning starts.
+    lines.splice(portal, 0, ...[0, 5, 10].map((s) => status(SHA, s)));
+    const res = await runHil(input(), rig([lines]).deps);
+    expect(res.tests.find((t) => t.name === "reset-relay")).toMatchObject({ status: "pass" });
+  });
+
+  it("still fails reset-relay when the three statuses after portal startup do not say setup=portal", async () => {
+    const lines = bootLines(SHA);
+    const reset = lines.findIndex((l) => l.startsWith("panelator reset source=relay "));
+    const portal = lines.findIndex((l, i) => i > reset && l.startsWith("panelator portal state=up "));
+    expect(portal).toBeGreaterThan(reset);
+    lines.splice(portal + 1, 0, ...[10, 15, 20].map((s) => status(SHA, s)));
+    const res = await runHil(input(), rig([lines]).deps);
+    expect(res.tests.find((t) => t.name === "reset-relay")).toMatchObject({
+      status: "fail", message: expect.stringContaining("no status line says setup=portal among the next three"),
+    });
+  });
+
   it("retains reset-button's actual write-back readiness across the three time tests", async () => {
     const lines = bootLines(SHA);
     const wipedTz = lines.findLastIndex((l) => l.startsWith("panelator tz source=boot state=none"));
