@@ -1545,7 +1545,19 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported);
   if (keptReason !== null) input.fix_input = `The head of the worktree failed its check: ${keptReason}\n\n${input.fix_input ?? ""}`;
   // Spec 305 AC-1, AC-4: the plan alone gets the listed paths, from the spec text the scope gate is given.
-  if (stage === "plan") input.listed_paths = listedPathsText(specText, claim.worktree);
+  if (stage === "plan") {
+    input.listed_paths = listedPathsText(specText, claim.worktree);
+    input.open_issues = "(none)";
+    try {
+      const issues = (await deps.gh.listOpenIssues()).filter((i) => i.number !== claim.issue).sort((a, b) => a.number - b.number);
+      input.open_issues = issues.map((i) => {
+        const path = specPathFromIssueBody(i.body);
+        return `#${i.number} ${i.title}${path ? ` (Spec: ${path})` : ""}`;
+      }).join("\n") || "(none)";
+    } catch (e) {
+      deps.log({ kind: "plan-open-issues-failed", issue: claim.issue, error: (e as Error).message });
+    }
+  }
   // Spec 307 AC-1, AC-4: the spec run alone gets what its issue cites.
   if (stage === "spec") input.cited_paths = citedPathsText(issue.title, issue.body, claim.worktree);
   // Spec 305 AC-2, spec 307 AC-2: the plan and the spec run get the globs the scope gate is given.

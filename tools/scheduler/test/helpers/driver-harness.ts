@@ -66,11 +66,13 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
   let patchedClosed = false;
   const issueState = () => (patchedClosed || (implMerged && !over.issueLeftOpen) ? "closed" : "open");
   return [
+    { method: "GET", path: /^\/repos\/o\/r\/issues$/, reply: () => ({ body: [] }) },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ body: { number: 7, title: "Thing", body: over.issueBody ?? "Spec: specs/010-thing/spec.md", labels, state: issueState(), updated_at: "2026-10-12T00:00:00Z" } }) },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/9$/, reply: () => ({ body: { number: 9, title: "PR", body: "", labels: [], updated_at: "2026-10-12T00:00:00Z" } }) },
     { method: "GET", path: /^\/repos\/o\/r\/issues\/comments\/(\d+)$/, reply: (m) => (over.replyComments?.[Number(m[1])]?.fail ? { status: 500, body: { message: "boom\nsecond" } } : { body: { id: Number(m[1]), node_id: `C_${m[1]}`, user: { login: "adam26davidson" }, body: "", created_at: "2026-10-20T00:00:00Z" } }) },
     {
       method: "POST", path: /^\/graphql$/, reply: (_m, b) => {
+        if (String((b as { query?: string }).query).includes("repository(owner:")) return { body: { data: { repository: { issues: { totalCount: 0 } } } } };
         const c = over.replyComments?.[Number(String((b as { variables?: { id?: string } }).variables?.id ?? "").slice(2))];
         const editors = c?.editors ?? [];
         return { body: { data: { node: { author: { login: c?.author ?? "adam26davidson" }, body: c?.body ?? "", lastEditedAt: c?.lastEditedAt ?? null, userContentEdits: { totalCount: editors.length, nodes: editors.map((e) => ({ editor: e === null ? null : { login: e }, deletedBy: null })) } } } } };

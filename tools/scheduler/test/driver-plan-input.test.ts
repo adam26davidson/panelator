@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CHARTER_REVERT_LINE, step } from "../src/chain/driver.ts";
 import { specChangeFixText } from "../src/chain/machine.ts";
 import type { ChainState } from "../src/chain/types.ts";
@@ -10,7 +10,7 @@ import { agentsDir } from "../src/config.ts";
 import { readSensitiveGlobs } from "../src/profiles/resolve.ts";
 import { validate } from "../src/schema/validate.ts";
 import { readClaim, writeClaim } from "../src/state/claims.ts";
-import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, setup, spec, steps } from "./helpers/driver-harness.ts";
+import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, setup, spec, steps, rateLimited } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 
 // Spec 305 AC-1, AC-2, AC-4: only the plan run is handed section 4's paths and the sensitive globs.
@@ -36,6 +36,7 @@ describe("driver: the plan run is handed the listed paths and the sensitive glob
     expect(validate("stage-input", input).ok).toBe(true);
     for (const stage of ["7-implement-", "7-review-"]) {
       const other = inputOf(w.paths, stage);
+      expect(other).not.toHaveProperty("open_issues");
       expect(other).not.toHaveProperty("listed_paths");
       expect(other).not.toHaveProperty("sensitive_globs");
     }
@@ -49,6 +50,46 @@ describe("driver: the plan run is handed the listed paths and the sensitive glob
     expect(input).not.toHaveProperty("listed_paths");
     expect(input.sensitive_globs).toBe(GLOBS);
   }, 60_000);
+});
+
+describe("driver: plan open issues (spec 391)", () => {
+  it("lists once, excluding self, sorted with recognized Spec lines", async () => {
+    const w = await world("No files.");
+    const list = vi.spyOn(w.deps.gh, "listOpenIssues").mockResolvedValue([
+      { number: 12, title: "Type", body: "Spec: specs/012-type/spec.md" },
+      { number: 7, title: "Self", body: "" },
+      { number: 2, title: "Tool", body: "No spec" },
+    ] as never);
+    await steps(w.deps, w.claim, 2);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(inputOf(w.paths, "7-plan-").open_issues).toBe("#2 Tool\n#12 Type (Spec: specs/012-type/spec.md)");
+  }, 60_000);
+  it("reuses the built issue list for a quota fallback", async () => {
+    const w = await world("No files.");
+    w.deps.stages = { ...w.deps.stages, plan: { ...w.deps.stages.plan, independent: true } };
+    const adapter = rateLimited({ plan: [undefined, plan] });
+    w.deps.adapterFor = () => adapter;
+    const list = vi.spyOn(w.deps.gh, "listOpenIssues").mockResolvedValue([]);
+    await steps(w.deps, w.claim, 2);
+    expect(adapter.ran).toHaveLength(2);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(inputOf(w.paths, "7-plan-").open_issues).toBe("(none)");
+  }, 60_000);
+  for (const kind of ["empty", "self", "failure"] as const) {
+    it(`uses (none) for ${kind} and still launches plan`, async () => {
+      const w = await world("No files.");
+      const logs: unknown[] = [];
+      w.deps.log = (entry) => { logs.push(entry); };
+      const list = vi.spyOn(w.deps.gh, "listOpenIssues");
+      if (kind === "failure") list.mockRejectedValue(new Error("listing unavailable"));
+      else list.mockResolvedValue(kind === "self" ? [{ number: 7 }] as never : []);
+      await steps(w.deps, w.claim, 2);
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(inputOf(w.paths, "7-plan-").open_issues).toBe("(none)");
+      expect(w.adapter.ran).toHaveLength(1);
+      if (kind === "failure") expect(JSON.stringify(logs)).toContain("listing unavailable");
+    }, 60_000);
+  }
 });
 
 // Spec 307 AC-1 to AC-4: the spec run is handed what its issue cites and the sensitive globs.
