@@ -246,6 +246,10 @@ The implementation may change only:
   before.
 - `tools/scheduler/src/state/claims.ts`: the optional `limit_wait` field of
   the claim record.
+- `schemas/scheduler/claim.json`: the optional boolean `limit_wait` beside
+  `priority_hold`, with the closed object validation
+  (`additionalProperties: false`) kept, because `writeClaim` validates every
+  claim against it.
 - `tools/scheduler/src/chain/types.ts`: only if the driver needs the
   postponement's cause on the `stage_failed` event to write the mark; the
   chain state gains no field.
