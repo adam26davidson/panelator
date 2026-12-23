@@ -1238,7 +1238,6 @@ impl Writer {
 /// The most of an asset the relay holds for a connection (spec 349 AC-17).
 const ASSET_WINDOW_BYTES: u32 = 262_144;
 
-#[allow(clippy::too_many_lines)] // the connection's steps, in order
 /// The authenticated hello's decision, with all connected signals already installed. No pending
 /// generation ownership escapes this phase, including on reset, store failure or cancellation.
 struct Registration {
@@ -1345,6 +1344,7 @@ impl Relay {
     }
 }
 
+#[allow(clippy::too_many_lines)] // the connection's steps, in order
 async fn run(relay: Relay, mut socket: WebSocket) {
     let cfg = relay.inner.cfg;
     let mut stop = relay.inner.stop.subscribe();
@@ -1653,7 +1653,7 @@ mod handshake_tests {
         // Distinct beyond 256 keys, exercising all bytes rather than a truncated counter.
         let mut key = [0; 65];
         key[0] = 4;
-        for (i, chunk) in key[1..].chunks_exact_mut(8).enumerate() {
+        for (i, chunk) in key[1..].as_chunks_mut::<8>().0.iter_mut().enumerate() {
             chunk.copy_from_slice(&n.wrapping_add(i as u64).to_le_bytes());
         }
         key
@@ -1670,8 +1670,8 @@ mod handshake_tests {
         }
     }
 
-    fn welcome() -> HelloReply {
-        Ok(Welcome::Board {
+    fn welcome() -> Welcome {
+        Welcome::Board {
             id: "board".into(),
             name: Some("Kitchen".into()),
             applied: None,
@@ -1679,7 +1679,7 @@ mod handshake_tests {
                 timezone: "UTC".into(),
                 rule: "UTC0".into(),
             },
-        })
+        }
     }
 
     fn announce(relay: &Relay, key: &BoardKey) {
@@ -1787,7 +1787,7 @@ mod handshake_tests {
                     .send(match exit {
                         "error" => Err(StoreError("failed hello".into())),
                         "released" => Ok(Welcome::Released),
-                        _ => welcome(),
+                        _ => Ok(welcome()),
                     })
                     .unwrap();
                 let result = phase.await;
@@ -1801,7 +1801,7 @@ mod handshake_tests {
             assert_eq!(relay.is_connected(&k), exit == "registered");
             // Reusing the key starts independently, even after a release or cancellation.
             let reply = store.gate();
-            reply.send(welcome()).unwrap();
+            reply.send(Ok(welcome())).unwrap();
             let registration = relay
                 .authenticated_hello(&k, &hello)
                 .await
@@ -1838,7 +1838,7 @@ mod handshake_tests {
                 if cancel_first {
                     drop(first);
                 } else {
-                    first_reply.send(welcome()).unwrap();
+                    first_reply.send(Ok(welcome())).unwrap();
                     let registered = first.await.unwrap().unwrap();
                     assert_eq!(registered.push.wanted.load(Ordering::SeqCst), older_first);
                     assert_eq!(registered.time.wanted.load(Ordering::SeqCst), older_first);
@@ -1850,7 +1850,7 @@ mod handshake_tests {
                     assert_eq!(pending.generations.applies, 1);
                     assert_eq!(pending.generations.timezones, 1);
                 }
-                last_reply.send(welcome()).unwrap();
+                last_reply.send(Ok(welcome())).unwrap();
                 let registered = last.await.unwrap().unwrap();
                 assert_eq!(registered.push.wanted.load(Ordering::SeqCst), !older_first);
                 assert_eq!(registered.time.wanted.load(Ordering::SeqCst), !older_first);
@@ -1861,34 +1861,44 @@ mod handshake_tests {
 
     #[tokio::test]
     async fn overlapping_release_survives_either_owners_cleanup() {
-        for cancel_old in [true, false] {
-            let store = Arc::new(GatedStore::default());
-            let relay = Relay::new(store.clone(), RelayConfig::default());
-            let k = key(1);
-            let hello = hello();
-            let old_reply = store.gate();
-            let mut old = Box::pin(relay.authenticated_hello(&k, &hello));
-            assert!(matches!(futures_util::poll!(&mut old), Poll::Pending));
-            assert!(!relay.release(&k));
-            let new_reply = store.gate();
-            let mut new = Box::pin(relay.authenticated_hello(&k, &hello));
-            assert!(matches!(futures_util::poll!(&mut new), Poll::Pending));
-            if cancel_old {
-                drop(old);
-                new_reply.send(welcome()).unwrap();
-                assert!(
-                    new.await.unwrap().is_some(),
-                    "new snapshot is after release"
+        for older_first in [true, false] {
+            for cancel_first in [true, false] {
+                let store = Arc::new(GatedStore::default());
+                let relay = Relay::new(store.clone(), RelayConfig::default());
+                let k = key(1);
+                let hello = hello();
+                let old_reply = store.gate();
+                let mut old = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut old), Poll::Pending));
+                assert!(!relay.release(&k));
+                let new_reply = store.gate();
+                let mut new = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut new), Poll::Pending));
+                assert_eq!(relay.boards().handshakes[&k].owners, 2);
+                let (first, last, first_reply, last_reply) = if older_first {
+                    (old, new, old_reply, new_reply)
+                } else {
+                    (new, old, new_reply, old_reply)
+                };
+                if cancel_first {
+                    drop(first);
+                } else {
+                    first_reply.send(Ok(welcome())).unwrap();
+                    assert_eq!(first.await.unwrap().is_none(), older_first);
+                }
+                {
+                    let boards = relay.boards();
+                    assert_eq!(boards.handshakes[&k].owners, 1);
+                    assert_eq!(boards.handshakes[&k].generations.releases, 1);
+                }
+                last_reply.send(Ok(welcome())).unwrap();
+                assert_eq!(
+                    last.await.unwrap().is_none(),
+                    !older_first,
+                    "only a baseline from before the release resets"
                 );
-            } else {
-                drop(new);
-                old_reply.send(welcome()).unwrap();
-                assert!(
-                    old.await.unwrap().is_none(),
-                    "old snapshot must still see release"
-                );
+                assert!(relay.boards().handshakes.is_empty());
             }
-            assert!(relay.boards().handshakes.is_empty());
         }
     }
 }
