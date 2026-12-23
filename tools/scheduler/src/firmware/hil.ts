@@ -49,6 +49,13 @@ export function failureLines(parsed: ParsedHil): string {
   return [...tests, ...parsed.result.log.replace(/\n$/, "").split("\n").slice(-200)].join("\n");
 }
 
+/** Spec 405 AC-4: the names of the failed tests in the result's order, joined by `, `; null for an invalid result or none failed. */
+export function failedTests(parsed: ParsedHil): string | null {
+  if (!parsed.ok) return null;
+  const names = parsed.result.tests.filter((t) => t.status === "fail").map((t) => t.name);
+  return names.length ? names.join(", ") : null;
+}
+
 /** The latest HIL check run of a commit, or null. */
 export const latestRun = (runs: HilCheckRun[]): HilCheckRun | null => runs.reduce<HilCheckRun | null>((a, b) => (a && a.id > b.id ? a : b), null);
 

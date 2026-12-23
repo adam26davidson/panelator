@@ -287,6 +287,24 @@ describe("chain: verify (AC-14)", () => {
   });
 });
 
+describe("chain: hilJudged (spec 405 AC-1)", () => {
+  const failed = (extra: object) => ({ type: "checks", status: "failed", log: "L", sensitive: false, at: AT, ...extra }) as const;
+  it("a failed event with a HIL check run id writes it and a later one replaces it", () => {
+    const a = transition(at("verify"), failed({ hilRun: 11 }));
+    expect(a.state.hilJudged).toBe(11);
+    const b = transition({ ...a.state, stage: "verify" }, failed({ hilRun: 12 }));
+    expect(b.state.hilJudged).toBe(12);
+  });
+  it("a failed event without the id leaves the value", () => {
+    const r = transition(at("verify", { hilJudged: 11 }), failed({}));
+    expect(r.state.hilJudged).toBe(11);
+  });
+  it("the value is on the state when the same event abandons the chain", () => {
+    const r = transition(at("verify", { fixes: 4, rescues: 1, replans: 1 } as object), failed({ hilRun: 13 }));
+    expect(r.state.hilJudged).toBe(13);
+  });
+});
+
 describe("chain: escalation path (AC-1 to AC-6)", () => {
   it("fix loop exhaustion rescues with a fix run (AC-1)", () => {
     let r = transition(at("review"), { type: "stage_ok", stage: "review", result: changes, security: false });

@@ -2357,7 +2357,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
   const files = await diffFilesAgainstBase(claim.worktree);
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
-  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns }) : null;
+  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null }) : null;
   if (gate && "behind" in gate) {
     deps.log({ kind: "hil-workflow-behind", issue: claim.issue, pr: pr.number, path: gate.path, main_sha: gate.main_sha });
     return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
@@ -2373,7 +2373,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     if (error !== null) refused = ` (its last result needs a re-run of workflow run ${run_id}, which was refused: ${error.split("\n")[0]})`;
   }
   if (summary.status !== "failed" && gate?.hil === "failed") {
-    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: null };
+    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id };
   }
   if (summary.status === "failed") {
     const first = summary.failed[0];
@@ -2795,7 +2795,7 @@ async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?
  * Spec 361 AC-1: asks GitHub for the re-run and records its acceptance; returns the refusal's message, or null. The write is
  * outside the catch: a failed state write is not a refusal.
  */
-async function askRerun(deps: DriverDeps, claim: Claim, head: string, rerun: HilRerun, cause?: "rig" | "stale"): Promise<string | null> {
+async function askRerun(deps: DriverDeps, claim: Claim, head: string, rerun: HilRerun, cause?: "rig" | "stale" | "judged"): Promise<string | null> {
   try {
     await deps.gh.rerunWorkflowRun(rerun.run_id);
   } catch (e) {
