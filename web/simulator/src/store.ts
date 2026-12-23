@@ -2,10 +2,10 @@ import { SimulatorError } from "./errors.ts";
 import { encodeUtf8 } from "./utf8.ts";
 
 // The caps of docs/widget-abi.md "The key-value store".
-export const MAX_KEY = 32;
+const MAX_KEY = 32;
 export const MAX_VALUE = 1024;
-export const MAX_ENTRIES = 64;
-export const MAX_BYTES = 4096;
+const MAX_ENTRIES = 64;
+const MAX_BYTES = 4096;
 
 export const validKey = (key: Uint8Array): boolean =>
   key.length >= 1 && key.length <= MAX_KEY && key.every((b) => b >= 0x21 && b <= 0x7e);

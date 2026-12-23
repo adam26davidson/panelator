@@ -1,7 +1,7 @@
 // The content, the scroll and the fade of docs/widget-abi.md "The content, the scroll and the fade". Position and
 // level are functions of the tick; the 64-bit intermediates are BigInt.
 
-export const MAX_SPEED = 4096;
+const MAX_SPEED = 4096;
 
 interface Axis {
   v: number;
