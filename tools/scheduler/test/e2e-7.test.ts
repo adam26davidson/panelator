@@ -250,7 +250,7 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     expect(ran7()).toEqual(["spec"]);
 
     // Main moves and the check is green there; the PR's old head is still red until it is rebased and pushed.
-    const oldHead = rec.pr.head_sha;
+    const oldHead = rec.pr!.head_sha;
     const main = w.moveMain({ "fix.txt": "main is fixed\n" });
     w.setChecks((sha) => (sha === oldHead ? FAILED : GREEN));
     await w.tick();

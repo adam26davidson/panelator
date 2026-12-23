@@ -261,11 +261,11 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
   const stored = await ctx.parameters.all().catch(() => ({}));
   const changes = (await readChanges(ctx.paths)).slice(-50);
   const actions = await ctx.log.list().then((r) => r.slice(-200)).catch(() => []);
-  const blocked = (await listBlocked(ctx.paths).catch(() => [])).sort((a, b) => a.since.localeCompare(b.since) || a.issue - b.issue).map((r) => ({
+  const blocked = (await listBlocked(ctx.paths).catch(() => [])).sort((a, b) => a.since.localeCompare(b.since) || a.issue - b.issue).flatMap((r) => (r.condition.kind === "issues" || !r.pr ? [] : [{
     issue: r.issue, title: titles.get(r.issue)?.title ?? "", track: r.state.track, pr: r.pr.number, since: r.since, kind: r.condition.kind,
     waits_on: r.condition.kind === "main_green" ? r.condition.check : r.condition.kind === "paths" ? r.condition.paths.join(", ") : "test board",
     blocks: r.state.blocked?.blocks ?? 0, ...(r.ended ? { ended_at: r.ended.at } : {}),
-  }));
+  }]));
   return {
     generated_at: now.toISOString(), repo: ctx.cfg.repo, tick_s: ctx.cfg.poll_interval_s,
     questions: await questions(ctx),

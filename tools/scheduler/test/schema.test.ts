@@ -754,3 +754,28 @@ describe("spec 353 schemas", () => {
     expect(validate("stage-input", { ...base, spec_change: {} }).ok).toBe(false);
   });
 });
+
+describe("spec 390: waits and the issues condition", () => {
+  const cond = { kind: "issues", issues: [5, 9], main_sha: "a" };
+  const rec = { issue: 7, state: {}, worktree: "/w", since: "2026-11-14T00:00:00Z", condition: cond };
+  const pr = { number: 8, head_sha: "f".repeat(40) };
+  it("a claim state with waits and an issues condition validates", () => {
+    const st = { ...initialChainState(7), waits: 1, blocked: { on: cond, since: null, check: null, main_sha: "a", blocks: 0 } };
+    const base = { issue: 7, state: st, worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    expect(validate("claim", base)).toEqual({ ok: true });
+    expect(validate("claim", { ...base, pendingEvent: { type: "unblocked", main_sha: "a", by: "abandoned", abandoned: [5] } })).toEqual({ ok: true });
+    expect(validate("claim", { ...base, pendingEvent: { type: "unblocked", main_sha: "a", by: "path" } }).ok).toBe(false);
+  });
+  it("a blocked record with the issues condition needs no pr; other conditions do", () => {
+    expect(validate("blocked", rec)).toEqual({ ok: true });
+    expect(validate("blocked", { ...rec, pr })).toEqual({ ok: true });
+    expect(validate("blocked", { ...rec, condition: { ...cond, issues: [] } }).ok).toBe(false);
+    expect(validate("blocked", { ...rec, condition: { kind: "main_green", check: "test", main_sha: "a" } }).ok).toBe(false);
+    expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "abandoned", abandoned: [5] } })).toEqual({ ok: true });
+    expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "path" } }).ok).toBe(false);
+  });
+  it("a ledger with waits validates", () => {
+    expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), waits: 2 }).ok).toBe(true);
+    expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), waits: -1 }).ok).toBe(false);
+  });
+});

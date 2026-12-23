@@ -14,7 +14,9 @@ export type BlockCondition =
   /** Spec 125 AC-1: `source` says who named the paths; a record without it is a fix verdict's. */
   | { kind: "paths"; paths: string[]; main_sha: string; source?: "fix" | "gate" }
   /** Spec 070 AC-5: the test board is bricked or absent. */
-  | { kind: "board"; main_sha: string };
+  | { kind: "board"; main_sha: string }
+  /** Spec 390 AC-1: the chain waits for other issues to be done. */
+  | { kind: "issues"; issues: number[]; main_sha: string };
 
 /** Spec 352 AC-1: the reviews that approved one head of one PR. */
 export interface Approvals { pr: number; head_sha: string; normal: boolean; security: boolean }
@@ -82,6 +84,8 @@ export interface ChainState {
   decideReturns: number;
   /** Spec 067 AC-2: incomplete credential, funds or first-contact requests sent back for completion; never reset within a claim. */
   incompleteRequests: number;
+  /** Spec 390 AC-2: waits on other issues this issue has started; kept in the ledger. */
+  waits: number;
   history: string[];
   /** The current run is a rescue (AC-1): a failure escalates at once; any stage_ok clears it. */
   rescueRun: boolean;
@@ -218,7 +222,7 @@ export type ChainEvent =
   /** The PR head moved; valid in stages verify, review and merge (spec 352 AC-5), which go (back) to verify. */
   | { type: "head_moved"; head_sha: string }
   /** Spec 060 AC-8: the loop found the block's condition true on origin/main. */
-  | { type: "unblocked"; main_sha: string; by?: "age" }
+  | { type: "unblocked"; main_sha: string; by?: "age" | "abandoned"; /** Spec 390 AC-4: the issues closed as abandoned, with `by: "abandoned"`. */ abandoned?: number[] }
   | { type: "answered"; answer: string; questionId: number }
   | { type: "liveness_expired" }
   /** C7: the driver failed MAX_CHAIN_FAILURES times in a row on this chain; `error` is the last error. */

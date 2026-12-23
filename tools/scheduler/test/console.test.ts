@@ -1429,6 +1429,18 @@ describe("buildConsoleState: blocked (spec 282 AC-2)", () => {
     expect(validate("console-state", s)).toEqual({ ok: true });
   });
 
+  it("leaves out a record with the issues condition and no pr (spec 390 AC-3)", async () => {
+    const { base, paths } = await consoleCtx();
+    await writeBlockedRecord(paths, rec(3, "2026-11-22T08:00:00Z", { kind: "board", main_sha: sha }));
+    await writeBlockedRecord(paths, rec(1, "2026-11-22T07:00:00Z", { kind: "main_green", check: "test", main_sha: sha }, {}, 2));
+    await writeBlockedRecord(paths, rec(2, "2026-11-22T07:30:00Z", { kind: "paths", paths: ["a.yml"], main_sha: sha }, {}, 1));
+    const { pr: _pr, ...wait } = rec(4, "2026-11-22T09:00:00Z", { kind: "issues", issues: [5], main_sha: sha });
+    await writeBlockedRecord(paths, wait);
+    const s = await buildConsoleState(base);
+    expect(s.blocked.map((b) => b.issue)).toEqual([1, 2, 3]);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+
   it("is [] when a record cannot be read", async () => {
     const { base, paths } = await consoleCtx();
     writeFileSync(join(paths.blocked, "5.json"), "{ not json");

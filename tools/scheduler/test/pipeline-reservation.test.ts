@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialChainState } from "../src/chain/machine.ts";
-import { remainingInvocations, reservationFor, type Route } from "../src/quota/pipeline-reservation.ts";
+import { effectiveState, remainingInvocations, reservationFor, type Route } from "../src/quota/pipeline-reservation.ts";
 
 const def = (name: string, model = "claude-opus-5-5", extra = {}) => ({ name, kind: "agent", harness: "claude", model, tier: "strong", ...extra }) as never;
 const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix", "question-check"].map((n) => [n, def(n)])) as never;
@@ -146,5 +146,12 @@ describe("reservationFor (spec 370 AC-4, AC-5)", () => {
     const inv = remainingInvocations({ state: st(q), running: false, stages, rescueModel: "m", route: same, pendingEvent: { type: "answered", answer: "A", questionId: 5 } as never }).map((i) => i.stage);
     expect(inv[0]).toBe("spec");
     expect(inv).toContain("review");
+  });
+});
+
+describe("effectiveState of a wait on issues (spec 390 AC-5)", () => {
+  it("is plan for an issues block holding unblocked", () => {
+    const state = st({ stage: "blocked", blocked: { on: { kind: "issues", issues: [5], main_sha: "a" }, since: null, check: null, main_sha: "a", blocks: 0 } });
+    expect(effectiveState(state, { type: "unblocked", main_sha: "a" } as never).stage).toBe("plan");
   });
 });

@@ -129,6 +129,7 @@ export function blockEndsWhen(c: BlockCondition): string {
       ? "main changes a file equal to or under one of the paths"
       : `main changes a file equal to or under one of the paths, or ${BLOCK_PATHS_MAX_S / 3600} hours of scheduler running time pass`;
     case "board": return "the test board's state is ok or unknown";
+    case "issues": return "none of the issues it names is open, or one of them is closed as abandoned";
   }
 }
 
@@ -935,15 +936,17 @@ export class Scheduler {
         // Spec 229 AC-3: the condition is tested on every tick, slot or none; the end is recorded when it first holds.
         let cur = rec;
         if (!rec.ended) {
+          // Spec 390 AC-4: a wait on issues is tested with the tick's listing; a failed listing tests nothing.
+          if (rec.condition.kind === "issues" && !open) continue;
           const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
-          const { holds, rec: next, by } = await this.#blockHolds(rec, head);
+          const { holds, rec: next, by, abandoned } = await this.#blockHolds(rec, head, open);
           if (next !== rec) await writeBlocked(d.paths, next);
           if (!holds) continue;
           // The event first: a crash between the two records a second block.ended on the next tick, never none.
-          await record(d.paths, "block.ended", d.now(), { kind: rec.condition.kind, main_sha: head, ...(by ? { by } : {}) }, { issue: rec.issue });
-          cur = { ...next, ended: { at: d.now().toISOString(), main_sha: head, ...(by ? { by } : {}) } };
+          await record(d.paths, "block.ended", d.now(), { kind: rec.condition.kind, main_sha: head, ...(by ? { by } : {}), ...(abandoned ? { abandoned } : {}) }, { issue: rec.issue });
+          cur = { ...next, ended: { at: d.now().toISOString(), main_sha: head, ...(by ? { by } : {}), ...(abandoned ? { abandoned } : {}) } };
           await writeBlocked(d.paths, cur);
-          d.serviceLog.write({ kind: "block-ended", issue: rec.issue, condition: rec.condition, main_sha: head, ...(by ? { by } : {}) });
+          d.serviceLog.write({ kind: "block-ended", issue: rec.issue, condition: rec.condition, main_sha: head, ...(by ? { by } : {}), ...(abandoned ? { abandoned } : {}) });
         }
         // Spec 229 AC-4: the claim follows when a slot is free.
         const heldNow = new Set([...(await listClaims(d.paths)).map((c) => c.issue), ...this.#active.keys()]).size + this.#activeStanding.size;
@@ -951,15 +954,16 @@ export class Scheduler {
         if (heldNow >= slots || this.#restart.draining || this.#priority.mustHold(rec.issue) !== null) continue;
         const head = execFileSync("git", ["rev-parse", "origin/main"], { cwd: d.repoDir, encoding: "utf8" }).trim();
         const by = cur.ended?.by;
+        const abandonedNow = cur.ended?.abandoned;
         const now = d.now().toISOString();
         const claim: Claim = {
           issue: rec.issue, state: rec.state, worktree: rec.worktree, started_at: now, last_activity_at: now, run_id: null,
-          pendingEvent: { type: "unblocked", main_sha: head, ...(by ? { by } : {}) },
+          pendingEvent: { type: "unblocked", main_sha: head, ...(by ? { by } : {}), ...(abandonedNow ? { abandoned: abandonedNow } : {}) },
         };
         await writeClaim(d.paths, claim);
         this.#priority.claimWritten(claim, this.#priority.isLabelled(rec.issue));
         await removeBlocked(d.paths, rec.issue);
-        d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ended_at: cur.ended?.at ?? null, ...(by ? { by } : {}) });
+        d.serviceLog.write({ kind: "unblocked", issue: rec.issue, condition: rec.condition, main_sha: head, ended_at: cur.ended?.at ?? null, ...(by ? { by } : {}), ...(abandonedNow ? { abandoned: abandonedNow } : {}) });
         await record(d.paths, "issue.claimed", d.now(), {}, { issue: rec.issue });
         info.claimed.push(rec.issue);
         this.#start(claim);
@@ -986,9 +990,23 @@ export class Scheduler {
   }
 
   /** Whether a record's condition holds on main's head; the record comes back changed when a read was made. */
-  async #blockHolds(rec: BlockedRecord, head: string): Promise<{ holds: boolean; rec: BlockedRecord; by?: "age" }> {
+  async #blockHolds(rec: BlockedRecord, head: string, open: Set<number> | null): Promise<{ holds: boolean; rec: BlockedRecord; by?: "age" | "abandoned"; abandoned?: number[] }> {
     const d = this.#deps;
     const c = rec.condition;
+    if (c.kind === "issues") {
+      if (!open) return { holds: false, rec };
+      const abandoned: number[] = [];
+      let anyOpen = false;
+      for (const n of [...c.issues].sort((a, b) => a - b)) {
+        if (open.has(n)) { anyOpen = true; continue; }
+        const st = await d.gh.issue(n);
+        if (!st) { d.serviceLog.write({ kind: "blocked-issue-unknown", issue: rec.issue, waits_for: n }); continue; }
+        if (st.state === "open") anyOpen = true;
+        else if (st.labels.includes("abandoned")) abandoned.push(n);
+      }
+      if (abandoned.length) return { holds: true, rec, by: "abandoned", abandoned };
+      return { holds: !anyOpen, rec };
+    }
     // Spec 070 AC-6: a board block resumes once the board is back.
     if (c.kind === "board") return { holds: !boardHeld(await readBoard(d.paths)), rec };
     if (c.kind === "paths") {

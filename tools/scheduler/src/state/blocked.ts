@@ -12,7 +12,8 @@ export interface BlockedRecord {
   worktree: string;
   since: string;
   condition: BlockCondition;
-  pr: { number: number; head_sha: string };
+  /** Spec 390 AC-3: absent for an `issues` condition when the chain had no PR. */
+  pr?: { number: number; head_sha: string };
   /** AC-7: when main's checks were last read for a `main_green` condition. */
   last_check?: string | null;
   /** AC-7: the head of main the last read was made on. */
@@ -20,7 +21,7 @@ export interface BlockedRecord {
   /** Spec 126 AC-3: whether that read found the check pending or without a run on `checked_sha`. */
   check_pending?: boolean;
   /** Spec 229 AC-3: set when the condition first held; the record then waits for a free slot. */
-  ended?: { at: string; main_sha: string; by?: "age" };
+  ended?: { at: string; main_sha: string; by?: "age" | "abandoned"; abandoned?: number[] };
 }
 
 const file = (p: StatePaths, issue: number) => join(p.blocked, `${issue}.json`);
