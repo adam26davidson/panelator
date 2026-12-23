@@ -2034,6 +2034,20 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
       expect((await run({ over: { 111: { body: "x", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"], deletedBy: "other" } } })).line).toBe(notOwn);
       expect((await run({ over: { 111: { body: "x", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"], editCount: 101 } } })).line).toBe(notOwn);
     }, 240_000);
+    it("reads an own-issue answer once and an unreadable triage file does not stop a named answer", async () => {
+      const own = await run({ entry: { issue: 7 }, body: "question #101 on #7" });
+      expect(own.line).toBe("#101: verified. Question: Where?. Answer: Local");
+      expect(own.reads).toEqual(["/repos/o/r/issues/comments/111"]);
+      const { deps, claim, paths, sha } = await setup(() => ({ review: [approve] }), (sha) => ghRoutes(sha, { issueBody: BODY }), (_pair, wt) => {
+        commitIn(wt, { "notes.md": "per (maintainer answer, question #101)\n" });
+      });
+      await appendQuestionLog(paths, { issue: 447, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "plan", question_comment_id: 101, reply_comment_id: 111, answer: "Local", question: { ...Q, question: "Where?" }, channel: "issue" });
+      mkdirSync(paths.findingsTriage, { recursive: true });
+      const c = at(claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } });
+      await writeClaim(paths, c);
+      await step(deps, c);
+      expect(inputOf(paths, "7-review-").answered_questions).toBe(base);
+    }, 60_000);
     it("reads only ten named entries", async () => {
       const ids = Array.from({ length: 10 }, (_, i) => `question #${200 + i}`).join(" ");
       const r = await run({ extra: 10, body: `${BODY} ${ids}` });
