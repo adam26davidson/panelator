@@ -143,6 +143,18 @@ export function recordedWorlds(): Record<string, StatePaths[]> {
   return out;
 }
 
+/** Keep an accepted spec at verify so unscripted review/implementation cannot obscure its acceptance. */
+export function holdAtVerify(w: ChainWorld): void {
+  w.setChecks(() => ({ status: "in_progress", conclusion: null }));
+}
+
+/** Read only what the adapter was told, never input.json or an expected-number branch. */
+export function specDestination(run: StageRun): string {
+  const number = /specs\/(\d{3,})-<slug>\/spec\.md/.exec(run.prompt)?.[1];
+  if (!number) throw new Error("adapter prompt has no current spec destination");
+  return `specs/${number}-x/spec.md`;
+}
+
 /** Turns Telegram on in the world: a fake server the caller closes. */
 export async function connectTelegram(w: ChainWorld) {
   const server = await fakeTelegram();
