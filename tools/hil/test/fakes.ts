@@ -253,7 +253,7 @@ export class FakeSerial implements Serial {
         }
         const l = lines.shift();
         if (l !== undefined) {
-          this.clock.t += 50;
+          this.clock.t += l.startsWith("panelator frame ") ? 0 : 50; // the 62 golden frame lines print in a burst
           return l;
         }
         this.clock.t += ms;
