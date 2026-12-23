@@ -76,6 +76,7 @@ export function ScreenEditor({
   board,
   chooser,
   loadFrames,
+  still,
 }: {
   /** The board's id: the images and the pickers' chooser are the board's (spec 379). */
   board: string;
@@ -83,6 +84,8 @@ export function ScreenEditor({
   chooser: (onChoose: (asset: Asset) => void) => ReactNode;
   /** The frames request; stories give their own. */
   loadFrames?: PreviewImagesInput["load"];
+  /** Stories: a frame of fixed pixels (`width * height * 3` bytes of the panel) drawn in place of the engine's. */
+  still?: Uint8Array;
   catalogue: WidgetManifest[];
   applied: AppliedScreen | null;
   boardPanel: Panel;
@@ -141,7 +144,13 @@ export function ScreenEditor({
     () => draftTotals(draft?.config.placements ?? [], imageKeys, assets.data),
     [draft, imageKeys, assets.data],
   );
-  const missing = useMemo(() => new Set(showing ? screenScene(showing, MODULE_TABLE).missing : []), [showing]);
+  const missing = useMemo(
+    () => new Set(showing && !still ? screenScene(showing, MODULE_TABLE).missing : []),
+    [showing, still],
+  );
+  useEffect(() => {
+    if (still) handle.current?.draw(still);
+  }, [still]);
   if (!draft || !showing) return null;
 
   const split = splitProblems(problems);

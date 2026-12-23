@@ -199,7 +199,7 @@ export function PanelEditor({
       overlay={(scale) => (
         <>
           {placements
-            .filter((p) => missing.has(p.id))
+            .filter((p) => missing.has(p.id) && notes[p.id] === undefined)
             .map((p) => (
               <div
                 key={`h-${p.id}`}

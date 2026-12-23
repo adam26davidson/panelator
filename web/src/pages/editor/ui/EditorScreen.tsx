@@ -93,6 +93,7 @@ export function EditorScreen({
   zone = { kind: "pending" },
   connectionUnknown = false,
   loadFrames,
+  still,
 }: {
   board: Board;
   screens: ScreenSummary[];
@@ -113,6 +114,7 @@ export function EditorScreen({
   connectionUnknown?: boolean;
   /** The frames request of the preview; stories give their own. */
   loadFrames?: ComponentProps<typeof ScreenEditor>["loadFrames"];
+  still?: ComponentProps<typeof ScreenEditor>["still"];
 }) {
   const draft = useDraftStore((s) => s.draft);
   const client = useQueryClient();
@@ -180,6 +182,7 @@ export function EditorScreen({
       <ScreenEditor
         board={board.id}
         {...(loadFrames ? { loadFrames } : {})}
+        {...(still ? { still } : {})}
         chooser={(onChoose) => <AssetLibrary board={board.id} onChoose={onChoose} onSurface />}
         catalogue={catalogue}
         applied={applied}

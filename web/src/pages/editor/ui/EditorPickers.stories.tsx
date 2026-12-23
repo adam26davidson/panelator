@@ -109,6 +109,7 @@ interface StageProps {
   load?: "loading" | "failed" | "ready";
   problems?: { pointer: string; message: string }[];
   openChooser?: boolean;
+  still?: Uint8Array;
 }
 
 function Seed({ children, ...p }: StageProps & { children: ReactNode }) {
@@ -151,6 +152,7 @@ function Stage(p: StageProps) {
         preview={false}
         zone={{ kind: "board", zone: "Europe/Berlin" }}
         loadFrames={load}
+        {...(p.still ? { still: p.still } : {})}
       />
     </Seed>
   );
@@ -230,8 +232,21 @@ export const ImageListFailed: Story = {
 };
 
 /* editor-image-preview */
+// The engine does not run in a story: the ready state is a frame of fixed pixels, a sky, a sun and the sea in the
+// image's 64 × 32 box, drawn through the panel's handle.
+const stillFrame = (): Uint8Array => {
+  const w = 128;
+  const frame = new Uint8Array(w * 64 * 3);
+  for (let y = 0; y < 32; y++)
+    for (let x = 64; x < 128; x++) {
+      const sun = (x - 96) ** 2 + (y - 18) ** 2 < 49;
+      const rgb = sun ? [255, 200, 40] : y > 22 ? [20, 70, 140] : [240 - y * 4, 120 + y * 2, 90 + y * 5];
+      frame.set(rgb, (y * w + x) * 3);
+    }
+  return frame;
+};
 export const PreviewReady: Story = {
-  args: { ...IMAGE_BASE, placements: withImage({ image: { asset: SUNRISE, fit: "contain" } }) },
+  args: { ...IMAGE_BASE, still: stillFrame(), placements: withImage({ image: { asset: SUNRISE, fit: "contain" } }) },
 };
 export const PreviewLoading: Story = {
   args: { ...IMAGE_BASE, load: "loading", placements: withImage({ image: { asset: SUNRISE, fit: "contain" } }) },
