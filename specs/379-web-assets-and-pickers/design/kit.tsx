@@ -2,7 +2,7 @@
 //
 // `@panelator/web` is on main, so the frame, the columns, the buttons, the marks, the switches and the message box are
 // the app's own components, imported from its source, and the classes are the app's Tailwind utilities (design.css
-// loads the app's token set and adds this design's three sizes). What is drawn here is what this spec adds (the
+// loads the app's token set and adds this design's four sizes). What is drawn here is what this spec adds (the
 // library's pieces, the upload, the chooser, the three picker fields, the notes on the panel) and what the landed
 // story files do not export (the editor's regions, restated from spec 378's story as that design restates spec
 // 249's). The band's account control is drawn here because the app's reads the session; it is spec 241's, unchanged.

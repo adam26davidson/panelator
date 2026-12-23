@@ -2,14 +2,17 @@
 
 The six screens of spec 379 section 7 as Storybook stories, each state rendered at mobile
 (390 × 844), tablet (820 × 1180) and desktop (1440 × 900) by spec 029's renderer. `kit.tsx`
-holds the shared pieces, `design.css` the stylesheet, `tokens.html` the three tokens added.
+holds the shared pieces, `design.css` the stylesheet, `tokens.html` the four tokens added.
 
 ## What this design revises
 
 - **`boards-images-link`** revises the `boards` screen of
   `specs/241-web-login-and-boards/design/`, state `list`. *Replaced:* the end of each entry,
   which held the one link `Settings`, now holds `Images` then `Settings`; the desktop header
-  row's hidden last cell reads `Images and settings`. *Added:* nothing else. The other states
+  row's hidden last cell reads `Images and settings`; and the last column of the desktop grid,
+  `auto` in the landed design, is `--size-entry-links` (208px) wide in the header row and in
+  every entry, so that the two grids share their columns and each header stands over its
+  values. *Added:* nothing else. The other states
   of `boards` (`claimed`, `loading`, `empty`, `failed`, `menu-open`) stay as that design draws
   them; in each, an entry that is drawn has both links.
 - **`image-picker`, `font-picker`, `color-picker`, `editor-image-preview`** add states to the
@@ -25,9 +28,10 @@ holds the shared pieces, `design.css` the stylesheet, `tokens.html` the three to
 
 No landed design file is edited. The app's components come from `web/src/shared/ui`; the
 editor's regions are restated in `kit.tsx` because the landed story files export only stories.
-The tokens are the app's (`web/src/app/styles.css`) plus three sizes: `--size-meter` 12px (the
+The tokens are the app's (`web/src/app/styles.css`) plus four sizes: `--size-meter` 12px (the
 budget meter's and the progress bar's track), `--size-thumb` 96px (a thumbnail's box in a
-list), `--size-chooser` 640px (the chooser from 720px). No colour is added: a track is
+list), `--size-chooser` 640px (the chooser from 720px), `--size-entry-links` 208px (the links' column
+of the boards list from 1200px). No colour is added: a track is
 `--color-raised` edged `--color-border-strong`, its fill `--color-accent` (`--color-ok` while
 an upload is checked), and a swatch's border is `--color-border-strong`, 5.3:1 on the page.
 
@@ -271,7 +275,7 @@ reported` / `Run again`.
 | `FONTS` | `web/src/entities/widget/` |
 | the note chip of `LedPanel` | `web/src/widgets/screen-editor/ui/PanelEditor.tsx` |
 | the image failure box | `web/src/widgets/screen-editor/ui/ScreenEditor.tsx` |
-| `--size-meter`, `--size-thumb`, `--size-chooser` | `web/src/app/styles.css` |
+| `--size-meter`, `--size-thumb`, `--size-chooser`, `--size-entry-links` | `web/src/app/styles.css` |
 
 ## Viewports
 

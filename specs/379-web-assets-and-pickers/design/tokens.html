@@ -19,6 +19,7 @@
         --size-meter: 12px;
         --size-thumb: 96px;
         --size-chooser: 640px;
+        --size-entry-links: 208px;
       }
       body {
         margin: 0;
@@ -36,6 +37,7 @@
       .track { width: 240px; height: var(--size-meter); border: 1px solid var(--color-border-strong); border-radius: 999px; background: var(--color-raised); overflow: hidden; }
       .fill { width: 40%; height: 100%; background: var(--color-accent); }
       .thumb { width: var(--size-thumb); height: var(--size-thumb); box-sizing: border-box; border: 1px solid var(--color-border-strong); border-radius: 6px; background: var(--color-panel-off); }
+      .links { width: var(--size-entry-links); height: 24px; box-sizing: border-box; border: 1px solid var(--color-border-strong); border-radius: 6px; background: var(--color-surface); }
       .chooser { width: min(var(--size-chooser), 100%); height: 24px; box-sizing: border-box; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-surface); }
     </style>
   </head>
@@ -43,7 +45,7 @@
     <h1>Spec 379: tokens added</h1>
     <p>
       This design uses the app's token set (<code>web/src/app/styles.css</code>: spec 112's set with the additions of
-      specs 115, 230, 241 and 248) and adds three sizes. No colour, type, spacing, radius or breakpoint is added or
+      specs 115, 230, 241 and 248) and adds four sizes. No colour, type, spacing, radius or breakpoint is added or
       changed. The implementation adds them to <code>web/src/app/styles.css</code> with these names and values.
     </p>
     <table>
@@ -76,6 +78,17 @@
           <td>640px</td>
           <td>The image chooser's width from 720px. Below 720px the chooser is a sheet that fills the viewport.</td>
           <td><div class="chooser"></div></td>
+        </tr>
+        <tr>
+          <td><code>--size-entry-links</code></td>
+          <td>208px</td>
+          <td>
+            The last column of the boards list from 1200px, in the header row and in every entry: it holds an entry's
+            <code>Images</code> and <code>Settings</code> links (about 201px together), set at the column's end. It
+            replaces the <code>auto</code> track of the landed list, which sized the header's columns apart from the
+            entries'.
+          </td>
+          <td><div class="links"></div></td>
         </tr>
       </tbody>
     </table>

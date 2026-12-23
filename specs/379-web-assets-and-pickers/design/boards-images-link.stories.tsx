@@ -1,7 +1,8 @@
 // The boards list with the link to each board's images (spec 379 AC-1; section 7): spec 241's `boards` screen, state
 // `list`, drawn again (ADR 0037). Only the entry's links change: `Images` stands before `Settings`, in the same look,
 // named `Images for <board name>`. Everything else is the app's `BoardsView` markup, restated because it does not take
-// the link as a part; the app's components and tokens are used unchanged. The one state is `list` (two boards).
+// the link as a part; the app's components and tokens are used unchanged, and the links' column gets a fixed width
+// (`--size-entry-links`) in place of `auto`, so that the desktop header row and the entries share their columns. The one state is `list` (two boards).
 import type { ReactNode } from "react";
 import {
   ButtonLink,
@@ -32,8 +33,10 @@ const BOARDS: BoardRow[] = [
 ];
 
 const LEAD = "The boards in this account. Open one to lay out its screen, or its settings to see its details or reset it.";
+// The header row and each entry are separate grids, so every track is a fraction or a fixed size and none is `auto`:
+// the last, which holds the two links, is `--size-entry-links` wide in both, and each header stands over its column.
 const COLUMNS =
-  "desktop:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.2fr)_auto] desktop:gap-6";
+  "desktop:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.2fr)_var(--size-entry-links)] desktop:gap-6";
 
 /**
  * The new link (`shared/ui/images-link`, beside `settings-link`): a picture mark and the word, 44px tall, the look of

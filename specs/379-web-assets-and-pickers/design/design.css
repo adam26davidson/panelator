@@ -1,6 +1,6 @@
 /*
  * The stylesheet of spec 379's design stories. It is the app's own token set (web/src/app/styles.css: spec 112's
- * tokens.html with the additions of specs 115, 230, 241 and 248) plus the three sizes this design adds; tokens.html
+ * tokens.html with the additions of specs 115, 230, 241 and 248) plus the four sizes this design adds; tokens.html
  * lists them. The implementation moves the additions into web/src/app/styles.css with the same names and values.
  */
 @import "../../../web/src/app/styles.css";
@@ -15,6 +15,8 @@
   --size-thumb: 96px;
   /* the image chooser's width from 720px; below it the chooser is a full-height sheet */
   --size-chooser: 640px;
+  /* the last column of the boards list from 1200px, which holds an entry's `Images` and `Settings` links */
+  --size-entry-links: 208px;
 }
 
 @theme inline {
