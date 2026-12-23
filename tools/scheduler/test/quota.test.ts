@@ -95,6 +95,22 @@ describe("ChatGPT's subscription limit (spec 344 AC-2, AC-3)", () => {
     expect(parseLimit("429 slow down", "pi", astra.model, now).key).toBe(`pi:${astra.model}`);
   });
 
+  it('381 AC-8: forced full figures give the failing run a stated reset without backoff, then lift by provenance', async()=>{
+    const paths=setup();await ensureStateDirs(paths);const now=at('2026-12-23T00:00:00Z');let calls=0;
+    const figures={at:now.toISOString(),five_hour:{usedPercent:100,windowDurationMins:300 as const,resetsAt:now.getTime()/1000+30},seven_day:{usedPercent:20,windowDurationMins:10080 as const,resetsAt:now.getTime()/1000+86400}};
+    const reader=async()=>{calls++;return {ok:true as const,reading:figures};};
+    const u=usage({...astra,ended_at:now.toISOString()});await writeUsageRecord(paths,u);
+    const l=await observeRun(paths,u,limited(MSG),now,undefined,{reader});
+    expect(calls).toBe(1);expect(l).toMatchObject({source:'stated',resets_at:new Date(now.getTime()+30000).toISOString(),run_id:u.run_id});expect((await readBook(paths)).backoff).toEqual({});
+  });
+  it('381 AC-8: below-full disagreement and unavailable reads retain ordinary backoff', async()=>{
+    const paths=setup();await ensureStateDirs(paths);const now=at('2026-12-23T00:00:00Z'),logs:any[]=[];
+    const reader=async()=>({ok:true as const,reading:{at:now.toISOString(),five_hour:{usedPercent:10,windowDurationMins:300 as const,resetsAt:now.getTime()/1000+3600},seven_day:{usedPercent:20,windowDurationMins:10080 as const,resetsAt:now.getTime()/1000+86400}}});
+    for(let i=0;i<2;i++)expect((await observeRun(paths,usage(astra),limited(MSG),now,undefined,{reader,log:r=>logs.push(r)}))?.source).toBe('backoff');
+    expect(logs.filter(l=>l.kind==='quota-openai-disagreement')).toHaveLength(1);
+    expect((await readBook(paths)).backoff['pi:openai']).toBe(2);
+    await observeRun(paths,usage({...astra,outcome:'ok'}),ok,now,undefined,{reader});expect((await readBook(paths)).openai_usage?.disagreement).toBe(false);
+  });
   it("covers each openai/ model on pi and nothing else", () => {
     expect(keyCovers("pi:openai", "pi", "openai/gpt-6.3-astra")).toBe(true);
     expect(keyCovers("pi:openai", "pi", "openai/gpt-6.1-sol")).toBe(true);

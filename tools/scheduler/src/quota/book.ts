@@ -1,5 +1,7 @@
 import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow, type WindowDrift } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
+import { collectOpenAICosts, learnOpenAI, OPENAI_WINDOWS, openAIRate, openAIUsable, type OpenAIUsageState } from './openai-usage.ts';
+import { readOpenAIUsage, validateReading, type OpenAIReader, type OpenAIReading, type OpenAIReadResult } from './openai-reader.ts';
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Judgement } from "../adapters/types.ts";
@@ -14,7 +16,7 @@ import { remainingInvocations, reservationFor, type Reservation, type Route } fr
 import type { Notifier } from "../notify/types.ts";
 import { readUsageRecord, type UsageRecord } from "../state/runs.ts";
 import { ASTRA, STRONG_OPENAI_FALLBACK, type AgentStageName, type Harness, type StageDefinition, type Tier } from "../types.ts";
-import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
+import { chatgptLimit, JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
 import { WINDOWS, applyCompletion, emptyUsage, measureAt, normalizeUsage, project, settle, type ClaudeUsage, type Completion, type WindowName } from "./utilisation.ts";
 
 /** Spec 013: the quota book, `quota.json` in the state directory. */
@@ -26,6 +28,7 @@ export interface Limit {
   reason: string;
   hit_at: string;
   run_id: string;
+  openai_report?: { read_at: string; windows: { duration: number; resetsAt: number }[] };
 }
 export type QuotaWindow = EvidenceWindow;
 /** Spec 260 AC-1: a Claude run in flight, keyed `<what>|<stage>`. `confirmed` is set by the runner's write. */
@@ -35,6 +38,7 @@ export interface InFlight {
   confirmed?: true;
 }
 export interface Book {
+  openai_usage?: OpenAIUsageState;
   limits: Record<string, Limit>;
   /** Consecutive backoff hits per key (AC-3). */
   backoff: Record<string, number>;
@@ -74,8 +78,9 @@ export interface QuotaParams {
   modelFallbackModel: string;
   planWindows: boolean;
   sessionWindowMs: number;
+  openaiUsageIntervalMs?: number;
 }
-export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-5", planWindows: true, sessionWindowMs: 5 * 3_600_000 };
+export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-5", planWindows: true, sessionWindowMs: 5 * 3_600_000, openaiUsageIntervalMs: 5 * 60_000 };
 
 /** The quota parameters from the store; a store without them (older state, tests) gives the defaults. */
 export async function quotaParams(store?: ParameterStore): Promise<QuotaParams> {
@@ -92,6 +97,7 @@ export async function quotaParams(store?: ParameterStore): Promise<QuotaParams> 
     modelFallbackModel: await read("quota.model_limit_fallback_model", DEFAULT_QUOTA_PARAMS.modelFallbackModel),
     planWindows: await read("quota.plan_windows", DEFAULT_QUOTA_PARAMS.planWindows),
     sessionWindowMs: parseDuration(await read("quota.session_window", "5h")),
+    openaiUsageIntervalMs: parseDuration(await read("quota.openai_usage_interval", "5m")),
   };
 }
 
@@ -172,6 +178,158 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
     await writeBook(paths, book);
     return out;
   });
+}
+
+export interface OpenAIContext {
+  /** One decision may probe its route before evaluating a cost-capped retry. */
+  prepared?: boolean;
+  reader?: OpenAIReader;
+  now?: () => Date;
+  log?: Log;
+}
+export interface OpenAIRefreshOptions extends OpenAIContext {
+  mode: 'tick' | 'launch' | 'force';
+  intervalMs?: number;
+  /** A failed run must not consume an attempt initiated before it ended. */
+  after?: string;
+  /** A run-owned observation emits its own event and log through the runner. */
+  runId?: string;
+}
+interface OpenAIRefreshOwner {
+  runId?: string;
+  force: boolean;
+  launch: boolean;
+  phase: 'checking' | 'reading' | 'skipped';
+}
+const openAIRefreshes = new Map<string, { started: number; owner: OpenAIRefreshOwner; promise: Promise<OpenAIReadResult> }>();
+
+function sourceState(state: OpenAIUsageState, reason: OpenAIUsageState['reason'], log: Log): void {
+  const source = reason ? 'fallback' : 'usable';
+  if (state.source !== source || state.reason !== reason) log({ kind: 'quota-openai-source', provider: 'openai', state: source, ...(reason ? { reason } : {}) });
+  state.source = source;
+  if (reason) state.reason = reason; else delete state.reason;
+}
+
+function fullOpenAILimit(reading: OpenAIReading, runId = ''): Limit | null {
+  const windows = OPENAI_WINDOWS.map(k => reading[k]).filter(w => w.usedPercent >= 100).map(w => ({ duration: w.windowDurationMins, resetsAt: w.resetsAt }));
+  if (!windows.length) return null;
+  return { key: 'pi:openai', scope: 'unknown', source: 'stated', resets_at: new Date(Math.max(...windows.map(w => w.resetsAt)) * 1000).toISOString(), reason: 'OpenAI reported subscription usage full', hit_at: reading.at, run_id: runId, openai_report: { read_at: reading.at, windows } };
+}
+
+/** Subprocess and usage I/O run outside the existing atomic book transaction. Errors are fail-open. */
+export function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshOptions): Promise<OpenAIReadResult> {
+  return refreshOpenAIUsageBefore(paths, opts, Date.now() + 3000);
+}
+
+async function refreshOpenAIUsageBefore(paths: StatePaths, opts: OpenAIRefreshOptions, deadlineAt: number): Promise<OpenAIReadResult> {
+  const clock = opts.now ?? (() => new Date());
+  const log: Log = r => { try { (opts.log ?? (x => new ServiceLog(paths.serviceLog).write(x)))(r); } catch { /* diagnostics cannot prevent a launch */ } };
+  try {
+    const ongoing = openAIRefreshes.get(paths.quota);
+    if (ongoing && (!opts.after || ongoing.started >= Date.parse(opts.after))) {
+      // A cached tick result is not an attempt a forced or stale-candidate read
+      // can consume. Upgrade admission while it is being checked, or start a
+      // fresh attempt after an already-skipped check has left the coordinator.
+      if (ongoing.owner.phase === 'skipped' && opts.mode !== 'tick') {
+        await ongoing.promise;
+        return refreshOpenAIUsageBefore(paths, opts, deadlineAt);
+      }
+      if (opts.mode === 'force') ongoing.owner.force = true;
+      if (opts.mode === 'launch') ongoing.owner.launch = true;
+      // A completion joining a tick/launch attempt owns its one limit record.
+      if (opts.runId !== undefined) ongoing.owner.runId ??= opts.runId;
+      return await ongoing.promise;
+    }
+    if (ongoing) {
+      // Do not reuse a pre-completion report for a failed run. The old attempt is already bounded.
+      await ongoing.promise;
+      return refreshOpenAIUsageBefore(paths, { ...opts, after: undefined }, deadlineAt);
+    }
+    const started = clock();
+    const owner: OpenAIRefreshOwner = { runId: opts.runId, force: opts.mode === 'force', launch: opts.mode === 'launch', phase: 'checking' };
+    // Install the shared promise synchronously, before any book read yields to a second caller.
+    const promise = (async (): Promise<OpenAIReadResult> => {
+      const previous = await readBook(paths);
+      const s = previous.openai_usage;
+      const interval = opts.intervalMs ?? DEFAULT_QUOTA_PARAMS.openaiUsageIntervalMs!;
+      const age = s?.reading ? started.getTime() - Date.parse(s.reading.at) : Infinity;
+      if (!owner.force && !owner.launch && s?.attempted_at && started.getTime() - Date.parse(s.attempted_at) < interval) {
+        owner.phase = 'skipped';
+        if (s.source === 'usable' && !openAIUsable(s, started)) await update(paths, started, book => {
+          const state = book.openai_usage;
+          if (state?.source === 'usable' && !openAIUsable(state, started)) sourceState(state, OPENAI_WINDOWS.some(k => state.reading![k].resetsAt * 1000 <= started.getTime()) ? 'reset' : 'stale', log);
+        }, log);
+        return { ok: false, reason: 'timeout' };
+      }
+      if ((!owner.force && !owner.launch && age < interval) || (!owner.force && owner.launch && openAIUsable(s, started) && age <= 30_000)) {
+        owner.phase = 'skipped';
+        return s?.reading ? { ok: true, reading: s.reading } : { ok: false, reason: 'shape' };
+      }
+      owner.phase = 'reading';
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let result: OpenAIReadResult;
+      let costs: UsageRecord[] = [];
+      let evidenceOK = true;
+      const abort = new AbortController();
+      try {
+        const attempt = Promise.all([
+          (opts.reader ?? (signal => readOpenAIUsage({ signal })))(abort.signal),
+          collectOpenAICosts(paths.usage).catch(() => { evidenceOK = false; return []; }),
+        ]);
+        const got = await Promise.race([attempt, new Promise<null>(r => { timer = setTimeout(() => { abort.abort(); r(null); }, Math.max(0, deadlineAt - Date.now() - 70)); })]);
+        if (!got) {
+          // Give the production reader's forced-kill cleanup its reserved slice.
+          await new Promise(r => setTimeout(r, 60));
+          result = { ok: false, reason: 'timeout' };
+        }
+        else {
+          costs = got[1]; result = got[0];
+          if (result.ok) {
+            // Sanitize injected readers too; never persist an object's extra properties.
+            const r = validateReading({ rateLimits: { primary: result.reading.five_hour, secondary: result.reading.seven_day } }, new Date(result.reading.at));
+            result = r ? { ok: true, reading: r } : { ok: false, reason: 'shape' };
+          } else if (!['spawn','rpc','protocol','shape','overflow','exit','timeout'].includes(result.reason)) result = { ok: false, reason: 'protocol' };
+        }
+      } catch { result = { ok: false, reason: 'protocol' }; }
+      finally { if (timer) clearTimeout(timer); abort.abort(); }
+      const completed = clock();
+      if (result.ok && Date.parse(result.reading.at) > completed.getTime()) result = { ok: false, reason: 'shape' };
+      let changed: Limit | null = null;
+      await update(paths, completed, book => {
+        const state = book.openai_usage ??= { samples: [] };
+        if ((state.attempted_at && Date.parse(state.attempted_at) > started.getTime()) ||
+            (result.ok && state.reading && (Date.parse(state.reading.at) > Date.parse(result.reading.at) || (state.reading.at === result.reading.at && JSON.stringify(state.reading) !== JSON.stringify(result.reading))))) return;
+        state.attempted_at = started.toISOString(); state.completed_at = completed.toISOString();
+        if (!result.ok) { sourceState(state, result.reason, log); return; }
+        if (evidenceOK) learnOpenAI(state, result.reading, costs);
+        else state.reading = result.reading; // Never teach a pair with incomplete disk evidence.
+        const unusable = completed.getTime() - Date.parse(result.reading.at) > 60_000 ? 'stale' : OPENAI_WINDOWS.some(k => result.reading[k].resetsAt * 1000 <= completed.getTime()) ? 'reset' : undefined;
+        sourceState(state, unusable, log);
+        if (unusable) return;
+        const reported = fullOpenAILimit(result.reading, owner.runId);
+        const old = book.limits['pi:openai'];
+        if (reported) {
+          const materialChange = !old || old.source !== 'stated' || !old.openai_report || old.resets_at !== reported.resets_at || JSON.stringify(old.openai_report.windows) !== JSON.stringify(reported.openai_report!.windows);
+          book.limits['pi:openai'] = reported;
+          state.disagreement = false;
+          if (materialChange && owner.runId === undefined) changed = reported;
+        } else if (old?.openai_report) {
+          delete book.limits['pi:openai']; delete book.backoff['pi:openai'];
+        }
+      }, log);
+      if (changed) {
+        const limit = changed as Limit;
+        const fields = { key: limit.key, scope: limit.scope, source: limit.source, resets_at: limit.resets_at, ...limit.openai_report };
+        log({ kind: 'quota-limit', ...fields });
+        await record(paths, 'quota.limit', completed, fields, { run_id: '' }).catch(() => {});
+      }
+      return result;
+    })();
+    const active = { started: started.getTime(), owner, promise };
+    openAIRefreshes.set(paths.quota, active);
+    try { return await promise; }
+    finally { if (openAIRefreshes.get(paths.quota) === active) openAIRefreshes.delete(paths.quota); }
+  } catch { return { ok: false, reason: 'protocol' }; }
 }
 
 /** Spec 289 AC-2: a stage's estimate is the highest of its last ten successful costs. */
@@ -281,7 +439,9 @@ function capReset(resetsAt: Date, scope: LimitScope, now: Date, sessionWindowMs:
 }
 
 /** AC-4, AC-8: every run ends here. Returns the limit a 429 recorded, or null. */
-export async function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: { log?: Log; what?: string } = {}): Promise<Limit | null> {
+export async function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: OpenAIContext & { what?: string } = {}): Promise<Limit | null> {
+  const subscriptionFailure = usage.harness === 'pi' && usage.model.startsWith('openai/') && judgement.apiErrorStatus === 429 && chatgptLimit(judgement.reason);
+  const refreshed = subscriptionFailure ? await refreshOpenAIUsage(paths, { ...opts, now: opts.now ?? (() => now), mode: 'force', after: usage.ended_at, runId: usage.run_id }) : null;
   let drift = null as Record<string, unknown> | null;
   const limit = await update(paths, now, async (book) => {
     await seed(paths, book);
@@ -296,6 +456,7 @@ export async function observeRun(paths: StatePaths, usage: UsageRecord, judgemen
       checkMeasure(paths, book, now, opts.log);
     }
     if (judgement.outcome === "ok") {
+      if (usage.harness === 'pi' && usage.model.startsWith('openai/') && book.openai_usage) book.openai_usage.disagreement = false;
       if (typeof usage.cost_usd === "number") book.costs[`${usage.stage}|${usage.model}`] = push(book.costs[`${usage.stage}|${usage.model}`] ?? [], usage.cost_usd, COST_SAMPLES);
       // AC-3: a run that worked proves the limits covering its model have lifted.
       for (const key of Object.keys(book.limits)) if (keyCovers(key, usage.harness, usage.model)) delete book.limits[key];
@@ -304,6 +465,17 @@ export async function observeRun(paths: StatePaths, usage: UsageRecord, judgemen
     }
     if (judgement.apiErrorStatus !== 429) return null;
     const parsed = parseLimit(judgement.reason, usage.harness, usage.model, now);
+    if (subscriptionFailure && refreshed?.ok && openAIUsable(book.openai_usage, (opts.now ?? (() => now))())) {
+      const reported = fullOpenAILimit(book.openai_usage!.reading!, usage.run_id);
+      if (reported) {
+        book.limits['pi:openai'] = reported;
+        return reported;
+      }
+      if (book.openai_usage && !book.openai_usage.disagreement) {
+        book.openai_usage.disagreement = true;
+        try { (opts.log ?? (r => new ServiceLog(paths.serviceLog).write(r)))({ kind: 'quota-openai-disagreement', provider: 'openai', read_at: refreshed.reading.at, run_id: usage.run_id }); } catch { /* diagnostic only */ }
+      }
+    }
     let resetsAt = parsed.resetsAt;
     let source: Limit["source"] = "stated";
     if (resetsAt && resetsAt.getTime() - now.getTime() <= JUST_RESET_WAIT_MS) {
@@ -422,10 +594,17 @@ export interface UtilisationDefer {
 }
 type Defer = { estimate: number; in_flight: number; spent: number; capacity: number } | UtilisationDefer;
 /** `cause` and `defer` only on a launch the window plan moved (spec 306 AC-1). */
-type FallbackNote = { kind: "quota-fallback"; from: string; key: string; cause?: "window"; defer?: Defer };
+export interface OpenAIForecast {
+  model: string;
+  read_at: string;
+  estimate: number;
+  windows: { duration: number; usedPercent: number; rate: number; projection: number; resetsAt: number }[];
+  selected_reset: string;
+}
+type FallbackNote = { kind: "quota-fallback"; from: string; key: string; cause?: "window"; defer?: Defer; openai?: OpenAIForecast };
 export type LaunchDecision =
   | { kind: "run"; model: string; harness: Harness; note?: FallbackNote }
-  | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: Defer };
+  | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: Defer; openai?: OpenAIForecast };
 /** Spec 370 AC-6: not a quota failure; no run, no in-flight entry, no deferral key, no event. */
 export type HoldDecision = { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold | UtilisationHold };
 
@@ -515,7 +694,7 @@ function decideUtilisation(book: Book, cu: ClaudeUsage, req: LaunchRequest, para
   return null;
 }
 
-function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
+function decideBase(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
   let model = req.model;
   let harness = req.harness;
   let note: FallbackNote | undefined;
@@ -572,6 +751,57 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
     }
   }
   return note ? { kind: "run", model, harness, note } : { kind: "run", model, harness };
+}
+
+function forecastOpenAI(book: Book, req: LaunchRequest, model: string, params: QuotaParams, now: Date): OpenAIForecast | null {
+  const state = book.openai_usage;
+  if (!params.planWindows || !openAIUsable(state, now) || !state?.reading || !model.startsWith('openai/')) return null;
+  const costs = book.costs[`${req.stage}|${model}`];
+  if (!costs?.length) return null;
+  const estimate = highest(costs);
+  if (!(estimate > 0) || !Number.isFinite(estimate)) return null;
+  const windows: OpenAIForecast['windows'] = [];
+  if (OPENAI_WINDOWS.some(k => state.reading![k].usedPercent >= 100)) return null;
+  for (const key of OPENAI_WINDOWS) {
+    const w = state.reading[key], rate = openAIRate(state, w.windowDurationMins, model, now);
+    if (rate === null) continue;
+    const projection = w.usedPercent + rate * estimate;
+    if (projection > 100) windows.push({ duration: w.windowDurationMins, usedPercent: w.usedPercent, rate, projection, resetsAt: w.resetsAt });
+  }
+  return windows.length ? { model, read_at: state.reading.at, estimate, windows, selected_reset: new Date(Math.max(...windows.map(w => w.resetsAt)) * 1000).toISOString() } : null;
+}
+
+/** Try routes in copies: speculative Claude deferrals and OpenAI forecast limits never reach the book. */
+function routingView(book: Book): Book {
+  return { ...book, limits: { ...book.limits }, window: book.window ? { ...book.window, deferred: book.window.deferred ? [...book.window.deferred] : undefined } : null, ...(book.claude_usage ? { claude_usage: structuredClone(book.claude_usage) } : {}) };
+}
+function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
+  let view = routingView(book);
+  let out = decideBase(view, req, params, now);
+  const forecast = out.kind === 'run' && out.harness === 'pi' ? forecastOpenAI(book, req, out.model, params, now) : null;
+  if (forecast) {
+    view = routingView(book);
+    view.limits['pi:openai'] = { key: 'pi:openai', scope: 'unknown', source: 'stated', reason: 'forecast', resets_at: forecast.selected_reset, hit_at: now.toISOString(), run_id: '' };
+    const from = req.model;
+    out = decideBase(view, req, params, now);
+    if (out.kind === 'wait') out = { ...out, key: 'pi:openai', openai: { ...forecast, selected_reset: out.until }, reason: `OpenAI usage forecast exceeds 100% until ${out.until}` };
+    else out = { ...out, note: { kind: 'quota-fallback', from, key: 'pi:openai', cause: 'window', openai: forecast } };
+  }
+  if (book.window && view.window) book.window.deferred = view.window.deferred;
+  if (view.claude_usage) book.claude_usage = view.claude_usage;
+  return out;
+}
+
+/** Side-effect-free reachability probe, deliberately ignoring stale OpenAI limits and projections. */
+async function openAICandidateReachable(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date): Promise<boolean> {
+  if (req.harness === 'pi' && req.model.startsWith('openai/')) return true;
+  if (!req.fallback?.startsWith('openai/')) return false;
+  const view = routingView(await readBook(paths));
+  await seed(paths, view);
+  delete view.openai_usage;
+  for (const key of Object.keys(view.limits)) if (key === 'pi' || key.startsWith('pi:openai')) delete view.limits[key];
+  const candidate = decideBase(view, req, params, now);
+  return candidate.kind === 'run' && candidate.harness === 'pi' && candidate.model.startsWith('openai/');
 }
 
 /**
@@ -704,10 +934,22 @@ export async function admitPinnedRun(paths: StatePaths, req: LaunchRequest & { p
   }, log, { sessionWindowMs: params.sessionWindowMs });
 }
 
+export async function refreshOpenAIForLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, context: OpenAIContext = {}): Promise<boolean> {
+  try {
+    if (await openAICandidateReachable(paths, req, params, now)) {
+      await refreshOpenAIUsage(paths, { ...context, now: context.now ?? (() => now), mode: 'launch' });
+      return true;
+    }
+  } catch { /* Missing source/evidence preserves ordinary routing. */ }
+  return false;
+}
+
 /** AC-6 to AC-9: the launch decision for one stage or agent run. */
-export async function planLaunch(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision>;
-export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision>;
-export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision> {
+export async function planLaunch(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, params: QuotaParams, now: Date, log?: Log, openai?: OpenAIContext): Promise<LaunchDecision | HoldDecision>;
+export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log, openai?: OpenAIContext): Promise<LaunchDecision>;
+export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log, openai: OpenAIContext = {}): Promise<LaunchDecision | HoldDecision> {
+  if (!openai.prepared) await refreshOpenAIForLaunch(paths, req, params, now, { ...openai, log: openai.log ?? log });
+  now = openai.now?.() ?? now;
   const d: LaunchDecision | HoldDecision = await update(paths, now, async (book) => {
     await seed(paths, book);
     await prepareUsage(paths, book, now, undefined, log);
@@ -727,7 +969,7 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
     // Spec 260 AC-9: every launch wait is an event.
     const [kind, name] = [req.what.slice(0, req.what.indexOf(":")), req.what.slice(req.what.indexOf(":") + 1)];
     await record(paths, "quota.deferred", now, {
-      key: d.key, scope: d.scope, resets_at: d.until, stage: req.stage, model: req.model, cause: d.defer ? "window" : "limit", ...(d.defer ?? {}),
+      key: d.key, scope: d.scope, resets_at: d.until, stage: req.stage, model: req.model, cause: d.defer || d.openai ? "window" : "limit", ...(d.defer ?? {}), ...(d.openai ?? {}),
     }, kind === "issue" ? { issue: Number(name) } : { agent: name });
   }
   return d;

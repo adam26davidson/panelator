@@ -1,3 +1,4 @@
+import { unavailableOpenAIReader } from '../../src/quota/openai-reader.ts';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Octokit } from "octokit";
@@ -114,6 +115,7 @@ export async function setup(
   const adapter = scriptedAdapter(results(sha));
   const cfg = { ...loadConfig(defaultConfigPath), repo: "o/r", required_checks: ["test"], state_dir: paths.root };
   const deps: DriverDeps = {
+    openaiReader: unavailableOpenAIReader,
     cfg, paths, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r"),
     notifier: { notify: async (n) => { notifications.push(n); } },
     stages: loadStageDefinitions(join(agentsDir, "stages")), agentsDir, repoDir: pair.repo, binDir: join(pair.root, "bin"),

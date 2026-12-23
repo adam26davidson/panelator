@@ -11,11 +11,11 @@ import {entriesFor,type DriverDeps} from '../chain/driver.ts';
 import type {StandingDefinition,StageDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {runStage,type StageOutcome} from '../runner/run.ts';
-import {retryDecision,afterFallback,promptTooLong,costBoundReached} from '../runner/retry.ts';
+import {retryDecision,afterFallback,promptTooLong,costBoundReached,harnessForModel,rateLimited} from '../runner/retry.ts';
 import {PriorityHold} from '../runner/run.ts';
 import type {PriorityAdmission} from '../service/pipeline-priority.ts';
 import type {PipelinePriority} from '../service/pipeline-priority.ts';
-import {modelLimitFallback,planLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
+import {modelLimitFallback,planLaunch,refreshOpenAIForLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
 import {resolveProfile} from '../profiles/resolve.ts';
 import type {StageInput} from '../stages/prompt.ts';
@@ -62,15 +62,17 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  const pp=d.pipelinePriority,infra=def.input==='infra-health-input';
  if(pp&&(pp.standingHeld(def)||(!infra&&pp.mustHold(null)!==null)||(infra&&pp.known()&&pp.mustHold(null)!==null))){d.log({kind:'priority-hold',agent:def.name});return;}
  const quota=await quotaParams(d.parameters),what=`agent:${def.name}`;
- const launch=await planLaunch(d.paths,{what,stage:def.name,tier:def.tier,harness:def.harness,model:def.model,fallback:def.fallback,independent:def.independent},quota,now,d.log);
+ const openai={reader:d.openaiReader,now:d.now,log:d.log};
+ const launchReq={what,stage:def.name,tier:def.tier,harness:def.harness,model:def.model,fallback:def.fallback,independent:def.independent};
+ const launch=await planLaunch(d.paths,launchReq,quota,now,d.log,openai);
  if(launch.kind==='run')decided.what=what;
  if(launch.kind==='wait') {
-  d.log({kind:launch.defer?'quota-defer':'quota-wait',agent:def.name,model:def.model,key:launch.key,until:launch.until,reason:launch.reason,...launch.defer});
+  d.log({kind:launch.defer||launch.openai?'quota-defer':'quota-wait',agent:def.name,model:def.model,key:launch.key,until:launch.until,reason:launch.reason,...launch.defer,...launch.openai});
   await updateAgentState(d.paths,def.name,s=>({...s,postponed_until:launch.until,summary:`waiting on quota: ${launch.reason}`}));
   return;
  }
  const moved=launch.model!==def.model?{model:launch.model,harness:launch.harness}:null;
- if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key,...(launch.note?.cause==='window'?{cause:'window',...launch.note.defer}:{})});
+ if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key,...(launch.note?.cause==='window'?{cause:'window',...launch.note.defer,...launch.note.openai}:{})});
  let postponedUntil:string|null=null;
  const postpone=async(reason:string,at?:string)=>{postponedUntil=at??await waitAfterLimit(d.paths,def.harness,def.model,d.now());throw new Error(`${reason}; postponed until ${postponedUntil}`);};
  const filer:FilerDeps={paths:d.paths,gh:d.gh,botLogin:d.botLogin,now:d.now,classes:[...d.cfg.labels.feature_classes,...d.cfg.labels.debt_classes],stopsPipelineLabel:d.cfg.labels.stops_pipeline,readMain:(path)=>buildSelectContext(d.repoDir,d.cfg,new Set(),d.botLogin).readSpec(path),notify:(text,key)=>d.notifier.notify({issue:0,gate:'standing',label:`${def.name}:${key??text}`,text}).then(()=>{}),log:d.log};
@@ -113,8 +115,8 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   // Standing agents have no write or GitHub tool, even when a profile normally supplies one.
   const safeProfile=profile?{...profile,tools:['Read','Glob','Grep'],credentials:[]}:null;
   const req={def,input:{} as StageInput,standingInput:{agent:def.name,events:input?{events:received,input}:received,since:state.last_run?.at??null,parameters},issue:0,attempt,worktree,profile:safeProfile,runId,credentials:entriesFor(d.catalogue,def.credentials)};
-  const context={paths:d.paths,adapter:d.adapterFor(def.harness),systemdScope:d.systemdScope,systemdRunBin:d.systemdRunBin,now:d.now,binDir:d.binDir,configPath:d.configPath,cataloguePath:d.cataloguePath,sessionWindowMs:quota.sessionWindowMs};
-  const logLimit=(r:StageOutcome)=>{if(r.limit)d.log({kind:'quota-limit',agent:def.name,run_id:r.runId,key:r.limit.key,scope:r.limit.scope,resets_at:r.limit.resets_at,source:r.limit.source});};
+  const context={paths:d.paths,adapter:d.adapterFor(def.harness),systemdScope:d.systemdScope,systemdRunBin:d.systemdRunBin,now:d.now,binDir:d.binDir,configPath:d.configPath,cataloguePath:d.cataloguePath,sessionWindowMs:quota.sessionWindowMs,openaiReader:d.openaiReader,log:d.log};
+  const logLimit=(r:StageOutcome)=>{if(r.limit)d.log({kind:'quota-limit',agent:def.name,run_id:r.runId,key:r.limit.key,scope:r.limit.scope,resets_at:r.limit.resets_at,source:r.limit.source,...r.limit.openai_report});};
   let ran={harness:moved?.harness??def.harness,model:moved?.model??def.model};
   // Spec 370 AC-2: only the first invocation passes the coordinator; a retry, fallback or repair of a started run finishes under today's rules.
   // The check repeats the early one: an event subscriber is held for the whole episode, infra health only waits for a known unserved stopper (unknown labels do not hold it).
@@ -131,10 +133,21 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   if(!authFailed&&moved) {
    if(afterFallback(def as unknown as StageDefinition,result.judgement).kind==='postpone')await postpone('rate limited (429)');
   } else if(!authFailed) {
+   const retryProbe=(def.independent||def.tier!=='strong')&&def.fallback?{what,stage:def.name,tier:def.tier,harness:harnessForModel(def.fallback),model:def.fallback}:launchReq;
+   const prepared=rateLimited(result.judgement)&&await refreshOpenAIForLaunch(d.paths,retryProbe,quota,d.now(),openai);
    const toModel=modelLimitFallback(await readBook(d.paths),{tier:def.tier,harness:def.harness,model:def.model},quota,d.now());
    const retry=retryDecision(def as unknown as StageDefinition,result.judgement,result.usage.cost_usd??0,d.cfg.retry_cost_limit_usd,toModel);
    if(retry.kind==='fallback') {
-    if(retry.model===toModel)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:toModel,key:result.limit?.key});
+    const candidateReq=def.tier==='strong'&&!def.independent&&def.harness==='claude'?launchReq:{what,stage:def.name,tier:def.tier,harness:retry.harness,model:retry.model};
+    // Only a pi openai/ candidate is gated; a Claude fallback runs at once as before.
+    const gate=retry.harness==='pi'&&retry.model.startsWith('openai/')?await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared}):null;
+    if(gate?.kind==='wait'){
+     d.log({kind:gate.defer||gate.openai?'quota-defer':'quota-wait',agent:def.name,model:retry.model,key:gate.key,until:gate.until,reason:gate.reason,...gate.defer,...gate.openai});
+     await postpone(gate.reason,gate.until);
+     return;
+    }
+    if(gate){retry.model=gate.model;retry.harness=gate.harness;}
+    if(retry.model===toModel||gate?.note?.openai)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:retry.model,key:gate?.note?.key??result.limit?.key,...(gate?.note?.cause==='window'?{cause:'window',...gate.note.defer,...gate.note.openai}:{})});
     await updateAgentState(d.paths,def.name,s=>({...s,running:{run_id:runId+'-fallback',started_at:d.now().toISOString()}}));
     ran={harness:retry.harness,model:retry.model};
     result=await runStage({...context,adapter:d.adapterFor(retry.harness)},{...req,model:retry.model,harness:retry.harness,runId:runId+'-fallback'});
