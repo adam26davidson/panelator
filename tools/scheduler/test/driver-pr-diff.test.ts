@@ -99,6 +99,44 @@ describe("driver: the review is handed the pull request's diff (spec 300)", () =
     expect(diffIn(w)).not.toContain("main moved");
   }, 60_000);
 
+  it("names an unpushed merge when preparation resolves Children appends on a branch holding a merge", async () => {
+    const designPath = "docs/delivery-system-design.md";
+    const original = "# Delivery\n\n## Children\n\n- [spec 100](specs/100/spec.md)\n";
+    const mainBullet = "- [spec 101](specs/101/spec.md)\n";
+    const prBullet = "- [spec 102](specs/102/spec.md)\n";
+    const w = await setup(() => ({ review: [approve] }), undefined, (p, wt) => {
+      commitIn(wt, { "a.txt": "branch\n" }, "branch work");
+      commitIn(p.repo, { "main.txt": "main moved\n" }, "main work");
+      git(p.repo, "push", "-q", "origin", "main");
+      git(wt, "fetch", "-q", "origin");
+      git(wt, "merge", "-q", "--no-ff", "--no-edit", "origin/main");
+      commitIn(wt, { [designPath]: original + prBullet }, "PR Children append");
+      git(wt, "push", "-q", "-u", "origin", "issue-7");
+      commitIn(p.repo, { [designPath]: original + mainBullet }, "main Children append");
+      git(p.repo, "push", "-q", "origin", "main");
+    }, { ...files, [designPath]: original });
+    await run(w, review(w));
+    const input = inputOf(w.paths, "7-review-");
+    const main = git(w.claim.worktree, "rev-parse", "origin/main").trim();
+    const prepared = head(w.claim.worktree);
+    expect(prepared).not.toBe(w.sha);
+    expect(git(w.claim.worktree, "show", "-s", "--format=%P", prepared).trim()).toBe(`${w.sha} ${main}`);
+    expect(input.review_tree).toContain(`Bound PR head (remote PR/CI identity): ${w.sha}`);
+    expect(input.review_tree).toContain(`Review worktree HEAD (readable source): ${prepared}`);
+    expect(input.review_tree).toContain(`Comparison origin/main (whole diff and file list): ${main}`);
+    expect(input.review_tree).toContain(`Preparation made an unpushed merge: origin/main ${main} was merged into the PR head`);
+    expect(input.review_tree).toContain("This merge was not pushed; the worktree was not rebased.");
+    expect(input.review_tree).not.toContain("PR head rebased onto");
+    expect(input.pr).toMatchObject({ head_sha: w.sha });
+    expect(git(w.pair.origin, "rev-parse", "refs/heads/issue-7").trim()).toBe(w.sha);
+    expect(readFileSync(join(w.claim.worktree, designPath), "utf8")).toBe(original + mainBullet + prBullet);
+    expect(input.pr_files).toBe(`M\ta.txt\nM\t${designPath}\n`);
+    expect(diffIn(w)).toBe(git(w.claim.worktree, "diff", `${main}...${prepared}`));
+    expect(diffIn(w)).toContain(`+${prBullet.trim()}`);
+    expect(diffIn(w)).not.toContain(`+${mainBullet.trim()}`);
+    expect(readFileSync(join(runDirOf(w, "7-review-"), "prompt.md"), "utf8")).toContain(input.review_tree!);
+  }, 60_000);
+
   it("gives a plan run neither (AC-5)", async () => {
     const w = await world();
     await run(w, at(w.claim, { stage: "plan" }));

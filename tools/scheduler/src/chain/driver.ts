@@ -1632,11 +1632,17 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       const range = `${reviewMain}...${head}`;
       prFiles = await gitOut(claim.worktree, "diff", "--name-status", range);
       prDiff = await gitOut(claim.worktree, "diff", range);
+      // Preparation can resolve Children conflicts by merging main into a branch that already holds a merge.
+      // beforeRebase records either kind of moved head for rollback, so distinguish the actual operation by its parents.
+      const mergedMain = beforeRebase !== null && !state.resumeSession
+        && (await gitOut(claim.worktree, "show", "-s", "--format=%P", head)).trim() === `${beforeRebase} ${reviewMain}`;
       const preparation = state.resumeSession
         ? "Preparation preserved the already prepared worktree for this resumed session; no new rebase was performed. The named origin/main is this run's current comparison reference, not a claim about the base of an earlier rebase."
-        : beforeRebase !== null
-          ? `Preparation made an unpushed rebase: the worktree is the PR head rebased onto origin/main ${reviewMain}. This rebase was not pushed.`
-          : "Preparation left HEAD unchanged; it did not move HEAD by rebasing.";
+        : mergedMain
+          ? `Preparation made an unpushed merge: origin/main ${reviewMain} was merged into the PR head, preserving its existing history. This merge was not pushed; the worktree was not rebased.`
+          : beforeRebase !== null
+            ? `Preparation made an unpushed rebase: the worktree is the PR head rebased onto origin/main ${reviewMain}. This rebase was not pushed.`
+            : "Preparation left HEAD unchanged; it did not move HEAD by rebasing.";
       reviewTree = [
         "Review tree context:",
         `Bound PR head (remote PR/CI identity): ${state.pr.head_sha}`,
