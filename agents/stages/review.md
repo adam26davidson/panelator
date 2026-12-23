@@ -119,6 +119,10 @@ A verified line may end with the maintainer's reply comment as it stands on the 
 the maintainer edited it after posting. A quote under a verified id is the maintainer's
 answer when it appears in that line's answer or in that reply. A line whose note says the
 reply's current text is not shown can be checked only against its answer.
+A line marked `(asked on #<n>; named in this issue's body)` is an answer the maintainer gave on another
+issue, which the scheduler verified because this issue's body names it and the maintainer's reply still stands
+there; it authorizes only what that answer decides, so the diff must carry that answer out and nothing wider.
+A `NOT verified` line with a reason in parentheses is no citation.
 
 Every finding must cite an acceptance criterion (AC-n) or a repository rule (rule:<where>)
 and give a concrete failure scenario with file and line. A numbered criterion of the review

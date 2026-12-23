@@ -739,6 +739,33 @@ describe("renderPrompt", () => {
       try { expect(read(n), n).not.toContain("{{earlier_answers}}"); } catch (e) { if ((e as { code?: string }).code === "ENOENT") continue; throw e; }
     }
   });
+  it("spec 395 AC-6, AC-7: named_answers renders (none) or its text, in the four asking prompts only, with the paragraph; review and question-check say what a named line is", () => {
+    const read = (n: string) => readFileSync(join(agentsDir, "stages", `${n}.md`), "utf8");
+    expect(renderPrompt("{{named_answers}}", input)).toBe("(none)");
+    expect(renderPrompt("{{named_answers}}", { ...input, named_answers: "#101 (technical, answered t, asked on #447): Question: Where? Answer: Local" })).toBe("#101 (technical, answered t, asked on #447): Question: Where? Answer: Local");
+    const line = "Answers the maintainer gave on another issue that this issue's body names, if any: {{named_answers}}";
+    for (const n of ["spec", "design", "plan", "implement"]) {
+      const t = read(n);
+      expect(t, n).toContain(`Answers the maintainer gave to earlier questions on this issue, if any: {{earlier_answers}}\n${line}\n`);
+      expect(t.match(/\{\{named_answers\}\}/g), n).toHaveLength(1);
+      expect(t, n).toMatch(/without `NOT verified` is a maintainer answer\s+the scheduler verifies for this issue[^]*cites it and asks no new question/);
+      expect(t, n).toContain("(maintainer answer, question #<id>)");
+      expect(t, n).toMatch(/recorded in the spec and planned for the implementation PR[^]*chain's own product answer/);
+      expect(t, n).toMatch(/authorizes nothing beyond\s+what it says, and any further change to a recorded maintainer decision is still a question/);
+      expect(t, n).toMatch(/marked\s+`NOT verified` is no answer, and a change that needs it is asked as a question/);
+      expect(renderPrompt(t, { ...input, named_answers: "NAMED-TEXT" }), n).toContain("NAMED-TEXT");
+      expect(renderPrompt(t, { ...input, named_answers: undefined }), n).toContain("names, if any: (none)");
+    }
+    for (const n of ["fix", "review", "verify", "question-check"]) {
+      try { expect(read(n), n).not.toContain("{{named_answers}}"); } catch (e) { if ((e as { code?: string }).code === "ENOENT") continue; throw e; }
+    }
+    const review = read("review");
+    expect(review).toMatch(/`\(asked on #<n>; named in this issue's body\)` is an answer the maintainer gave on another\s+issue, which the scheduler verified because this issue's body names it and the maintainer's reply still stands\s+there; it authorizes only what that answer decides, so the diff must carry that answer out and nothing wider/);
+    expect(review).toContain("A `NOT verified` line with a reason in parentheses is no citation.");
+    const qc = read("question-check");
+    expect(qc).toMatch(/also holds answers given on another issue that this issue's body names, marked\s+`\(asked on #<n>; named in this issue's body\)`; being named carries the answer and no broader authority[^]*\{\{answered_questions\}\}/);
+    expect(qc).toMatch(/also holds reports given on another issue that this issue's body\s+names[^]*being named carries the report and no broader authority[^]*\{\{reported_actions\}\}/);
+  });
   it("throws on an unknown placeholder", () => {
     expect(() => renderPrompt("{{nope}}", input)).toThrow(/unknown placeholder/);
   });

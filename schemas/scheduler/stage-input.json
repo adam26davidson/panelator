@@ -114,6 +114,9 @@
     "earlier_answers": {
       "type": "string"
     },
+    "named_answers": {
+      "type": "string"
+    },
     "resume_tree": {
       "type": "string"
     },

@@ -679,6 +679,21 @@ describe("driver: recorded answers in a fix (spec 006 AC-18)", () => {
         expect(r.claim.state.pendingFixInput).toContain("docs/decisions/0001-store.md: outside plan file scope");
       }
     }
+    // Spec 395 AC-3: an answer logged on another issue that the body names stays in scope while the maintainer's reply stands.
+    for (const missing of [false, true]) {
+      let wt = "";
+      const { deps, claim, paths, sha } = await setup(() => ({ fix: [(run: StageRun) => adr(run.worktree)] }),
+        (sha) => ghRoutes(sha, { issueBody: "Record it: question #555 on issue #447", replyComments: { 600: { body: "use a", missing } }, prs: { 9: { head: () => head(wt) } } }), (_p, w) => { wt = w; }, files);
+      await appendQuestionLog(paths, { issue: 447, at: "2026-10-20T00:00:00Z", event: "answered", asking_stage: "review", question_comment_id: 555, reply_comment_id: 600, answer: "use a" });
+      const c = at(claim, { stage: "fix", plan: plan as never, pr: { number: 9, head_sha: sha }, pendingFixInput: "Address the review." });
+      await writeClaim(paths, c);
+      const r = await step(deps, c);
+      if (!missing) expect(r.claim.state.stage).toBe("verify");
+      else {
+        expect(r.claim.state.stage).toBe("fix");
+        expect(r.claim.state.pendingFixInput).toContain("docs/decisions/0001-store.md: outside plan file scope");
+      }
+    }
   }, 60_000);
 });
 describe("driver: the chain keeps its work (spec 015)", () => {
