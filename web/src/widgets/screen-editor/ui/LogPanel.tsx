@@ -36,6 +36,22 @@ function withDays(entries: Exclude<Row, { kind: "day" }>[]): Row[] {
   return out;
 }
 
+/** Keys that follow a row's content, so that a row keeps its element when older rows drop off the top (AC-7). */
+function keysOf(rows: Row[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map((r) => {
+    const base = `${r.kind}:${r.at}:${r.kind === "line" ? `${r.level}:${r.text}` : ""}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  });
+}
+
+/** Changes with every entry that arrives, also when the list is full and its length stays. */
+function signatureOf(keys: string[]): string {
+  return `${keys.length}|${keys[0] ?? ""}|${keys[keys.length - 1] ?? ""}`;
+}
+
 const LEVEL: Record<Level, string> = {
   debug: "text-muted",
   info: "text-text",
@@ -44,7 +60,7 @@ const LEVEL: Record<Level, string> = {
 };
 
 /** Keeps a list at its end while it is there, and otherwise where the reader left it (AC-7). */
-function useFollowEnd(count: number) {
+function useFollowEnd(signature: string) {
   const list = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const [away, setAway] = useState(false);
@@ -57,7 +73,7 @@ function useFollowEnd(count: number) {
     }
     if (stuck.current) el.scrollTop = el.scrollHeight;
     else setAway(true);
-  }, [count]);
+  }, [signature]);
   const onScroll = () => {
     const el = list.current;
     if (!el) return;
@@ -92,10 +108,12 @@ const GROUP = { role: "group" } as const;
 function Lines({
   name,
   rows,
+  keys,
   follow,
 }: {
   name: string;
   rows: Row[];
+  keys: string[];
   follow: { list: RefObject<HTMLDivElement | null>; onScroll: () => void };
 }) {
   return (
@@ -110,7 +128,7 @@ function Lines({
     >
       <ol className="m-[0px] flex list-none flex-col gap-1 p-[0px] font-mono text-sm">
         {rows.map((r, i) => {
-          const key = `${i}`;
+          const key = keys[i] as string;
           if (r.kind === "day") return <Rule key={key}>{day(r.at)}</Rule>;
           if (r.kind === "restart") return <Rule key={key}>{`Preview started again, ${clock(r.at)}`}</Rule>;
           return (
@@ -164,14 +182,15 @@ function Unread({ failure }: { failure: { code: string; message: string } }) {
 
 function PreviewSource({ id, entries }: { id: string; entries: readonly PreviewEntry[] }) {
   const rows = withDays(entries.map((e) => (e.kind === "line" ? e : { kind: "restart" as const, at: e.at })));
-  const follow = useFollowEnd(rows.length);
+  const keys = keysOf(rows);
+  const follow = useFollowEnd(signatureOf(keys));
   const lines = entries.some((e) => e.kind === "line");
   return (
     <section aria-labelledby={`${id}-preview`} className="flex min-w-[0px] flex-col gap-2">
       <SourceHead id={`${id}-preview`} name="Preview" away={follow.away} onNewest={follow.toEnd} />
       <Note>What the widget wrote in this page's preview.</Note>
       {!lines && <Note>This widget has written no line in the preview.</Note>}
-      {entries.length > 0 && <Lines name={`Preview lines of ${id}`} rows={rows} follow={follow} />}
+      {entries.length > 0 && <Lines name={`Preview lines of ${id}`} rows={rows} keys={keys} follow={follow} />}
     </section>
   );
 }
@@ -210,7 +229,8 @@ function BoardSource({
     .filter((l) => l.placement === id && !(Date.parse(l.received_at) < since))
     .map((l) => ({ kind: "line", level: l.level, at: Date.parse(l.received_at), text: l.text }));
   const rows = withDays(lines as Exclude<Row, { kind: "day" }>[]);
-  const follow = useFollowEnd(rows.length);
+  const keys = keysOf(rows);
+  const follow = useFollowEnd(signatureOf(keys));
   const error: WidgetErrorReport | undefined = reports?.errors.find((e) => e.placement === id);
   const head = (
     <SourceHead id={`${id}-board`} name="Board" away={follow.away && lines.length > 0} onNewest={follow.toEnd} />
@@ -240,7 +260,7 @@ function BoardSource({
         {lines.length === 0 ? (
           <Note>This widget has written no line since the screen was applied.</Note>
         ) : (
-          <Lines name={`Board lines of ${id}`} rows={rows} follow={follow} />
+          <Lines name={`Board lines of ${id}`} rows={rows} keys={keys} follow={follow} />
         )}
       </>
     );
