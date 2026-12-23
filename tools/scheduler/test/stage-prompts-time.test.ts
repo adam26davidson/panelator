@@ -11,6 +11,17 @@ describe("implement and fix prompts (spec 245 AC-8)", () => {
       expect(body).toContain("Stop every background process you started");
       expect(body).toContain("the run ends five minutes after your last turn, whatever is still running.");
     });
+    it(`${stage}.md names board runs that outlast the run (spec 406 AC-10)`, () => {
+      const body = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents", "stages", `${stage}.md`), "utf8").replace(/\s+/g, " ");
+      expect(body).toContain("**Board runs that outlast the run.**");
+      const para = body.slice(body.indexOf("**Board runs that outlast the run.** When")).split("**The correction track")[0]!;
+      expect(para).toContain("dispatch none of them and wait for none of them");
+      expect(para).toContain("`\"board_runs\"");
+      expect(para).toContain("beside the head");
+      expect(para).toContain("a run that records such conclusions commits only the record");
+      expect(body).toMatch(/"head_sha": "<40 hex>",.*"board_runs": \[\.\.\.\]/);
+      expect(body.indexOf("**Time and waiting.**")).toBeLessThan(body.indexOf("**Board runs that outlast the run.** When"));
+    });
   }
 });
 
