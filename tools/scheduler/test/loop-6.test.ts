@@ -310,6 +310,94 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     await log.release("chain:7", h.s);
   }, 30_000);
 
+  describe("a wait on issues (spec 390 AC-4)", () => {
+    /** Issue 7 waits for `named`; `reads` is what GET /issues/n gives for a closed one (state and labels), absent ones are 404. */
+    const waitWorld = async (open: number[], reads: Record<number, string[] | null>) => {
+      const reqs: number[] = [];
+      const readRoute: Route = {
+        method: "GET", path: /^\/repos\/o\/r\/issues\/(\d+)$/,
+        reply: (m) => {
+          const n = Number(m[1]);
+          if (n === 7) return { body: { ...issue(7, ["validated", "class:product", "in-progress"]) } };
+          reqs.push(n);
+          const labels = reads[n];
+          if (labels === undefined || labels === null) return { status: 404, body: { message: "Not Found" } };
+          return { body: { number: n, user: { login: "x" }, state: "closed", labels: labels.map((name) => ({ name })), closed_at: "2026-10-12T00:00:00Z" } };
+        },
+      };
+      const log = grantLog();
+      const h = await setup([readRoute, ...routes([waiting(["validated", "class:product", "in-progress"]), ...open.map((n) => issue(n, ["other"]))])], 1, log.drive);
+      return { h, reqs, log };
+    };
+    const issuesBlock = async (h: Harness, issues: number[]) => {
+      const { pr: _pr, ...rec }: BlockedRecord = { issue: 7, state: blockedState(), worktree: join(h.pair.worktrees, "issue-7"), since: "2026-10-12T11:00:00Z", condition: { kind: "issues", issues, main_sha: mainHead(h) }, pr: { number: 1, head_sha: "f".repeat(40) }, last_check: null };
+      await writeBlocked(h.paths, rec);
+    };
+    const ended = (h: Harness) => {
+      const db = openIndex(h.paths);
+      const rows = db.prepare("SELECT payload FROM events WHERE issue = 7 AND kind = 'block.ended'").all() as { payload: string }[];
+      db.close();
+      return rows.map((r) => JSON.parse(r.payload));
+    };
+
+    it("a named issue in the open listing keeps the wait and the record is not rewritten", async () => {
+      const { h, reqs } = await waitWorld([21], { 22: [] });
+      await issuesBlock(h, [21, 22]);
+      const before = readFileSync(join(h.paths.blocked, "7.json"), "utf8");
+      await h.s.tick();
+      expect(readFileSync(join(h.paths.blocked, "7.json"), "utf8")).toBe(before);
+      expect(reqs).toEqual([22]);
+      expect(await readClaim(h.paths, 7)).toBeNull();
+    }, 30_000);
+
+    it("ends when every named issue is closed without abandoned, and the claim holds exactly unblocked", async () => {
+      const { h, log } = await waitWorld([], { 21: ["done"], 22: [] });
+      await issuesBlock(h, [21, 22]);
+      const t = await h.s.tick();
+      await settled(h.s, 1);
+      expect(t.claimed).toContain(7);
+      expect((await readClaim(h.paths, 7))!.pendingEvent).toStrictEqual({ type: "unblocked", main_sha: mainHead(h) });
+      expect(ended(h)).toStrictEqual([{ kind: "issues", main_sha: mainHead(h) }]);
+      expect(await listBlocked(h.paths)).toEqual([]);
+      await log.release("chain:7", h.s);
+    }, 30_000);
+
+    it("ends at once with by abandoned when one is closed as abandoned while another is open", async () => {
+      const { h, log } = await waitWorld([21], { 22: ["abandoned"] });
+      await issuesBlock(h, [21, 22]);
+      await h.s.tick();
+      await settled(h.s, 1);
+      expect((await readClaim(h.paths, 7))!.pendingEvent).toStrictEqual({ type: "unblocked", main_sha: mainHead(h), by: "abandoned", abandoned: [22] });
+      expect(serviceRecords(h.paths).find((r) => r.kind === "unblocked")).toMatchObject({ issue: 7, by: "abandoned", abandoned: [22] });
+      expect(serviceRecords(h.paths).find((r) => r.kind === "block-ended")).toMatchObject({ by: "abandoned", abandoned: [22] });
+      expect(ended(h)).toStrictEqual([{ kind: "issues", main_sha: mainHead(h), by: "abandoned", abandoned: [22] }]);
+      await log.release("chain:7", h.s);
+    }, 30_000);
+
+    it("an issue read as null is logged blocked-issue-unknown and counts as done", async () => {
+      const { h, log } = await waitWorld([], {});
+      await issuesBlock(h, [31]);
+      await h.s.tick();
+      await settled(h.s, 1);
+      expect(serviceRecords(h.paths).find((r) => r.kind === "blocked-issue-unknown")).toMatchObject({ issue: 7, waits_for: 31 });
+      expect((await readClaim(h.paths, 7))!.pendingEvent).toStrictEqual({ type: "unblocked", main_sha: mainHead(h) });
+      await log.release("chain:7", h.s);
+    }, 30_000);
+
+    it("a tick whose listing fails reads no issue and leaves the record unchanged", async () => {
+      const { h, reqs } = await waitWorld([], { 21: [] });
+      await issuesBlock(h, [21]);
+      const before = readFileSync(join(h.paths.blocked, "7.json"), "utf8");
+      h.allowErrors(/./);
+      const failList: Route = { method: "GET", path: /^\/repos\/o\/r\/issues$/, reply: () => ({ status: 500, body: { message: "boom" } }) };
+      h.gh.routes.unshift(failList);
+      await h.s.tick();
+      expect(reqs).toEqual([]);
+      expect(readFileSync(join(h.paths.blocked, "7.json"), "utf8")).toBe(before);
+      expect(await readClaim(h.paths, 7)).toBeNull();
+    }, 30_000);
+  });
+
   it("spec 229 AC-3, AC-4: the end is recorded while the slot is held, the claim when it frees, with one block.ended", async () => {
     const log = grantLog();
     const h = await setup(routes([waiting(["validated", "class:product", "in-progress"]), issue(8, ["validated", "class:product", "priority"])]), 1, log.drive);
