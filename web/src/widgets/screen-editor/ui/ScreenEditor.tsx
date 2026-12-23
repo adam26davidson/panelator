@@ -1,11 +1,13 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { draftTotals, useAssets } from "@/entities/asset";
 import { screenScene, useDraftStore } from "@/entities/screen";
 import { MODULE_TABLE } from "@/entities/widget";
 import { configKey, splitProblems } from "@/features/save-apply";
-import type { AppliedScreen, Panel, WidgetManifest } from "@/shared/api";
+import type { AppliedScreen, Asset, Panel, WidgetManifest } from "@/shared/api";
 import { Button, Dot, type LedPanelHandle, type Look, Message, Segmented, useLook } from "@/shared/ui";
 import type { ZoneState } from "../model/boardEnvironment";
-import { usePreview } from "../model/usePreview";
+import { imageKeysOf } from "../model/images";
+import { type PreviewImagesInput, usePreview } from "../model/usePreview";
 import { AddControl } from "./AddControl";
 import { Inspector } from "./Inspector";
 import { Layers } from "./Layers";
@@ -66,7 +68,16 @@ export function ScreenEditor({
   startAddOpen = false,
   initialLook,
   zone,
+  board,
+  chooser,
+  loadFrames,
 }: {
+  /** The board's id: the images and the pickers' chooser are the board's (spec 379). */
+  board: string;
+  /** The chooser's body, the board's library without delete; a widget imports no widget, so the page gives it. */
+  chooser: (onChoose: (asset: Asset) => void) => ReactNode;
+  /** The frames request; stories give their own. */
+  loadFrames?: PreviewImagesInput["load"];
   catalogue: WidgetManifest[];
   applied: AppliedScreen | null;
   boardPanel: Panel;
@@ -93,11 +104,35 @@ export function ScreenEditor({
 
   const showing = view === "applied" && applied ? applied.config : draft?.config;
   const editable = view === "draft";
-  const { error, again } = usePreview(
+  const imageKeys = useMemo(() => imageKeysOf(catalogue), [catalogue]);
+  const hasImages = [...(draft?.config.placements ?? []), ...(showing?.placements ?? [])].some(
+    (p) => imageKeys(p).length > 0,
+  );
+  const assets = useAssets(board, hasImages);
+  const { error, again, notes, imageError } = usePreview(
     showing ?? { panel: boardPanel, placements: [] },
     handle,
     preview && showing !== undefined,
     zone,
+    hasImages ? { board, catalogue, list: assets.data, ...(loadFrames ? { load: loadFrames } : {}) } : undefined,
+  );
+  // Each note is said once per placement and note, not on every rebuild (AC-15).
+  const noted = useRef(new Set<string>());
+  useEffect(() => {
+    const fresh: string[] = [];
+    for (const [id, note] of Object.entries(notes)) {
+      const k = `${id}:${note}`;
+      if (noted.current.has(k)) continue;
+      noted.current.add(k);
+      fresh.push(`${id}: ${note}.`);
+    }
+    if (fresh.length > 0) say(fresh.join(" "));
+    for (const k of [...noted.current])
+      if (!Object.entries(notes).some(([id, note]) => `${id}:${note}` === k)) noted.current.delete(k);
+  }, [notes]);
+  const totals = useMemo(
+    () => draftTotals(draft?.config.placements ?? [], imageKeys, assets.data),
+    [draft, imageKeys, assets.data],
   );
   const missing = useMemo(() => new Set(showing ? screenScene(showing, MODULE_TABLE).missing : []), [showing]);
   if (!draft || !showing) return null;
@@ -185,6 +220,7 @@ export function ScreenEditor({
           handle={handle}
           onSupport={setSupport}
           say={say}
+          notes={notes}
         />
         <p id={captionId} className="text-sm text-muted">
           {showing.panel.width} × {showing.panel.height} LEDs.
@@ -198,6 +234,23 @@ export function ScreenEditor({
             <p className="text-sm font-semibold">What the engine reported</p>
             <pre className="overflow-x-auto rounded-sm bg-surface p-2 font-mono text-sm whitespace-pre-wrap">
               {error}
+            </pre>
+            <div>
+              <Button variant="secondary" onClick={again}>
+                Run again
+              </Button>
+            </div>
+          </div>
+        )}
+        {imageError && (
+          <div role="alert" className="flex flex-col gap-2 rounded-md border-(length:--line) border-danger p-4">
+            <p className="font-semibold text-danger">An image could not be loaded</p>
+            <p className="text-sm">
+              The rest of the screen runs. {imageError.placements.join(", ")} is shown without its image.
+            </p>
+            <p className="text-sm font-semibold">What the backend reported</p>
+            <pre className="overflow-x-auto rounded-sm bg-surface p-2 font-mono text-sm whitespace-pre-wrap">
+              {imageError.message}
             </pre>
             <div>
               <Button variant="secondary" onClick={again}>
@@ -235,6 +288,7 @@ export function ScreenEditor({
             configProblems={configProblems}
             readOnlyView={!editable}
             say={say}
+            images={{ board, boardName, totals, chooser }}
           />
         </div>
       </div>

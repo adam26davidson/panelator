@@ -2,7 +2,7 @@ import { type RefObject, useCallback, useRef } from "react";
 import { canResize, drawOrder, useDraftStore } from "@/entities/screen";
 import { manifestFor } from "@/entities/widget";
 import type { Placement, WidgetManifest } from "@/shared/api";
-import { LedPanel, type LedPanelHandle, type Look } from "@/shared/ui";
+import { Dot, LedPanel, type LedPanelHandle, type Look } from "@/shared/ui";
 import { onHandle, topmostAt } from "../model/geometry";
 
 /** The tap size token (`--size-tap`), read from the stylesheet so the handle's hit area is the design's 44px. */
@@ -38,6 +38,7 @@ export function PanelEditor({
   id,
   onSupport,
   say,
+  notes = {},
 }: {
   panel: { width: number; height: number };
   placements: Placement[];
@@ -52,6 +53,8 @@ export function PanelEditor({
   id: string;
   onSupport: (s: { scale: number; reason: string | null }) => void;
   say: (text: string) => void;
+  /** AC-15's note on a placement's outline while its image is not ready. */
+  notes?: Record<string, "loading image" | "image failed">;
 }) {
   const store = useDraftStore;
   const scaleRef = useRef(1);
@@ -204,6 +207,22 @@ export function PanelEditor({
                 style={outline(p, scale)}
               >
                 <span className="rounded-sm bg-surface px-2 text-sm font-semibold text-text">no preview</span>
+              </div>
+            ))}
+          {placements
+            .filter((p) => notes[p.id] !== undefined)
+            .map((p) => (
+              <div
+                key={`n-${p.id}`}
+                aria-hidden="true"
+                data-note={p.id}
+                className="pointer-events-none absolute flex items-center justify-center"
+                style={outline(p, scale)}
+              >
+                <span className="inline-flex items-center gap-2 rounded-sm bg-surface px-2 text-sm font-semibold whitespace-nowrap text-text">
+                  <Dot look={notes[p.id] === "image failed" ? "danger" : "ring"} />
+                  {notes[p.id]}
+                </span>
               </div>
             ))}
           {editable &&

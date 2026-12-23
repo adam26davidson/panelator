@@ -18,6 +18,8 @@ export interface ImageContext {
   totals: { bytes: number; names: number };
   /** The chooser's body: the library without delete, given what to do when an image is chosen. */
   chooser: (onChoose: (asset: Asset) => void) => ReactNode;
+  /** Said in the editor's status region when an image is chosen. */
+  announce?: (text: string) => void;
 }
 
 const FITS: [Fit, string][] = [
@@ -74,6 +76,7 @@ export function ImageField({
   };
   const choose = (asset: Asset) => {
     onChange({ ...config, [name]: { asset: asset.id, fit } });
+    ctx.announce?.(`${asset.name} chosen for ${label}.`);
     setOpen(false);
     queueMicrotask(() => opener.current?.focus());
   };

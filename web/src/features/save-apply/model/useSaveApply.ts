@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { invalidateAssets } from "@/entities/asset";
 import { useApplyScreen, useDraftStore, useSaveScreen } from "@/entities/screen";
 import type { ApplyResult, Problem, Screen } from "@/shared/api";
 import { ApiFailure, apiRequest } from "@/shared/lib";
@@ -127,6 +128,8 @@ export function useSaveApply({
       try {
         const result = await applyMutation.mutateAsync({ id: draft.screenId, request: { revision: draft.revision } });
         useDraftStore.getState().setProblems([]);
+        // The library marks the image on the screen now, and its budget counts it (spec 379 AC-2).
+        void invalidateAssets(client, board);
         setMessage(result.pushed ? { kind: "sent", at: result.applied_at } : { kind: "offline" });
         latest.current.onApplied?.(result);
       } catch (error) {
