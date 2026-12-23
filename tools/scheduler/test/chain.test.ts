@@ -3442,6 +3442,33 @@ describe("spec 387: a draft PR is made ready, not polled or rescued", () => {
   });
 });
 
+describe("chain: a checked waiting plan (spec 391)", () => {
+  const result = { verdict: "waiting" as const, waits_for: [5], reason: "needs #5's type", findings: [] };
+  const wait = { issues: [5], dropped: [], main_sha: "c".repeat(40) };
+  for (const waits of [0, MAX_WAITS - 1, MAX_WAITS]) {
+    it(`settles then delegates to blockOnIssues at waits=${waits}`, () => {
+      const state = at("plan", { waits, fixes: 2, specAnswers: 1, replans: 1, rescueRun: true, rescueFirstRun: true,
+        answer: "use the type", answerQuestionId: 12, answerQuestionIds: [12], answerKind: "technical", recordIds: [12], recordKind: "technical",
+        decidedQuestion: q, decideInput: "choose", blocked: { on: null, since: null, check: null, main_sha: null, blocks: 2 } });
+      const settled = { ...state, rescueRun: false, rescueFirstRun: false, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
+        recordIds: [], recordKind: null, decideInput: null, decidedQuestion: null };
+      expect(transition(state, { type: "stage_ok", stage: "plan", result, wait })).toEqual(blockOnIssues(settled, "plan", { ...wait, reason: result.reason }));
+    });
+  }
+  it("preserves checked exclusions in the existing helper's reason", () => {
+    const dropped = [{ issue: 1, class: "unknown" as const }, { issue: 2, class: "done" as const }, { issue: 3, class: "self" as const }];
+    const reason = `${result.reason} Not waited for: #1 is not an issue; #2 is already done; #3 is this issue.`;
+    const state = at("plan");
+    const step = transition(state, { type: "stage_ok", stage: "plan", result, wait: { ...wait, dropped } });
+    expect(step).toEqual(blockOnIssues(state, "plan", { ...wait, reason }));
+    expect(step.state.plan).toBeNull();
+    expect(types(step.actions)).toEqual(["comment", "block"]);
+  });
+  it("refuses an unchecked waiting result rather than running gates on it", () => {
+    expect(() => transition(at("plan"), { type: "stage_ok", stage: "plan", result })).toThrow("checked wait");
+  });
+});
+
 describe("chain: a wait on other issues (spec 390)", () => {
   const sha = "c".repeat(40);
   const wait = { issues: [9, 5, 9], main_sha: sha, reason: "needs #5 first" };
