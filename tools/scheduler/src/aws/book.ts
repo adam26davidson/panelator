@@ -15,6 +15,8 @@ export interface AwsCost {
   days_elapsed: number;
   days_in_month: number;
   source: "ce";
+  /** The month's cost per service from the last pull, largest first (spec 396); absent from a record written before it. */
+  by_service?: { service: string; usd: number }[];
 }
 
 /** One reservation of `aws/ledger.json` (spec 022 AC-6). */
