@@ -328,12 +328,8 @@ fn member<'a>(value: &'a mut Cbor, name: &str) -> &'a mut Cbor {
         .1
 }
 
-/// Every fixture, in the order of their file names.
-///
-/// # Panics
-/// Never: the fixtures are fixed values of the right shape.
-#[must_use]
-pub fn all() -> Vec<Fixture> {
+/// Screen configs, their pushes and push-specific malformed encodings.
+fn screen_fixtures() -> Vec<Fixture> {
     let mut out = Vec::new();
     for (stem, screen) in screen_configs() {
         out.push(accept_json(
@@ -393,6 +389,16 @@ pub fn all() -> Vec<Fixture> {
             ));
         }
     }
+    out
+}
+
+/// Every fixture, in the order of their file names.
+///
+/// # Panics
+/// Never: the fixtures are fixed values of the right shape.
+#[must_use]
+pub fn all() -> Vec<Fixture> {
+    let mut out = screen_fixtures();
     for (stem, manifest) in manifests() {
         out.push(accept_json(
             &format!("{stem}.json"),

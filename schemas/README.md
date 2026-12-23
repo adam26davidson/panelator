@@ -36,4 +36,3 @@ reordered encodings. Unsupported types in either direction produce a determinist
 exclusion report rather than another codec's rows or rewritten rejection errors. Backend
 children add fixtures and regenerate without firmware exclusions; firmware children extend
 the positive mapping, table handlers and tests when they implement a codec.
-
