@@ -277,7 +277,7 @@ write (AC-8).
   config's `probe` it instead writes in `pn_init`, in this order: an empty
   line; a line holding a tab and a line feed; the 257-byte text of AC-11;
   and one line at each of the four levels; and it draws the number taken.
-- AC-14. **Three scenes**, `abi` `"0.3"`, on a 128 by 64 panel, each with
+- AC-14. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10: the test host's golden list and the conformance profile's list gain the image widget's two scenes, sixteen in all. **Three scenes**, `abi` `"0.3"`, on a 128 by 64 panel, each with
   golden frames in both forms of spec 107 AC-12 and a `log.json`:
 
   | Scene | Placements | Captured ticks |

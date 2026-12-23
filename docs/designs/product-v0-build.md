@@ -305,16 +305,7 @@ changed through the backend's API.
     budget.
   after: specs/375-firmware-fonts-and-host-animations/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md, specs/379-web-assets-and-pickers/spec.md
   class: class:product
-- planned: builtin-image-widget
-  title: Built-in widget: image or gif
-  brief: Milestone 4 (product spec 11, 10, 5.3). The image widget in `widgets/` on the Rust SDK: it shows
-    an asset chosen with the `image-asset` picker, a still image on data change only and a gif at the gif's
-    frame rate up to 30 Hz, with fit choices that need no scaling on the board (the backend transcodes at
-    the placement's size). Manifest, config JSON Schema, size constraints, golden frames, and its module in
-    the firmware image. The spike's image module stays a test module. Its UI design covers the widget with a
-    still and with a gif at its default and minimum sizes.
-  after: specs/376-firmware-assets/spec.md, specs/379-web-assets-and-pickers/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md
-  class: class:product
+- `specs/384-builtin-image-widget/spec.md` (issue #916)
 - planned: hil-text-and-image-screen
   title: End-to-end on the rig: a screen of clock, text and gif, and the load check on built-in widgets
   brief: Milestone 4's proof (product spec 13, 12.1). A HIL test that uploads a gif to a backend on the
@@ -323,7 +314,7 @@ changed through the backend's API.
     more layers, in the interpreter at the published budget. It writes the run up in `dev-logs/` and updates
     `sdk/widget-budget.md` with what the built-in widgets cost. It changes no product behaviour; a defect it
     finds is a finding for the child that owns it.
-  after: builtin-text-widget, builtin-image-widget, firmware-widget-storage-logs-and-overruns, specs/382-web-widget-logs-and-errors/spec.md
+  after: builtin-text-widget, specs/384-builtin-image-widget/spec.md, firmware-widget-storage-logs-and-overruns, specs/382-web-widget-logs-and-errors/spec.md
   class: class:product
 - planned: firmware-release-workflow-and-signing
   title: Firmware: the release workflow builds signed images for the beta and stable channels
