@@ -23,6 +23,7 @@
             "issue.released",
             "merge",
             "merge.refused",
+            "merge.main_update",
             "pr.opened",
             "ci.check",
             "review.result",
@@ -221,6 +222,18 @@
           "cls",
           "at"
         ]
+      },
+      "merge.main_update": {
+        "type": "object", "additionalProperties": false,
+        "required": ["pr", "before", "after", "base", "main_sha", "patch_unchanged"],
+        "properties": {
+          "pr": { "type": "integer", "minimum": 1 },
+          "before": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "after": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "base": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "main_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "patch_unchanged": { "type": "boolean" }
+        }
       },
       "merge.refused": {
         "type": "object",
@@ -875,6 +888,10 @@
     }
   },
   "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "merge.main_update" } }, "required": ["kind"] },
+      "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/merge.main_update" } }, "required": ["issue"] }
+    },
     {
       "$ref": "#/$defs/envelope"
     },

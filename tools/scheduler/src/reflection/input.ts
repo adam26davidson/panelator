@@ -111,6 +111,7 @@ export function timeline(db: DatabaseSync, issue: number) {
     blocks: blocksOf(ev),
     merges: of("merge").map((e) => ({ at: e.at, pr: e.payload.pr ?? null, pr_type: e.payload.pr_type ?? null })),
     merge_refusals: of("merge.refused").map((e) => ({ at: e.at, ...e.payload })),
+    main_updates: of("merge.main_update").map((e) => ({ at: e.at, ...e.payload })),
     runs,
     reviews: of("review.result").map((e) => ({ at: e.at, pr: e.payload.pr ?? null, head_sha: e.payload.head_sha ?? null, verdict: e.payload.verdict, findings: e.payload.findings, security: e.payload.security,
       re_review: e.payload.re_review ?? null, repeated: e.payload.findings_repeated ?? null, introduced: e.payload.findings_introduced ?? null,
@@ -315,7 +316,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       week[r.kind] = (week[r.kind] ?? 0) + 1;
     }
     // Complete and in issue order: no LIMIT and no cap, so a period grown after failed runs drops nothing (AC-5).
-    const numbers = (db.prepare(`SELECT DISTINCT issue FROM events WHERE issue IS NOT NULL AND issue > 0 AND at >= ? AND at < ? AND (kind = 'merge' OR kind = 'merge.refused' OR kind = 'pause.started' OR kind = 'block.started' OR (kind = 'issue.released' AND json_extract(payload, '$.reason') = 'abandoned')) ORDER BY issue`).all(f, t) as { issue: number }[]).map((r) => r.issue);
+    const numbers = (db.prepare(`SELECT DISTINCT issue FROM events WHERE issue IS NOT NULL AND issue > 0 AND at >= ? AND at < ? AND (kind = 'merge' OR kind = 'merge.refused' OR kind = 'merge.main_update' OR kind = 'pause.started' OR kind = 'block.started' OR (kind = 'issue.released' AND json_extract(payload, '$.reason') = 'abandoned')) ORDER BY issue`).all(f, t) as { issue: number }[]).map((r) => r.issue);
     const agents: Record<string, unknown> = {};
     for (const [name, s] of Object.entries(await listAgentStates(d.paths))) agents[name] = { last_run: s.last_run, next_run: s.next_run, paused: s.paused, failures: s.failures };
     const plans = planEvents(db);
