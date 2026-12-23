@@ -191,6 +191,35 @@ test("a clock is added, dragged, resized, configured and applied; the board is s
   expect(problems).toEqual([]);
 });
 
+// Spec 378 AC-19: the budget line, static, after the timezone line, in the draft and in the applied view.
+const BUDGET_COPY =
+  "The preview does not apply the board's per-call time budget, so a widget that is too slow for the board still runs here.";
+
+test("the editor says the preview does not apply the per-call budget, in Draft and in Applied", async ({ page }) => {
+  await mockApi(page);
+  await page.goto("/boards/b1");
+  await page.getByRole("button", { name: "Add clock 0.1.0" }).click();
+  await expect(page.getByRole("application")).toBeVisible();
+  const line = page.locator("[data-budget-line]");
+  await expect(line).toHaveText(BUDGET_COPY);
+  await expect(line).not.toHaveAttribute("role", /.*/);
+  await expect(line).not.toHaveAttribute("aria-live", /.*/);
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByText("Sent to the board")).toBeVisible();
+  for (const view of ["Applied", "Draft"]) {
+    await page.getByRole("radio", { name: view }).click();
+    await expect(page.getByRole("radio", { name: view })).toHaveAttribute("aria-checked", "true");
+    await expect(line).toHaveText(BUDGET_COPY);
+    // It is read after the timezone line.
+    const order = await page.evaluate(() => {
+      const zone = document.querySelector("[data-zone-line]");
+      const budget = document.querySelector("[data-budget-line]");
+      return zone && budget ? zone.compareDocumentPosition(budget) & Node.DOCUMENT_POSITION_FOLLOWING : 0;
+    });
+    expect(order).toBeGreaterThan(0);
+  }
+});
+
 // The LED look and raw pixels (AC-15, AC-23): the shared panel view with one red LED at (1, 1) at scale 8.
 let bundle: Promise<string> | undefined;
 function ledBundle(): Promise<string> {

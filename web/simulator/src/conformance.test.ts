@@ -5,12 +5,22 @@ import { describe, expect, it } from "vitest";
 import { frameSha256, profileUnixMs, runConformance, xorshift32 } from "./conformance.ts";
 import { loadScene, loadSuite, readBytes, suite, widgets } from "./files.ts";
 import { decodePng } from "./png.ts";
+import type { LogLine } from "./scene.ts";
 
 const hex = (c: number[]) => `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 
 describe("golden frames (AC-11)", () => {
   it("states the SHA-256 of each module it runs", () => {
-    for (const f of ["spike-clock.wasm", "spike-scroll.wasm", "spike-image.wasm", "clock.wasm"]) {
+    for (const f of [
+      "spike-clock.wasm",
+      "spike-scroll.wasm",
+      "spike-image.wasm",
+      "clock.wasm",
+      "conf-text.wasm",
+      "conf-motion.wasm",
+      "conf-store.wasm",
+      "conf-log.wasm",
+    ]) {
       console.log(
         `module ${f} sha256 ${createHash("sha256")
           .update(readBytes(join(widgets, f)))
@@ -28,13 +38,27 @@ describe("golden frames (AC-11)", () => {
     "clock-minimum",
     "clock-formats",
     "clock-zones",
+    "conf-fonts",
+    "conf-scroll",
+    "conf-fade",
+    "conf-store-full",
+    "conf-store-oversize",
+    "conf-log-flood",
   ]) {
     it(`scene ${name}: every captured frame equals its golden frame`, async () => {
       const scene = loadScene(name);
       const golden = JSON.parse(readFileSync(join(suite, "golden", name, "frames.json"), "utf8")) as {
         frames: { tick: number; sha256: string }[];
       };
-      const frames = await runConformance(scene, loadSuite(scene));
+      const lines: LogLine[] = [];
+      const frames = await runConformance(scene, loadSuite(scene), { onLog: (l) => lines.push(l) });
+      if (scene.abi === "0.3") {
+        const want = (JSON.parse(readFileSync(join(suite, "golden", name, "log.json"), "utf8")) as { lines: LogLine[] })
+          .lines;
+        const at = lines.findIndex((l, i) => JSON.stringify(l) !== JSON.stringify(want[i]));
+        const first = at >= 0 ? at : lines.length === want.length ? -1 : Math.min(lines.length, want.length);
+        expect(first, `scene ${name}: the first differing log line is index ${first}`).toBe(-1);
+      }
       expect(
         golden.frames.map((f) => f.tick),
         `${name}: frames.json lists the ticks the scene captures`,

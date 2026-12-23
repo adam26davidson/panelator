@@ -7,20 +7,19 @@ describe("the host fonts", () => {
   const abi = readFileSync(resolve(process.cwd(), "..", "docs/widget-abi.md"), "utf8");
   const section = abi.slice(abi.indexOf("## Fonts and text"));
   it("have the ids and cell heights of docs/widget-abi.md", () => {
-    expect(section).toMatch(/font \*\*1\*\* is\s+Spleen 5x8 \(cell height 8\)/);
-    expect(section).toMatch(/font \*\*2\*\* is Spleen 8x16 \(cell height 16\)/);
+    const f1 = /font \*\*1\*\* is\s+Spleen 5x8 \(cell height (\d+)\)/.exec(section);
+    const f2 = /font \*\*2\*\* is Spleen 8x16 \(cell height (\d+)\)/.exec(section);
     const f3 = section.slice(section.indexOf("**Font 3"), section.indexOf("**Font 4"));
     const f4 = section.slice(section.indexOf("**Font 4"), section.indexOf("**What text costs"));
     expect(f3).toMatch(/\*\*Font 3, Unifont\*\* \*\(version 0\.2\)\*/);
-    expect(f3).toMatch(/cell height 16/);
     expect(f4).toMatch(/\*\*Font 4, Unscii-8\*\* \*\(version 0\.2\)\*/);
-    expect(f4).toMatch(/cell height is 8/);
-    expect(HOST_FONTS.map((f) => [f.id, f.cell])).toEqual([
-      [1, 8],
-      [2, 16],
-      [3, 16],
-      [4, 8],
-    ]);
+    const read = [
+      [1, Number(f1?.[1])],
+      [2, Number(f2?.[1])],
+      [3, Number(/cell height (\d+)/.exec(f3)?.[1])],
+      [4, Number(/cell height is (\d+)/.exec(f4)?.[1])],
+    ];
+    expect(HOST_FONTS.map((f) => [f.id, f.cell])).toEqual(read);
   });
   it("are offered by the manifest's abi", () => {
     expect(fontsForAbi("0.1").map((f) => f.id)).toEqual([1, 2]);

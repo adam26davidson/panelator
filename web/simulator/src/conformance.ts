@@ -1,17 +1,19 @@
 import { canonicalConfig } from "./config.ts";
 import { deepPlacement, TOO_DEEP } from "./config-depth.ts";
 import { SimulatorError } from "./errors.ts";
-import { parseFont } from "./font.ts";
+import { parseFont, parseHexFont } from "./font.ts";
 import { type LoadedModule, loadModule } from "./module.ts";
 import {
   configOf,
   createScene,
   type Environment,
+  type LogLine,
   MAX_ASSET_BYTES,
   MAX_ASSET_SIDE,
   MAX_LAYER_SIDE,
   MAX_PANEL_SIDE,
 } from "./scene.ts";
+import { createStore } from "./store.ts";
 
 export interface ConformanceScene {
   abi: string;
@@ -30,6 +32,8 @@ export interface ConformanceScene {
     opacity: number;
     config: Record<string, unknown>;
     seed: number;
+    /** The `store` of the scene file: what the placement starts with (a scene of ABI 0.3). */
+    initialStore?: Record<string, string>;
   }[];
 }
 
@@ -38,8 +42,8 @@ export interface ConformanceFiles {
   modules: Record<string, Uint8Array>;
   /** The bytes of each asset by its file (`spike-image.rgb`). */
   assets: Record<string, Uint8Array>;
-  /** The two BDF files as text. */
-  fonts: { 1: string; 2: string };
+  /** The font files as text: the two BDF files, Unifont (BDF) and Unscii-8 (hex) when the scene needs them. */
+  fonts: { 1: string; 2: string; 3?: string; 4?: string };
 }
 
 type Obj = Record<string, unknown>;
@@ -85,8 +89,11 @@ export function readScene(json: unknown): ConformanceScene {
   }
   const value = typeof json === "string" ? (JSON.parse(json) as unknown) : json;
   const o = object(value, "", ["abi", "panel", "start_unix_ms", "utc_offset_s", "ticks", "assets", "placements"]);
-  if (o.abi !== "0.1")
-    throw new SimulatorError(`scene: abi is ${JSON.stringify(o.abi)}, expected "0.1"`, { rule: "scene field" });
+  if (o.abi !== "0.1" && o.abi !== "0.2" && o.abi !== "0.3")
+    throw new SimulatorError(`scene: abi is ${JSON.stringify(o.abi)}, expected "0.1", "0.2" or "0.3"`, {
+      rule: "scene field",
+    });
+  const abi = o.abi;
   const panel = object(o.panel, "panel", ["width", "height"]);
   const ticks = list(o.ticks, "ticks").map((t, i) => int(t, `ticks[${i}]`, 0));
   ticks.forEach((t, i) => {
@@ -94,7 +101,7 @@ export function readScene(json: unknown): ConformanceScene {
       throw new SimulatorError("scene: ticks is not ascending", { rule: "scene field" });
   });
   return {
-    abi: "0.1",
+    abi,
     panel: {
       width: int(panel.width, "panel.width", 1, MAX_PANEL_SIDE),
       height: int(panel.height, "panel.height", 1, MAX_PANEL_SIDE),
@@ -122,7 +129,29 @@ export function readScene(json: unknown): ConformanceScene {
     }),
     placements: list(o.placements, "placements").map((a, i) => {
       const p = `placements[${i}]`;
-      const e = object(a, p, ["module", "x", "y", "width", "height", "z", "opacity", "config", "seed"]);
+      const e = object(
+        a,
+        p,
+        abi === "0.3"
+          ? ["module", "x", "y", "width", "height", "z", "opacity", "config", "seed", "store"]
+          : ["module", "x", "y", "width", "height", "z", "opacity", "config", "seed"],
+      );
+      let store: Record<string, string> | undefined;
+      if (abi === "0.3") {
+        const st = e.store;
+        if (typeof st !== "object" || st === null || Array.isArray(st))
+          throw new SimulatorError(`scene: ${p}.store is not an object of strings`, { rule: "scene field" });
+        for (const [k, v] of Object.entries(st))
+          if (typeof v !== "string")
+            throw new SimulatorError(`scene: ${p}.store.${k} is not a string`, { rule: "scene field" });
+        try {
+          createStore(st as Record<string, string>);
+        } catch (cause) {
+          const detail = cause instanceof Error ? cause.message : String(cause);
+          throw new SimulatorError(`scene: ${p}.store: ${detail}`, { rule: "scene field", cause });
+        }
+        store = st as Record<string, string>;
+      }
       const config = e.config;
       if (typeof config !== "object" || config === null || Array.isArray(config))
         throw new SimulatorError(`scene: ${p}.config is not an object`, { rule: "scene field" });
@@ -144,6 +173,7 @@ export function readScene(json: unknown): ConformanceScene {
         opacity: int(e.opacity, `${p}.opacity`, 0, 255),
         config: config as Record<string, unknown>,
         seed,
+        ...(store ? { initialStore: store } : {}),
       };
     }),
   };
@@ -181,6 +211,7 @@ export function profileEnvironment(scene: ConformanceScene): Environment {
 export async function runConformance(
   scene: ConformanceScene,
   files: ConformanceFiles,
+  options: { onLog?: (line: LogLine) => void } = {},
 ): Promise<{ tick: number; frame: Uint8Array }[]> {
   scene.placements.forEach(configOf);
   const loaded = new Map<string, LoadedModule>();
@@ -201,9 +232,20 @@ export async function runConformance(
   });
   const sim = await createScene({
     panel: scene.panel,
-    fonts: { 1: parseFont(files.fonts[1]), 2: parseFont(files.fonts[2]) },
+    fonts: {
+      1: parseFont(files.fonts[1]),
+      2: parseFont(files.fonts[2]),
+      ...(files.fonts[3] === undefined ? {} : { 3: parseFont(files.fonts[3]) }),
+      ...(files.fonts[4] === undefined ? {} : { 4: parseHexFont(files.fonts[4]) }),
+    },
+    ...(options.onLog ? { onLog: options.onLog } : {}),
     assets,
-    placements: scene.placements.map((p) => ({ ...p, module: loaded.get(p.module) as LoadedModule, name: p.module })),
+    placements: scene.placements.map(({ initialStore, ...p }) => ({
+      ...p,
+      module: loaded.get(p.module) as LoadedModule,
+      name: p.module,
+      ...(scene.abi === "0.3" ? { store: createStore(initialStore ?? {}) } : {}),
+    })),
     environment: profileEnvironment(scene),
   });
   const last = scene.ticks[scene.ticks.length - 1] ?? -1;

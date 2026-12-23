@@ -6,6 +6,7 @@ import { loadFonts, loadRow, MODULE_TABLE } from "@/entities/widget";
 import type { AssetList, Fit, ScreenConfig, WidgetManifest } from "@/shared/api";
 import type { LedPanelHandle } from "@/shared/ui";
 import { boardEnvironment, type ZoneState } from "./boardEnvironment";
+import { DraftStores } from "./draftStores";
 import { imageKeysOf, previewImages } from "./images";
 
 const REBUILD_MS = 100;
@@ -31,6 +32,15 @@ export interface PreviewImagesInput {
 /** A placement's note on its outline while its image is not ready (AC-15). */
 type PreviewNote = "loading image" | "image failed";
 
+/** The draft's stores (spec 378 AC-18): in this module only, never persisted or sent. */
+const draftStores = new DraftStores();
+
+/** What the preview shows: the draft of opening `openings`, or the applied screen (which has no stores of the draft). */
+export interface PreviewSource {
+  view: "draft" | "applied";
+  openings: number;
+}
+
 /** `value` as it was `ms` after it last changed. */
 function useDebounced<T>(value: T, ms: number): T {
   const [shown, setShown] = useState(value);
@@ -41,21 +51,32 @@ function useDebounced<T>(value: T, ms: number): T {
   return shown;
 }
 
-async function build(config: ScreenConfig, environment: Environment, assets: Asset[]): Promise<Scene | null> {
+async function build(
+  config: ScreenConfig,
+  source: PreviewSource,
+  environment: Environment,
+  assets: Asset[],
+): Promise<Scene | null> {
   const scene = screenScene(config, MODULE_TABLE);
   if (scene.placements.length === 0) return null;
-  const [fonts, ...modules] = await Promise.all([
-    loadFonts(),
-    ...scene.placements.map((p) => {
+  const modules = await Promise.all(
+    scene.placements.map((p) => {
       const row = MODULE_TABLE.find((r) => r.file === `${p.module}.wasm`);
       return loadRow(row as NonNullable<typeof row>);
     }),
-  ]);
+  );
+  const fonts = await loadFonts(modules);
+  // The ids of the scene's placements are the config's placements that are not in `missing`, in order.
+  const stores = source.view === "draft" ? draftStores.reconcile(source.openings, config.placements) : undefined;
+  const ids = config.placements.filter((p) => !scene.missing.includes(p.id)).map((p) => p.id);
   return createScene({
     panel: scene.panel,
     fonts: fonts as Awaited<ReturnType<typeof loadFonts>>,
     assets,
-    placements: scene.placements.map((p, i) => ({ ...p, name: p.module, module: modules[i] as never })),
+    placements: scene.placements.map((p, i) => {
+      const store = stores?.get(ids[i] as string);
+      return { ...p, name: p.module, module: modules[i] as never, ...(store ? { store } : {}) };
+    }),
     environment,
   });
 }
@@ -71,6 +92,7 @@ export function usePreview(
   enabled: boolean,
   zone: ZoneState,
   images?: PreviewImagesInput,
+  source: PreviewSource = { view: "draft", openings: 0 },
 ) {
   // The environment reads the zone from this ref on every tick: a change takes effect without rebuilding the scene.
   const zoneRef = useRef(zone);
@@ -79,8 +101,15 @@ export function usePreview(
   const ready = zone.kind !== "pending";
   const [attempt, setAttempt] = useState(0);
   const frames = useFrames(config, images, attempt);
-  const key = JSON.stringify(frames.config);
+  // The config, the view and the opening travel together through one debounce, so that a build never pairs the applied
+  // config with the draft's stores, or one draft's config with another's.
+  const key = JSON.stringify({ config: frames.config, source });
   const settled = useDebounced(key, REBUILD_MS);
+  // The stores follow every change of the draft's config, also while no scene is built.
+  useEffect(() => {
+    const now = JSON.parse(settled) as { config: ScreenConfig; source: PreviewSource };
+    if (now.source.view === "draft") draftStores.reconcile(now.source.openings, now.config.placements);
+  }, [settled]);
   const assetsRef = useRef(frames.assets);
   assetsRef.current = frames.assets;
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +122,8 @@ export function usePreview(
       run?.stop();
       if (!cancelled) setError(e instanceof Error ? e.message : String(e));
     };
-    build(JSON.parse(settled) as ScreenConfig, environment, assetsRef.current)
+    const now = JSON.parse(settled) as { config: ScreenConfig; source: PreviewSource };
+    build(now.config, now.source, environment, assetsRef.current)
       .then((scene) => {
         if (cancelled) return;
         if (!scene) {

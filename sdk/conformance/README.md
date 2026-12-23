@@ -26,8 +26,8 @@ of ABI 0.2 (spec 347), `abi` `"0.2"`: `conf-fonts` (rows of text in fonts 3, 4 a
 and a store of 64 entries), `conf-store-oversize` (an oversized value and keys that are not valid) and
 `conf-log-flood` (a burst of log lines against the allowance, beside a probe of the line rules):
 fourteen scenes in all. A host is not given a scene whose `abi` is later than its own version; the
-board and the browser engine name their scenes in lists of their own until their children (issues
-#909 and #910) add the scenes of 0.3. A placement's
+board names its scenes in a list of its own until its child (issue #909) adds the scenes of 0.3, and the
+browser engine runs all fourteen scenes. A placement's
 `module` is any module's name: the modules these scenes name are the three spike widgets, the
 built-in `clock` and the four conformance modules `conf-text`, `conf-motion`, `conf-store` and `conf-log` (no product widgets,
 no manifest) in `widgets/`, built by `sdk/rust/build-widgets.sh` into `target/widgets/`. Modules are not committed: any build of the

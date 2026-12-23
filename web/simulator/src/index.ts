@@ -8,7 +8,7 @@ export {
   runConformance,
 } from "./conformance.ts";
 export { SimulatorError } from "./errors.ts";
-export { type Font, parseFont } from "./font.ts";
+export { type Font, fontText, parseFont, parseHexFont } from "./font.ts";
 export {
   eastOffsetSeconds,
   type FrameContext,
@@ -23,8 +23,13 @@ export {
   type Asset,
   createScene,
   type Environment,
+  type LogLine,
   type PlacementInfo,
   type PlacementSpec,
   Scene,
   type SceneInit,
 } from "./scene.ts";
+export { createStore, Store } from "./store.ts";
+
+/** The browser does not emulate the board's per-call time budget: a call over it completes. */
+export const OVERRUNS = "not-emulated";

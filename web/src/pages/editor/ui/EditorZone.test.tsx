@@ -24,7 +24,7 @@ vi.mock("@panelator/simulator", async (importOriginal) => ({
 }));
 vi.mock("@/entities/widget", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/entities/widget")>()),
-  loadFonts: vi.fn(async () => ({})),
+  loadFonts: vi.fn(async (_modules: unknown) => ({})),
   loadRow: vi.fn(async () => ({})),
 }));
 

@@ -23,6 +23,8 @@ interface DraftState {
   selected: string | null;
   /** Counts edits of the draft; a message of a save or apply is stale once it changes. */
   edits: number;
+  /** Counts the times a draft was opened or cleared; the draft's stores live for one opening (spec 378 AC-18). */
+  openings: number;
   problems: Problem[];
   open(draft: Draft): void;
   clear(): void;
@@ -51,16 +53,18 @@ export const useDraftStore = create<DraftState>((set, get) => ({
   draft: null,
   selected: null,
   edits: 0,
+  openings: 0,
   problems: [],
-  clear: () => set({ draft: null, selected: null, edits: 0, problems: [] }),
-  open: (draft) => set({ draft, selected: null, edits: 0, problems: [] }),
-  openSaved: (s) =>
-    set({
-      draft: { screenId: s.id, name: s.name, config: s.config, revision: s.revision },
+  clear: () => set((s) => ({ draft: null, selected: null, edits: 0, problems: [], openings: s.openings + 1 })),
+  open: (draft) => set((s) => ({ draft, selected: null, edits: 0, problems: [], openings: s.openings + 1 })),
+  openSaved: (screen) =>
+    set((s) => ({
+      draft: { screenId: screen.id, name: screen.name, config: screen.config, revision: screen.revision },
       selected: null,
       edits: 0,
       problems: [],
-    }),
+      openings: s.openings + 1,
+    })),
   select: (id) => set({ selected: id }),
   add: (manifest) => {
     const state = get();

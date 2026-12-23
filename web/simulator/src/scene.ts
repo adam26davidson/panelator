@@ -4,7 +4,9 @@ import { Layer } from "./draw.ts";
 import { SimulatorError } from "./errors.ts";
 import type { Font } from "./font.ts";
 import type { LoadedModule } from "./module.ts";
-import { decodeUtf8, encodeUtf8 } from "./utf8.ts";
+import { Motion } from "./motion.ts";
+import { MAX_VALUE, Store, validKey } from "./store.ts";
+import { decodeUtf8, encodeUtf8, MALFORMED } from "./utf8.ts";
 
 export interface Asset {
   name: string;
@@ -26,6 +28,8 @@ export interface PlacementSpec {
   z: number;
   opacity: number;
   config?: Record<string, unknown>;
+  /** The placement's store (ABI 0.3), changed in place; an empty one of its own when omitted. */
+  store?: Store;
 }
 
 export interface Environment {
@@ -35,9 +39,19 @@ export interface Environment {
   random(index: number): () => number;
 }
 
+export interface LogLine {
+  tick: number;
+  placement: number;
+  level: "debug" | "info" | "warn" | "error";
+  text: string;
+}
+
 export interface SceneInit {
   panel: { width: number; height: number };
-  fonts: { 1: Font; 2: Font };
+  /** Fonts 3 and 4 are required for a placement whose module states 0.2 or later. */
+  fonts: { 1: Font; 2: Font; 3?: Font; 4?: Font };
+  /** Receives each line the log takes, after the call of `pn_init` or `pn_update` that wrote it. */
+  onLog?: (line: LogLine) => void;
   assets: readonly Asset[];
   placements: readonly PlacementSpec[];
   environment: Environment;
@@ -61,7 +75,13 @@ interface Running {
   index: number;
   name: string;
   spec: PlacementSpec;
-  layer: Layer;
+  layerWidth: number;
+  layerHeight: number;
+  /** What the draw calls write; the layer's size at first. */
+  content: Layer;
+  motion: Motion;
+  allowance: number;
+  lines: LogLine[];
   init: () => void;
   update: (tick: bigint) => void;
 }
@@ -109,9 +129,16 @@ export class Scene {
   readonly #runs: Running[];
   readonly #order: Running[];
   readonly #env: Environment;
+  readonly #onLog: ((line: LogLine) => void) | undefined;
 
   /** @internal use `createScene`. */
-  constructor(panel: { width: number; height: number }, runs: Running[], env: Environment) {
+  constructor(
+    panel: { width: number; height: number },
+    runs: Running[],
+    env: Environment,
+    onLog?: (line: LogLine) => void,
+  ) {
+    this.#onLog = onLog;
     this.panel = { width: panel.width, height: panel.height };
     this.frame = new Uint8Array(panel.width * panel.height * 3);
     this.#runs = runs;
@@ -124,14 +151,19 @@ export class Scene {
       updateHz: r.spec.module.updateHz,
       declaredWidth: r.spec.module.width,
       declaredHeight: r.spec.module.height,
-      width: r.layer.width,
-      height: r.layer.height,
+      width: r.layerWidth,
+      height: r.layerHeight,
     }));
   }
 
   /** The tick last run, -1 before the first. */
   get tick(): number {
     return this.#tick;
+  }
+
+  /** The tick being run, 0 during `pn_init`. @internal */
+  get now(): number {
+    return Math.max(this.#tick, 0);
   }
 
   /** The time of the tick being run. @internal */
@@ -160,7 +192,10 @@ export class Scene {
         tick: next,
       });
     this.#time = this.#env.time(t);
+    // At every multiple of 60 after the last tick run, up to this one, before the updates, an allowance gains 1.
+    const gained = Math.floor(t / 60) - Math.floor(Math.max(this.#tick, 0) / 60);
     this.#tick = t;
+    if (gained > 0) for (const r of this.#runs) r.allowance = Math.min(16, r.allowance + gained);
     for (const r of this.#order) {
       const hz = r.spec.module.updateHz;
       if (t === 0 || (hz > 0 && bucket(t, hz) !== bucket(t - 1, hz)))
@@ -170,11 +205,12 @@ export class Scene {
   }
 
   #call(r: Running, name: string, tick: number, f: () => void): void {
+    let failed: SimulatorError | undefined;
     try {
       f();
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
-      this.#failed = new SimulatorError(
+      failed = this.#failed = new SimulatorError(
         `placement ${r.index} (${r.name}) failed in ${name} at tick ${tick}: ${detail}`,
         {
           rule: cause instanceof SimulatorError ? cause.rule : "trap",
@@ -185,33 +221,43 @@ export class Scene {
           cause,
         },
       );
-      throw this.#failed;
     }
+    // The lines of the call are handed over after it has returned or trapped, never inside it.
+    const lines = r.lines.splice(0);
+    if (this.#onLog) for (const line of lines) this.#onLog(line);
+    if (failed) throw failed;
   }
 
-  /** The document's composition: layers in ascending z, integer formula, over black. */
+  /** The document's composition: the content's window at the tick, layers in ascending z, integer formula, over black. */
   #compose(): void {
     const { width: pw, height: ph } = this.panel;
     const f = this.frame;
+    const t = this.now;
     f.fill(0);
     for (const r of this.#order) {
-      const { layer } = r;
-      const { x, y, opacity } = r.spec;
+      const { content, layerWidth: lw, layerHeight: lh } = r;
+      const { x, y } = r.spec;
+      const opacity = Math.floor((r.spec.opacity * r.motion.level(t) + 127) / 255);
+      const pos = r.motion.position(t, content.width, content.height);
       const x0 = Math.max(0, -x);
-      const x1 = Math.min(layer.width - 1, pw - 1 - x);
-      for (let j = Math.max(0, -y); j <= Math.min(layer.height - 1, ph - 1 - y); j++) {
+      const x1 = Math.min(lw - 1, pw - 1 - x);
+      for (let j = Math.max(0, -y); j <= Math.min(lh - 1, ph - 1 - y); j++) {
+        const cy = (((j - pos.y) % content.height) + content.height) % content.height;
         for (let i = x0; i <= x1; i++) {
-          const s = (j * layer.width + i) * 4;
-          const a = Math.floor(((layer.data[s + 3] as number) * opacity + 127) / 255);
+          const cx = (((i - pos.x) % content.width) + content.width) % content.width;
+          const s = (cy * content.width + cx) * 4;
+          const a = Math.floor(((content.data[s + 3] as number) * opacity + 127) / 255);
           const o = ((y + j) * pw + (x + i)) * 3;
           for (let c = 0; c < 3; c++) {
-            f[o + c] = Math.floor(((layer.data[s + c] as number) * a + (f[o + c] as number) * (255 - a) + 127) / 255);
+            f[o + c] = Math.floor(((content.data[s + c] as number) * a + (f[o + c] as number) * (255 - a) + 127) / 255);
           }
         }
       }
     }
   }
 }
+
+const LEVELS = ["debug", "info", "warn", "error"] as const;
 
 const bucket = (t: number, hz: number): bigint => (BigInt(t) * BigInt(hz)) / 60n;
 
@@ -314,11 +360,49 @@ export async function createScene(init: SceneInit): Promise<Scene> {
     checkSize(spec, MAX_LAYER_SIDE, `placements[${index}]`, index);
     return configOf(spec, index);
   });
+  const stores = new Map<Store, number>();
+  for (const [index, spec] of placements.entries()) {
+    if (!spec.store) continue;
+    const other = stores.get(spec.store);
+    if (other !== undefined)
+      throw new SimulatorError(`scene: placements[${other}] and placements[${index}] are given one store`, {
+        rule: "store",
+        placement: index,
+      });
+    stores.set(spec.store, index);
+  }
+  for (const [index, spec] of placements.entries()) {
+    const label = spec.name ?? `module ${index}`;
+    for (const id of [3, 4] as const) {
+      if (spec.module.abi >= 2 && !init.fonts[id])
+        throw new SimulatorError(
+          `scene: font ${id} is missing, placement ${index} (${label}) states ABI 0.2 or later`,
+          {
+            rule: "fonts",
+            placement: index,
+          },
+        );
+    }
+  }
   const runs: Running[] = [];
   let scene: Scene | undefined;
   for (const [index, spec] of placements.entries()) {
     const name = spec.name ?? `module ${index}`;
-    const layer = new Layer(spec.width, spec.height);
+    const run: Running = {
+      index,
+      name,
+      spec,
+      layerWidth: spec.width,
+      layerHeight: spec.height,
+      content: new Layer(spec.width, spec.height),
+      motion: new Motion(),
+      allowance: 16,
+      lines: [],
+      init: () => undefined,
+      update: () => undefined,
+    };
+    const store = spec.store ?? new Store();
+    const minor = spec.module.abi & 0xffff;
     const config = configs[index] as Uint8Array;
     const random = environment.random(index);
     const holder = { memory: undefined as unknown as WebAssembly.Memory };
@@ -333,25 +417,46 @@ export async function createScene(init: SceneInit): Promise<Scene> {
         });
       return new Uint8Array(buf, p, l);
     };
-    const fontOf = (id: number): Font | undefined => (id === 1 ? init.fonts[1] : id === 2 ? init.fonts[2] : undefined);
+    const fontOf = (id: number): Font | undefined =>
+      id === 1
+        ? init.fonts[1]
+        : id === 2
+          ? init.fonts[2]
+          : minor >= 2 && (id === 3 || id === 4)
+            ? init.fonts[id]
+            : undefined;
+    const key = (ptr: number, len: number): { text: string; ok: boolean } => {
+      const b = bytes(ptr, len);
+      const ok = validKey(b);
+      return { text: ok ? String.fromCharCode(...b) : "", ok };
+    };
+    const layer = {
+      get width() {
+        return run.layerWidth;
+      },
+      get height() {
+        return run.layerHeight;
+      },
+    };
     const imports = {
       layer_width: () => layer.width,
       layer_height: () => layer.height,
-      draw_fill: (c: number) => layer.fill(c),
-      draw_pixel: (x: number, y: number, c: number) => layer.pixel(x, y, c),
-      draw_line: (x0: number, y0: number, x1: number, y1: number, c: number) => layer.line(x0, y0, x1, y1, c),
+      draw_fill: (c: number) => run.content.fill(c),
+      draw_pixel: (x: number, y: number, c: number) => run.content.pixel(x, y, c),
+      draw_line: (x0: number, y0: number, x1: number, y1: number, c: number) => run.content.line(x0, y0, x1, y1, c),
       draw_rect: (x: number, y: number, w: number, h: number, c: number, f: number) =>
-        layer.rect(x, y, w, h, c, f !== 0),
-      draw_circle: (cx: number, cy: number, r: number, c: number, f: number) => layer.circle(cx, cy, r, c, f !== 0),
+        run.content.rect(x, y, w, h, c, f !== 0),
+      draw_circle: (cx: number, cy: number, r: number, c: number, f: number) =>
+        run.content.circle(cx, cy, r, c, f !== 0),
       draw_text: (font: number, x: number, y: number, ptr: number, len: number, c: number) => {
         const text = bytes(ptr, len);
         const f = fontOf(font);
-        return f ? layer.text(f, x, y, decodeUtf8(text), c, true) : -1;
+        return f ? run.content.text(f, x, y, decodeUtf8(text), c, true) : -1;
       },
       text_width: (font: number, ptr: number, len: number) => {
         const text = bytes(ptr, len);
         const f = fontOf(font);
-        return f ? layer.text(f, 0, 0, decodeUtf8(text), 0, false) : -1;
+        return f ? run.content.text(f, 0, 0, decodeUtf8(text), 0, false) : -1;
       },
       font_height: (font: number) => fontOf(font)?.cellHeight ?? -1,
       draw_image: (nptr: number, nlen: number, frame: number, x: number, y: number) => {
@@ -362,7 +467,7 @@ export async function createScene(init: SceneInit): Promise<Scene> {
         if (!found) return -1;
         const a = found.asset;
         if (frame < 0 || frame >= a.frames) return -2;
-        layer.image(a.bytes, frame * a.width * a.height * 3, a.width, a.height, x, y);
+        run.content.image(a.bytes, frame * a.width * a.height * 3, a.width, a.height, x, y);
         return 0;
       },
       config_len: () => config.length,
@@ -376,6 +481,50 @@ export async function createScene(init: SceneInit): Promise<Scene> {
       time_unix_ms: () => BigInt.asIntN(64, (scene as Scene).time.unixMs),
       time_utc_offset_s: () => (scene as Scene).time.offsetS,
       random_u32: () => random(),
+      layer_content: (w: number, h: number) => {
+        const lw = run.layerWidth;
+        const lh = run.layerHeight;
+        if (w < lw || h < lh || w > MAX_LAYER_SIDE || h > MAX_LAYER_SIDE || w * h > Math.max(32768, lw * lh)) return -1;
+        run.content = new Layer(w, h);
+        run.motion.reset();
+        return 0;
+      },
+      layer_scroll: (vx: number, vy: number) =>
+        run.motion.scroll(vx, vy, (scene as Scene).now, run.content.width, run.content.height),
+      layer_fade: (level: number, ticks: number) => run.motion.fade(level, ticks, (scene as Scene).now),
+      kv_get: (kptr: number, klen: number, ptr: number, cap: number) => {
+        const k = key(kptr, klen);
+        const dst = bytes(ptr, cap);
+        if (!k.ok) return -2;
+        const v = store.get(k.text);
+        if (!v) return -1;
+        dst.set(v.subarray(0, Math.min(cap, v.length)));
+        return v.length;
+      },
+      kv_set: (kptr: number, klen: number, ptr: number, len: number) => {
+        const k = key(kptr, klen);
+        const v = bytes(ptr, len);
+        if (!k.ok) return -2;
+        if (len > MAX_VALUE) return -3;
+        return store.set(k.text, v);
+      },
+      kv_delete: (kptr: number, klen: number) => {
+        const k = key(kptr, klen);
+        if (!k.ok) return -2;
+        return store.delete(k.text) ? 0 : -1;
+      },
+      log: (level: number, ptr: number, len: number) => {
+        const raw = bytes(ptr, len);
+        if (level < 0 || level > 3) return -2;
+        if (len > 256) return -3;
+        const points = decodeUtf8(raw);
+        if (points.includes(MALFORMED)) return -3;
+        if (run.allowance === 0) return -1;
+        run.allowance -= 1;
+        const text = points.map((cp) => (cp < 0x20 || cp === 0x7f ? " " : String.fromCodePoint(cp))).join("");
+        run.lines.push({ tick: (scene as Scene).now, placement: index, level: LEVELS[level as 0 | 1 | 2 | 3], text });
+        return 0;
+      },
     };
     const gate: Gate = { declaration: undefined, refused: undefined };
     let instance: WebAssembly.Instance;
@@ -391,16 +540,11 @@ export async function createScene(init: SceneInit): Promise<Scene> {
     }
     holder.memory = instance.exports.memory as WebAssembly.Memory;
     declareOn(instance, spec.module, gate, index, name);
-    runs.push({
-      index,
-      name,
-      spec,
-      layer,
-      init: instance.exports.pn_init as () => void,
-      update: instance.exports.pn_update as (tick: bigint) => void,
-    });
+    run.init = instance.exports.pn_init as () => void;
+    run.update = instance.exports.pn_update as (tick: bigint) => void;
+    runs.push(run);
   }
-  scene = new Scene(panel, runs, environment);
+  scene = new Scene(panel, runs, environment, init.onLog);
   scene.init();
   return scene;
 }
