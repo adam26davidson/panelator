@@ -24,7 +24,7 @@ import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../p
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import { BUILD_DEFER_S, isBuildDefer, isBuildStage, type BuildSpace } from "../runner/build-space.ts";
-import { admitPinnedRun, blocking, modelLimitFallback, planLaunch, refreshOpenAIForLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit } from "../quota/book.ts";
+import { admitPinnedRun, blocking, modelLimitFallback, peekDecision, planLaunch, refreshOpenAIForLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit, type Book, type Limit } from "../quota/book.ts";
 import { OUTSIDE_CONVERSATION, PriorityHold, freshRequest, runStage, type FreshContinuation, type StageOutcome, type StageRequest } from "../runner/run.ts";
 import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority.ts";
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
@@ -1204,6 +1204,66 @@ async function checkConflictGone(
   return { event };
 }
 
+/** The stage's definition; spec 029 AC-3: a fix on the design PR runs on the design stage's model. */
+function stageDefinition(deps: DriverDeps, state: ChainState, stage: AgentStageName): StageDefinition {
+  const design = deps.stages.design;
+  return state.track === "design" && stage === "fix"
+    ? { ...deps.stages.fix, model: design.model, harness: design.harness, tier: design.tier, fallback: design.fallback, independent: design.independent }
+    : deps.stages[stage];
+}
+
+/** The model, harness, tier and launch request of a stage's first run, as the launch step and the outlook (spec 386 AC-2) both take them. */
+function launchBasis(deps: DriverDeps, state: ChainState, stage: AgentStageName, what: string) {
+  const def = stageDefinition(deps, state, stage);
+  const sameHarness = (h: Harness): boolean => !!state.resumeSession && (state.resumeSession.harness === h || state.resumeSession.harness === deps.adapterFor(h).harness);
+  const resumedModel = !state.rescueRun && state.resumeSession && sameHarness(def.harness) ? state.resumeSession.model : null;
+  const primaryModel = state.rescueRun ? deps.cfg.rescue_model : resumedModel ?? def.model;
+  const primaryHarness = state.rescueRun ? harnessForModel(primaryModel) : def.harness;
+  const tier = state.rescueRun ? "strong" as const : def.tier;
+  const request = {
+    what, stage, tier, harness: primaryHarness, model: primaryModel,
+    fallback: state.rescueRun ? undefined : def.fallback, independent: state.rescueRun ? false : def.independent,
+    // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
+    noSessionRoute: state.fallbackWrongKind,
+  };
+  return { def, sameHarness, resumedModel, primaryModel, primaryHarness, tier, request };
+}
+
+/** Spec 386 AC-2: what the launch step of a waiting claim's resume stage would decide now, with no effect. `null`: no opinion. */
+export type Outlook = { kind: "run" } | { kind: "wait"; until: string; plan: boolean };
+export async function launchOutlook(deps: DriverDeps, claim: Claim, book: Book, now: Date): Promise<Outlook | null> {
+  const stage = claim.state.resumeStage;
+  if (!stage) return null;
+  let state = claim.state;
+  const what = `issue:${claim.issue}`;
+  const waitOn = (blk: Limit | null): Outlook => (blk ? { kind: "wait", until: blk.resets_at, plan: false } : { kind: "run" });
+  if (state.resumeSession?.cut_run_id && !state.conversation) {
+    const cut = state.resumeSession;
+    const blk = blocking(book, deps.adapterFor(cut.harness).quotaHarness ?? cut.harness, cut.model, now);
+    if (blk && blk.key === "claude") return { kind: "wait", until: blk.resets_at, plan: false };
+    if (blk) state = { ...state, resumeSession: null };
+  }
+  const basis = launchBasis(deps, state, stage, what);
+  const { primaryModel, primaryHarness, tier } = basis;
+  const owed = owedInvocation(claim, stage, state.attempt, claim.state.pr?.head_sha ?? "").owed;
+  if (owed && (owed.kind === "fallback" || owed.kind === "rescue-fallback")) {
+    if (owed.harness === "pi" && owed.model.startsWith("openai/")) {
+      const d = peekDecision(book, { what, stage, tier, harness: "pi", model: owed.model }, await quotaParams(deps.parameters), now);
+      return d.kind === "wait" ? { kind: "wait", until: d.until, plan: !!(d.defer || d.openai) } : { kind: "run" };
+    }
+    return waitOn(blocking(book, owed.harness, owed.model, now));
+  }
+  if (state.conversation || state.resumeSession) return waitOn(blocking(book, primaryHarness, primaryModel, now));
+  const d = peekDecision(book, basis.request, await quotaParams(deps.parameters), now);
+  if (d.kind === "wait") return { kind: "wait", until: d.until, plan: !!(d.defer || d.openai) };
+  if (d.kind !== "run") return null;
+  if (d.model !== primaryModel && state.fallbackWrongKind) {
+    const blk = blocking(book, primaryHarness, primaryModel, now);
+    return blk ? { kind: "wait", until: blk.resets_at, plan: false } : null;
+  }
+  return { kind: "run" };
+}
+
 async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentStageName, decided: { what: string | null; childStarted?: boolean; held?: boolean }): Promise<ChainEvent | null> {
   let state = claim.state;
   // I2: never start a second run while the last one's scope is still alive.
@@ -1212,10 +1272,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     return null;
   }
   // Spec 029 AC-3: a fix on the design PR runs on the design stage's model, in the same worktree.
-  const design = deps.stages.design;
-  const def: StageDefinition = state.track === "design" && stage === "fix"
-    ? { ...deps.stages.fix, model: design.model, harness: design.harness, tier: design.tier, fallback: design.fallback, independent: design.independent }
-    : deps.stages[stage];
+  const def = stageDefinition(deps, state, stage);
   if(state.conversation&&state.decideInput!==null)throw new Error('conversation turn in decide mode');
   if(state.resumeSession&&state.resumeSession.harness!==def.harness)deps.log({kind:'resume-fresh',issue:claim.issue,reason:'harness changed'});
   const sensitiveGlobs = readSensitiveGlobs(deps.agentsDir);
@@ -1283,11 +1340,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 013 section 4, issue #1033: the session's model is the one the asking session ran on (a quota fallback's, when
   // the question was asked there), not the stage's. Resumed on the stage's model, a session asked on the fallback met
   // the stage model's limit on every tick, and no launch decision ever moved it.
-  const sameHarness = (h: Harness): boolean => !!state.resumeSession && (state.resumeSession.harness === h || state.resumeSession.harness === deps.adapterFor(h).harness);
-  const resumedModel = !state.rescueRun && state.resumeSession && sameHarness(def.harness) ? state.resumeSession.model : null;
-  const primaryModel = state.rescueRun ? deps.cfg.rescue_model : resumedModel ?? def.model;
-  const primaryHarness = state.rescueRun ? harnessForModel(primaryModel) : def.harness;
-  const tier = state.rescueRun ? "strong" : def.tier;
+  const { sameHarness, resumedModel, primaryModel, primaryHarness, tier, request: launchReq } = launchBasis(deps, state, stage, what);
   let firstRun: { model: string; harness: Harness } | null = null;
   /** Spec 306: the window plan moved the first run to its session route. */
   let planMoved = false;
@@ -1314,7 +1367,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       const launch = await planLaunch(deps.paths, { what, stage, tier, harness: 'pi', model: owed.model }, quota, deps.now(), deps.log, openai);
       if (launch.kind === 'wait') {
         deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: owed.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
-        return { type: 'stage_failed', stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true };
+        return { type: 'stage_failed', stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true, ...(launch.defer || launch.openai ? { plan: true as const } : {}) };
       }
     }
     if (await fallbackHeld(owed.model, owed.harness)) return holdNow("reserved-headroom");
@@ -1327,18 +1380,12 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   } else if (!state.conversation && !state.resumeSession) {
     // A rescue is "one more attempt on the strongest available model" (design section 4; ADR 0003 amendment
     // 2026-11-17): it takes the model-limit fallback, never the stage's own fallback.
-    const launchReq = {
-      what, stage, tier, harness: primaryHarness, model: primaryModel,
-      fallback: state.rescueRun ? undefined : def.fallback, independent: state.rescueRun ? false : def.independent,
-      // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
-      noSessionRoute: state.fallbackWrongKind,
-    };
     const launch = priorityCtx ? await planLaunch(deps.paths, { ...launchReq, priority: priorityCtx }, quota, deps.now(), deps.log, openai) : await planLaunch(deps.paths, launchReq, quota, deps.now(), deps.log, openai);
     if (launch.kind === "hold") { logHeadroom(launch); return holdNow("reserved-headroom"); }
     if (launch.kind === "run") decided.what = what;
     if (launch.kind === "wait") {
       deps.log({ kind: launch.defer || launch.openai ? "quota-defer" : "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
-      return { type: "stage_failed", stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true };
+      return { type: "stage_failed", stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true, ...(launch.defer || launch.openai ? { plan: true as const } : {}) };
     }
     if (launch.model !== primaryModel && state.fallbackWrongKind) {
       // Issue #467: a fallback already returned a conversation turn for this stage; it waits for the primary's reset instead.
@@ -1352,11 +1399,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       firstRun = { model: launch.model, harness: launch.harness };
     }
   }
-  const postponed = async (reason: string, at?: string, quota = true): Promise<ChainEvent> => {
+  const postponed = async (reason: string, at?: string, quota = true, plan = false): Promise<ChainEvent> => {
     // Spec 015 AC-1: a postponed run leaves no unpushed rebase behind.
     await undoRebase();
     const until = at ?? await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
-    return { type: "stage_failed", stage, reason, postpone: true, until, ...(quota ? { quota: true as const } : {}) };
+    return { type: "stage_failed", stage, reason, postpone: true, until, ...(quota ? { quota: true as const } : {}), ...(plan ? { plan: true as const } : {}) };
   };
 
   // Spec 059 AC-3: no run is launched into a full volume; the error is transient, so the loop postpones the claim.
@@ -1696,10 +1743,10 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     // One retry per tick. If a fallback also hits quota, let the next tick
     // launch the next available model instead of waiting for Fable to reset.
     /** Spec 344 AC-4, AC-5: the postponement of a run that met a limit. */
-    const limited = async (at?: string): Promise<ChainEvent> => {
+    const limited = async (at?: string, plan = false): Promise<ChainEvent> => {
       const reason = out.reason ?? out.outcome;
       await keepCommits(reason);
-      return postponed(reason, at);
+      return postponed(reason, at, true, plan);
     };
     const deferFallback = async (): Promise<ChainEvent> => {
       // Spec 306 AC-5: no limit on the request's own model need stand behind a run the plan moved, so the next tick's
@@ -1746,7 +1793,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         const launch = retry.harness === 'pi' && retry.model.startsWith('openai/') ? await planLaunch(deps.paths, candidateReq, quota, deps.now(), deps.log, { ...openai, prepared }) : null;
         if (launch?.kind === 'wait') {
           deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: retry.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
-          return limited(launch.until);
+          return limited(launch.until, !!(launch.defer || launch.openai));
         }
         if (launch) { retry.model = launch.model; retry.harness = launch.harness; }
         if (retry.model === toModel || launch?.note?.openai) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: retry.model, key: launch?.note?.key ?? out.limit?.key, ...(launch?.note?.cause === 'window' ? { cause: 'window', ...launch.note.defer, ...launch.note.openai } : {}) });
@@ -2722,13 +2769,15 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   const state = quotaWait || next.state.chainFailures === null ? next.state : { ...next.state, chainFailures: null };
   const actions = next.actions;
   // Spec 015 AC-10: the recorded run is the event's now.
-  const { stageRun: _applied, priority_hold: _hold, pending_invocation: _owed, completed_run: _done, ...rest } = claim;
+  const { stageRun: _applied, priority_hold: _hold, pending_invocation: _owed, completed_run: _done, limit_wait: _limitWait, ...rest } = claim;
+  // Spec 386 AC-3: the claim of a limit's wait carries the mark; a plan-caused wait and any other transition do not.
+  const limitWait = event.type === "stage_failed" && event.postpone === true && event.quota === true && event.plan !== true && state.stage === "waiting";
   // Spec 381: an owed fallback that quota stopped before spawn is still owed
   // after its wait and the waiting -> stage start transition. Only spawn consumes it.
   const keepOwed = _owed && _owed.attempt === state.attempt &&
     ((quotaWait && state.stage === 'waiting' && state.resumeStage === _owed.stage) ||
      (before.stage === 'waiting' && event.type === 'start' && state.stage === _owed.stage));
-  claim = { ...rest, state, last_activity_at: deps.now().toISOString(), ...(keepOwed ? { pending_invocation: _owed } : {}) };
+  claim = { ...rest, state, last_activity_at: deps.now().toISOString(), ...(keepOwed ? { pending_invocation: _owed } : {}), ...(limitWait ? { limit_wait: true } : {}) };
   // AC-7: the ledger is written whenever a counter or the history changes, before any action.
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
   await logQuestion(deps, before, state, event);

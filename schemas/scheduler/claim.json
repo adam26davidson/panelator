@@ -970,6 +970,10 @@
         }
       }
     },
+    "limit_wait": {
+      "description": "Spec 386 AC-3: the claim waits on a limit, and the tick judges it against the quota book.",
+      "type": "boolean"
+    },
     "priority_hold": {
       "description": "Spec 370 AC-6: the scheduler-imposed priority hold's local timing, so liveness can exclude held time.",
       "type": "object",

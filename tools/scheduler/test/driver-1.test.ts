@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Adapter, StageRun } from "../src/adapters/types.ts";
 import { initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
-import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, step, type DriverDeps } from "../src/chain/driver.ts";
+import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, launchOutlook, step, type DriverDeps } from "../src/chain/driver.ts";
 import { agentsDir } from "../src/config.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
@@ -20,7 +20,7 @@ import type { Question } from "../src/types.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { ParameterStore } from "../src/parameters/store.ts";
 import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
-import { observeRun } from "../src/quota/book.ts";
+import { observeRun, readBook } from "../src/quota/book.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
@@ -442,6 +442,9 @@ describe("driver: quota (spec 013)", () => {
     let r = await step(w.deps, c);
     expect(r.status).toBe("waiting");
     expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-29T07:10:00.000Z" });
+    // Spec 386 AC-3: a run a limit cut leaves the mark, on disk too.
+    expect(r.claim.limit_wait).toBe(true);
+    expect((await readClaim(w.paths, 7))?.limit_wait).toBe(true);
     expect(w.logs.find((l) => l.kind === "quota-limit")).toMatchObject({ key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", source: "stated" });
     // Before the reset nothing runs; at the reset a fresh plan run would be blocked no more.
     w.setNow("2026-10-29T05:00:00Z");
@@ -451,6 +454,8 @@ describe("driver: quota (spec 013)", () => {
     const again = at(r.claim, { stage: "plan", postponedUntil: null });
     r = await step(w.deps, again);
     expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T07:10:00.000Z" });
+    // A launch decision that found every model blocked leaves the mark too.
+    expect(r.claim.limit_wait).toBe(true);
     expect(w.logs.find((l) => l.kind === "quota-wait")).toMatchObject({ issue: 7, stage: "plan", key: "claude" });
     expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
     expect(readdirSync(w.paths.usage)).toHaveLength(1);
@@ -458,6 +463,9 @@ describe("driver: quota (spec 013)", () => {
     r = await step(w.deps, r.claim);
     r = await step(w.deps, r.claim);
     expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:claude-fable-5-2"]);
+    // Spec 386 AC-3: the start out of waiting drops the mark.
+    expect(r.claim.state.stage).not.toBe("waiting");
+    expect(r.claim.limit_wait).toBeUndefined();
     expect(r.claim.state.stage).toBe("implement");
   }, 60_000);
 
@@ -509,6 +517,11 @@ describe("driver: quota (spec 013)", () => {
       const r = await step(w.deps, c);
       expect(w.adapter.ran).toEqual([]);
       expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T07:10:00.000Z", resumeSession: cutSession(w.claim.worktree) });
+      expect(r.claim.limit_wait).toBe(true);
+      // Spec 386 AC-2: the outlook of the cut session's wait is a wait on the limit while it stands, a run after the reset.
+      const book = await readBook(w.paths);
+      expect(await launchOutlook(w.deps, r.claim, book, new Date("2026-10-29T04:00:00Z"))).toEqual({ kind: "wait", until: "2026-10-29T07:10:00.000Z", plan: false });
+      expect(await launchOutlook(w.deps, r.claim, book, new Date("2026-10-29T07:11:00Z"))).toEqual({ kind: "run" });
       const ev = quotaEvents(w.paths);
       expect(ev.find((e) => e.kind === "quota.deferred")).toMatchObject({ issue: 7, payload: { key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", stage: "plan", cause: "limit" } });
       expect(ev.find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload).toMatchObject({ quota: true });
@@ -1482,6 +1495,62 @@ describe("driver: quota (spec 013)", () => {
     expect(book.in_flight).toEqual({});
   }, 60_000);
 
+  describe("launchOutlook (spec 386 AC-2)", () => {
+    const limit = (key: string, scope: string, resets_at: string) => ({ key, scope, resets_at, source: "stated", reason: "x", hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" });
+    const waitingAt = (c: Claim, over: Record<string, unknown> = {}): Claim => at(c, { stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-29T12:00:00.000Z", ...over });
+    const eventsText = (w: { paths: ReturnType<typeof statePaths> }): string => (existsSync(w.paths.events) ? readdirSync(w.paths.events).map((f) => readFileSync(join(w.paths.events, f), "utf8")).join("\n") : "");
+    it("judges a rescue by the Claude limits alone, whatever the state of pi:openai", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const c = waitingAt(w.claim, { rescueRun: true, rescues: 1 });
+      const now = new Date("2026-10-29T03:00:00Z");
+      const claudeLimit = limit("claude", "weekly", "2026-10-31T10:00:00.000Z");
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { claude: claudeLimit } }));
+      const logsBefore = w.logs.length;
+      const bytes = readFileSync(w.paths.quota, "utf8");
+      const events = eventsText(w);
+      expect(await launchOutlook(w.deps, c, await readBook(w.paths), now)).toEqual({ kind: "wait", until: "2026-10-31T10:00:00.000Z", plan: false });
+      // A lapsed pi:openai limit does not wake it.
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { claude: claudeLimit, "pi:openai": limit("pi:openai", "unknown", "2026-10-29T02:00:00.000Z") } }));
+      expect(await launchOutlook(w.deps, c, await readBook(w.paths), now)).toMatchObject({ kind: "wait", until: "2026-10-31T10:00:00.000Z" });
+      writeFileSync(w.paths.quota, bytes);
+      // Nothing was written, recorded or logged by the calls above.
+      expect(readFileSync(w.paths.quota, "utf8")).toBe(bytes);
+      expect(eventsText(w)).toBe(events);
+      expect(w.logs.length).toBe(logsBefore);
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: {} }));
+      expect(await launchOutlook(w.deps, c, await readBook(w.paths), now)).toEqual({ kind: "run" });
+    }, 60_000);
+    it("is a wait carrying the plan flag for a window deferral, and leaves the book as it was", async () => {
+      const w = await lowSampleWorld();
+      const c = waitingAt(w.claim, { fallbackWrongKind: true });
+      const bytes = readFileSync(w.paths.quota, "utf8");
+      const out = await launchOutlook(w.deps, c, await readBook(w.paths), w.deps.now());
+      expect(out).toMatchObject({ kind: "wait", plan: true, until: "2026-10-29T05:01:00.000Z" });
+      expect(readFileSync(w.paths.quota, "utf8")).toBe(bytes);
+      expect(readQuota(w.paths).window.deferred ?? []).toEqual([]);
+      expect(quotaDeferred(w.paths)).toHaveLength(0);
+    }, 60_000);
+    it("waits on the limit that blocks the stage's own model after a wrong-kind fallback", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { "claude:fable": limit("claude:fable", "model", "2026-10-29T12:00:00.000Z") } }));
+      const book = await readBook(w.paths);
+      const now = new Date("2026-10-29T03:00:00Z");
+      const out = await launchOutlook(w.deps, waitingAt(w.claim, { fallbackWrongKind: true }), book, now);
+      // A route exists for the model limit, so the outlook is the wait for the stage's own model; without the flag it is a run.
+      expect(out).toEqual({ kind: "wait", until: "2026-10-29T12:00:00.000Z", plan: false });
+      expect(await launchOutlook(w.deps, waitingAt(w.claim), book, now)).toEqual({ kind: "run" });
+    }, 60_000);
+    it("is a run for a resumed session when no limit blocks its model, else a wait on that limit", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const session = { harness: "claude", model: "claude-fable-5-2", session_id: "s1", worktree: w.claim.worktree };
+      const c = waitingAt(w.claim, { resumeSession: session });
+      const now = new Date("2026-10-29T03:00:00Z");
+      expect(await launchOutlook(w.deps, c, await readBook(w.paths), now)).toEqual({ kind: "run" });
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { "claude:fable": limit("claude:fable", "model", "2026-10-29T12:00:00.000Z") } }));
+      expect(await launchOutlook(w.deps, c, await readBook(w.paths), now)).toEqual({ kind: "wait", until: "2026-10-29T12:00:00.000Z", plan: false });
+    }, 60_000);
+  });
+
   it("waits for the window's end, not the backoff, after a wrong-kind fallback (spec 306 AC-4)", async () => {
     const w = await lowSampleWorld();
     const c = at(w.claim, { stage: "plan", fallbackWrongKind: true });
@@ -1489,6 +1558,8 @@ describe("driver: quota (spec 013)", () => {
     const r = await step(w.deps, c);
     expect(w.adapter.ran).toEqual([]);
     expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T05:01:00.000Z" });
+    // Spec 386 AC-3: a plan deferral leaves no mark.
+    expect(r.claim.limit_wait).toBeUndefined();
     expect(w.logs.find((l) => l.kind === "quota-defer")).toMatchObject({ issue: 7, stage: "plan", until: "2026-10-29T05:01:00.000Z" });
     expect(quotaDeferred(w.paths)).toHaveLength(1);
     expect(readQuota(w.paths).window.deferred).toEqual(["issue:7|plan"]);

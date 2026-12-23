@@ -1,10 +1,10 @@
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
 import { setImmediate } from "node:timers/promises";
-import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
+import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, launchOutlook, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
-import { headroomHeldNow, quotaParams, quotaSummary, reportQuotaDrift, refreshOpenAIUsage } from "../quota/book.ts";
+import { headroomHeldNow, quotaParams, quotaSummary, readBook, reportQuotaDrift, refreshOpenAIUsage } from "../quota/book.ts";
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
@@ -666,6 +666,37 @@ export class Scheduler {
     }
   }
 
+  /** Spec 386 AC-1: a limit wait whose outlook is a run (or the window plan's) is due now; an earlier reset moves its time earlier. Never later. */
+  async #wakeLimitWaits(d: SchedulerDeps, pausedIssues: Set<number>, errors: string[]): Promise<void> {
+    const now = d.now();
+    const waits = (await listClaims(d.paths)).filter((c) => c.limit_wait === true && c.state.stage === "waiting" && c.state.postponedUntil !== null
+      && Date.parse(c.state.postponedUntil) > now.getTime() && !this.#active.has(c.issue) && !pausedIssues.has(c.issue));
+    if (!waits.length) return;
+    let book: Awaited<ReturnType<typeof readBook>>;
+    try {
+      book = await readBook(d.paths);
+    } catch (e) {
+      errors.push(`quota wake: ${(e as Error).message}`);
+      return;
+    }
+    for (const claim of waits) {
+      try {
+        const was = claim.state.postponedUntil!;
+        const out = await launchOutlook(d, claim, book, now);
+        if (!out) continue;
+        let until: string, because: "run" | "plan" | "earlier-reset";
+        if (out.kind === "run") [until, because] = [now.toISOString(), "run"];
+        else if (out.plan) [until, because] = [now.toISOString(), "plan"];
+        else if (Date.parse(out.until) < Date.parse(was)) [until, because] = [out.until, "earlier-reset"];
+        else continue;
+        await writeClaim(d.paths, { ...claim, state: { ...claim.state, postponedUntil: until } });
+        d.serviceLog.write({ kind: "quota-wake", issue: claim.issue, stage: claim.state.resumeStage, was, until, because });
+      } catch (e) {
+        errors.push(`quota wake ${claim.issue}: ${(e as Error).message}`);
+      }
+    }
+  }
+
   async #liveness(claim: Claim, errors: string[]): Promise<boolean> {
     const d = this.#deps;
     const labels = await d.gh.issueLabels(claim.issue).catch((e) => { errors.push(`labels ${claim.issue}: ${(e as Error).message}`); return null; });
@@ -1158,6 +1189,8 @@ export class Scheduler {
       // the next process counts the interval as downtime (spec 104 AC-2). Batching restricts nothing.
       this.#advanceRestart();
       await this.#restartMark;
+      // Spec 386 AC-1: a claim waiting on a limit is judged against the book as it stands now, before the claims are listed.
+      if (!this.#stopping && !this.#restart.draining && !d.host!.paused) await this.#wakeLimitWaits(d, pausedIssues, info.errors);
       // Spec 370 AC-1, AC-7: the issue labels are refreshed on every tick that can grant a launch (the serving drain and full
       // held capacity included): one shared listing, before the liveness pass and the grants.
       let issues: Awaited<ReturnType<typeof d.gh.listOpenIssues>> | null = null;

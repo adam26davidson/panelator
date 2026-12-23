@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, admitPinnedRun, blocking, headroomHeldNow, noteRunStarted, observeRun, planLaunch, quotaSummary, readBook, releaseInFlight, reportQuotaDrift, waitAfterLimit } from "../src/quota/book.ts";
+import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, admitPinnedRun, blocking, headroomHeldNow, noteRunStarted, observeRun, peekDecision, planLaunch, quotaSummary, readBook, releaseInFlight, reportQuotaDrift, waitAfterLimit } from "../src/quota/book.ts";
 import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -1360,5 +1360,54 @@ describe("reportQuotaDrift (spec 373 AC-6)", () => {
     const k = sinks();
     await reportQuotaDrift(setup(), k.d);
     expect(k.sent).toEqual([]);
+  });
+});
+
+describe("peekDecision (spec 386 AC-2)", () => {
+  const snapshot = (paths: ReturnType<typeof setup>) => (existsSync(paths.quota) ? readFileSync(paths.quota, "utf8") : "");
+  it("returns what planLaunch decides and leaves the book file and the object alone", async () => {
+    const now = at("2026-10-29T02:58:53Z");
+    const req = { ...strong, model: "claude-opus-5-5", fallback: "openai/gpt-6.1-sol" };
+    // blocked: a claude limit and a pi:openai limit.
+    const a = setup(); await ensureStateDirs(a);
+    const b = setup(); await ensureStateDirs(b);
+    for (const p of [a, b]) {
+      await observeRun(p, usage({ outcome: "failed", started_at: now.toISOString() }), limited(SESSION), now);
+      await observeRun(p, usage({ run_id: "pi-run", harness: "pi", model: req.fallback, outcome: "failed", started_at: now.toISOString() }), limited("429"), now);
+    }
+    const before = snapshot(a);
+    const book = await readBook(a);
+    const copy = structuredClone(book);
+    const blocked = peekDecision(book, req, DEFAULT_QUOTA_PARAMS, now);
+    expect(blocked).toMatchObject({ kind: "wait", key: "claude" });
+    expect(blocked).toEqual(await planLaunch(b, req, DEFAULT_QUOTA_PARAMS, now));
+    expect(book).toEqual(copy);
+    expect(snapshot(a)).toBe(before);
+    // routed: only the primary is limited.
+    const c = setup(); await ensureStateDirs(c);
+    const d = setup(); await ensureStateDirs(d);
+    for (const p of [c, d]) await observeRun(p, usage({ outcome: "failed", started_at: now.toISOString() }), limited(SESSION), now);
+    const routedBook = await readBook(c);
+    const routedCopy = structuredClone(routedBook);
+    const routedBefore = snapshot(c);
+    const routed = peekDecision(routedBook, req, DEFAULT_QUOTA_PARAMS, now);
+    expect(routed).toMatchObject({ kind: "run", harness: "pi", model: req.fallback });
+    expect(routed).toEqual(await planLaunch(d, req, DEFAULT_QUOTA_PARAMS, now));
+    expect(routedBook).toEqual(routedCopy);
+    expect(snapshot(c)).toBe(routedBefore);
+    expect(Object.keys(routedBook.in_flight)).toEqual([]);
+  });
+  it("leaves the once-per-window deferral key of a plan deferral out of the caller's book", async () => {
+    const now = at("2026-10-29T02:58:53Z");
+    const p = setup(); await ensureStateDirs(p);
+    await observeRun(p, usage({ outcome: "ok", started_at: now.toISOString() }), ok, now);
+    const book = await readBook(p);
+    book.window = { start: "2026-10-29T00:00:00.000Z", end: "2026-10-29T05:00:00.000Z", spent_usd: 100 } as typeof book.window;
+    book.costs["review|claude-fable-5-2"] = [5];
+    book.capacity = [{ at: "2026-10-28T00:00:00.000Z", usd: 10 } as never];
+    const copy = structuredClone(book);
+    const d = peekDecision(book, strong, { ...DEFAULT_QUOTA_PARAMS, planWindows: true }, now);
+    expect(["run", "wait"]).toContain(d.kind);
+    expect(book).toEqual(copy);
   });
 });
