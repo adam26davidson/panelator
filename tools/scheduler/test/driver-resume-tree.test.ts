@@ -9,7 +9,7 @@ import { step } from "../src/chain/driver.ts";
 import { readClaim, writeClaim } from "../src/state/claims.ts";
 import type { Question } from "../src/types.ts";
 import { git, type repoPair } from "./helpers/repo-pair.ts";
-import { approve, at, branchIn, commitIn, head, inputOf, patchFiles, plan, scriptedAdapter, settled, setup, type Scripted } from "./helpers/driver-harness.ts";
+import { approve, at, branchIn, commitIn, head, inputOf, patchFiles, plan, prBehindMain, scriptedAdapter, settled, setup, type Scripted } from "./helpers/driver-harness.ts";
 
 // The event a step hands the machine, kept by a spy (as driver-2.test.ts does).
 vi.mock("../src/chain/machine.ts", async (importOriginal) => {
@@ -180,10 +180,17 @@ describe("a tree the driver leaves where it is is named in the run's input (spec
       expect(note).toContain(v.text);
       expect(note).toContain("`b.txt`\n`tools/scheduler/src/aws/a.ts`");
       expect(note).toContain("instead of reporting the file missing");
-      // Spec 300 AC-7: a resumed review also holds the line naming this run's pr.diff, after the note.
-      const diffPath = inputOf(w.paths, `7-${stage}-`).pr_diff_path;
-      const diffLine = stage === "review" ? `The pull request's diff against its merge base with \`main\`, at its current head, is the file ${diffPath}.\n\n` : "";
-      expect(promptOf(w.paths, `7-${stage}-`)).toContain(`Question #1: done\n\n${note}\n\n${diffLine}Continue ${stage} in work mode.`);
+      // Specs 300 AC-7, 401 AC-4: review context and evidence precede this run's diff note, after resume_tree.
+      const input = inputOf(w.paths, `7-${stage}-`);
+      const evidence = "For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head.";
+      const reviewNotes = stage === "review" ? `${input.review_tree}\n\n${evidence}\n\nThe review worktree's diff against its merge base with the declared comparison origin/main, at the declared review worktree head, is the file ${input.pr_diff_path}.\n\n` : "";
+      if (stage === "review") {
+        expect(input.review_tree).toContain(`Review worktree HEAD (readable source): ${h}`);
+        expect(input.review_tree).toContain(`Comparison origin/main (whole diff and file list): ${main}`);
+        expect(input.review_tree).toContain("preserved the already prepared worktree");
+        expect(input.review_tree).not.toContain("PR head rebased onto");
+      } else expect(input).not.toHaveProperty("review_tree");
+      expect(promptOf(w.paths, `7-${stage}-`)).toContain(`Question #1: done\n\n${note}\n\n${reviewNotes}Continue ${stage} in work mode.`);
     }, 60_000);
   }
 
@@ -197,6 +204,42 @@ describe("a tree the driver leaves where it is is named in the run's input (spec
     expect(note.split("\n").filter((l) => /^`many\/f\d\d\.txt`$/.test(l))).toHaveLength(50);
     expect(note).toContain("`many/f49.txt`\nand 10 more");
     expect(note).not.toContain("many/f50.txt");
+  }, 60_000);
+});
+
+describe("a review preserves its unpushed prepared tree when main moves (spec 401 AC-4)", () => {
+  it.each([false, true])("names the preserved HEAD and current comparison main (cut resume: %s)", async (cut) => {
+    const w = await setup(() => ({ review: [approve] }), undefined, prBehindMain);
+    git(w.claim.worktree, "fetch", "-q", "origin");
+    const preparedMain = git(w.claim.worktree, "rev-parse", "origin/main").trim();
+    git(w.claim.worktree, "rebase", "origin/main");
+    const preserved = head(w.claim.worktree);
+    expect(preserved).not.toBe(w.sha);
+    const main = moveMain(w.pair, { "main.txt": "main moved again\n", "later.txt": "later\n" });
+    const c = at(w.claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: w.sha },
+      answer: cut ? null : "Question #1: done",
+      resumeSession: { ...SESSION(w.claim.worktree), ...(cut ? { cut_run_id: "old-cut" } : {}) },
+    });
+    await writeClaim(w.paths, c);
+    await step(w.deps, c);
+    const input = inputOf(w.paths, "7-review-");
+    expect(head(c.worktree)).toBe(preserved);
+    expect(input.pr).toMatchObject({ head_sha: w.sha });
+    expect(input.review_tree).toContain(`Bound PR head (remote PR/CI identity): ${w.sha}`);
+    expect(input.review_tree).toContain(`Review worktree HEAD (readable source): ${preserved}`);
+    expect(input.review_tree).toContain(`Comparison origin/main (whole diff and file list): ${main}`);
+    expect(input.review_tree).toContain("preserved the already prepared worktree");
+    expect(input.review_tree).toContain("no new rebase was performed");
+    expect(input.review_tree).toContain("not a claim about the base of an earlier rebase");
+    expect(input.review_tree).not.toContain("PR head rebased onto");
+    expect(git(c.worktree, "merge-base", main, preserved).trim()).toBe(preparedMain);
+    expect(readFileSync(join(c.worktree, "main.txt"), "utf8")).toBe("main moved\n");
+    expect(existsSync(join(c.worktree, "later.txt"))).toBe(false);
+    expect(input.pr_files).toBe("A\tfeature.txt\n");
+    expect(readFileSync(input.pr_diff_path!, "utf8")).toBe(git(c.worktree, "diff", `${main}...${preserved}`));
+    expect(promptOf(w.paths, "7-review-")).toContain(`${input.resume_tree}\n\n${input.review_tree}\n\nFor findings and newly judged criteria`);
+    expect(promptOf(w.paths, "7-review-")).toContain(`at the declared review worktree head, is the file ${input.pr_diff_path}.`);
+    expect(git(w.pair.origin, "rev-parse", "refs/heads/issue-7").trim()).toBe(w.sha);
   }, 60_000);
 });
 

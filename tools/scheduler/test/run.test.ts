@@ -501,11 +501,13 @@ describe("lastJsonObject (final review T1)", () => {
 describe("runStage and the pull request's diff (spec 300)", () => {
   const review = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents", "stages", "review.md"), "utf8").replace(/^---[\s\S]*?\n---\n/, "");
   const DIFF = "diff --git a/a.txt b/a.txt\n-DIFF-ONLY-TEXT\n";
-  const line = (path: string) => `The pull request's diff against its merge base with \`main\`, at its current head, is the file ${path}.`;
+  const TREE = "Review tree context: PR aaaa, worktree bbbb, comparison main cccc. Literal {{spec}}.";
+  const EVIDENCE = "For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head.";
+  const line = (path: string) => `The review worktree's diff against its merge base with the declared comparison origin/main, at the declared review worktree head, is the file ${path}.`;
   async function reviewRun(over: Partial<StageRequest> = {}, stage = "review") {
     const w = setup({ result: goodPlan });
     await ensureStateDirs(w.paths);
-    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: stage as StageDefinition["name"], prompt: review }, input: { ...w.req.input, pr_files: "M\ta.txt\n" }, ...over };
+    const req: StageRequest = { ...w.req, def: { ...w.req.def, name: stage as StageDefinition["name"], prompt: review }, input: { ...w.req.input, pr_files: "M\ta.txt\n", review_tree: TREE, resume_tree: "RESUME-TREE" }, ...over };
     const out = await runStage(w.ctx, req);
     const dir = join(w.paths.runs, out.runId);
     const read = (name: string) => readFileSync(join(dir, name), "utf8");
@@ -515,8 +517,10 @@ describe("runStage and the pull request's diff (spec 300)", () => {
   it("writes pr.diff, names it in the prompt and keeps the diff out of input.json and the command (AC-4, AC-5)", async () => {
     const r = await reviewRun({ prDiff: DIFF });
     expect(r.read("pr.diff")).toBe(DIFF);
-    expect(r.read("prompt.md")).toContain(`(status letter, then path):\nM\ta.txt\nThe pull request's whole diff against that merge base is the file\n${r.path}.`);
-    expect(JSON.parse(r.read("input.json"))).toMatchObject({ pr_files: "M\ta.txt\n", pr_diff_path: r.path });
+    expect(r.read("prompt.md")).toContain(`(status letter, then path):\nM\ta.txt\nThe pull request's whole diff of the review worktree against that merge base is the file\n${r.path}.`);
+    expect(r.read("prompt.md")).toContain(`${TREE}\n\nPull request:`);
+    expect(r.read("prompt.md").replace(/\s+/g, " ")).toContain(EVIDENCE);
+    expect(JSON.parse(r.read("input.json"))).toMatchObject({ pr_files: "M\ta.txt\n", pr_diff_path: r.path, review_tree: TREE });
     for (const name of ["input.json", "prompt.md", "command.txt"]) expect(r.read(name)).not.toContain("DIFF-ONLY-TEXT");
   });
   it("writes an empty file for an empty diff (AC-4)", async () => {
@@ -532,7 +536,8 @@ describe("runStage and the pull request's diff (spec 300)", () => {
     ["cut-resumed", { sessionId: "s", harness: "claude" as const, model: "m", cut: true }],
   ])("tells a %s review where this run's file is (AC-7)", async (_name, resume) => {
     const r = await reviewRun({ prDiff: DIFF, resume, runId: "7-review-resumed" });
-    expect(r.read("prompt.md")).toContain(line(r.path));
+    expect(r.read("prompt.md")).toContain(`RESUME-TREE\n\n${TREE}\n\n${EVIDENCE}\n\n${line(r.path)}`);
+    expect(JSON.parse(r.read("input.json"))).toMatchObject({ review_tree: TREE, pr_diff_path: r.path });
   });
   it.each([
     ["a resumed run of another stage", { resume: { sessionId: "s", harness: "claude" as const, model: "m" } }, "plan"],
@@ -540,7 +545,52 @@ describe("runStage and the pull request's diff (spec 300)", () => {
   ])("holds no such line for %s (AC-7)", async (_name, over, stage) => {
     const r = await reviewRun(over, stage);
     expect(r.read("prompt.md")).not.toContain("merge base with");
+    expect(r.read("prompt.md")).not.toContain(TREE);
+    expect(r.read("prompt.md")).not.toContain(EVIDENCE);
     expect(existsSync(r.path)).toBe(false);
+  });
+});
+
+describe("review context across harnesses and fresh fallback (spec 401 AC-4)", () => {
+  const template = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents", "stages", "review.md"), "utf8").replace(/^---[\s\S]*?\n---\n/, "");
+  it.each(["claude", "pi"] as const)("keeps current context and per-run diff paths on %s for every prompt form", async (harness) => {
+    for (const form of ["fresh", "resumed", "cut", "fallback"] as const) {
+      const w = setup({ result: { verdict: "approve", findings_on_pr: [], declined_to_judge: [] } });
+      await ensureStateDirs(w.paths);
+      const adapter = w.ctx.adapter as ReturnType<typeof fakeAdapter>;
+      const build = adapter.buildCommand.bind(adapter);
+      const empty = join(w.root, "empty.jsonl");
+      writeFileSync(empty, "");
+      const good = adapter.opts.eventsFile;
+      w.ctx.adapter = { ...adapter, harness, buildCommand: (run) => {
+        const fail = form === "fallback" && !!run.resume;
+        adapter.opts.exitCode = fail ? 1 : 0;
+        adapter.opts.eventsFile = fail ? empty : good;
+        return build(run);
+      } };
+      const req: StageRequest = { ...w.req,
+        def: { ...w.req.def, name: "review", output: "review-result", prompt: template },
+        runId: `7-review-${harness}-${form}`, prDiff: "CURRENT-DIFF\n",
+        input: { ...w.req.input, answer: "ANSWER", resume_tree: "RESUME-TREE", review_tree: "CURRENT-REVIEW-TREE {{spec}}" },
+        ...(form === "fresh" ? {} : { resume: { sessionId: "s", harness, model: "m", ...(form === "cut" ? { cut: true } : {}) } }),
+      };
+      const out = await runStage(w.ctx, req);
+      expect(out.outcome).toBe("ok");
+      expect(adapter.runs).toHaveLength(form === "fallback" ? 2 : 1);
+      for (const run of adapter.runs) {
+        const dir = join(w.paths.runs, run.runId);
+        const text = readFileSync(join(dir, "prompt.md"), "utf8");
+        expect(text).toContain("CURRENT-REVIEW-TREE {{spec}}");
+        expect(text.replace(/\s+/g, " ")).toContain("For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head.");
+        expect(text).toContain(join(dir, "pr.diff"));
+        expect(readFileSync(join(dir, "pr.diff"), "utf8")).toBe("CURRENT-DIFF\n");
+        expect(JSON.parse(readFileSync(join(dir, "input.json"), "utf8"))).toMatchObject({ review_tree: req.input.review_tree, pr_diff_path: join(dir, "pr.diff") });
+        if (form === "fallback" && !run.resume) {
+          expect(text).toContain("CURRENT-REVIEW-TREE {{spec}}\n\nPull request:");
+          expect(text).not.toContain(`${join(w.paths.runs, req.runId!, "pr.diff")}.`);
+        }
+      }
+    }
   });
 });
 

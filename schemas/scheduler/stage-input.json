@@ -147,6 +147,9 @@
     "pr_diff_path": {
       "type": "string"
     },
+    "review_tree": {
+      "type": "string"
+    },
     "listed_paths": {
       "type": "string"
     },
