@@ -99,11 +99,17 @@ one issue's firmware may brick the board before the issue is abandoned. `bounds.
 re-runs a HIL result of outcome `rig` (below) on one head before the check counts as failed (spec 276 AC-8). It counts
 the head's `rig` results, not the calls to GitHub: a re-run GitHub did not accept is asked for again at every verify,
 and refusals do not count against it (spec 361). The block
-is read at service start. The deployed `paths` is `["firmware/**", "tools/hil/**", ".github/workflows/hil.yml",
-"backend/crates/relay/**", "backend/Cargo.lock"]`, equal to the path filter of the `pull_request` and `push` triggers
-of `.github/workflows/hil.yml`; the test of spec 291 AC-2 (`tools/scheduler/test/config.test.ts`) fails when they
-differ. A PR that changes only the harness, the workflow, the relay crate or `backend/Cargo.lock` is therefore held to
-its HIL result and waits while the board is bricked or absent.
+is read at service start. The deployed `paths` is the sixteen globs `firmware/**`, `tools/hil/**`, `.github/workflows/hil.yml`,
+`backend/crates/relay/**`, `backend/Cargo.lock`, `backend/crates/wire/**`, `backend/Cargo.toml`,
+`backend/build-relay-stub.sh`, `sdk/rust/build-widgets.sh`, `sdk/rust/panelator-widget/**`, `sdk/conformance/**`,
+`widgets/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.cargo/config.toml`, equal to the path filter of the
+`pull_request` and `push` triggers of `.github/workflows/hil.yml`; the test of spec 291 AC-2
+(`tools/scheduler/test/config.test.ts`) fails when they differ. The list names the sources of the image the rig
+flashes, of the relay stub and of the harness with its golden frames, so a PR that changes only a widget, the widget
+SDK crate, the conformance suite, the wire crate or one of the Cargo or toolchain files listed is held to its HIL
+result and waits while the board is bricked or absent, as one that changes only the harness, the workflow, the relay
+crate or `backend/Cargo.lock` already is. A change that gives the image or the stub a new source adds its glob to both
+lists.
 
 - **The gate.** A PR touching `paths` passes verify only when the HIL check passed on its head. A head without
   the HIL workflow is rebased onto `main` when `main` has the workflow and the branch was cut before it landed, and
