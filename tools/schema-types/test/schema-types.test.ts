@@ -8,8 +8,51 @@ import { generate, outputFile, productDir, readSchemas, regenerateCommand, schem
 
 const fixturesDir = join(productDir, "fixtures");
 
-type Entry = { file: string; schema: string; expect: "accept" | "reject"; error?: string; value?: string };
+type Entry = {
+  file: string;
+  schema: string;
+  expect: "accept" | "reject";
+  error?: string;
+  value?: string;
+  encoding?: string;
+  message_type?: unknown;
+};
 const index = JSON.parse(readFileSync(join(fixturesDir, "index.json"), "utf8")) as { fixtures: Entry[] };
+
+/** Validate classification independently of protocol validity or firmware capabilities (spec 410 AC-4). */
+function validateMessageMetadata(entries: Entry[], readValue: (file: string) => Record<string, unknown>): void {
+  const relay = (entry: Entry) => ["backend-message.schema.json", "board-message.schema.json"].includes(entry.schema);
+  const byFile = new Map(entries.map((entry) => [entry.file, entry]));
+  for (const entry of entries) {
+    if (relay(entry)) {
+      if (typeof entry.message_type !== "string" || entry.message_type.length === 0) {
+        throw new Error(`${entry.file}: message_type must be a nonempty string`);
+      }
+    } else if (Object.hasOwn(entry, "message_type")) {
+      throw new Error(`${entry.file}: message_type must be absent on non-relay entries`);
+    }
+  }
+  for (const entry of entries) {
+    if (!relay(entry) || entry.expect !== "accept") continue;
+    if (entry.file.endsWith(".json")) {
+      if (readValue(entry.file).type !== entry.message_type) {
+        throw new Error(`${entry.file}: message_type mismatch with JSON type`);
+      }
+    } else if (entry.file.endsWith(".cbor")) {
+      for (const field of ["value", "encoding"] as const) {
+        const name = entry[field];
+        const related = name === undefined ? undefined : byFile.get(name);
+        if (related === undefined) throw new Error(`${entry.file}: missing ${field} entry ${name}`);
+        if (related.message_type !== entry.message_type || related.schema !== entry.schema || related.expect !== "accept") {
+          throw new Error(`${entry.file}: message_type mismatch with ${field} entry ${name}`);
+        }
+      }
+      if (readValue(entry.value!).type !== entry.message_type) {
+        throw new Error(`${entry.file}: message_type mismatch with value ${entry.value} type`);
+      }
+    }
+  }
+}
 
 /** Every file under `dir`, relative to it, with `/` between components. */
 function filesUnder(dir: string): string[] {
@@ -91,6 +134,68 @@ describe("the fixtures against their schemas (AC-12 b)", () => {
     const validate = validators.get(schemaFiles.ScreenConfig);
     expect(validate?.({ panel: { width: 0, height: 1 }, placements: [] })).toBe(false);
     expect(validate?.({ panel: { width: 1, height: 1 }, placements: [], extra: 1 })).toBe(false);
+  });
+});
+
+describe("fixture message metadata (spec 410 AC-4)", () => {
+  const backend = "backend-message.schema.json";
+  const board = "board-message.schema.json";
+  const sample = (): Entry[] => [
+    { file: "a.json", schema: backend, expect: "accept", message_type: "future_message" },
+    { file: "a.cbor", schema: backend, expect: "accept", message_type: "future_message", value: "a.json", encoding: "a.cbor" },
+    { file: "z.cbor", schema: backend, expect: "accept", message_type: "future_message", value: "a.json", encoding: "a.cbor" },
+    { file: "bad.cbor", schema: backend, expect: "reject", message_type: "future_message", error: "shape" },
+    { file: "b.json", schema: board, expect: "accept", message_type: "future_board" },
+    { file: "api.json", schema: "api-board-live-event.schema.json", expect: "accept" },
+  ];
+  const value = (file: string): Record<string, unknown> => ({ type: file === "b.json" ? "future_board" : "future_message" });
+
+  it("validates every real relay entry and its accepted relationships", () => {
+    validateMessageMetadata(index.fixtures, (file) => JSON.parse(readFileSync(join(fixturesDir, file), "utf8")) as Record<string, unknown>);
+  });
+
+  it("accepts unfamiliar tags without an allowlist and ignores non-relay type members", () => {
+    expect(() => validateMessageMetadata(sample(), value)).not.toThrow();
+  });
+
+  it.each([undefined, null, false, 42, "", []])("refuses invalid message_type %j naming the field and file", (bad) => {
+    for (const schema of [backend, board]) {
+      const entries = sample();
+      entries[3] = { file: "bad.cbor", schema, expect: "reject", error: "limit", message_type: bad };
+      if (bad === undefined) delete entries[3].message_type;
+      expect(() => validateMessageMetadata(entries, value)).toThrow(/bad.cbor.*message_type/);
+    }
+  });
+
+  it("refuses even a null message_type on a non-relay entry", () => {
+    const entries = sample();
+    entries[5].message_type = null;
+    expect(() => validateMessageMetadata(entries, value)).toThrow(/api.json.*message_type/);
+  });
+
+  it("refuses metadata that differs from the accepted JSON value", () => {
+    expect(() => validateMessageMetadata(sample(), () => ({ type: "other" }))).toThrow(/a.json.*message_type.*mismatch/);
+  });
+
+  it.each(["value", "encoding"] as const)("refuses a reordered CBOR %s mismatch", (field) => {
+    const entries = sample();
+    const other: Entry = { file: "other.json", schema: backend, expect: "accept", message_type: "other" };
+    if (field === "encoding") {
+      entries.push(other);
+      entries.push({ file: "other.cbor", schema: backend, expect: "accept", message_type: "other", value: other.file, encoding: "other.cbor" });
+      entries[2].encoding = "other.cbor";
+    } else {
+      entries.push(other);
+      entries[2].value = other.file;
+    }
+    expect(() => validateMessageMetadata(entries, (file) => file === other.file ? { type: "other" } : value(file)))
+      .toThrow(new RegExp(`z.cbor.*message_type.*mismatch.*${field}`));
+  });
+
+  it("refuses a CBOR tag that differs from its named twin even for an unfamiliar type", () => {
+    const entries = sample();
+    entries[2].message_type = "another_future_type";
+    expect(() => validateMessageMetadata(entries, value)).toThrow(/z.cbor.*message_type.*mismatch.*value/);
   });
 });
 
