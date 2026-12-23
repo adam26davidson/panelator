@@ -85,6 +85,16 @@ describe("committed stage definitions", () => {
     const q = loadStageDefinitions(`${agentsDir}/stages`)["question-check"];
     expect(q).toMatchObject({ harness: "pi", model: "openai/gpt-6.1-sol", independent: true, fallback: "claude-fable-5-2", input: "stage-input", tier: "strong", output: "question-check-result" });
   });
+  it("the spec and plan prompts hold the no_change result and the paragraph of spec 393 AC-2", () => {
+    for (const name of ["spec", "plan"] as const) {
+      const t = loadStageDefinitions(`${agentsDir}/stages`)[name].prompt.replace(/\s+/g, " ");
+      expect(t).toContain('{ "verdict": "no_change", "no_change": { "ground": "closing_condition" | "on_main", "reason": "...", "issue_quote": "...", "evidence": [{ "path": "...", "shows": "..." }], "merged_prs": [<n>] }, "findings": [] }');
+      expect(t.split("**An issue that needs no change.**").length - 1).toBe(1);
+      for (const p of ["`closing_condition`", "`on_main`", "There is no other ground", "that the work is hard", "that an open issue or an open pull request will do the work", "copied exactly", "names by path", "You close nothing yourself", "an independent check reads `main` and confirms or refuses it", "a second claim on the same chain fails the run", "open pull request or a maintainer's answer not yet recorded", "Abandonment is not a way to end an issue that needs no change", "or a question, in order to have the issue dropped"]) expect(t).toContain(p);
+    }
+    expect(loadStageDefinitions(`${agentsDir}/stages`).spec.prompt).toContain("commits nothing and opens no pull request");
+    expect(loadStageDefinitions(`${agentsDir}/stages`).plan.prompt).toContain("write no tasks");
+  });
   it("define the no-change check with the question check's settings (spec 393 AC-4)", () => {
     const d = loadStageDefinitions(`${agentsDir}/stages`);
     const { name, prompt, output, ...q } = d["question-check"];
