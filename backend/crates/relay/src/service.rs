@@ -268,16 +268,71 @@ pub(crate) struct Boards {
     connected: HashMap<BoardKey, Entry>,
     /// The codes valid now, kept in memory only (spec 232 AC-7).
     codes: HashMap<String, BoardKey>,
-    /// How many applies were announced per key, to catch one that lands between a hello's read
-    /// of the store and the connection's registration.
-    applies: HashMap<BoardKey, u64>,
-    /// How many releases were made per key, even for a key with no connection, to catch one that
-    /// lands between a hello's read of the store and the connection's registration.
-    releases: HashMap<BoardKey, u64>,
-    /// The same for timezone changes (spec 233 AC-10 d).
-    timezones: HashMap<BoardKey, u64>,
+    /// Race bookkeeping only for pending authenticated hellos. One shared record per key,
+    /// bounded by the connection slots, not by the number of keys ever announced.
+    handshakes: HashMap<BoardKey, PendingHandshakes>,
     /// What each board's widgets reported, and who follows it (spec 348); in memory only.
     pub(crate) reports: HashMap<BoardKey, Record>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Generations {
+    applies: u64,
+    releases: u64,
+    timezones: u64,
+}
+
+#[derive(Default)]
+struct PendingHandshakes {
+    generations: Generations,
+    owners: usize,
+}
+
+/// Owns the generations from before a store hello until its registration decision. Each owner
+/// has an independent baseline; cancellation releases only its own share of the record.
+struct PendingHello<'a> {
+    relay: &'a Relay,
+    key: BoardKey,
+    seen: Generations,
+    active: bool,
+}
+
+impl<'a> PendingHello<'a> {
+    fn begin(relay: &'a Relay, key: BoardKey) -> Self {
+        let mut boards = relay.boards();
+        let pending = boards.handshakes.entry(key).or_default();
+        pending.owners += 1;
+        Self {
+            relay,
+            key,
+            seen: pending.generations,
+            active: true,
+        }
+    }
+
+    /// Ends ownership under the registration lock, without Drop trying to acquire it again.
+    /// The caller compares the returned generations and installs connection signals under this
+    /// same lock, so a notification always has either a pending owner or the connected entry.
+    fn finish(&mut self, boards: &mut Boards) -> Generations {
+        assert!(self.active, "a hello lifetime ends exactly once");
+        let pending = boards.handshakes.get_mut(&self.key).expect("owned hello");
+        let generations = pending.generations;
+        pending.owners -= 1;
+        if pending.owners == 0 {
+            boards.handshakes.remove(&self.key);
+        }
+        self.active = false;
+        generations
+    }
+}
+
+impl Drop for PendingHello<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let relay = self.relay;
+            self.finish(&mut relay.boards());
+        }
+    }
 }
 
 struct Inner {
@@ -371,7 +426,9 @@ impl Relay {
     #[must_use]
     pub fn notify_applied(&self, key: &BoardKey) -> bool {
         let mut boards = self.boards();
-        *boards.applies.entry(*key).or_default() += 1;
+        if let Some(pending) = boards.handshakes.get_mut(key) {
+            pending.generations.applies += 1;
+        }
         if let Some(record) = boards.reports.get_mut(key) {
             record.clear_errors(None);
         }
@@ -390,7 +447,9 @@ impl Relay {
     #[must_use]
     pub fn notify_timezone(&self, key: &BoardKey) -> bool {
         let mut boards = self.boards();
-        *boards.timezones.entry(*key).or_default() += 1;
+        if let Some(pending) = boards.handshakes.get_mut(key) {
+            pending.generations.timezones += 1;
+        }
         match boards.connected.get(key) {
             Some(entry) => {
                 entry.time.request();
@@ -435,7 +494,9 @@ impl Relay {
     pub fn release(&self, key: &BoardKey) -> bool {
         let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
         let mut boards = self.boards();
-        *boards.releases.entry(*key).or_default() += 1;
+        if let Some(pending) = boards.handshakes.get_mut(key) {
+            pending.generations.releases += 1;
+        }
         if let Some(record) = boards.reports.remove(key) {
             record.end_followers();
         }
