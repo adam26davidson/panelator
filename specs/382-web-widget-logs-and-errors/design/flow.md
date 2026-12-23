@@ -134,7 +134,8 @@ When the preview has stopped (spec 230 AC-13) the entries stay and nothing is ad
 | 3, not on the board | `This widget is not on the board yet. Apply the screen to put it there.` |
 | 4, connected and followed | `What the board sent since the screen was applied. New lines appear as they arrive.` |
 | 4, connected and not following | `What the board sent since the screen was applied. The lines are checked every 15 seconds.` |
-| 4, the board not connected | `The board is offline. These lines were received before.` |
+| 4, the board not connected and followed | `The board is offline. These lines were received before.` |
+| 4, the board not connected and not following | `The board is offline. These lines were received before. The lines are checked every 15 seconds.` |
 | 4, no line | after the sentence above: `This widget has written no line since the screen was applied.` |
 
 In case 4 the order under the head is: the error of this placement, when there is one (a box with

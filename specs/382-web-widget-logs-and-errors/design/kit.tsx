@@ -657,7 +657,9 @@ function BoardSourceView({ placement, source, away }: { placement: string; sourc
           {source.failure && <Unread failure={source.failure} />}
           <Note>
             {source.offline
-              ? "The board is offline. These lines were received before."
+              ? source.polled
+                ? "The board is offline. These lines were received before. The lines are checked every 15 seconds."
+                : "The board is offline. These lines were received before."
               : source.polled
                 ? "What the board sent since the screen was applied. The lines are checked every 15 seconds."
                 : "What the board sent since the screen was applied. New lines appear as they arrive."}
