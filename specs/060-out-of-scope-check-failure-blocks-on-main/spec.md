@@ -168,7 +168,7 @@ worlds of `tools/scheduler/test/helpers/e2e-routes.ts`, and the unit tests of
 *Main's head* is the SHA of `origin/main` after the tick's fetch. *Blocked*
 is the state of section 3's AC-4.
 
-- AC-1. **The driver reads main's checks when a PR's check fails.** Given
+- AC-1. Amended by [398-stale-main-result-is-retested](../398-stale-main-result-is-retested/spec.md) AC-1: the event's main also carries pending and stale, the required checks with a run in progress on main's head and those whose last result there is more than 24 hours old. **The driver reads main's checks when a PR's check fails.** Given
   verify on a spec- or design-track PR finds a required check failed, when
   `verifyEvent` builds the `checks` event, then it also calls `gh.checks` on
   main's head with the configured `required_checks`, records the result with
@@ -189,7 +189,7 @@ is the state of section 3's AC-4.
   AC-4 with condition `{ kind: "main_green", check: <name>, main_sha }`.
   Given the same event on the issue track, then the fix runs as today and the
   `main` field is ignored.
-- AC-3. Amended by [101-out-of-scope-check-failure-costs-nothing](../101-out-of-scope-check-failure-costs-nothing/spec.md) AC-2 and AC-3: the re-run re-runs the failed jobs of the check's workflow run through actions: write, and checkRerun is cleared by a new head only. **One re-run before the fix.** Given the event of AC-2 but with
+- AC-3. Amended by [398-stale-main-result-is-retested](../398-stale-main-result-is-retested/spec.md) AC-3 and AC-4: while main's result for the check is stale and not yet re-tested for this head, or its run on main's head is in progress, main's run is re-run once or waited for before this re-run. Amended by [101-out-of-scope-check-failure-costs-nothing](../101-out-of-scope-check-failure-costs-nothing/spec.md) AC-2 and AC-3: the re-run re-runs the failed jobs of the check's workflow run through actions: write, and checkRerun is cleared by a new head only. **One re-run before the fix.** Given the event of AC-2 but with
   `<name>` not in `main.failed`, and `state.checkRerun` not equal to the
   PR's head SHA, then the machine sets `checkRerun` to the head SHA, notes
   `check <name> failed; re-run requested once` in the history, and emits
