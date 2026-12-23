@@ -1,3 +1,4 @@
+import { statusSentence } from "@/entities/board";
 import type { Status } from "@/entities/screen";
 import { Button, Dot } from "@/shared/ui";
 
@@ -13,15 +14,19 @@ export function StatusBar({
   status,
   isNew,
   busy,
+  stopped = 0,
   onSave,
   onApply,
 }: {
   status: Status;
   isNew: boolean;
   busy: "save" | "apply" | null;
+  /** How many widgets the board reports stopped: at `Applied`, `Apply` sends the screen again (spec 382 AC-13). */
+  stopped?: number;
   onSave: () => void;
   onApply: () => void;
 }) {
+  const again = status === "Applied" && stopped > 0;
   const dot = status === "Unsaved changes" ? "warn" : status === "Applied" ? "ok" : "ring";
   return (
     <div className="flex flex-col gap-3 rounded-md border-(length:--line) border-border bg-surface p-3 tablet:flex-row tablet:items-center tablet:gap-6 tablet:p-4">
@@ -30,13 +35,15 @@ export function StatusBar({
           <Dot look={dot} />
           {status}
         </p>
-        <p className="text-sm text-muted">{status === "Unsaved changes" && isNew ? NEW_SENTENCE : SENTENCE[status]}</p>
+        <p className="text-sm text-muted">
+          {again ? statusSentence(stopped) : status === "Unsaved changes" && isNew ? NEW_SENTENCE : SENTENCE[status]}
+        </p>
       </div>
       <div className="grid grid-cols-2 gap-3 tablet:flex tablet:flex-none">
         <Button variant="secondary" disabled={status !== "Unsaved changes" || busy !== null} onClick={onSave}>
           {busy === "save" ? "Saving…" : "Save"}
         </Button>
-        <Button variant="primary" disabled={status === "Applied" || busy !== null} onClick={onApply}>
+        <Button variant="primary" disabled={(status === "Applied" && !again) || busy !== null} onClick={onApply}>
           {busy === "apply" ? "Applying…" : "Apply"}
         </Button>
       </div>
