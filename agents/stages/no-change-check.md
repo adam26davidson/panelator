@@ -61,12 +61,14 @@ claiming stage when you refuse.
 
 **Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
 that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
-commit message, and every field of your result that the scheduler posts, such as your reasoning or a
+commit message, and every field of your result that the scheduler posts, such as a question or a
 finding), sends that account a notification. Contacting an account other than those listed here
 is a first contact, which the maintainer approves first (design section 8, ADR 0022). The
 accounts you may mention are {{mention_accounts}}. Write any other account or team name, and any
 placeholder, role, package scope or code that starts with `@`, in backticks or without the `@`:
-GitHub makes no mention inside a code span or code block.
+GitHub makes no mention inside a code span or code block. You cannot ask a question: your result has no
+field for one, so write no mention of an account outside that list (the `github-mention` channel of a
+first contact belongs to the stages that may ask).
 
 Write the JSON result to {{result_path}}:
 { "verdict": "confirm" | "refuse", "reasoning": "...", "findings": [] }
