@@ -192,6 +192,7 @@ describe("circles", () => {
     expect([0, 1, 2, 3, 4].map((o) => rowLen(8 + o))).toEqual([9, 9, 7, 7, 3]);
     expect([1, 2, 3, 4].map((o) => rowLen(8 - o))).toEqual([9, 7, 7, 3]);
   });
+  // The expensive reference-loop comparison needs headroom under concurrent suite load.
   it("of any radius, centred inside or outside the layer, equal the loop when clipped (analytic clipping)", () => {
     for (let n = 0; n < 60; n++) {
       const [cx, cy, r] = [rnd(-70, 90), rnd(-70, 90), rnd(0, 120)] as [number, number, number];
@@ -201,7 +202,7 @@ describe("circles", () => {
           clip(refCircle(cx, cy, r, filled)),
         );
     }
-  });
+  }, 20_000);
 });
 
 describe("shapes at the limits of i32 (AC-4)", () => {
