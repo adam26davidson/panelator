@@ -13,7 +13,7 @@ useful before the rest exist.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../delivery-system-design.md) section
 3 (who decides what), section 6.1 (the findings filer) and section 8 (first
-contact and the App's reach); [design tree](../design-tree.md) R8.Q5 and L2
+contact and the App's reach); [design tree](../design-tree.md) R8.Q5 and L3
 (the maintainer's answer recorded); the charter's requirement that "no human
 action is needed for any activity other than high-level product direction or
 design decisions";
@@ -26,7 +26,7 @@ becomes a public issue);
 and
 [ADR 0030](../decisions/0030-wider-installation-scope-is-asked-once-and-the-answer-recorded.md)
 (the App installation's scope);
-[ADR 0044](../decisions/0044-private-repository-lane-for-exploitable-findings.md)
+[ADR 0051](../decisions/0051-private-repository-lane-for-exploitable-findings.md)
 (the private repository as a second lane of the one chain).
 
 ## 1. Intent
@@ -93,7 +93,7 @@ question #8005139165):
 
 Everything in that answer is the maintainer's decision, and no child changes
 it. This design keeps the mechanism the answer starts from, a private
-repository with the App installed; ADR 0044 says why no other was chosen.
+repository with the App installed; ADR 0051 says why no other was chosen.
 
 What this design decides itself, each marked *(author's call)* where it
 stands: the private repository's name, that its required tests run in GitHub
@@ -246,7 +246,7 @@ installs the App once (section 9); the scheduler does everything else.
 **A lane.** The scheduler gains the notion of a lane: the repository a chain
 works against, with its own clone, its own worktrees and its own records in
 the state directory. The public lane is what exists today. The private lane
-is the same chain code against the private repository (ADR 0044). The name
+is the same chain code against the private repository (ADR 0051). The name
 of the private repository is one setting in `agents/scheduler.yaml`; with it
 unset the private lane is off and nothing else changes.
 
@@ -281,7 +281,7 @@ workflow run there. Nobody else pushes to the repository.
 in GitHub Actions in the private repository, by the same `ci.yml` and so as
 the same `test` check, whose logs are private there. This is what makes the
 private chain the public chain's code unchanged, and it is the only way the
-private result is certain to be the required check's result (ADR 0044). The
+private result is certain to be the required check's result (ADR 0051). The
 scheduler, which holds `actions: write`, disables every other workflow in
 the private repository as soon as the first push has listed them, and
 cancels the runs that pushes of its `main` start, since only a pull
@@ -515,7 +515,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
   class: class:tooling
 - planned: private-security-repository-lane
   title: The scheduler gains a private lane: a private repository it mirrors main to, with tokens scoped to one repository per stage run
-  brief: Section 5 of this design and ADR 0044. A setting in `agents/scheduler.yaml` names the private
+  brief: Section 5 of this design and ADR 0051. A setting in `agents/scheduler.yaml` names the private
     repository `adam26davidson/panelator-security`; unset, nothing changes. The scheduler gains a lane
     (repository, clone, worktrees and state records) that the chain can be run against, mints every
     stage run's token for that run's one repository, expects exactly the two repositories in the

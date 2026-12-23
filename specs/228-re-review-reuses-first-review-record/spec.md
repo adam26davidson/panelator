@@ -108,6 +108,8 @@ reading and reasoning through the whole pull request again.
 
 ## 2. Out of scope
 
+> Amended by [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md) AC-6 and AC-8: the security pass returns a record that the scheduler keeps, and receives it only on a review that follows the scheduler's own update from `main` with an unchanged patch.
+
 - Fewer review rounds (issue #496). This spec makes each remaining round
   cheaper.
 - Resuming the reviewer's session (the issue's option a), for the reasons in
@@ -127,7 +129,7 @@ reading and reasoning through the whole pull request again.
 
 ## 3. Acceptance criteria
 
-- **AC-1. Amended by [401-review-names-its-rebased-tree](../401-review-names-its-rebased-tree/spec.md) AC-3: newly judged source evidence uses the declared review worktree's lines rather than the remote PR head's lines. Amended by [234-review-reports-every-finding-in-one-pass](../234-review-reports-every-finding-in-one-pass/spec.md) AC-2 and AC-3: the result also carries `earlier_findings` as a seventh field, and the fields sentence and result line name it. The review prompt asks for a per-criterion record.**
+- **AC-1. Amended by [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md) AC-6: the security pass returns `criteria` too, and the scheduler keeps its record apart from the normal review's. Amended by [401-review-names-its-rebased-tree](../401-review-names-its-rebased-tree/spec.md) AC-3: newly judged source evidence uses the declared review worktree's lines rather than the remote PR head's lines. Amended by [234-review-reports-every-finding-in-one-pass](../234-review-reports-every-finding-in-one-pass/spec.md) AC-2 and AC-3: the result also carries `earlier_findings` as a seventh field, and the fields sentence and result line name it. The review prompt asks for a per-criterion record.**
   Given `agents/stages/review.md`, when it is rendered, then it asks the review
   to return, beside its other fields, `criteria`: an array with one entry for
   every acceptance criterion the pull request is judged against, one for every
@@ -156,7 +158,7 @@ reading and reasoning through the whole pull request again.
   `judged: "partly"`, or with a `criterion` of `criterion 2`, fails validation;
   a result without `criteria`, and every result valid today, still passes.
 
-- **AC-3. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-6: a carried entry of an accepted re-review is kept with the earlier record's `judged` and that record's evidence mapped to the current head. The driver keeps the normal review's record on the claim.**
+- **AC-3. Amended by [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md) AC-6: a security-pass run leaves `review_record` as it is and its own record is kept as `security_review_record`. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-6: a carried entry of an accepted re-review is kept with the earlier record's `judged` and that record's evidence mapped to the current head. The driver keeps the normal review's record on the claim.**
   Given a review run on the normal pass (not the security pass) that ends `ok`
   with a valid result, when the driver takes the result (and when it checks a
   kept run's result again, spec 015 AC-10), then the claim carries
@@ -186,7 +188,7 @@ reading and reasoning through the whole pull request again.
   a retry on another harness and the second attempt of a failed review all get
   it.
 
-- **AC-5. Otherwise the review is a full one, as today.**
+- **AC-5. Amended by [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md) AC-8: on the security pass `re_review` is absent except on a scoped review after the scheduler's update from `main`. Otherwise the review is a full one, as today.**
   Given any of these, when the input of a review run is built, then `re_review`
   is absent, the prompt renders `(none)` there, and (except on the security
   pass and on a conversation turn, which log nothing) the log has
@@ -198,7 +200,7 @@ reading and reasoning through the whole pull request again.
   characters (`diff too long`). On the security pass `re_review` is always
   absent.
 
-- **AC-6. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-4: a criterion is judged again when the `Per criterion:` part says so (a hunk within 3 lines of the lines its evidence names, not any change to a path it names) or the diff can bear on it in the reviewer's judgement, and no file is read for a carried criterion. The review prompt says how a re-review uses the record.**
+- **AC-6. Amended by [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md) AC-9: the paragraph applies to the security pass when it is handed a record, and on a scoped review a criterion that what `main` brought in can bear on is judged again too. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-4: a criterion is judged again when the `Per criterion:` part says so (a hunk within 3 lines of the lines its evidence names, not any change to a path it names) or the diff can bear on it in the reviewer's judgement, and no file is read for a carried criterion. The review prompt says how a re-review uses the record.**
   Given `agents/stages/review.md`, when it is rendered, then it says, beside
   the `{{re_review}}` placeholder, that when a record is present: the pull
   request is judged at its current head against every acceptance criterion and
@@ -231,7 +233,7 @@ reading and reasoning through the whole pull request again.
   A result with verdict `escalate`, and a run handed no record, are not
   checked.
 
-- **AC-8. The security pass and its rules are unchanged.**
+- **AC-8. Amended by [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md) AC-6 and AC-8: the security pass's record is kept, and its input has `re_review` on a scoped review after the scheduler's update from `main`; the chain's decisions are unchanged. The security pass and its rules are unchanged.**
   Given a pull request whose diff touches a sensitive path, when the normal
   review approves and the security pass runs, then the security pass's input
   has no `re_review`, the claim's record is neither handed to it nor replaced

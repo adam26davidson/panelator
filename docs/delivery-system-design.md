@@ -267,6 +267,20 @@ reviewers run with spec 004's read-only tool default; container isolation is
 needed only before pi runs write-capable stages unattended. *(author's call
 on the last point)*
 
+**A review after the scheduler's own update from `main`.** Approvals stay
+bound to the reviewed head. When the scheduler merges `main` into the branch
+of an approved pull request, verify and every required review run again on
+the new head, the security review included, each a fresh run with its own
+verdict. A review that runs only for that reason is told so: that the pull
+request was already approved on the earlier head, that the head moved only
+through the scheduler's own update from `main`, whether the pull request's
+own patch is unchanged, and what `main` brought in. When the patch is
+unchanged, the reviewer judges whether `main`'s changes affect the pull
+request and carries the rest forward from the earlier review. The security
+review gets the same context, with the record of its own earlier review, and
+is scoped the same way. When the patch did change, the review is as on any
+new head (maintainer answer, question #8003529078).
+
 ## 7. Measurement
 
 - **Raw events, derived metrics.** Every run, stage, merge, CI result, review,
@@ -829,4 +843,5 @@ are stale and are corrected as part of B.
 - `specs/404-main-red-blocks-implementation-pr/spec.md` (issue #1047; an implementation PR whose failed required check is failed on main's head too blocks on `main_green` within one verify, held to `MAX_BLOCKS`, instead of spending fixes, a re-plan and a spec revision; the chain of an issue labelled `stops-pipeline` is never compared with main and a blocked one that gains the label is released, since that chain is the work that clears main; with main green the fix runs as today, with no re-run of the PR's jobs; spec 398's re-test of a stale result on main and its wait for a run in progress there cover the issue track too; amends spec 001 AC-14, spec 060 AC-1, AC-2, AC-4, AC-7 and AC-8, spec 126 AC-2 and spec 398 AC-1, AC-3, AC-4 and AC-5)
 - `specs/407-review-result-repaired-in-session/spec.md` (issue #1658; a review handed no re-review record has `carried: false` filled into the `criteria` entries that lack it before validation, and a review run that ends `result: invalid` gets one repair turn in its own session, of at most 5 turns, before the attempt counts as failed)
 - `specs/409-stage-build-output-stays-in-worktree/spec.md` (issue #1596; `AGENTS.md` tells every session with a shell to keep build output in its worktree, not to build elsewhere when disk space is low, and to remove what it created outside the worktree; the disk sweep's closed list gains a directory at the top of the temporary directory that carries Cargo's `CACHEDIR.TAG` and `.rustc_info.json`, belongs to the scheduler's user and was not written to for the sweep's age; amends spec 064 section 2, AC-3 and AC-4)
-- `docs/designs/security-fix-paths.md` (issue #1024; spec 399 split: a security advisory is kept in a private ledger and reported in one daily notice with a next step; an independent check judges each, merging duplicates, and a finding safe to disclose is fixed by the public chain; every other finding is fixed by the same chain in a private repository lane, one at a time and ahead of ordinary work, and lands on the public `main` as one commit once the public `test` check passes; targets by severity, a report when one is missed, and the advisory closed or published after the merge and deployment; records the maintainer's answer that changes design tree R8.Q5 to "private while exploitable"; ADR 0044)
+- `docs/designs/security-fix-paths.md` (issue #1024; spec 399 split: a security advisory is kept in a private ledger and reported in one daily notice with a next step; an independent check judges each, merging duplicates, and a finding safe to disclose is fixed by the public chain; every other finding is fixed by the same chain in a private repository lane, one at a time and ahead of ordinary work, and lands on the public `main` as one commit once the public `test` check passes; targets by severity, a report when one is missed, and the advisory closed or published after the merge and deployment; records the maintainer's answer that changes design tree R8.Q5 to "private while exploitable"; ADR 0051)
+- `specs/403-verified-head-contains-main/spec.md` (issue #1046; before each merge request the scheduler fetches `origin` and merges a pull request only on a head that contains `main`'s head, otherwise it merges `main` into the branch, pushes without force and returns to verify, one merge step at a time; a documentation-only pull request is not updated when `main` brought in only product code; approvals stay bound to the head, and the reviews after such an update get a `main_update` context and, with an unchanged patch, start from their own earlier record, the security pass from a record the scheduler now keeps for it; records the maintainer's answer to question #8003529078 and ADR 0045; amends spec 228 section 2, AC-1, AC-3, AC-5, AC-6 and AC-8 and spec 352 AC-1)

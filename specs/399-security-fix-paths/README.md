@@ -12,7 +12,7 @@ work that can each be built and reviewed alone, so this directory holds no
 - Design: [docs/designs/security-fix-paths.md](../../docs/designs/security-fix-paths.md),
   which records the maintainer's answer, lists the maintainer's one-time
   setup in its section 9, and splits the work into six children.
-- Decision: [ADR 0044](../../docs/decisions/0044-private-repository-lane-for-exploitable-findings.md),
+- Decision: [ADR 0051](../../docs/decisions/0051-private-repository-lane-for-exploitable-findings.md),
   the private repository as a second lane of the one chain.
 - The answer is recorded in [docs/design-tree.md](../../docs/design-tree.md)
   as L2, and R8.Q5 there now reads "private while exploitable".

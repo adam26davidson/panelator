@@ -60,7 +60,7 @@ is not a reduction of the real-conflict budget.
 
 ## 3. Acceptance criteria
 
-- AC-1. **Approvals belong to a PR and a head, not a loop iteration.** Given
+- AC-1. Amended by [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md) AC-1: the merge step reached this way sends its request only when the head contains `origin/main`'s head, and otherwise updates the branch, after which verify and the required reviews run on the new head. **Approvals belong to a PR and a head, not a loop iteration.** Given
   review has approved PR P on head H, when the normal review completes (and,
   for a sensitive diff, the following security review also approves without
   findings), then the chain retains explicit completed-approval evidence
