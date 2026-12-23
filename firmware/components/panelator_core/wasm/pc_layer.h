@@ -1,4 +1,4 @@
-/* A placement's layer and the drawing rules of widget ABI 0.1 ("The layer and the drawing rules", "Assets"). These
+/* A placement's layer and the drawing rules of widget ABI 0.2 ("The layer and the drawing rules", "Assets"). These
  * are the calls a module's arguments reach: any i32 is legal, every write is inside the layer and a call's cost is
  * bounded by the layer's size. Portable: no ESP-IDF and no WAMR header. */
 #ifndef PANELATOR_PC_LAYER_H
