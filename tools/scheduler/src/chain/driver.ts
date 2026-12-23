@@ -1742,13 +1742,14 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       }
       if (retry.kind === "fallback") {
         const candidateReq = retryDef.tier === 'strong' && !retryDef.independent && primaryHarness === 'claude' ? retryReq : { what, stage, tier, harness: retry.harness, model: retry.model };
-        const launch = await planLaunch(deps.paths, candidateReq, quota, deps.now(), deps.log, { ...openai, prepared });
-        if (launch.kind === 'wait') {
+        // Only a pi openai/ candidate is gated; a Claude fallback runs at once as it did before (no fallback-order change).
+        const launch = candidateReq.harness === 'pi' && candidateReq.model.startsWith('openai/') ? await planLaunch(deps.paths, candidateReq, quota, deps.now(), deps.log, { ...openai, prepared }) : null;
+        if (launch?.kind === 'wait') {
           deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: retry.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
           return limited(launch.until);
         }
-        retry.model = launch.model; retry.harness = launch.harness;
-        if (retry.model === toModel || launch.note?.openai) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: retry.model, key: launch.note?.key ?? out.limit?.key, ...(launch.note?.cause === 'window' ? { cause: 'window', ...launch.note.defer, ...launch.note.openai } : {}) });
+        if (launch) { retry.model = launch.model; retry.harness = launch.harness; }
+        if (retry.model === toModel || launch?.note?.openai) deps.log({ kind: "quota-fallback", issue: claim.issue, stage, from: primaryModel, to: retry.model, key: launch?.note?.key ?? out.limit?.key, ...(launch?.note?.cause === 'window' ? { cause: 'window', ...launch.note.defer, ...launch.note.openai } : {}) });
         if (await fallbackHeld(retry.model, retry.harness)) return holdNow("reserved-headroom", pendingFor(state.rescueRun ? "rescue-fallback" : "fallback", retry.model, retry.harness, out.reason ?? out.outcome));
         try {
           out = await exec(retry.model, retry.harness, state.rescueRun ? "rescue-fallback" : "fallback", true);

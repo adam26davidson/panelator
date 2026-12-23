@@ -139,14 +139,15 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    const retry=retryDecision(def as unknown as StageDefinition,result.judgement,result.usage.cost_usd??0,d.cfg.retry_cost_limit_usd,toModel);
    if(retry.kind==='fallback') {
     const candidateReq=def.tier==='strong'&&!def.independent&&def.harness==='claude'?launchReq:{what,stage:def.name,tier:def.tier,harness:retry.harness,model:retry.model};
-    const gate=await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared});
-    if(gate.kind==='wait'){
+    // Only a pi openai/ candidate is gated; a Claude fallback runs at once as before.
+    const gate=candidateReq.harness==='pi'&&candidateReq.model.startsWith('openai/')?await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared}):null;
+    if(gate?.kind==='wait'){
      d.log({kind:gate.defer||gate.openai?'quota-defer':'quota-wait',agent:def.name,model:retry.model,key:gate.key,until:gate.until,reason:gate.reason,...gate.defer,...gate.openai});
      await postpone(gate.reason,gate.until);
      return;
     }
-    retry.model=gate.model;retry.harness=gate.harness;
-    if(retry.model===toModel||gate.note?.openai)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:retry.model,key:gate.note?.key??result.limit?.key,...(gate.note?.cause==='window'?{cause:'window',...gate.note.defer,...gate.note.openai}:{})});
+    if(gate){retry.model=gate.model;retry.harness=gate.harness;}
+    if(retry.model===toModel||gate?.note?.openai)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:retry.model,key:gate?.note?.key??result.limit?.key,...(gate?.note?.cause==='window'?{cause:'window',...gate.note.defer,...gate.note.openai}:{})});
     await updateAgentState(d.paths,def.name,s=>({...s,running:{run_id:runId+'-fallback',started_at:d.now().toISOString()}}));
     ran={harness:retry.harness,model:retry.model};
     result=await runStage({...context,adapter:d.adapterFor(retry.harness)},{...req,model:retry.model,harness:retry.harness,runId:runId+'-fallback'});
