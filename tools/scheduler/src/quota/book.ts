@@ -1,6 +1,6 @@
 import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow, type WindowDrift } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
-import { collectOpenAICosts, learnOpenAI, OPENAI_WINDOWS, openAIUsable, type OpenAIUsageState } from './openai-usage.ts';
+import { collectOpenAICosts, learnOpenAI, OPENAI_WINDOWS, openAIRate, openAIUsable, type OpenAIUsageState } from './openai-usage.ts';
 import { readOpenAIUsage, validateReading, type OpenAIReader, type OpenAIReading, type OpenAIReadResult } from './openai-reader.ts';
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -467,10 +467,16 @@ export interface HeadroomHold {
 }
 type Defer = { estimate: number; in_flight: number; spent: number; capacity: number };
 /** `cause` and `defer` only on a launch the window plan moved (spec 306 AC-1). */
-type FallbackNote = { kind: "quota-fallback"; from: string; key: string; cause?: "window"; defer?: Defer };
+export interface OpenAIForecast {
+  read_at: string;
+  estimate: number;
+  windows: { duration: number; usedPercent: number; rate: number; projection: number; resetsAt: number }[];
+  selected_reset: string;
+}
+type FallbackNote = { kind: "quota-fallback"; from: string; key: string; cause?: "window"; defer?: Defer; openai?: OpenAIForecast };
 export type LaunchDecision =
   | { kind: "run"; model: string; harness: Harness; note?: FallbackNote }
-  | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: Defer };
+  | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: Defer; openai?: OpenAIForecast };
 /** Spec 370 AC-6: not a quota failure; no run, no in-flight entry, no deferral key, no event. */
 export type HoldDecision = { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold };
 
@@ -517,7 +523,7 @@ function sessionRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: 
   return { to: null, resets };
 }
 
-function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
+function decideBase(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
   let model = req.model;
   let harness = req.harness;
   let note: FallbackNote | undefined;
@@ -567,6 +573,55 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
     }
   }
   return note ? { kind: "run", model, harness, note } : { kind: "run", model, harness };
+}
+
+function forecastOpenAI(book: Book, req: LaunchRequest, model: string, params: QuotaParams, now: Date): OpenAIForecast | null {
+  const state = book.openai_usage;
+  if (!params.planWindows || !openAIUsable(state, now) || !state?.reading || !model.startsWith('openai/')) return null;
+  const costs = book.costs[`${req.stage}|${model}`];
+  if (!costs?.length) return null;
+  const estimate = highest(costs);
+  if (!(estimate > 0) || !Number.isFinite(estimate)) return null;
+  const windows: OpenAIForecast['windows'] = [];
+  if (OPENAI_WINDOWS.some(k => state.reading![k].usedPercent >= 100)) return null;
+  for (const key of OPENAI_WINDOWS) {
+    const w = state.reading[key], rate = openAIRate(state, w.windowDurationMins, model, now);
+    if (rate === null) continue;
+    const projection = w.usedPercent + rate * estimate;
+    if (projection > 100) windows.push({ duration: w.windowDurationMins, usedPercent: w.usedPercent, rate, projection, resetsAt: w.resetsAt });
+  }
+  return windows.length ? { read_at: state.reading.at, estimate, windows, selected_reset: new Date(Math.max(...windows.map(w => w.resetsAt)) * 1000).toISOString() } : null;
+}
+
+/** Try routes in copies: speculative Claude deferrals and OpenAI forecast limits never reach the book. */
+function routingView(book: Book): Book {
+  return { ...book, limits: { ...book.limits }, window: book.window ? { ...book.window, deferred: book.window.deferred ? [...book.window.deferred] : undefined } : null };
+}
+function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
+  let view = routingView(book);
+  let out = decideBase(view, req, params, now);
+  const forecast = out.kind === 'run' && out.harness === 'pi' ? forecastOpenAI(book, req, out.model, params, now) : null;
+  if (forecast) {
+    view = routingView(book);
+    view.limits['pi:openai'] = { key: 'pi:openai', scope: 'unknown', source: 'stated', reason: 'forecast', resets_at: forecast.selected_reset, hit_at: now.toISOString(), run_id: '' };
+    const from = out.kind === 'run' ? out.model : req.model;
+    out = decideBase(view, req, params, now);
+    if (out.kind === 'wait') out = { ...out, key: 'pi:openai', openai: { ...forecast, selected_reset: out.until }, reason: `OpenAI usage forecast exceeds 100% until ${out.until}` };
+    else out = { ...out, note: { kind: 'quota-fallback', from, key: 'pi:openai', cause: 'window', openai: forecast } };
+  }
+  if (book.window && view.window) book.window.deferred = view.window.deferred;
+  return out;
+}
+
+/** Side-effect-free reachability probe, deliberately ignoring stale OpenAI limits and projections. */
+async function openAICandidateReachable(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date): Promise<boolean> {
+  if (req.harness === 'pi' && req.model.startsWith('openai/')) return true;
+  const view = routingView(await readBook(paths));
+  await seed(paths, view);
+  delete view.openai_usage;
+  for (const key of Object.keys(view.limits)) if (key === 'pi' || key.startsWith('pi:openai')) delete view.limits[key];
+  const candidate = decideBase(view, req, params, now);
+  return candidate.kind === 'run' && candidate.harness === 'pi' && candidate.model.startsWith('openai/');
 }
 
 /**
@@ -671,9 +726,15 @@ export async function admitPinnedRun(paths: StatePaths, req: LaunchRequest & { p
 }
 
 /** AC-6 to AC-9: the launch decision for one stage or agent run. */
-export async function planLaunch(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision>;
-export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision>;
-export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision> {
+export async function planLaunch(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, params: QuotaParams, now: Date, log?: Log, openai?: OpenAIContext): Promise<LaunchDecision | HoldDecision>;
+export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log, openai?: OpenAIContext): Promise<LaunchDecision>;
+export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log, openai: OpenAIContext = {}): Promise<LaunchDecision | HoldDecision> {
+  try {
+    if (await openAICandidateReachable(paths, req, params, now)) {
+      await refreshOpenAIUsage(paths, { ...openai, log: openai.log ?? log, now: openai.now ?? (() => now), mode: 'launch' });
+    }
+  } catch { /* Missing source/evidence preserves ordinary routing. */ }
+  now = openai.now?.() ?? now;
   const d: LaunchDecision | HoldDecision = await update(paths, now, async (book) => {
     await seed(paths, book);
     const out: LaunchDecision = decide(book, req, params, now);
@@ -690,7 +751,7 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
     // Spec 260 AC-9: every launch wait is an event.
     const [kind, name] = [req.what.slice(0, req.what.indexOf(":")), req.what.slice(req.what.indexOf(":") + 1)];
     await record(paths, "quota.deferred", now, {
-      key: d.key, scope: d.scope, resets_at: d.until, stage: req.stage, model: req.model, cause: d.defer ? "window" : "limit", ...(d.defer ?? {}),
+      key: d.key, scope: d.scope, resets_at: d.until, stage: req.stage, model: req.model, cause: d.defer || d.openai ? "window" : "limit", ...(d.defer ?? {}), ...(d.openai ?? {}),
     }, kind === "issue" ? { issue: Number(name) } : { agent: name });
   }
   return d;

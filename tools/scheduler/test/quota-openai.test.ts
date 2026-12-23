@@ -6,7 +6,7 @@ import { readOpenAIUsage, validateReading, type OpenAIReading } from '../src/quo
 import { learnOpenAI, openAIRate, type OpenAIUsageState } from '../src/quota/openai-usage.ts';
 import type { UsageRecord } from '../src/state/runs.ts';
 import { ensureStateDirs, statePaths } from '../src/state/paths.ts';
-import { readBook, refreshOpenAIUsage, noteRunStarted } from '../src/quota/book.ts';
+import { readBook, refreshOpenAIUsage, noteRunStarted, planLaunch, DEFAULT_QUOTA_PARAMS } from '../src/quota/book.ts';
 import { writeFileSync } from 'node:fs';
 
 const fixture = resolve('tools/scheduler/test/fixtures/openai-usage/codex.cjs');
@@ -67,6 +67,35 @@ describe('OpenAI refresh and reported limits (381 AC-3 to AC-5, AC-9, AC-10)',()
   const paths=await bookSetup();let calls=0;const reader=async()=>{calls++;return {ok:false as const,reason:'spawn' as const};};
   for(const ms of [0,1000,299999,300000])await refreshOpenAIUsage(paths,{reader,mode:'tick',now:()=>new Date(epoch+ms)});
   expect(calls).toBe(2);await refreshOpenAIUsage(paths,{reader,mode:'launch',now:()=>new Date(epoch+301000)});expect(calls).toBe(3);
+ });
+});
+const openaiReq={what:'issue:1',stage:'review',tier:'standard' as const,harness:'pi' as const,model:'openai/test'};
+describe('OpenAI candidate freshness and forecasting (381 AC-4, AC-5, AC-7, AC-9)',()=>{
+ it('refreshes an absent direct candidate and an actual-limit-routed candidate, but not unrelated ordinary Claude',async()=>{
+  const paths=await bookSetup();let calls=0;const now=new Date(epoch),reader=async()=>{calls++;return {ok:true as const,reading:reading(0,100)};};
+  const ctx={reader,now:()=>now};
+  const d=await planLaunch(paths,openaiReq,DEFAULT_QUOTA_PARAMS,now,undefined,ctx);expect(d.kind).toBe('wait');expect(calls).toBe(1);
+  await planLaunch(paths,{...openaiReq,harness:'claude',model:'claude-test'},DEFAULT_QUOTA_PARAMS,now,undefined,ctx);expect(calls).toBe(1);
+  const b=await readBook(paths);b.limits.claude={key:'claude',scope:'session',source:'backoff',resets_at:new Date(epoch+3600000).toISOString(),reason:'limit',hit_at:now.toISOString(),run_id:'r'};writeFileSync(paths.quota,JSON.stringify(b));
+  await planLaunch(paths,{...openaiReq,harness:'claude',tier:'strong',model:'claude-test',fallback:'openai/gpt-6.3-astra'},DEFAULT_QUOTA_PARAMS,new Date(epoch+31000),undefined,{...ctx,now:()=>new Date(epoch+31000)});expect(calls).toBe(2);
+ });
+ it('forecasts strictly above 100 for either tier, never persists forecast limits or increments backoff',async()=>{
+  const paths=await bookSetup();const now=new Date(epoch+10*60000),r=reading(10,98);
+  await refreshOpenAIUsage(paths,{mode:'force',reader:async()=>({ok:true,reading:r}),now:()=>now});
+  const b=await readBook(paths);b.seeded=true;b.costs['review|openai/test']=[1];
+  b.openai_usage!.samples=Array.from({length:5},(_,i)=>({duration:300 as const,model:null,earlier:reading(i).at,later:reading(i+1).at,resetsAt:r.five_hour.resetsAt,points:2,usd:1,runs:1,rate:2}));writeFileSync(paths.quota,JSON.stringify(b));
+  let calls=0;const ctx={now:()=>now,reader:async()=>{calls++;return {ok:false as const,reason:'spawn' as const};}};
+  expect((await planLaunch(paths,openaiReq,DEFAULT_QUOTA_PARAMS,now,undefined,ctx)).kind).toBe('run');
+  b.costs['review|openai/test']=[2];writeFileSync(paths.quota,JSON.stringify(b));
+  for(const tier of ['strong','standard'] as const){const d=await planLaunch(paths,{...openaiReq,tier},DEFAULT_QUOTA_PARAMS,now,undefined,ctx);expect(d).toMatchObject({kind:'wait',key:'pi:openai',openai:{estimate:2,windows:[{projection:102,rate:2}]}});}
+  expect(calls).toBe(0);expect((await readBook(paths)).limits).toEqual({});expect((await readBook(paths)).backoff).toEqual({});
+  expect((await planLaunch(paths,openaiReq,{...DEFAULT_QUOTA_PARAMS,planWindows:false},now,undefined,ctx)).kind).toBe('run');
+ });
+ it('failed refresh cannot forecast from old figures and never refreshes twice in one decision',async()=>{
+  const paths=await bookSetup();let calls=0;
+  await refreshOpenAIUsage(paths,{mode:'force',reader:async()=>({ok:true,reading:reading(0,99)}),now:()=>new Date(epoch)});
+  const d=await planLaunch(paths,openaiReq,DEFAULT_QUOTA_PARAMS,new Date(epoch+61000),undefined,{now:()=>new Date(epoch+61000),reader:async()=>{calls++;return {ok:false,reason:'spawn'};}});
+  expect(d.kind).toBe('run');expect(calls).toBe(1);
  });
 });
 describe('OpenAI learning (381 AC-3, AC-6)', () => {
