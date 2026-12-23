@@ -674,6 +674,11 @@ static void test_every_formatter(void) {
               pc_format_message_refused(buf, size, PC_BACKEND_CLAIMED, PC_MSG_MALFORMED));
   EXPECT_LINE("panelator message type=factory_reset state=refused reason=trailing-bytes",
               pc_format_message_refused(buf, size, PC_BACKEND_FACTORY_RESET, PC_MSG_TRAILING_BYTES));
+  EXPECT_LINE("panelator message type=time state=refused reason=limit",
+              pc_format_message_refused(buf, size, PC_BACKEND_TIME, PC_MSG_LIMIT));
+  EXPECT_LINE("panelator message type=time state=refused reason=shape",
+              pc_format_message_refused(buf, size, PC_BACKEND_TIME, PC_MSG_SHAPE));
+  EXPECT_REFUSED(pc_format_message_refused(buf, size, PC_BACKEND_TIME, PC_MSG_OK));
   EXPECT_REFUSED(pc_format_message_refused(buf, size, PC_BACKEND_CONFIG_PUSH, PC_MSG_SHAPE));
   EXPECT_REFUSED(pc_format_message_refused(buf, size, PC_BACKEND_CLAIMED, PC_MSG_OK));
   EXPECT_LINE("panelator claim state=code", pc_format_claim(buf, size, false));

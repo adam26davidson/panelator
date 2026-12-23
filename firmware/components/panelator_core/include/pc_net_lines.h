@@ -50,7 +50,7 @@ typedef enum { PC_IDENTITY_CREATED = 0, PC_IDENTITY_LOADED, PC_IDENTITY_REPLACED
 int pc_format_identity(char* buf, size_t size, pc_identity_state_t state, const char* key);
 /* key NULL: "state=no-key". */
 int pc_format_auth(char* buf, size_t size, const char* key, uint32_t bytes);
-/* type is one of the four new types; kind is not PC_MSG_OK. */
+/* type is challenge, claim_code, claimed, factory_reset or time; kind is not PC_MSG_OK. */
 int pc_format_message_refused(char* buf, size_t size, pc_backend_type_t type, pc_msg_kind_t kind);
 int pc_format_claim(char* buf, size_t size, bool claimed);
 
