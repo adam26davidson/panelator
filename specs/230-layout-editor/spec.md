@@ -519,6 +519,8 @@ Used as they are: the generated types of `web/src/shared/api/index.ts`
 
 ## 7. UI design
 
+> Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) section 7: the inspector's form also has the image, font and colour fields and the panel the notes of an image that is loading or failed, drawn in that spec's own design (`image-picker`, `font-picker`, `color-picker`, `editor-image-preview`); this design is not edited.
+
 > Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) section 7: the editor also shows a static line saying that the preview does not apply the board's per-call time budget, drawn in that spec's own design (`editor-preview-budget`); this design is not edited.
 
 Screens: boards, editor

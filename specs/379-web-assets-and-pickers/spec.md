@@ -7,9 +7,11 @@ parent design needs no maintainer approval (delivery-system design section
 [spec 230](../230-layout-editor/spec.md) AC-11 (a picker property gets its
 picker; AC-8 here), AC-12 (the raw editor checks a picker's value; AC-13
 here) and AC-13 (the preview is given the frames of the draft's images; AC-14
-here); and [spec 241](../241-web-login-and-boards/spec.md) AC-9 (a board's
-entry links to its images; AC-1 here) and its section 7 (the `boards` screen
-is drawn again as `boards-images-link`; section 7 here). Both specs are built
+here) and its section 7 (the `editor` screen gains the picker fields and the
+image notes, drawn here; section 7 here); and
+[spec 241](../241-web-login-and-boards/spec.md) AC-9 (a board's entry links
+to its images; AC-1 here) and its section 7 (the `boards` screen is drawn
+again as `boards-images-link`; section 7 here). Both specs are built
 (issues #441 and #445 closed), so the marks are plain.
 Class: product. Domain: web-ui (no sensitive path; section 4).
 Parent: docs/designs/product-v0-build.md
@@ -423,9 +425,11 @@ The design uses the frame and tokens of spec 112 with the additions of specs
 the progress bar, a swatch's border). `boards-images-link` revises the
 `boards` screen of spec 241's landed design
 (`specs/241-web-login-and-boards/design/`); that directory is not edited, and
-this design governs the entry's links. The picker screens are new states of
-the inspector that spec 230's `editor` draws: a widget with no picker, which
-is all that design shows, is drawn as before, so it is not revised.
+this design governs the entry's links. The three picker screens and
+`editor-image-preview` add states to the `editor` screen of spec 230's landed
+design (`specs/230-layout-editor/design/`), which spec 249's design amended;
+neither directory is edited, and what they draw, a widget with no picker and
+no image, stays as drawn.
 
 - `asset-library`: the page of AC-1 with the budget and the list. States:
   `loading`; `empty`; `list` (three images, one a gif, one marked as on the
