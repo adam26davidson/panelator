@@ -1059,3 +1059,107 @@ async fn the_sweep_gets_past_many_hanging_keys_to_a_later_one(pool: PgPool) {
     assert_eq!(left, 12, "the hanging ones stay listed");
     backend.stop().await;
 }
+
+// Spec 392: an image reference and U+0000 in the same config, in a string and in a member name.
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn an_image_config_with_u0000_resolves_pushes_and_reads_back(pool: PgPool) {
+    for others in [
+        json!({ "text": "a\u{0}b", "nested": { "k": ["\u{0}"] } }),
+        json!({ "a\u{0}b": 1, "nested": { "\u{0}": [{ "k\u{0}": true }] } }),
+    ] {
+        let dir = picture_dir();
+        let backend = start_all(
+            pool.clone(),
+            Some(dir.path()),
+            &[],
+            RelayConfig::default(),
+            None,
+            Some(Arc::new(MemoryStore::new())),
+            PoolLimits::default(),
+        )
+        .await;
+        let a = backend.addr;
+        let first = board(a, &backend.relay, "Kitchen", 64, 32).await;
+        let player: Player = first.player.clone();
+        drop(first);
+        let b = board_id(a, "Kitchen").await;
+        let up = upload(a, &b, "still.png", "image/png", png(16, 8)).await;
+        let asset = up.body["id"].as_str().unwrap().to_owned();
+        let mut sent = screen_json(32, 16, &asset, Some("cover"));
+        for (k, v) in others.as_object().unwrap() {
+            sent["config"]["placements"][0]["config"][k] = v.clone();
+        }
+        let s = send_json(a, "POST", &format!("/api/v0/boards/{b}/screens"), &sent).await;
+        assert_eq!(s.status, 201, "{}", s.body);
+        assert_eq!(s.body["config"], sent["config"]);
+        let sid = s.body["id"].as_str().unwrap().to_owned();
+
+        let mut ws = connect_holding(a, &player, 64, 32, vec![]).await;
+        assert!(matches!(
+            next_message(&mut ws, WAIT).await,
+            Some(BackendMessage::Claimed(_))
+        ));
+        let r = send_json(
+            a,
+            "POST",
+            &format!("/api/v0/boards/{b}/screens/{sid}/apply"),
+            &json!({ "revision": 1 }),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let Some(BackendMessage::AssetBegin(begin)) = next_message(&mut ws, WAIT).await else {
+            panic!("a begin");
+        };
+        let mut n = 0usize;
+        while n < begin.bytes as usize {
+            let Some(BackendMessage::AssetChunk(c)) = next_message(&mut ws, WAIT).await else {
+                panic!("a chunk");
+            };
+            n += c.data.len();
+        }
+        let Some(BackendMessage::ConfigPush(push)) = next_message(&mut ws, WAIT).await else {
+            panic!("the config");
+        };
+        let bytes = push.screen.placements[0].config.clone();
+        assert!(bytes.contains(&begin.name), "{bytes}");
+        assert!(bytes.contains("\\u0000"), "{bytes}");
+        let pushed: Value = serde_json::from_str(&bytes).unwrap();
+        for (k, v) in others.as_object().unwrap() {
+            assert_eq!(&pushed[k], v);
+        }
+        assert_ne!(
+            pushed["image"],
+            sent["config"]["placements"][0]["config"]["image"]
+        );
+        assert_eq!(
+            bytes,
+            panelator_wire::canonical_json(pushed.as_object().unwrap()).unwrap()
+        );
+
+        // The applied route has the config as written.
+        let applied = request(a, "GET", &format!("/api/v0/boards/{b}/applied"), &[], None).await;
+        assert_eq!(applied.body["config"], sent["config"]);
+        drop(ws);
+
+        // Reconnecting, holding the frames, is sent the same config.
+        let held = vec![panelator_wire::HeldAsset {
+            name: begin.name.clone(),
+            bytes: begin.bytes,
+        }];
+        let mut ws = connect_holding(a, &player, 64, 32, held).await;
+        assert!(matches!(
+            next_message(&mut ws, WAIT).await,
+            Some(BackendMessage::Claimed(_))
+        ));
+        let Some(BackendMessage::ConfigPush(again)) = next_message(&mut ws, WAIT).await else {
+            panic!("the config again");
+        };
+        assert_eq!(again.screen.placements[0].config, bytes);
+        drop(ws);
+        backend.stop().await;
+        sqlx::query("DELETE FROM accounts")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+}
