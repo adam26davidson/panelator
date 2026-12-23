@@ -93,47 +93,47 @@ into PSRAM at boot (`CONFIG_SPIRAM_RODATA=n`); instructions still run from
 PSRAM (`CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y`). A font takes no heap.
 
 In the default scene (`spike`, interp) the least free memory of the
-`spike-load` window was 6,866,831 bytes of heap and 6,843,112 bytes of PSRAM
-in the `hil` run of this work's measurement commit (3500c978), against 6,459,991 and 6,435,892 in
+`spike-load` window was 6,857,007 bytes of heap and 6,833,880 bytes of PSRAM
+in the `hil` run of this work's head (991f15e5), against 6,459,991 and 6,435,892 in
 the latest run of `main` before it (2a4d71fb, read-only data in PSRAM):
-406,840 and 407,220 bytes more. The
+397,016 and 397,988 bytes more. The
 fonts took no PSRAM. The difference also holds the runtime's other changes,
 so it is not the size of any one thing. Reading constants in flash has a
 cost: the `spike-image` call, which reads its image from the image's
-read-only data, took a mean of at most 3115 µs and at longest 4512 µs in
+read-only data, took a mean of at most 3075 µs and at longest 4614 µs in
 the `spike-load` window of that run, against the 1621-1680 µs and 2629-2708 µs
-of the table above; the longest in the status lines the dev-log quotes was 5036 µs.
+of the table above.
 
 **A text call in each font.** Measured in the two runs (`host-still` and
 `host-scroll`, ten placements, the relay's traffic flowing; the most over both
-runs) of an earlier head of this work, c5ff9ed9. `spike-load` passed in both, but
-both checks concluded `failure` in a later test (`reset-button`), so they are not
-yet the numbers of record: the runs were dispatched again on the measurement
-commit and had not reported when this was written (the dev-log says which).
+runs) on commit 0be207cf, whose firmware is that of the head. `spike-load`
+passed in both. The `host-still` check concluded `failure` in a later rig test
+(`provision-claim-push`), so it is dispatched again and the numbers are not yet
+those of a complete set (the dev-log says which runs are missing).
 Each call fills a 128 by 16 layer and draws one line:
 
 | z | font and text | mean call (most `us_avg`) | longest call (`us_max`) | mean less z 3 | cell pixels | µs a cell pixel |
 |---|---|---|---|---|---|---|
-| 3 | Spleen 5x8, empty text | 154 µs | 323 µs | 0 µs | 0 |  |
-| 4 | Spleen 5x8, `panelator 60 Hz` | 429 µs | 673 µs | 275 µs | 600 | 0.458 |
-| 5 | Spleen 8x16, `panelator 60 Hz` | 631 µs | 968 µs | 477 µs | 1,920 | 0.248 |
-| 6 | Unifont, `panelator 60 Hz` | 592 µs | 1030 µs | 438 µs | 1,920 | 0.228 |
-| 7 | Unscii-8, `panelator 60 Hz` | 490 µs | 660 µs | 336 µs | 960 | 0.350 |
-| 8 | Unifont, `Grüße, 東京 12:34` | 592 µs | 910 µs | 438 µs | 2,176 | 0.201 |
+| 3 | Spleen 5x8, empty text | 151 µs | 344 µs | 0 µs | 0 |  |
+| 4 | Spleen 5x8, `panelator 60 Hz` | 431 µs | 811 µs | 280 µs | 600 | 0.467 |
+| 5 | Spleen 8x16, `panelator 60 Hz` | 639 µs | 1038 µs | 488 µs | 1,920 | 0.254 |
+| 6 | Unifont, `panelator 60 Hz` | 627 µs | 1020 µs | 476 µs | 1,920 | 0.248 |
+| 7 | Unscii-8, `panelator 60 Hz` | 542 µs | 957 µs | 391 µs | 960 | 0.407 |
+| 8 | Unifont, `Grüße, 東京 12:34` | 621 µs | 953 µs | 470 µs | 2,176 | 0.216 |
 
-A Unifont line cost 0.94 times the Spleen 8x16 line of the same width and
-cells (592 µs against 631 µs).
+A Unifont line cost 0.98 times the Spleen 8x16 line of the same width and
+cells (627 µs against 639 µs).
 
 **A scrolled full-panel layer.** `host-still` and `host-scroll` differ only in
 the speed of their last layer: a full panel at opacity 128 with a 512 by 64
-content, still or moving at (-30, 7), beside nine other placements (the same runs of c5ff9ed9).
+content, still or moving at (-30, 7), beside nine other placements (the same runs).
 
 | | layer still | layer scrolled | what the motion adds |
 |---|---|---|---|
-| mean frame (most `frame_us_avg`) | 10,453 µs | 10,349 µs | -104 µs |
-| longest composition (`compose_us_max`) | 6,325 µs | 6,377 µs | +52 µs |
-| longest frame (`frame_us_max`) | 22,103 µs | 20,048 µs | -2,055 µs |
-| least free PSRAM | 5,833,824 | 5,833,604 | -220 |
+| mean frame (most `frame_us_avg`) | 10,479 µs | 10,391 µs | -88 µs |
+| longest composition (`compose_us_max`) | 6,240 µs | 6,220 µs | -20 µs |
+| longest frame (`frame_us_max`) | 20,266 µs | 19,983 µs | -283 µs |
+| least free PSRAM | 5,824,592 | 5,824,576 | -16 |
 
 Moving the layer added nothing that the two runs can tell from the difference
 between any two runs: the frame's cost is that of the full-panel blended layer

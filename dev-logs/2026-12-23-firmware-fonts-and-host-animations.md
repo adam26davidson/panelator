@@ -1,27 +1,231 @@
 # Firmware fonts and host animations: the measurement (issue #907)
 
-Status: **incomplete.** The measurement commit is 3500c978fd63606a79bdcccc9c37641840e1f9e7 (branch `issue-907`, PR #1528). Its required
-`hil` check runs on the pull request; the two measurement runs of spec 375 AC-13 and the `aot` run were
-dispatched on it through the `hil` workflow (default mode and no budget input for the two measurement runs).
-The board runs one job at a time. When this file was written:
+Status: **partial; the same-commit set is not complete.** The firmware and `tools/hil/` of the head `991f15e5` and of
+`0be207cf` are identical (the head differs from `0be207cf` only by a rebase onto newer `main`: specs, agent prompts and
+scheduler tests). The runs below are on `0be207cf` (the two measurement runs) and on `991f15e5` (`hil`). What is missing:
 
-| check | scene, mode | dispatched run | conclusion | `spike-load` |
+| check | scene, mode | run | commit | conclusion | `spike-load` |
+|---|---|---|---|---|---|
+| `hil` | spike, interp | https://github.com/adam26davidson/panelator/actions/runs/51309160969 | 991f15e5 (firmware identical to 0be207cf) | success | pass |
+| `hil-interp-host-still` | host-still, interp | https://github.com/adam26davidson/panelator/actions/runs/51299672204 | 0be207cf | failure (`provision-claim-push`, a portal test after `spike-load`) | pass |
+| `hil-interp-host-scroll` | host-scroll, interp | https://github.com/adam26davidson/panelator/actions/runs/51299677504 | 0be207cf | success | pass |
+| `hil-aot` | `spike`, aot | https://github.com/adam26davidson/panelator/actions/runs/51299683079 | 0be207cf | `failure` in `reset-button` (a rig test: the long hold on the button produced no reset line within 60 s), after `golden-frames` (`scenes=11 frames=62 errors=0 ms=4651`) and `spike-load` (`pass=true`) passed; the tests after it were skipped | pass |
+| `hil-aot` (dispatched again) | `spike`, aot | https://github.com/adam26davidson/panelator/actions/runs/51309256964 | 991f15e5 | queued when this was written | not reported |
+| `hil-interp-host-still` (dispatched again) | `host-still`, interp | https://github.com/adam26davidson/panelator/actions/runs/51317338520 | 991f15e5 | queued when this was written | not reported |
+
+`reset-button` and `provision-claim-push` are tests after `spike-load` that read the rig (the button and the portal), not the rule AC-13 measures; per AC-13 a run that fails for a reason that is not the rule is dispatched again and does not count, so the two reruns above are what completes the set. Until they pass, AC-13 is **not complete** and the gate of two passing measurement runs on one commit is not met by a conclusion; the numbers below are of runs whose `spike-load` passed and are the numbers the gates are read from, but they are not claimed as the completed set.
+
+No panel was attached (hardware/status.yaml: USB only, no carrier, no panel). Every run reads the console and the frame hashes; nobody saw a panel, and nothing here is an optical check.
+
+## `hil` (spike, interp), https://github.com/adam26davidson/panelator/actions/runs/51309160969
+
+- commit 991f15e5 (firmware identical to 0be207cf); conclusion success
+- runtime line: `panelator runtime wamr=2.4.6 mode=interp mem=psram budget_us=5500 placements=3`
+- conformance line: `panelator conformance scenes=11 frames=62 errors=0 ms=5733`
+
+```
+spike-load mode=interp scene=spike budget_us=5500 window_s=121 pass=true
+fps min=59.8 max=60.16
+rise late=0 overruns=0 rx=2435 tx=609
+max frame_us_max=13915 frame_us_avg=7211 widgets_us_max=9075 compose_us_max=2533 present_us_max=10666
+min free_heap=6857007 free_psram=6833880
+i=0 module=spike-image hz=30 calls=3652 us_avg_max=3075 us_max=4614
+i=1 module=spike-clock hz=1 calls=122 us_avg_max=2838 us_max=4407
+i=2 module=spike-scroll hz=60 calls=7305 us_avg_max=801 us_max=1633
+lines:
+panelator status sha=991f15e5beeac9cb63a9c35eb5efac95ab6c8a31 uptime_s=112 resets=0 free_heap=6860103 free_psram=6837012 frames=6315 late=20 fps=59.96 frame_us_max=11655 frame_us_avg=7231 widgets_us_max=6236 compose_us_max=2362 overruns=0 stopped=0 present_us_max=9384 flip_us_max=15609 net=up connects=3 rx=423 rx_bytes=434421 rx_malformed=0 tx=255 tx_bytes=16830 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=423 setup=none msg_refused=0 clock=unset unix_s=112 utc_offset_s=0 relay_send_us_max=8085 relay_read_us_max=6785
+panelator calls i=0 module=spike-image hz=30 calls=3160 us_avg=3064 us_max=4395 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=106 us_avg=2447 us_max=2483 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=6319 us_avg=810 us_max=1424 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=991f15e5beeac9cb63a9c35eb5efac95ab6c8a31 uptime_s=173 resets=0 free_heap=6858987 free_psram=6835896 frames=9968 late=20 fps=60.16 frame_us_max=10861 frame_us_avg=7147 widgets_us_max=6404 compose_us_max=2366 overruns=0 stopped=0 present_us_max=8631 flip_us_max=15562 net=up connects=3 rx=1640 rx_bytes=1684280 rx_malformed=0 tx=560 tx_bytes=36960 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=1640 setup=none msg_refused=0 clock=unset unix_s=173 utc_offset_s=0 relay_send_us_max=5595 relay_read_us_max=7022
+panelator calls i=0 module=spike-image hz=30 calls=4986 us_avg=3021 us_max=4111 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=167 us_avg=2564 us_max=2890 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=9972 us_avg=758 us_max=1407 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=991f15e5beeac9cb63a9c35eb5efac95ab6c8a31 uptime_s=233 resets=0 free_heap=6860551 free_psram=6837460 frames=13619 late=20 fps=59.87 frame_us_max=10902 frame_us_avg=6999 widgets_us_max=6839 compose_us_max=2287 overruns=0 stopped=0 present_us_max=8652 flip_us_max=15617 net=up connects=3 rx=2858 rx_bytes=2935166 rx_malformed=0 tx=864 tx_bytes=57024 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=2858 setup=none msg_refused=0 clock=unset unix_s=233 utc_offset_s=0 relay_send_us_max=6127 relay_read_us_max=7181
+panelator calls i=0 module=spike-image hz=30 calls=6812 us_avg=3021 us_max=4427 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=228 us_avg=2505 us_max=2628 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=13624 us_avg=733 us_max=1414 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+```
+
+## `hil-interp-host-still` (host-still, interp), https://github.com/adam26davidson/panelator/actions/runs/51299672204
+
+- commit 0be207cf; conclusion failure (`provision-claim-push`, a portal test after `spike-load`)
+- runtime line: `panelator runtime wamr=2.4.6 mode=interp mem=psram budget_us=5500 placements=10`
+- conformance line: `panelator conformance scenes=11 frames=62 errors=0 ms=5763`
+
+```
+spike-load mode=interp scene=host-still budget_us=5500 window_s=123 pass=true
+fps min=59.81 max=60.19
+rise late=0 overruns=0 rx=2475 tx=619
+max frame_us_max=20266 frame_us_avg=10479 widgets_us_max=13326 compose_us_max=6240 present_us_max=12288
+min free_heap=5845655 free_psram=5824592
+i=0 module=spike-image hz=30 calls=3713 us_avg_max=3217 us_max=4597
+i=1 module=spike-clock hz=1 calls=124 us_avg_max=2863 us_max=4269
+i=2 module=spike-scroll hz=60 calls=7425 us_avg_max=787 us_max=1688
+i=3 module=text-cost hz=1 calls=124 us_avg_max=138 us_max=283
+i=4 module=text-cost hz=1 calls=124 us_avg_max=424 us_max=811
+i=5 module=text-cost hz=1 calls=124 us_avg_max=639 us_max=1038
+i=6 module=text-cost hz=1 calls=124 us_avg_max=605 us_max=1019
+i=7 module=text-cost hz=1 calls=124 us_avg_max=542 us_max=957
+i=8 module=text-cost hz=1 calls=124 us_avg_max=621 us_max=953
+i=9 module=conf-motion hz=1 calls=124 us_avg_max=162 us_max=341
+lines:
+panelator status sha=0be207cf28e6fdf69385bfd569663f85fd5ed3db uptime_s=104 resets=0 free_heap=5848779 free_psram=5827716 frames=5825 late=20 fps=59.90 frame_us_max=19325 frame_us_avg=10452 widgets_us_max=11560 compose_us_max=6149 overruns=0 stopped=0 present_us_max=11316 flip_us_max=15621 net=up connects=3 rx=328 rx_bytes=336856 rx_malformed=0 tx=232 tx_bytes=15312 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=328 setup=none msg_refused=0 clock=unset unix_s=104 utc_offset_s=0 relay_send_us_max=4791 relay_read_us_max=6687
+panelator calls i=0 module=spike-image hz=30 calls=2915 us_avg=3162 us_max=4416 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=98 us_avg=2724 us_max=3200 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=5829 us_avg=796 us_max=1352 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=text-cost hz=1 calls=98 us_avg=120 us_max=191 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=text-cost hz=1 calls=98 us_avg=395 us_max=626 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=text-cost hz=1 calls=98 us_avg=551 us_max=586 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=text-cost hz=1 calls=98 us_avg=524 us_max=614 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=text-cost hz=1 calls=98 us_avg=451 us_max=482 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=8 module=text-cost hz=1 calls=98 us_avg=509 us_max=512 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=9 module=conf-motion hz=1 calls=98 us_avg=123 us_max=131 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=0be207cf28e6fdf69385bfd569663f85fd5ed3db uptime_s=166 resets=0 free_heap=5849031 free_psram=5827968 frames=9537 late=20 fps=60.00 frame_us_max=16778 frame_us_avg=10260 widgets_us_max=9546 compose_us_max=6052 overruns=0 stopped=0 present_us_max=9630 flip_us_max=15567 net=up connects=3 rx=1565 rx_bytes=1607255 rx_malformed=0 tx=541 tx_bytes=35706 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=1565 setup=none msg_refused=0 clock=unset unix_s=166 utc_offset_s=0 relay_send_us_max=4341 relay_read_us_max=9034
+panelator calls i=0 module=spike-image hz=30 calls=4771 us_avg=3217 us_max=4567 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=160 us_avg=2462 us_max=2502 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=9540 us_avg=775 us_max=1569 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=text-cost hz=1 calls=160 us_avg=106 us_max=114 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=text-cost hz=1 calls=160 us_avg=338 us_max=341 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=text-cost hz=1 calls=160 us_avg=532 us_max=537 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=text-cost hz=1 calls=160 us_avg=501 us_max=502 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=text-cost hz=1 calls=160 us_avg=454 us_max=480 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=8 module=text-cost hz=1 calls=160 us_avg=592 us_max=889 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=9 module=conf-motion hz=1 calls=160 us_avg=157 us_max=325 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=0be207cf28e6fdf69385bfd569663f85fd5ed3db uptime_s=227 resets=0 free_heap=5847451 free_psram=5826388 frames=13251 late=20 fps=60.16 frame_us_max=17246 frame_us_avg=10479 widgets_us_max=9489 compose_us_max=6091 overruns=0 stopped=0 present_us_max=11977 flip_us_max=15541 net=up connects=3 rx=2803 rx_bytes=2878681 rx_malformed=0 tx=851 tx_bytes=56166 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=2803 setup=none msg_refused=0 clock=unset unix_s=227 utc_offset_s=0 relay_send_us_max=4292 relay_read_us_max=8822
+panelator calls i=0 module=spike-image hz=30 calls=6628 us_avg=3216 us_max=4524 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=222 us_avg=2468 us_max=2508 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=13254 us_avg=773 us_max=1663 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=text-cost hz=1 calls=222 us_avg=105 us_max=108 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=text-cost hz=1 calls=222 us_avg=337 us_max=342 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=text-cost hz=1 calls=222 us_avg=531 us_max=535 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=text-cost hz=1 calls=222 us_avg=510 us_max=545 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=text-cost hz=1 calls=222 us_avg=445 us_max=455 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=8 module=text-cost hz=1 calls=222 us_avg=517 us_max=553 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=9 module=conf-motion hz=1 calls=222 us_avg=119 us_max=135 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+```
+
+## `hil-interp-host-scroll` (host-scroll, interp), https://github.com/adam26davidson/panelator/actions/runs/51299677504
+
+- commit 0be207cf; conclusion success
+- runtime line: `panelator runtime wamr=2.4.6 mode=interp mem=psram budget_us=5500 placements=10`
+- conformance line: `panelator conformance scenes=11 frames=62 errors=0 ms=5803`
+
+```
+spike-load mode=interp scene=host-scroll budget_us=5500 window_s=124 pass=true
+fps min=59.81 max=60.15
+rise late=0 overruns=0 rx=2474 tx=618
+max frame_us_max=19983 frame_us_avg=10391 widgets_us_max=12985 compose_us_max=6220 present_us_max=11910
+min free_heap=5845639 free_psram=5824576
+i=0 module=spike-image hz=30 calls=3711 us_avg_max=3149 us_max=4585
+i=1 module=spike-clock hz=1 calls=123 us_avg_max=2619 us_max=3365
+i=2 module=spike-scroll hz=60 calls=7423 us_avg_max=785 us_max=1715
+i=3 module=text-cost hz=1 calls=123 us_avg_max=151 us_max=344
+i=4 module=text-cost hz=1 calls=123 us_avg_max=431 us_max=799
+i=5 module=text-cost hz=1 calls=123 us_avg_max=597 us_max=840
+i=6 module=text-cost hz=1 calls=123 us_avg_max=627 us_max=1020
+i=7 module=text-cost hz=1 calls=123 us_avg_max=492 us_max=695
+i=8 module=text-cost hz=1 calls=123 us_avg_max=568 us_max=768
+i=9 module=conf-motion hz=1 calls=123 us_avg_max=150 us_max=275
+lines:
+panelator status sha=0be207cf28e6fdf69385bfd569663f85fd5ed3db uptime_s=113 resets=0 free_heap=5845639 free_psram=5824576 frames=6402 late=20 fps=60.00 frame_us_max=17302 frame_us_avg=10221 widgets_us_max=9393 compose_us_max=6359 overruns=0 stopped=0 present_us_max=10740 flip_us_max=15583 net=up connects=3 rx=400 rx_bytes=410800 rx_malformed=0 tx=251 tx_bytes=16566 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=400 setup=none msg_refused=0 clock=unset unix_s=113 utc_offset_s=0 relay_send_us_max=5035 relay_read_us_max=6845
+panelator calls i=0 module=spike-image hz=30 calls=3204 us_avg=3013 us_max=4182 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=108 us_avg=2486 us_max=2797 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=6406 us_avg=761 us_max=1318 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=text-cost hz=1 calls=108 us_avg=103 us_max=109 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=text-cost hz=1 calls=108 us_avg=361 us_max=390 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=text-cost hz=1 calls=108 us_avg=556 us_max=588 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=text-cost hz=1 calls=108 us_avg=513 us_max=554 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=text-cost hz=1 calls=108 us_avg=449 us_max=477 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=8 module=text-cost hz=1 calls=108 us_avg=516 us_max=518 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=9 module=conf-motion hz=1 calls=108 us_avg=116 us_max=120 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=0be207cf28e6fdf69385bfd569663f85fd5ed3db uptime_s=175 resets=0 free_heap=5847443 free_psram=5826380 frames=10112 late=20 fps=60.00 frame_us_max=15551 frame_us_avg=10123 widgets_us_max=8920 compose_us_max=6220 overruns=0 stopped=0 present_us_max=9233 flip_us_max=15617 net=up connects=3 rx=1636 rx_bytes=1680172 rx_malformed=0 tx=560 tx_bytes=36960 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=1636 setup=none msg_refused=0 clock=unset unix_s=175 utc_offset_s=0 relay_send_us_max=8969 relay_read_us_max=7306
+panelator calls i=0 module=spike-image hz=30 calls=5058 us_avg=3118 us_max=4525 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=169 us_avg=2458 us_max=2496 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=10115 us_avg=761 us_max=1418 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=text-cost hz=1 calls=169 us_avg=103 us_max=107 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=text-cost hz=1 calls=169 us_avg=341 us_max=346 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=text-cost hz=1 calls=169 us_avg=532 us_max=534 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=text-cost hz=1 calls=169 us_avg=501 us_max=503 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=text-cost hz=1 calls=169 us_avg=442 us_max=445 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=8 module=text-cost hz=1 calls=169 us_avg=515 us_max=518 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=9 module=conf-motion hz=1 calls=169 us_avg=110 us_max=112 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator status sha=0be207cf28e6fdf69385bfd569663f85fd5ed3db uptime_s=237 resets=0 free_heap=5849003 free_psram=5827940 frames=13825 late=20 fps=59.89 frame_us_max=17027 frame_us_avg=10287 widgets_us_max=9350 compose_us_max=6144 overruns=0 stopped=0 present_us_max=11863 flip_us_max=15619 net=up connects=3 rx=2874 rx_bytes=2951598 rx_malformed=0 tx=869 tx_bytes=57354 tx_skipped=0 screen=live pushes=0 push_refused=0 rx_unknown=2874 setup=none msg_refused=0 clock=unset unix_s=237 utc_offset_s=0 relay_send_us_max=4466 relay_read_us_max=8066
+panelator calls i=0 module=spike-image hz=30 calls=6915 us_avg=3113 us_max=4585 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=1 module=spike-clock hz=1 calls=231 us_avg=2460 us_max=2479 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=2 module=spike-scroll hz=60 calls=13829 us_avg=768 us_max=1524 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=3 module=text-cost hz=1 calls=231 us_avg=104 us_max=107 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=4 module=text-cost hz=1 calls=231 us_avg=340 us_max=344 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=5 module=text-cost hz=1 calls=231 us_avg=532 us_max=536 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=6 module=text-cost hz=1 calls=231 us_avg=536 us_max=589 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=7 module=text-cost hz=1 calls=231 us_avg=454 us_max=476 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=8 module=text-cost hz=1 calls=231 us_avg=568 us_max=768 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+panelator calls i=9 module=conf-motion hz=1 calls=231 us_avg=129 us_max=178 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
+```
+
+## The two tables of AC-13 (from the two `spike-load` messages above)
+
+A text call in each font (most over both runs):
+
+| z | font and text | mean call (most `us_avg`) | longest call (`us_max`) | mean less z 3 | cell pixels | µs a cell pixel |
+|---|---|---|---|---|---|---|
+| 3 | Spleen 5x8, empty text | 151 µs | 344 µs | 0 µs | 0 |  |
+| 4 | Spleen 5x8, `panelator 60 Hz` | 431 µs | 811 µs | 280 µs | 600 | 0.467 |
+| 5 | Spleen 8x16, `panelator 60 Hz` | 639 µs | 1038 µs | 488 µs | 1920 | 0.254 |
+| 6 | Unifont, `panelator 60 Hz` | 627 µs | 1020 µs | 476 µs | 1920 | 0.248 |
+| 7 | Unscii-8, `panelator 60 Hz` | 542 µs | 957 µs | 391 µs | 960 | 0.407 |
+| 8 | Unifont, `Grüße, 東京 12:34` | 621 µs | 953 µs | 470 µs | 2176 | 0.216 |
+
+The Unifont line (z 6) costs 0.98 times the Spleen 8x16 line of the same width (z 5): 627 µs against 639 µs (still run 605/639, scroll run 627/597).
+
+A scrolled full-panel layer:
+
+| | layer still | layer scrolled | what the motion adds |
+|---|---|---|---|
+| mean frame (`frame_us_avg`) | 10,479 | 10,391 | -88 |
+| longest composition (`compose_us_max`) | 6,240 | 6,220 | -20 |
+| longest frame (`frame_us_max`) | 20,266 | 19,983 | -283 |
+| least free heap | 5,845,655 | 5,845,639 | -16 |
+| least free PSRAM | 5,824,592 | 5,824,576 | -16 |
+
+Moving the layer adds nothing that separates from the difference between two runs of one scene: the frame cost is the full-panel blended layer, which the still scene pays too.
+
+## Faster, not a higher budget (AC-14)
+
+Read from the runs above: every `text-cost` placement's `us_max` is at most 1038 µs (limit 5500); the Unifont/Spleen 8x16 ratio is 0.98 (limit 1.5); `spike-load` passed in both measurement runs and in the head's `hil` run, whose relay tests passed (the run concluded `success`). So no optimisation is required by these numbers, and none was made. The gate "two passing measurement runs on the commit that also passes the default-scene `hil` check" is not formally met until the two reruns above conclude (`host-still` concluded `failure` in a rig test) and `hil-aot` passes. The budget is unchanged: `PANELATOR_WIDGET_BUDGET_US` and `board.json`'s `budget_us` are 5500 and `budget_slack_us` is 1000; `CONFIG_SPIRAM_RODATA=n`, `CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y`.
+
+## Memory: constants in flash (AC-4)
+
+Least `free_heap` and `free_psram` of the `spike-load` window, default scene `spike`, interp:
+
+| run | commit | constants | least `free_heap` | least `free_psram` |
 |---|---|---|---|---|
-| `hil` | `spike`, interp | https://github.com/adam26davidson/panelator/actions/runs/51242927700 | `success` | pass |
-| `hil-interp-host-still` | `host-still`, interp | https://github.com/adam26davidson/panelator/actions/runs/51242997902 | not reported | not reported |
-| `hil-interp-host-scroll` | `host-scroll`, interp | https://github.com/adam26davidson/panelator/actions/runs/51243010599 | not reported | not reported |
-| `hil-aot` | `spike`, aot | https://github.com/adam26davidson/panelator/actions/runs/51243023097 | `success` | pass |
+| `hil` of `main`, https://github.com/adam26davidson/panelator/runs/158014282463 | 2a4d71fb | `CONFIG_SPIRAM_RODATA=y` (copied into PSRAM), `CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y` | 6,459,991 | 6,435,892 |
+| `hil` of this spec's head, https://github.com/adam26davidson/panelator/actions/runs/51309160969 | 991f15e5 | `CONFIG_SPIRAM_RODATA=n` (read in flash), `CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y` | 6,857,007 | 6,833,880 |
 
-A check that had not reported is not described below, and no table of record holds a number from it: `hil-interp-host-still`, `hil-interp-host-scroll`. Until both measurement runs and the `hil` check of this commit have
-passed, AC-13's tables are not complete and AC-14's gates are not decided.
+The head has 397,016 bytes more heap and 397,988 more PSRAM free at the least. The font bytes are in the image's `.flash.rodata` and are read in place from flash; no PSRAM page is reserved for them at boot, and with `CONFIG_SPIRAM_RODATA=n` the rest of the read-only data is no longer copied into PSRAM. The delta also holds the runtime's other changes, so it is not asserted to equal the font size. `scripts/check_font_storage.py` checks the placement after the link.
 
-No panel was attached (hardware/status.yaml: USB only, no carrier, no panel). Every run reads the console and
-the frame hashes; nobody saw a panel, and nothing here is an optical check.
+`spike-image` reads its image from read-only data in flash: in the head's `hil` run its mean was at most 3075 µs and its longest call 4614 µs (the main run: 1623 and 2723 µs), under 5500 with no overrun.
 
-Commits after the measurement commit on the branch change only this file and `sdk/widget-budget.md`, which
-the `hil` workflow does not build.
+## The image's size (AC-5)
 
-## The `hil` run of the measurement commit (default scene `spike`, interp)
+Against the 5 MB (0x500000) `factory` partition:
+
+- `hil` of 991f15e5 (`spike`, interp): `panelator.bin binary size 0x34cd20 bytes. Smallest app partition is 0x500000 bytes. 0x1b32e0 bytes (34%) free.` (3,460,384 bytes; 1,782,496 left)
+- `hil-aot` of 0be207cf (`spike`, aot): `panelator.bin binary size 0x36fe30 bytes. Smallest app partition is 0x500000 bytes. 0x1901d0 bytes (31%) free.` (3,604,016 bytes; 1,638,864 left)
+
+## The conformance run (AC-10)
+
+- `hil` of 991f15e5: `panelator conformance scenes=11 frames=62 errors=0 ms=5733`, `golden-frames` pass
+- `hil-interp-host-still`: `ms=5763`; `hil-interp-host-scroll`: `ms=5803`; `hil-aot` of 0be207cf: `ms=4651`, `golden-frames` pass (the run failed later, in `reset-button`)
+
+The `conformance` timeout of `tools/hil/board.json` is 120 s.
+
+## History: earlier heads
+
+The sections below are the records of earlier heads (3500c978, c5ff9ed9, 1dbdc42), kept as history. None of them is a run of the code-complete firmware: the scene-epoch change in `firmware/main/wasm/pn_runtime.c` came after them. Where they say a run is "to be dispatched" or "not reported", the runs above are the later result.
+
+### The `hil` run of the measurement commit (default scene `spike`, interp)
 
 URL: https://github.com/adam26davidson/panelator/runs/158286376315, check `hil`, commit 3500c978fd63606a79bdcccc9c37641840e1f9e7, conclusion `success`.
 
@@ -55,7 +259,7 @@ panelator calls i=1 module=spike-clock hz=1 calls=223 us_avg=2814 us_max=3658 ov
 panelator calls i=2 module=spike-scroll hz=60 calls=13320 us_avg=755 us_max=1323 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
 ```
 
-## The run `hil-aot` (scene `spike`, AOT; spec 375 section 5)
+### The run `hil-aot` (scene `spike`, AOT; spec 375 section 5)
 
 URL: https://github.com/adam26davidson/panelator/runs/158293976643, check `hil-aot`, commit 3500c978fd63606a79bdcccc9c37641840e1f9e7, conclusion `success`.
 
@@ -89,17 +293,17 @@ panelator calls i=1 module=spike-clock hz=1 calls=234 us_avg=2891 us_max=3042 ov
 panelator calls i=2 module=spike-scroll hz=60 calls=14004 us_avg=657 us_max=1233 overruns=0 copy_us=0 draw_us=0 text_us=0 image_us=0 compose_us=0
 ```
 
-## The two tables of AC-13 (partial)
+### The two tables of AC-13 (partial)
 
 Neither measurement run had reported.
 
-## Faster, not a higher budget (AC-14)
+### Faster, not a higher budget (AC-14)
 
 No change has been made under AC-14. The gates are decided only by the complete run set of one commit: a gate whose run has not reported or has not passed is not decided.
 The budget is unchanged: `PANELATOR_WIDGET_BUDGET_US` and `board.json`'s `budget_us` are 5500 and
 `budget_slack_us` is 1000. `CONFIG_SPIRAM_RODATA=n` and `CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y` are as AC-4 has them.
 
-## Memory: constants in flash (AC-4)
+### Memory: constants in flash (AC-4)
 
 The least `free_heap` and `free_psram` of the `spike-load` window, in the default scene `spike`, interp:
 
@@ -133,7 +337,7 @@ against 1623 µs and 2723 µs in the run of `main` (2a4d71fb). Both
 are under the 5500 µs budget and `spike-load` passed with no overrun; the
 frame's mean rose from 5703 µs to 7290 µs. `sdk/widget-budget.md` records it.
 
-## The image's size (AC-5)
+### The image's size (AC-5)
 
 From the build jobs of the runs on the measurement commit (the HIL test image, which also holds the frame
 dump and the portal's diagnostic lines), against the 5 MB (0x500000 bytes) `factory` partition:
@@ -143,7 +347,7 @@ dump and the portal's diagnostic lines), against the 5 MB (0x500000 bytes) `fact
 - `hil-interp-host-scroll` (`host-scroll`, interp): `panelator.bin binary size 0x34ad10 bytes. Smallest app partition is 0x500000 bytes. 0x1b52f0 bytes (34%) free.` (3,452,176 bytes; 1,790,704 bytes, 34%, left); the storage check printed `check_font_storage: sdkconfig: constants in flash; build/panelator.elf: k_bitmap_3 and k_bitmap_4 in .flash.rodata`
 - `hil-aot` (`spike`, aot): `panelator.bin binary size 0x36dbb0 bytes. Smallest app partition is 0x500000 bytes. 0x192450 bytes (31%) free.` (3,595,184 bytes; 1,647,696 bytes, 31%, left); the storage check printed `check_font_storage: build/sdkconfig.aot: constants in flash; build/panelator.elf: k_bitmap_3 and k_bitmap_4 in .flash.rodata`
 
-## The conformance run (AC-10)
+### The conformance run (AC-10)
 
 - `hil`: `panelator conformance scenes=11 frames=62 errors=0 ms=5673`, `golden-frames` pass
 - `hil-aot`: `panelator conformance scenes=11 frames=62 errors=0 ms=4651`, `golden-frames` pass
@@ -151,7 +355,7 @@ dump and the portal's diagnostic lines), against the 5 MB (0x500000 bytes) `fact
 The `conformance` timeout of `tools/hil/board.json` is 120 s. An earlier head, b9040aed, composed every tick
 of the conformance run and printed `ms=9193`; composing only the captured ticks gives the times above.
 
-## History: the run set of the earlier head c5ff9ed9
+### History: the run set of the earlier head c5ff9ed9
 
 Before the branch was rebased onto `main`, the same four runs were made on c5ff9ed9aa94459ea44dada9df888249a518135b. They are not the
 numbers of record. `spike-load` passed in all four; three of the checks concluded `failure` in `reset-button`
@@ -202,7 +406,7 @@ content). A negative difference means the scrolled run measured less. For scale,
 default scene on the same firmware (e965d710 and c5ff9ed9) differed by 62 µs in `frame_us_avg`, 72 µs in
 `compose_us_max` and 856 µs in `frame_us_max`.
 
-## Runs on commit 1dbdc42 (firmware and tools/hil identical to the head after the scheduler's rebase onto newer main)
+### Runs on commit 1dbdc42 (firmware and tools/hil identical to the head after the scheduler's rebase onto newer main)
 
 Partial: written when the stage's time ran out. The rig runs one board, so the
 dispatched runs queue; each took about 12 to 17 minutes.
@@ -225,7 +429,7 @@ dispatched runs queue; each took about 12 to 17 minutes.
   still queued or running when the stage ended; their results are not recorded.
 - Runs read the console; no panel was attached.
 
-## Scene epoch change after the runs above (fix stage)
+### Scene epoch change after the runs above (fix stage)
 
 A review found that a scene installed at a nonzero render frame ran its
 `pn_init` at tick 0 but was then stepped with the loop's frame number, so a
