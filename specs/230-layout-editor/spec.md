@@ -259,7 +259,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   message is shown beside the panel, editing continues, and the next change
   of the draft or the control `Run again` rebuilds the preview.
 
-- AC-14. **Draft or applied.** A switch chooses what the panel view runs:
+- AC-14. Amended by [382-web-widget-logs-and-errors](../382-web-widget-logs-and-errors/spec.md) AC-12: in the `Applied` view a placement the board stopped is drawn with its mark at its place on the panel (still no other outlines, selection or editing). **Draft or applied.** A switch chooses what the panel view runs:
   `Draft` (the default) or `Applied`, the board's applied screen's config
   through the same `screenScene`. While `Applied` is shown, the panel view
   is read-only: no outlines, no selection, no editing, and the switch says
@@ -518,6 +518,8 @@ Used as they are: the generated types of `web/src/shared/api/index.ts`
   `pnpm install` downloads; the parity test builds `panelator-test-host`.
 
 ## 7. UI design
+
+> Amended by [382-web-widget-logs-and-errors](../382-web-widget-logs-and-errors/spec.md) section 7: the editor also has a placement's log panel, the summary and marks of a widget the board stopped, and `Apply` enabled at the status `Applied` while the board reports one, and each entry of the boards list says when the board has stopped a widget, drawn in that spec's own design (`editor-widget-log`, `editor-widget-errors`, `boards-widget-errors`); this design is not edited.
 
 > Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) section 7: the inspector's form also has the image, font and colour fields and the panel the notes of an image that is loading or failed, drawn in that spec's own design (`image-picker`, `font-picker`, `color-picker`, `editor-image-preview`); this design is not edited.
 

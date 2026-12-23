@@ -418,6 +418,8 @@ edited.
 
 ## 7. UI design
 
+> Amended by [382-web-widget-logs-and-errors](../382-web-widget-logs-and-errors/spec.md) section 7: the editor also has a placement's log panel, the summary and marks of a widget the board stopped, and `Apply` enabled at the status `Applied` while the board reports one, and each entry of the boards list says when the board has stopped a widget, drawn in that spec's own design (`editor-widget-log`, `editor-widget-errors`, `boards-widget-errors`); this design is not edited.
+
 Screens: asset-library, image-picker, font-picker, color-picker, editor-image-preview, boards-images-link
 
 The design uses the frame and tokens of spec 112 with the additions of specs

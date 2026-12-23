@@ -291,6 +291,8 @@ the generated types `BoardTimezone`, `TimezoneList`, `TimezoneZone` of
 
 ## 7. UI design
 
+> Amended by [382-web-widget-logs-and-errors](../382-web-widget-logs-and-errors/spec.md) section 7: the editor also has a placement's log panel, the summary and marks of a widget the board stopped, and `Apply` enabled at the status `Applied` while the board reports one, drawn in that spec's own design (`editor-widget-log`, `editor-widget-errors`); this design is not edited.
+
 > Amended by [378-simulator-fonts-animations-storage-and-logs](../378-simulator-fonts-animations-storage-and-logs/spec.md) section 7: the editor also shows a static line saying that the preview does not apply the board's per-call time budget, drawn in that spec's own design (`editor-preview-budget`); this design is not edited.
 
 Screens: editor-board-zone
