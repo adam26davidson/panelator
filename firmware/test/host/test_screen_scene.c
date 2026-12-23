@@ -224,7 +224,7 @@ static void an_asset_table_changes_between_frames_without_a_new_scene(void) {
   memcpy(both, frames, sizeof both);
   const pc_asset_t stored[] = {{"pic", both, 4, 4, 2}};
   wh_scene_set_assets(scene, stored, 1);
-  const uint8_t first = drawn_after(scene, &fb, 60);    /* frame 0 */
+  const uint8_t first = drawn_after(scene, &fb, 60);   /* frame 0 */
   const uint8_t second = drawn_after(scene, &fb, 120); /* frame 1 */
   TEST_ASSERT_NOT_EQUAL_UINT8(0, first);
   TEST_ASSERT_NOT_EQUAL_UINT8(0, second);
