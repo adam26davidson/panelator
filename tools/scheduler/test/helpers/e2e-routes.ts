@@ -83,7 +83,8 @@ export const UNREACHABLE_REASON = "API Error: Can't reach the API server — che
 
 /** Sanitised vendor records replayed through the real Claude judgement and per-run accounting. */
 class ClaudeReplay {
-  constructor(readonly events: unknown[]) {}
+  readonly events: unknown[];
+  constructor(events: unknown[]) { this.events = events; }
 }
 export const replayClaude = (events: unknown[]): unknown => new ClaudeReplay(events);
 const isClaudeReplay = (events: unknown[]) => events.some((e) => (e as { type?: string })?.type === "test_claude_replay");
