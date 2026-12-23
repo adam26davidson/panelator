@@ -201,3 +201,26 @@ The two scenes differ only in the speed of the last layer (a full panel at opaci
 content). A negative difference means the scrolled run measured less. For scale, two `hil` runs of the
 default scene on the same firmware (e965d710 and c5ff9ed9) differed by 62 µs in `frame_us_avg`, 72 µs in
 `compose_us_max` and 856 µs in `frame_us_max`.
+
+## Runs on commit 1dbdc42 (firmware and tools/hil identical to the head after the scheduler's rebase onto newer main)
+
+Partial: written when the stage's time ran out. The rig runs one board, so the
+dispatched runs queue; each took about 12 to 17 minutes.
+
+- `hil-interp-host-still`, run 51254934160
+  (https://github.com/adam26davidson/panelator/actions/runs/51254934160),
+  conclusion `failure`. `spike-load` passed; the failing test was
+  `reset-button` ("no reset source=button ... line after the long hold within
+  60 s"), the rig failure earlier attempts also met in a host-scroll run, not a
+  rule of this spec. Per AC-13 the run does not count and must be dispatched
+  again. `golden-frames`: `panelator conformance scenes=11 frames=62 errors=0 ms=5753`.
+  `spike-load` message: `fps min=59.85 max=60.13`, `overruns=0`,
+  `frame_us_avg=10749 compose_us_max=6261 frame_us_max=17860`,
+  `free_heap=5845671 free_psram=5824596`; text-cost `us_max` per placement
+  (z 3 to 8): 166, 430, 622, 584, 514, 694; z 5 (Spleen 8x16) `us_avg_max` 568,
+  z 6 (Unifont) 545. These meet AC-14's gates for this run (every `us_max`
+  under 5500; Unifont under 1.5 times Spleen 8x16).
+- The `hil` check of the pull request on 1dbdc42, run 51252750685: `success`.
+- `hil-interp-host-scroll` (51254937861) and `hil-aot` (51254942102) were
+  still queued or running when the stage ended; their results are not recorded.
+- Runs read the console; no panel was attached.
