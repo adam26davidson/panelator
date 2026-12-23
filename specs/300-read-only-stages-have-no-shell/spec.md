@@ -197,7 +197,7 @@ optional strings; `pr_diff_path` is set by the runner, as `result_path` is.
 For a run of any other stage, and for a conversation turn, neither is set
 and no file is written.
 
-AC-6. **The review prompt says how to use them.** Given
+AC-6. Amended by [401-review-names-its-rebased-tree](../401-review-names-its-rebased-tree/spec.md) AC-2: the diff instructions explicitly identify the declared review worktree as their source rather than implying the remote PR head. **The review prompt says how to use them.** Given
 `agents/stages/review.md`, then it holds this paragraph, with the two
 placeholders, directly before the `CI summary` paragraph: after `{{pr_body}}`
 and the paragraph on the description's statements, so that the description
@@ -217,7 +217,7 @@ still follows the `Pull request: {{pr}}` line directly (spec 080 AC-5):
 The sentence of the CI summary that says "you have no shell" and the
 re-review paragraphs of spec 228 are unchanged.
 
-AC-7. **A resumed review is told where the new file is.** Given a review run
+AC-7. Amended by [401-review-names-its-rebased-tree](../401-review-names-its-rebased-tree/spec.md) AC-4: a resumed review also receives the current review-tree context and worktree-evidence rule before the existing diff-file line. **A resumed review is told where the new file is.** Given a review run
 of AC-4 whose prompt is a reply prompt or the prompt of a run resumed after
 a usage limit, then that prompt holds one added line, "The pull request's
 diff against its merge base with `main`, at its current head, is the file
