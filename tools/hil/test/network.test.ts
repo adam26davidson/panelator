@@ -557,7 +557,7 @@ describe("a degraded link (spec 276 AC-4, AC-5, AC-9)", () => {
       const at: number[] = [];
       sigterm(relay, clock, at);
       // The link retransmits until D and is quiet after; the close comes after a silence.
-      const D = 20_000;
+      const D = 20_500;
       const lines = boot({ ...spaced, close: [gap(22_000), closed()] });
       const probe = probeOf((ms) => ({ retrans: Math.min(ms, D) * 0.1 }));
       const outcomes = await run(lines, relay, {}, suite, { probe, clock, cfg: withLink(40) });

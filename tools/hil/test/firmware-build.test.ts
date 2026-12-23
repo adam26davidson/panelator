@@ -103,7 +103,7 @@ beforeEach(() => {
   stub(
     "sdk/rust/build-widgets.sh",
     `${log}\nmkdir -p "${checkout}/target/widgets"
-for w in spike-clock spike-scroll spike-image clock; do : >"${checkout}/target/widgets/$w.wasm"; done`,
+for w in spike-clock spike-scroll spike-image clock image; do : >"${checkout}/target/widgets/$w.wasm"; done`,
   );
   stub("bin/cargo", `${log}\nmkdir -p "\${@: -1}"\n: >"\${@: -1}/overrun.wasm"`);
   stub("firmware/scripts/build-wamrc.sh", log);
