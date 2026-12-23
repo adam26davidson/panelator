@@ -94,7 +94,7 @@ counted, at most `bounds.rig_reruns`, or its outcome is `bricked` or `absent`.
   `hil-rerun-error` is logged as today and the entry is not changed. An entry
   without the field, one written before this spec included, is valid and
   means that no acceptance is known.
-- AC-2. **Verify asks again until the re-run is accepted.** Given a chain at
+- AC-2. Amended by [405-failed-hil-result-is-judged-once](../405-failed-hil-result-is-judged-once/spec.md) AC-2: a valid failed result that the chain has already sent to a fix and that is still the latest on the head also needs a re-run, asked for with `cause: "judged"`. **Verify asks again until the re-run is accepted.** Given a chain at
   verify whose HIL result needs a re-run, when the result's entry has no
   `rerun_at`, then verify asks for the re-run of `result.run_id`, whether
   this read is the first of the result or a later one, and whoever read it

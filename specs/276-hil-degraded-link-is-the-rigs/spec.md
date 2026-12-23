@@ -179,7 +179,7 @@ taken within it, or with fewer than two samples, is not link-degraded.
   conclusion `failure` and title `hil: rig`, stores no last-good image and
   flashes the last-good image back as a `fail` run does. The tests that
   start from a failed test are skipped as today.
-- AC-8. Amended by [361-refused-hil-rerun-is-tried-again](../361-refused-hil-rerun-is-tried-again/spec.md) AC-2: a later read of the same result asks for the re-run again as long as GitHub has not accepted one, and a refused call does not count against `bounds.rig_reruns`. **Verify re-runs a `rig` result instead of fixing it.** Given a
+- AC-8. Amended by [405-failed-hil-result-is-judged-once](../405-failed-hil-result-is-judged-once/spec.md) AC-1: a `rig` result past the bound sends the chain to the fix stage once, and read again as the head's latest at a later verify it is re-run. Amended by [361-refused-hil-rerun-is-tried-again](../361-refused-hil-rerun-is-tried-again/spec.md) AC-2: a later read of the same result asks for the re-run again as long as GitHub has not accepted one, and a refused call does not count against `bounds.rig_reruns`. **Verify re-runs a `rig` result instead of fixing it.** Given a
   chain at verify whose firmware PR's latest HIL check concluded `failure`
   with outcome `rig`, when the result is first read and the entries of
   `firmware/hil-read.json` for this head with outcome `rig`, this one
