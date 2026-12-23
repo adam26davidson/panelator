@@ -24,9 +24,9 @@ export interface HarnessProbeDeps {
   spawn?: typeof nodeSpawn;
 }
 
-interface Ran { events: unknown[]; exitCode: number | null; timedOut: boolean; spawnFailed: boolean }
+export interface Ran { events: unknown[]; exitCode: number | null; timedOut: boolean; spawnFailed: boolean }
 
-function run(command: Command, cwd: string, spawn: typeof nodeSpawn): Promise<Ran> {
+export function runProbeCommand(command: Command, cwd: string, spawn: typeof nodeSpawn): Promise<Ran> {
   return new Promise((resolve) => {
     const splitter = new JsonlSplitter();
     const events: unknown[] = [];
@@ -66,7 +66,7 @@ export async function probeHarness(deps: HarnessProbeDeps): Promise<string | nul
   let cwd: string | undefined;
   try {
     cwd = await mkdtemp(join(tmpdir(), "panelator-harness-probe-"));
-    const r = await run(deps.adapter.probeCommand!(HARNESS_PROBE_MODEL), cwd, deps.spawn ?? nodeSpawn);
+    const r = await runProbeCommand(deps.adapter.probeCommand!(HARNESS_PROBE_MODEL), cwd, deps.spawn ?? nodeSpawn);
     const judgement = deps.adapter.judge(r.events, r.exitCode, r.timedOut);
     result = judgement.authFailed ? HARNESS_AUTH
       : transientRun(judgement) ?? (r.timedOut || r.spawnFailed || !r.events.length ? UNKNOWN : null);

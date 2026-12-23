@@ -104,6 +104,8 @@ export interface SchedulerDeps extends DriverDeps {
   probeHost?: () => Promise<string | null>;
   /** Spec 118 AC-4: the harness probe of the default monitor (null when a run can authenticate); test seam, passing when unset. */
   probeHarness?: () => Promise<string | null>;
+  /** Spec 383 AC-6: judges the quota probe; a result holds the run, which the tick does not await. Absent means no probe. */
+  quotaProbe?: () => Promise<{ done: Promise<unknown> } | null>;
 }
 
 /** Spec 367 AC-5: the self-update restart waits for a console deploy in flight at most this long. */
@@ -214,6 +216,8 @@ export class Scheduler {
   #ticking = false;
   /** Spec 343 AC-7: the slowest steps of the last tick that ran, for `tick-overran`. */
   #slowSteps: StepTime[] = [];
+  /** Spec 383 AC-6: a probe of this process has not ended. */
+  #probing = false;
   #restart: RestartPolicy;
   /** Spec 345 AC-5: the chains now in a step a serving drain would not have started. */
   #writers = new Set<number>();
@@ -1514,6 +1518,21 @@ export class Scheduler {
         // Spec 373 AC-6: a window whose spend was corrected from the account's report, told once.
         await reportQuotaDrift(d.paths, { notifier: d.notifier, log: (rec) => d.serviceLog.write(rec) })
           .catch((e: Error) => { info.errors.push(`quota drift: ${e.message}`); });
+        // Spec 383 AC-6: at most one quota probe at a time; the tick waits for the judgement, not for the run.
+        if (d.quotaProbe && !this.#probing) {
+          this.#probing = true;
+          try {
+            const started = await d.quotaProbe();
+            if (started) {
+              started.done
+                .catch((e: unknown) => { try { d.serviceLog.write({ kind: "error", error: `quota probe: ${e instanceof Error ? e.message : String(e)}` }); } catch { /* never throws out */ } })
+                .finally(() => { this.#probing = false; });
+            } else this.#probing = false;
+          } catch (e) {
+            this.#probing = false;
+            info.errors.push(`quota probe: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         d.serviceLog.tick({ ...info, active: [...this.#active.keys()], ...(quota ? { quota } : {}), ...(hostSummary ? { host: hostSummary } : {}) });
       } finally {
         steps.end();
