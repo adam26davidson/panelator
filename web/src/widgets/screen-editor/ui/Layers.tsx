@@ -1,7 +1,8 @@
+import { ROW_MARK } from "@/entities/board";
 import { drawOrder, useDraftStore } from "@/entities/screen";
 import { manifestFor } from "@/entities/widget";
 import type { Placement, WidgetManifest } from "@/shared/api";
-import { GroupHeading, Tag } from "@/shared/ui";
+import { Dot, GroupHeading, Tag } from "@/shared/ui";
 
 /** The layers list (spec 230 AC-10): every placement, front first in draw order, a listbox. */
 export function Layers({
@@ -11,6 +12,7 @@ export function Layers({
   selected,
   problemCounts,
   selectable,
+  stopped,
   say,
 }: {
   placements: Placement[];
@@ -19,6 +21,8 @@ export function Layers({
   selected: string | null;
   problemCounts: ReadonlyMap<string, number>;
   selectable: boolean;
+  /** The placements the board stopped that are shown (spec 382 AC-12). */
+  stopped: ReadonlySet<string>;
   say: (text: string) => void;
 }) {
   const rows = drawOrder(placements).reverse();
@@ -67,6 +71,12 @@ export function Layers({
                 {on && <span aria-hidden="true" className="absolute inset-y-[0px] left-[0px] w-1 bg-select" />}
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-semibold">{p.id}</span>
+                  {stopped.has(p.id) && (
+                    <span className="inline-flex items-center gap-2 font-sans text-sm font-semibold text-text">
+                      <Dot look="danger" />
+                      {ROW_MARK}
+                    </span>
+                  )}
                   {missing.has(p.id) && <Tag tone="warn">no preview</Tag>}
                   {!m && <Tag tone="warn">not in catalogue</Tag>}
                   {problems > 0 && <Tag tone="danger">{problems === 1 ? "1 problem" : `${problems} problems`}</Tag>}

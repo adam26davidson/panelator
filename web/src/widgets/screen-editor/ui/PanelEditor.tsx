@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useRef } from "react";
+import { CHIP } from "@/entities/board";
 import { canResize, drawOrder, useDraftStore } from "@/entities/screen";
 import { manifestFor } from "@/entities/widget";
 import type { Placement, WidgetManifest } from "@/shared/api";
@@ -39,6 +40,7 @@ export function PanelEditor({
   onSupport,
   say,
   notes = {},
+  stopped = new Set<string>(),
 }: {
   panel: { width: number; height: number };
   placements: Placement[];
@@ -55,6 +57,8 @@ export function PanelEditor({
   say: (text: string) => void;
   /** AC-15's note on a placement's outline while its image is not ready. */
   notes?: Record<string, "loading image" | "image failed">;
+  /** The placements the board stopped that are shown: outlined in the danger colour with a chip (spec 382 AC-12). */
+  stopped?: ReadonlySet<string>;
 }) {
   const store = useDraftStore;
   const scaleRef = useRef(1);
@@ -225,18 +229,21 @@ export function PanelEditor({
                 </span>
               </div>
             ))}
-          {editable &&
-            drawOrder(placements)
-              .filter((p) => p.id !== selected)
-              .map((p) => (
-                <div
-                  key={`o-${p.id}`}
-                  aria-hidden="true"
-                  data-outline={p.id}
-                  className="pointer-events-none absolute border-(length:--line) border-dashed border-placement shadow-[0_0_0_1px_var(--color-panel-off)]"
-                  style={outline(p, scale)}
-                />
-              ))}
+          {drawOrder(placements)
+            .filter((p) => p.id !== selected && (editable || stopped.has(p.id)))
+            .map((p) => (
+              <div
+                key={`o-${p.id}`}
+                aria-hidden="true"
+                data-outline={p.id}
+                className={`pointer-events-none absolute shadow-[0_0_0_1px_var(--color-panel-off)] ${
+                  stopped.has(p.id)
+                    ? "border-(length:--line-focus) border-danger"
+                    : "border-(length:--line) border-dashed border-placement"
+                }`}
+                style={outline(p, scale)}
+              />
+            ))}
           {editable &&
             placements
               .filter((p) => p.id === selected)
@@ -256,6 +263,22 @@ export function PanelEditor({
                   )}
                 </div>
               ))}
+          {drawOrder(placements)
+            .filter((p) => stopped.has(p.id))
+            .map((p) => (
+              <div
+                key={`x-${p.id}`}
+                aria-hidden="true"
+                data-stopped={p.id}
+                className="pointer-events-none absolute"
+                style={outline(p, scale)}
+              >
+                <span className="absolute top-1 left-1 inline-flex items-center gap-2 rounded-sm bg-surface px-2 text-sm font-semibold whitespace-nowrap text-text">
+                  <Dot look="danger" />
+                  {CHIP}
+                </span>
+              </div>
+            ))}
         </>
       )}
       {...interactive}

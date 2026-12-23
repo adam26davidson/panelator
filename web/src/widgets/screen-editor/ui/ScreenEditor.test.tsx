@@ -1,8 +1,17 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDraftStore } from "@/entities/screen";
-import type { Placement, ScreenConfig, WidgetManifest } from "@/shared/api";
+import type {
+  AppliedScreen,
+  BoardReports,
+  Placement,
+  ScreenConfig,
+  WidgetErrorReport,
+  WidgetLogLine,
+  WidgetManifest,
+} from "@/shared/api";
 import { renderUi } from "@/shared/lib";
 import clock from "../../../../../widgets/clock/manifest.json";
 import { BUDGET_COPY, ScreenEditor } from "./ScreenEditor";
@@ -401,5 +410,312 @@ describe("the budget line (spec 378 AC-19)", () => {
   it("is shown while the timezone is pending and for a fallback timezone line", async () => {
     show([CLOCK], { zone: { kind: "unread", browser: "America/New_York" } });
     expect((await line())?.textContent).toBe(COPY);
+  });
+});
+
+describe("the log panel and the stopped widgets (spec 382)", () => {
+  const AT = "2026-12-12T09:00:00Z";
+  const onBoard = (placements: Placement[] = [place("clock-1"), place("clock-2", { x: 30 })]): AppliedScreen => ({
+    applied_at: AT,
+    config: config(placements),
+  });
+  const L = (
+    text: string,
+    at: string,
+    level: WidgetLogLine["level"] = "info",
+    placement = "clock-1",
+  ): WidgetLogLine => ({
+    level,
+    placement,
+    received_at: at,
+    text,
+  });
+  const E = (error: string, placement = "clock-1", detail = ""): WidgetErrorReport =>
+    ({ error, placement, detail, reported_at: "2026-12-12T10:00:00Z" }) as WidgetErrorReport;
+  const rep = (logs: WidgetLogLine[] = [], errors: WidgetErrorReport[] = []): BoardReports => ({ logs, errors });
+  const region = () => screen.getByRole("region", { name: "Log" });
+  const board = () => screen.getByRole("region", { name: "Board" });
+  const boardLines = () => within(board()).queryByRole("group", { name: "Board lines of clock-1" });
+
+  it("says Reading… while nothing is read and nothing failed (case 1)", async () => {
+    show([CLOCK], { applied: onBoard() });
+    await panel();
+    expect(within(board()).getByText("Reading the board's lines…")).toBeTruthy();
+    expect(within(region()).getByRole("heading", { name: "Log" })).toBeTruthy();
+    expect(region().textContent).toContain("clock-1");
+  });
+
+  it("says the lines could not be read, with the failure, when nothing is read and a read failed (case 2)", async () => {
+    show([CLOCK], { applied: onBoard(), failure: { code: "unavailable", message: "try later" }, following: false });
+    await panel();
+    const b = board();
+    expect(within(b).getByText("The board's lines could not be read.")).toBeTruthy();
+    expect(within(b).getByText("unavailable: try later")).toBeTruthy();
+    expect(within(b).getByText("The app tries again every 15 seconds.")).toBeTruthy();
+    expect(within(b).queryByText("Reading the board's lines…")).toBeNull();
+  });
+
+  it("says the widget is not on the board, with no line, when the applied screen lacks it (case 3)", async () => {
+    show([CLOCK], { applied: onBoard([place("clock-2")]), reports: rep([L("hello", AT)]) });
+    await panel();
+    expect(
+      within(board()).getByText("This widget is not on the board yet. Apply the screen to put it there."),
+    ).toBeTruthy();
+    expect(boardLines()).toBeNull();
+    expect(board().textContent).not.toContain("hello");
+  });
+
+  it("is not on the board either when the id names another widget", async () => {
+    show([CLOCK], {
+      applied: onBoard([place("clock-1", { widget: { ...REF, version: "0.2.0" } })]),
+      reports: rep([L("hello", AT)]),
+    });
+    await panel();
+    expect(within(board()).getByText(/not on the board yet/)).toBeTruthy();
+  });
+
+  it("shows the lines of the placement received at or after applied_at, oldest first, as text (case 4)", async () => {
+    show([CLOCK], {
+      applied: onBoard(),
+      reports: rep([
+        L("old", "2026-12-12T08:59:59Z"),
+        L("first", AT),
+        L("other", "2026-12-12T09:00:05Z", "info", "clock-2"),
+        L("<b>second</b>", "2026-12-12T09:00:10Z", "warn"),
+      ]),
+    });
+    await panel();
+    const list = boardLines() as HTMLElement;
+    const items = within(list).getAllByText(/first|second/);
+    expect(items.map((i) => i.textContent).join("|")).toContain("first");
+    expect(list.textContent).not.toContain("old");
+    expect(list.textContent).not.toContain("other");
+    expect(list.textContent).toContain("<b>second</b>");
+    expect(list.querySelector("b")).toBeNull();
+    expect(list.textContent?.indexOf("first")).toBeLessThan(list.textContent?.indexOf("second") ?? 0);
+    expect(list.textContent).toContain("warn");
+    expect(list.getAttribute("aria-live")).toBeNull();
+    expect(list.getAttribute("role")).toBe("group");
+    expect(list.tabIndex).toBe(0);
+    expect(
+      within(board()).getByText("What the board sent since the screen was applied. New lines appear as they arrive."),
+    ).toBeTruthy();
+  });
+
+  it("says the widget has written no line since the screen was applied", async () => {
+    show([CLOCK], { applied: onBoard(), reports: rep([L("old", "2026-12-12T08:00:00Z")]) });
+    await panel();
+    expect(within(board()).getByText("This widget has written no line since the screen was applied.")).toBeTruthy();
+    expect(boardLines()).toBeNull();
+  });
+
+  it("words offline, not following, and both together", async () => {
+    const props = { applied: onBoard(), reports: rep([L("x", AT)]) };
+    const sentence = async (extra: object) => {
+      const { unmount } = show([CLOCK], { ...props, ...extra });
+      await panel();
+      const text = [...board().querySelectorAll("p")].map((p) => p.textContent).join(" ");
+      unmount();
+      return text;
+    };
+    expect(await sentence({ connected: false })).toContain("The board is offline. These lines were received before.");
+    expect(await sentence({ following: false })).toContain(
+      "What the board sent since the screen was applied. The lines are checked every 15 seconds.",
+    );
+    const both = await sentence({ connected: false, following: false });
+    expect(both).toContain(
+      "The board is offline. These lines were received before. The lines are checked every 15 seconds.",
+    );
+  });
+
+  it("keeps the lines and says the read failed when a read failed after the state was held", async () => {
+    show([CLOCK], {
+      applied: onBoard(),
+      reports: rep([L("kept", AT)]),
+      following: false,
+      failure: { code: "unavailable", message: "later" },
+    });
+    await panel();
+    expect(within(board()).getByText("The board's lines could not be read.")).toBeTruthy();
+    expect(boardLines()?.textContent).toContain("kept");
+  });
+
+  it("shows a control character as a space and an empty text as its time and level", async () => {
+    const text = `a${String.fromCharCode(0)}b${String.fromCharCode(27)}c${String.fromCharCode(127)}d`;
+    show([CLOCK], { applied: onBoard(), reports: rep([L(text, AT), L("", "2026-12-12T09:00:01Z", "error")]) });
+    await panel();
+    const items = [...(boardLines() as HTMLElement).querySelectorAll("li[data-line]")];
+    expect(items[0]?.textContent).toContain("a b c d");
+    expect(items[1]?.textContent).toContain("error");
+    expect(items[1]?.querySelector("time")).not.toBeNull();
+  });
+
+  it("shows the preview's entries apart from the board's, a restart as a row, and the empty sentence", async () => {
+    const at = Date.now();
+    show([CLOCK], {
+      applied: onBoard(),
+      reports: rep(),
+      previewEntries: [
+        { kind: "restart", at },
+        { kind: "line", level: "debug", text: "from the preview", at },
+      ],
+    });
+    await panel();
+    const preview = screen.getByRole("region", { name: "Preview" });
+    expect(within(preview).getByRole("group", { name: "Preview lines of clock-1" }).textContent).toContain(
+      "from the preview",
+    );
+    expect(preview.textContent).toContain("Preview started again");
+    expect(board().textContent).not.toContain("from the preview");
+    expect(within(preview).getByText("What the widget wrote in this page's preview.")).toBeTruthy();
+  });
+
+  it("says the widget has written no line in the preview", async () => {
+    show([CLOCK], { applied: onBoard() });
+    await panel();
+    expect(
+      within(screen.getByRole("region", { name: "Preview" })).getByText(
+        "This widget has written no line in the preview.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("has one sentence with nothing selected, and in Applied", async () => {
+    open([place("clock-1")], null);
+    show([CLOCK], { applied: onBoard() });
+    await panel();
+    expect(within(region()).getByText("Select a widget in Draft to see its log.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Board" })).toBeNull();
+  });
+
+  it("has one sentence in the Applied view though a placement is selected", async () => {
+    show([CLOCK], { applied: onBoard(), view: "applied", reports: rep([L("x", AT)]) });
+    await screen.findByRole("group", { name: /Applied screen/ });
+    expect(within(region()).getByText("Select a widget in Draft to see its log.")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Board lines of clock-1" })).toBeNull();
+  });
+
+  describe("the errors", () => {
+    const copyOf: Record<string, RegExp> = {
+      overruns: /kept taking longer than the board allows for one update/,
+      trap: /code failed, so the board stopped it/,
+      load: /could not load or start this widget/,
+      missing: /firmware, version 0\.4\.1, does not hold this widget at this version/,
+    };
+    it("says what happened and what the owner can do, for each error", async () => {
+      for (const [error, re] of Object.entries(copyOf)) {
+        const { unmount } = show([CLOCK], {
+          applied: onBoard(),
+          reports: rep([], [E(error, "clock-2")]),
+          firmwareVersion: "0.4.1",
+        });
+        await panel();
+        const summary = screen.getByRole("region", { name: "The board stopped 1 widget" });
+        expect(summary.textContent).toMatch(re);
+        expect(summary.textContent).toContain("clock-2");
+        expect(summary.textContent).toContain("clock 0.1.0");
+        expect(summary.textContent).toMatch(/Apply|Remove/);
+        expect(summary.querySelector("button")).toBeNull();
+        unmount();
+      }
+    });
+    it("gives an unknown error as the board's own word, with no remedy", async () => {
+      show([CLOCK], { applied: onBoard(), reports: rep([], [E("melted")]) });
+      await panel();
+      const summary = screen.getByRole("region", { name: "The board stopped 1 widget" });
+      expect(summary.textContent).toContain("The board stopped this widget. The board's own word for why: melted");
+      expect(summary.textContent).not.toContain("Apply the screen again");
+    });
+    it("shows detail when it is not empty, and counts the widgets", async () => {
+      show([CLOCK], {
+        applied: onBoard(),
+        reports: rep([], [E("load", "clock-1", "no such symbol"), E("trap", "clock-2")]),
+      });
+      await panel();
+      const summary = screen.getByRole("region", { name: "The board stopped 2 widgets" });
+      expect(within(summary).getByText("no such symbol").className).toContain("font-mono");
+      expect(summary.textContent?.match(/The board's own word:/g)).toHaveLength(1);
+    });
+    it("is there in both views and whatever is selected", async () => {
+      open([place("clock-1")], null);
+      const first = show([CLOCK], { applied: onBoard(), reports: rep([], [E("trap")]) });
+      await panel();
+      expect(screen.getByRole("region", { name: "The board stopped 1 widget" })).toBeTruthy();
+      first.unmount();
+      show([CLOCK], { applied: onBoard(), view: "applied", reports: rep([], [E("trap")]) });
+      await screen.findByRole("group", { name: /Applied screen/ });
+      expect(screen.getByRole("region", { name: "The board stopped 1 widget" })).toBeTruthy();
+    });
+    it("shows the error above the lines of the selected placement", async () => {
+      show([CLOCK], { applied: onBoard(), reports: rep([L("x", AT)], [E("overruns")]) });
+      await panel();
+      const box = board().querySelector("[data-board-error]") as HTMLElement;
+      expect(box.textContent).toContain("The board stopped this widget");
+      expect(box.compareDocumentPosition(boardLines() as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+    it("marks the row and the outline in Draft when the placement is on the board, and not otherwise", async () => {
+      show([CLOCK], {
+        applied: onBoard([place("clock-1"), place("clock-2", { widget: { ...REF, version: "0.2.0" } })]),
+        reports: rep([], [E("trap", "clock-1"), E("trap", "clock-2")]),
+      });
+      await panel();
+      expect(document.querySelector("[data-stopped=clock-1]")).not.toBeNull();
+      expect(document.querySelector("[data-stopped=clock-2]")).toBeNull();
+      const rows = within(screen.getByRole("listbox", { name: "Layers" })).getAllByRole("option");
+      expect(rows.filter((r) => r.textContent?.includes("Stopped by the board"))).toHaveLength(1);
+      expect((await panel()).getAttribute("aria-label")).toMatch(/, stopped by the board: clock-1$/);
+      const summary = screen.getByRole("region", { name: "The board stopped 2 widgets" });
+      expect(summary.textContent).toContain("This placement is on the board and not in this draft.");
+    });
+    it("marks and outlines the stopped placement in Applied", async () => {
+      show([CLOCK], { applied: onBoard(), view: "applied", reports: rep([], [E("trap", "clock-2")]) });
+      await screen.findByRole("group", { name: /Applied screen/ });
+      expect(document.querySelector("[data-stopped=clock-2]")).not.toBeNull();
+      expect(document.querySelector("[data-outline=clock-2]")).not.toBeNull();
+      expect(document.querySelector("[data-outline=clock-1]")).toBeNull();
+    });
+    it("says a new error once and nothing for the same errors again", async () => {
+      const first = rep([], [E("trap", "clock-1")]);
+      const next = rep([], [E("trap", "clock-1"), E("load", "clock-2")]);
+      const again = rep([], [E("trap", "clock-1"), E("load", "clock-2")]);
+      function Harness() {
+        const [r, setR] = useState(first);
+        return (
+          <>
+            <button type="button" onClick={() => setR(next)}>
+              next
+            </button>
+            <button type="button" onClick={() => setR(again)}>
+              again
+            </button>
+            <ScreenEditor
+              board="b1"
+              chooser={() => null}
+              catalogue={[CLOCK]}
+              applied={onBoard()}
+              boardPanel={{ width: 128, height: 64 }}
+              boardName="kitchen"
+              screenName="Screen 1"
+              view="draft"
+              onView={() => undefined}
+              preview={false}
+              zone={{ kind: "pending" }}
+              reports={r}
+            />
+          </>
+        );
+      }
+      renderUi(<Harness />);
+      await panel();
+      const live = () => document.querySelector("[aria-live=polite]")?.textContent;
+      expect(live()).toBe("The board stopped clock-1.");
+      await userEvent.click(screen.getByRole("button", { name: "next" }));
+      expect(live()).toBe("The board stopped clock-2.");
+      const rows = within(screen.getByRole("listbox", { name: "Layers" })).getAllByRole("option");
+      await userEvent.click(rows[0] as HTMLElement);
+      await waitFor(() => expect(live()).toContain("selected"));
+      await userEvent.click(screen.getByRole("button", { name: "again" }));
+      expect(live()).toContain("selected");
+    });
   });
 });

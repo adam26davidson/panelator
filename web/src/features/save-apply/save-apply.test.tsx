@@ -20,9 +20,21 @@ const SCREEN: Screen = {
   updated_at: "2026-12-12T09:00:00Z",
 };
 
-function Harness({ saved, created }: { saved?: Screen; created?: (id: string) => void }) {
+function Harness({
+  saved,
+  created,
+  stopped,
+  applied,
+}: {
+  applied?: boolean;
+  saved?: Screen;
+  created?: (id: string) => void;
+  stopped?: number;
+}) {
   const draft = useDraftStore((s) => s.draft);
-  const status = draft ? statusOf(draft, saved, null) : "Unsaved changes";
+  const status = draft
+    ? statusOf(draft, saved, applied && saved ? { screen_id: saved.id, config: saved.config } : null)
+    : "Unsaved changes";
   const sa = useSaveApply({
     board: "b1",
     boardName: "kitchen",
@@ -31,7 +43,14 @@ function Harness({ saved, created }: { saved?: Screen; created?: (id: string) =>
   });
   return (
     <>
-      <StatusBar status={status} isNew={draft?.screenId === null} busy={sa.busy} onSave={sa.save} onApply={sa.apply} />
+      <StatusBar
+        status={status}
+        isNew={draft?.screenId === null}
+        busy={sa.busy}
+        stopped={stopped}
+        onSave={sa.save}
+        onApply={sa.apply}
+      />
       {sa.message && <SaveMessage message={sa.message} boardName="kitchen" onLoadSaved={sa.loadSaved} />}
     </>
   );
@@ -53,10 +72,10 @@ function serve(answers: Record<string, () => Response>) {
   );
 }
 const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status });
-const view = (saved?: Screen, created?: (id: string) => void) =>
+const view = (saved?: Screen, created?: (id: string) => void, extra: { stopped?: number; applied?: boolean } = {}) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Harness saved={saved} created={created} />
+      <Harness saved={saved} created={created} {...extra} />
     </QueryClientProvider>,
   );
 const base = "/api/v0/boards/b1/screens";
@@ -236,5 +255,50 @@ describe("apply and the image library (spec 379 AC-2)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Apply" }));
     await screen.findByText(/Not applied/);
     expect(spy).not.toHaveBeenCalledWith({ queryKey: ["assets", "b1"] });
+  });
+});
+
+describe("Apply at the status Applied (spec 382 AC-13)", () => {
+  beforeEach(() => useDraftStore.getState().openSaved(SCREEN));
+  const apply = () => screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement;
+
+  it("is disabled with no error, as spec 230 has it", () => {
+    view(SCREEN, undefined, { applied: true, stopped: 0 });
+    expect(screen.getByRole("status").textContent).toBe("Applied");
+    expect(apply().disabled).toBe(true);
+    expect(screen.getByText("The board shows this screen.")).toBeTruthy();
+  });
+  it("is enabled with an error, and says why for one widget and for two", () => {
+    const one = view(SCREEN, undefined, { applied: true, stopped: 1 });
+    expect(apply().disabled).toBe(false);
+    expect(
+      screen.getByText("The board has this screen and stopped 1 widget. Apply sends the screen again."),
+    ).toBeTruthy();
+    one.unmount();
+    view(SCREEN, undefined, { applied: true, stopped: 2 });
+    expect(
+      screen.getByText("The board has this screen and stopped 2 widgets. Apply sends the screen again."),
+    ).toBeTruthy();
+  });
+  it("sends exactly one apply of the saved revision when pressed", async () => {
+    serve({
+      [`POST ${base}/s1/apply`]: json(200, { pushed: true, applied_at: "2026-12-12T09:14:00Z" }),
+      "GET /api/v0/boards/b1": json(200, {}),
+      "GET /api/v0/boards": json(200, {}),
+      [`GET ${base}`]: json(200, { screens: [] }),
+      "GET /api/v0/boards/b1/applied": json(200, {}),
+    });
+    view(SCREEN, undefined, { applied: true, stopped: 1 });
+    await userEvent.click(apply());
+    expect(await screen.findByText("Sent to the board")).toBeTruthy();
+    const writes = calls.filter((c) => c.method !== "GET");
+    expect(writes.map((c) => `${c.method} ${c.path}`)).toEqual([`POST ${base}/s1/apply`]);
+    expect(writes[0]?.body).toEqual({ revision: 1 });
+  });
+  it("leaves Saved, not applied as it was, with Apply enabled", () => {
+    view(SCREEN, undefined, { applied: false, stopped: 1 });
+    expect(screen.getByRole("status").textContent).toBe("Saved, not applied");
+    expect(apply().disabled).toBe(false);
+    expect(screen.getByText("Saved. The board still shows the screen last applied.")).toBeTruthy();
   });
 });
