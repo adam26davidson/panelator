@@ -8,7 +8,7 @@ section 1 (its first decision) and section 2;
 AC-2 and AC-9;
 [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-4;
 [306-deferred-stage-runs-on-its-fallback](../306-deferred-stage-runs-on-its-fallback/spec.md)
-AC-1 and AC-3;
+AC-1, AC-3, AC-5 and AC-6;
 [363-window-capacity-keeps-its-evidence](../363-window-capacity-keeps-its-evidence/spec.md)
 AC-2 and AC-5; and
 [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-5

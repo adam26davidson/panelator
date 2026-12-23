@@ -187,7 +187,7 @@ window.
   is in the book. The handling of `fallbackWrongKind` for a launch a known
   limit moved is unchanged.
 
-- AC-5. **The chain runs the routed launch as it runs a limit's fallback.**
+- AC-5. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-8: under the utilisation measure the `quota-fallback` line carries `measure`, `window`, `estimate`, `in_flight`, `since_usd`, `utilization`, `ahead`, `projection` and `report_at` in place of `spent` and `capacity`. **The chain runs the routed launch as it runs a limit's fallback.**
   Given the driver receives AC-1's decision for a chain stage, then it logs
   one `quota-fallback` line with `issue`, `stage`, `from`, `to`, `key`
   (`claude`), `cause` (`window`) and the four numbers `estimate`,
@@ -211,7 +211,7 @@ window.
   route could change to. A `quota-fallback` line for a launch that a limit
   moved, and the plan did not, keeps its fields and gains none.
 
-- AC-6. **Everything else about the launch decision is as it was.** Given
+- AC-6. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-4: under the utilisation measure the plan does not read the capacity sample or `window.deferred`, so a book with no sample, or a key already in `window.deferred`, still defers on a projection above 1, and AC-1 adds the book key `claude_usage` and AC-8 the `quota.deferred` payload fields. **Everything else about the launch decision is as it was.** Given
   `quota.plan_windows` false, a standard-tier request, a decided harness
   that is not Claude (a launch a limit already moved, or a stage whose
   primary is not Claude), no eligible capacity sample, no cost history, or a
