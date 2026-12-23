@@ -181,7 +181,7 @@ export interface OpenAIRefreshOptions extends OpenAIContext {
   /** A run-owned observation emits its own event and log through the runner. */
   runId?: string;
 }
-const openAIRefreshes = new Map<string, { started: number; promise: Promise<OpenAIReadResult> }>();
+const openAIRefreshes = new Map<string, { started: number; owner: { runId?: string }; promise: Promise<OpenAIReadResult> }>();
 
 function sourceState(state: OpenAIUsageState, reason: OpenAIUsageState['reason'], log: Log): void {
   const source = reason ? 'fallback' : 'usable';
@@ -202,20 +202,31 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
   const log: Log = r => { try { (opts.log ?? (x => new ServiceLog(paths.serviceLog).write(x)))(r); } catch { /* diagnostics cannot prevent a launch */ } };
   try {
     const ongoing = openAIRefreshes.get(paths.quota);
-    if (ongoing && (!opts.after || ongoing.started >= Date.parse(opts.after))) return await ongoing.promise;
+    if (ongoing && (!opts.after || ongoing.started >= Date.parse(opts.after))) {
+      // A completion joining a tick/launch attempt owns its one limit record.
+      if (opts.runId !== undefined) ongoing.owner.runId ??= opts.runId;
+      return await ongoing.promise;
+    }
     if (ongoing) {
       // Do not reuse a pre-completion report for a failed run. The old attempt is already bounded.
       await ongoing.promise;
       return refreshOpenAIUsage(paths, { ...opts, after: undefined }, deadlineAt);
     }
     const started = clock();
+    const owner = { runId: opts.runId };
     // Install the shared promise synchronously, before any book read yields to a second caller.
     const promise = (async (): Promise<OpenAIReadResult> => {
       const previous = await readBook(paths);
       const s = previous.openai_usage;
       const interval = opts.intervalMs ?? DEFAULT_QUOTA_PARAMS.openaiUsageIntervalMs!;
       const age = s?.reading ? started.getTime() - Date.parse(s.reading.at) : Infinity;
-      if (opts.mode === 'tick' && s?.attempted_at && started.getTime() - Date.parse(s.attempted_at) < interval) return { ok: false, reason: 'timeout' };
+      if (opts.mode === 'tick' && s?.attempted_at && started.getTime() - Date.parse(s.attempted_at) < interval) {
+        if (s.source === 'usable' && !openAIUsable(s, started)) await update(paths, started, book => {
+          const state = book.openai_usage;
+          if (state?.source === 'usable' && !openAIUsable(state, started)) sourceState(state, OPENAI_WINDOWS.some(k => state.reading![k].resetsAt * 1000 <= started.getTime()) ? 'reset' : 'stale', log);
+        }, log);
+        return { ok: false, reason: 'timeout' };
+      }
       if (opts.mode === 'tick' && age < interval) return s?.reading ? { ok: true, reading: s.reading } : { ok: false, reason: 'shape' };
       if (opts.mode === 'launch' && openAIUsable(s, started) && age <= 30_000) return { ok: true, reading: s!.reading! };
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -245,11 +256,12 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
       } catch { result = { ok: false, reason: 'protocol' }; }
       finally { if (timer) clearTimeout(timer); abort.abort(); }
       const completed = clock();
+      if (result.ok && Date.parse(result.reading.at) > completed.getTime()) result = { ok: false, reason: 'shape' };
       let changed: Limit | null = null;
       await update(paths, completed, book => {
         const state = book.openai_usage ??= { samples: [] };
         if ((state.attempted_at && Date.parse(state.attempted_at) > started.getTime()) ||
-            (result.ok && state.reading && Date.parse(state.reading.at) >= Date.parse(result.reading.at))) return;
+            (result.ok && state.reading && (Date.parse(state.reading.at) > Date.parse(result.reading.at) || (state.reading.at === result.reading.at && JSON.stringify(state.reading) !== JSON.stringify(result.reading))))) return;
         state.attempted_at = started.toISOString(); state.completed_at = completed.toISOString();
         if (!result.ok) { sourceState(state, result.reason, log); return; }
         if (evidenceOK) learnOpenAI(state, result.reading, costs);
@@ -257,13 +269,13 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
         const unusable = completed.getTime() - Date.parse(result.reading.at) > 60_000 ? 'stale' : OPENAI_WINDOWS.some(k => result.reading[k].resetsAt * 1000 <= completed.getTime()) ? 'reset' : undefined;
         sourceState(state, unusable, log);
         if (unusable) return;
-        const reported = fullOpenAILimit(result.reading, opts.runId);
+        const reported = fullOpenAILimit(result.reading, owner.runId);
         const old = book.limits['pi:openai'];
         if (reported) {
           const materialChange = !old || old.source !== 'stated' || !old.openai_report || old.resets_at !== reported.resets_at || JSON.stringify(old.openai_report.windows) !== JSON.stringify(reported.openai_report!.windows);
           book.limits['pi:openai'] = reported;
           state.disagreement = false;
-          if (materialChange && opts.runId === undefined) changed = reported;
+          if (materialChange && owner.runId === undefined) changed = reported;
         } else if (old?.openai_report) {
           delete book.limits['pi:openai']; delete book.backoff['pi:openai'];
         }
@@ -276,7 +288,7 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
       }
       return result;
     })();
-    const active = { started: started.getTime(), promise };
+    const active = { started: started.getTime(), owner, promise };
     openAIRefreshes.set(paths.quota, active);
     try { return await promise; }
     finally { if (openAIRefreshes.get(paths.quota) === active) openAIRefreshes.delete(paths.quota); }
@@ -470,6 +482,7 @@ export interface HeadroomHold {
 type Defer = { estimate: number; in_flight: number; spent: number; capacity: number };
 /** `cause` and `defer` only on a launch the window plan moved (spec 306 AC-1). */
 export interface OpenAIForecast {
+  model: string;
   read_at: string;
   estimate: number;
   windows: { duration: number; usedPercent: number; rate: number; projection: number; resetsAt: number }[];
@@ -592,7 +605,7 @@ function forecastOpenAI(book: Book, req: LaunchRequest, model: string, params: Q
     const projection = w.usedPercent + rate * estimate;
     if (projection > 100) windows.push({ duration: w.windowDurationMins, usedPercent: w.usedPercent, rate, projection, resetsAt: w.resetsAt });
   }
-  return windows.length ? { read_at: state.reading.at, estimate, windows, selected_reset: new Date(Math.max(...windows.map(w => w.resetsAt)) * 1000).toISOString() } : null;
+  return windows.length ? { model, read_at: state.reading.at, estimate, windows, selected_reset: new Date(Math.max(...windows.map(w => w.resetsAt)) * 1000).toISOString() } : null;
 }
 
 /** Try routes in copies: speculative Claude deferrals and OpenAI forecast limits never reach the book. */
@@ -606,7 +619,7 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   if (forecast) {
     view = routingView(book);
     view.limits['pi:openai'] = { key: 'pi:openai', scope: 'unknown', source: 'stated', reason: 'forecast', resets_at: forecast.selected_reset, hit_at: now.toISOString(), run_id: '' };
-    const from = out.kind === 'run' ? out.model : req.model;
+    const from = req.model;
     out = decideBase(view, req, params, now);
     if (out.kind === 'wait') out = { ...out, key: 'pi:openai', openai: { ...forecast, selected_reset: out.until }, reason: `OpenAI usage forecast exceeds 100% until ${out.until}` };
     else out = { ...out, note: { kind: 'quota-fallback', from, key: 'pi:openai', cause: 'window', openai: forecast } };

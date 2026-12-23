@@ -63,6 +63,20 @@ describe('OpenAI refresh and reported limits (381 AC-3 to AC-5, AC-9, AC-10)',()
   release({ok:true,reading:reading(0,100)});await pending;
   expect((await readBook(paths)).openai_usage?.reading).toEqual(reading(2,20));expect((await readBook(paths)).limits).toEqual({});
  });
+ it('recovers after a failed refresh even when the successful completion timestamp equals the cached reading',async()=>{
+  const paths=await bookSetup();const now=()=>new Date(epoch),reader=async()=>({ok:true as const,reading:reading(0,10)});
+  await refreshOpenAIUsage(paths,{mode:'force',now,reader});
+  await refreshOpenAIUsage(paths,{mode:'force',now,reader:async()=>({ok:false,reason:'spawn'})});
+  expect((await readBook(paths)).openai_usage?.source).toBe('fallback');
+  await refreshOpenAIUsage(paths,{mode:'force',now,reader});expect((await readBook(paths)).openai_usage?.source).toBe('usable');
+ });
+ it('logs staleness without retrying every tick and recovers on the next usable read',async()=>{
+  const paths=await bookSetup(),logs:any[]=[];let calls=0;
+  const opts={mode:'tick' as const,log:(r:any)=>logs.push(r),reader:async()=>{calls++;return {ok:true as const,reading:reading(0,10)};}};
+  await refreshOpenAIUsage(paths,{...opts,now:()=>new Date(epoch)});
+  for(const ms of [60001,61000])await refreshOpenAIUsage(paths,{...opts,now:()=>new Date(epoch+ms)});
+  expect(calls).toBe(1);expect(logs.filter(l=>l.kind==='quota-openai-source')).toMatchObject([{state:'usable'},{state:'fallback',reason:'stale'}]);
+ });
  it('throttles failed tick attempts, but launch refresh is independent',async()=>{
   const paths=await bookSetup();let calls=0;const reader=async()=>{calls++;return {ok:false as const,reason:'spawn' as const};};
   for(const ms of [0,1000,299999,300000])await refreshOpenAIUsage(paths,{reader,mode:'tick',now:()=>new Date(epoch+ms)});

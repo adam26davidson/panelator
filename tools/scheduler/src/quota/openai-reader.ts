@@ -67,8 +67,10 @@ export function readOpenAIUsage(options: { command?: string; env?: NodeJS.Proces
       if (settled) return;
       settled = true;
       if (!outcome) {
-        const reading = validateReading(answer, (options.now ?? (() => new Date()))());
-        outcome = reading ? { ok: true, reading } : { ok: false, reason: 'shape' };
+        try {
+          const reading = validateReading(answer, (options.now ?? (() => new Date()))());
+          outcome = reading ? { ok: true, reading } : { ok: false, reason: 'shape' };
+        } catch { outcome = { ok: false, reason: 'shape' }; }
       }
       cleanup(); resolve(outcome);
     };
@@ -88,11 +90,13 @@ export function readOpenAIUsage(options: { command?: string; env?: NodeJS.Proces
     }, DEADLINE_MS - 10);
     const count = (data: Buffer): boolean => {
       bytes += data.length;
-      if (bytes > MAX_BYTES) { stop('overflow'); return false; }
+      if (bytes > MAX_BYTES) { outcome = { ok: false, reason: 'overflow' }; stop('overflow'); return false; }
       return true;
     };
     child.on('error', () => { outcome = { ok: false, reason: 'spawn' }; finish(); });
-    child.on('exit', () => { if (phase !== 'done') outcome = { ok: false, reason: 'exit' }; finish(); });
+    child.on('close', () => { if (phase !== 'done') outcome = { ok: false, reason: 'exit' }; finish(); });
+    child.stdout?.on('error', () => stop('protocol'));
+    child.stderr?.on('error', () => stop('protocol'));
     child.stdin?.on('error', () => { stop('protocol'); });
     child.stderr?.on('data', (data: Buffer) => { count(data); });
     child.stdout?.on('data', (data: Buffer) => {
@@ -110,7 +114,7 @@ export function readOpenAIUsage(options: { command?: string; env?: NodeJS.Proces
           continue; // Notifications are data only. They never trigger an outbound message.
         }
         const id = phase === 'initialize' ? 1 : 2;
-        if (msg.id !== id || Object.hasOwn(msg, 'result') === Object.hasOwn(msg, 'error')) { stop('protocol'); return; }
+        if (msg.id !== id || Object.hasOwn(msg, 'method') || (Object.hasOwn(msg, 'jsonrpc') && msg.jsonrpc !== '2.0') || Object.hasOwn(msg, 'result') === Object.hasOwn(msg, 'error')) { stop('protocol'); return; }
         if (Object.hasOwn(msg, 'error')) { stop('rpc'); return; }
         if (!object(msg.result)) { stop('protocol'); return; }
         if (phase === 'initialize') { phase = 'read'; child.stdin?.write(READ); }
