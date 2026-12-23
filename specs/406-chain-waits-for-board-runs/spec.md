@@ -91,7 +91,10 @@ rebase that changes none of them does not make the runs obsolete.
   ended (AC-5). A dispatch recorded in the claim is not repeated after a
   restart of the scheduler. The scheduler writes one comment on the pull
   request when the wait begins, naming C and the check names.
-- AC-5. **The wait.** Given a dispatched entry, when verify polls, then the
+- AC-5. **The wait.** An entry that AC-4 does not dispatch because its latest
+  check run on C is completed with conclusion `success` has ended at once,
+  with that check run's conclusion and the URL of its workflow run. Given a
+  dispatched entry, when verify polls, then the
   entry has ended when the latest check run of its name on C that started at
   or after the dispatch time is completed; its conclusion and the URL of its
   workflow run are recorded. When no such check run is completed 30 minutes
@@ -127,8 +130,10 @@ rebase that changes none of them does not make the runs obsolete.
   of the evidence run that carries `board_runs` again starts another wait
   under AC-2 to AC-5.
 - AC-8. **The bound.** A pull request has at most four board waits
-  (`MAX_BOARD_WAITS`, 4), counted when the first dispatch of a wait is
-  recorded. The constant is fixed in code beside the fix bounds, a bound of
+  (`MAX_BOARD_WAITS`, 4). A wait is counted when the scheduler honours a
+  request (AC-2), at the step that begins the wait and records it in the
+  claim, whether or not any entry then needs a dispatch; a request whose
+  entries all concluded `success` on C earlier is counted too. The constant is fixed in code beside the fix bounds, a bound of
   the kind spec 006 AC-6 lists, which carries a mark; no stage definition or
   prompt can change it, and the test that asserts those bounds' values
   asserts this one. The count is kept in the claim.
@@ -173,11 +178,14 @@ rebase that changes none of them does not make the runs obsolete.
 
 ## 4. Interfaces and files
 
-All paths the implementation changes are sensitive (the scheduler and the
-stage definitions).
+Most paths the implementation changes are sensitive (the scheduler and the
+stage definitions); the two result schemas are not.
 
-- `tools/scheduler/src/`: the result schemas and types of the implement and
-  fix stages (AC-1); the chain state, the machine and the driver (AC-2 to
+- `schemas/scheduler/implement-result.json` and
+  `schemas/scheduler/fix-result.json`: the optional `board_runs` property
+  (AC-1), which both files' `additionalProperties: false` otherwise refuses.
+- `tools/scheduler/src/`: the types of the implement and fix results
+  (AC-1); the chain state, the machine and the driver (AC-2 to
   AC-9), the claim's new fields for the pending request, the dispatches and
   the count of waits; the GitHub client's new method for GitHub's
   "create a workflow dispatch event" request, which needs the Actions write
