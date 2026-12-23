@@ -58,6 +58,17 @@ const cargoTarget = (workspace: string, min: number): string => {
   return target;
 };
 
+/** A Cargo output directory at the top of a temporary directory: both marks and `debug/deps`; `depsMin` is the age of `debug/deps`. */
+const tempOutput = (dir: string, min: number, depsMin = min): string => {
+  put(join(dir, "debug", "deps"), 1);
+  writeFileSync(join(dir, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+  writeFileSync(join(dir, ".rustc_info.json"), "{}\n");
+  for (const f of [join(dir, "debug", "deps", "f0"), join(dir, "CACHEDIR.TAG"), join(dir, ".rustc_info.json")]) age(f, min);
+  for (const d of [join(dir, "debug", "deps"), join(dir, "debug")]) age(d, depsMin);
+  age(dir, min);
+  return dir;
+};
+
 it("TEST_ROOT_PREFIX is the test helper's PREFIX", () => expect(TEST_ROOT_PREFIX).toBe(PREFIX));
 
 describe("staleLeftovers", () => {
@@ -71,6 +82,47 @@ describe("staleLeftovers", () => {
     expect(await names("stale")).toEqual([`${PREFIX}old`]);
     expect(await names("urgent")).toEqual([`${PREFIX}mid`, `${PREFIX}old`]);
     expect(await staleLeftovers(w.paths.root, "stale", w.deps)).toEqual([]);
+  });
+
+  it("lists a Cargo output at the top of the temporary directory by its age (spec 409 AC-2)", async () => {
+    const w = await world();
+    const dir = tempOutput(join(w.tmp, "stage-out"), 180);
+    const want = [{ kind: "temp-build-output", name: "stage-out", path: dir }];
+    expect(await staleLeftovers(w.tmp, "stale", w.deps)).toEqual(want);
+    expect(await staleLeftovers(w.tmp, "urgent", w.deps)).toEqual(want);
+    tempOutput(dir, 180, 20);
+    expect(await staleLeftovers(w.tmp, "stale", w.deps)).toEqual([]);
+    expect(await staleLeftovers(w.tmp, "urgent", w.deps)).toEqual(want);
+    tempOutput(dir, 180, 5);
+    expect(await staleLeftovers(w.tmp, "stale", w.deps)).toEqual([]);
+    expect(await staleLeftovers(w.tmp, "urgent", w.deps)).toEqual([]);
+  });
+
+  it("lists no directory without both of Cargo's marks as regular files, no link, no nested target, no file (spec 409 AC-2)", async () => {
+    const w = await world();
+    const dir = tempOutput(join(w.tmp, "stage-out"), 180);
+    const old = (p: string) => age(p, 180);
+    mkdirSync(join(w.tmp, "tag-only")); writeFileSync(join(w.tmp, "tag-only", "CACHEDIR.TAG"), "x"); old(join(w.tmp, "tag-only", "CACHEDIR.TAG")); old(join(w.tmp, "tag-only"));
+    mkdirSync(join(w.tmp, "info-only")); writeFileSync(join(w.tmp, "info-only", ".rustc_info.json"), "{}"); old(join(w.tmp, "info-only", ".rustc_info.json")); old(join(w.tmp, "info-only"));
+    mkdirSync(join(w.tmp, "dir-tag", "CACHEDIR.TAG"), { recursive: true }); writeFileSync(join(w.tmp, "dir-tag", ".rustc_info.json"), "{}");
+    old(join(w.tmp, "dir-tag", "CACHEDIR.TAG")); old(join(w.tmp, "dir-tag", ".rustc_info.json")); old(join(w.tmp, "dir-tag"));
+    symlinkSync(dir, join(w.tmp, "link"));
+    tempOutput(join(w.tmp, "copy", "target"), 180); old(join(w.tmp, "copy"));
+    writeFileSync(join(w.tmp, "plain"), "x"); old(join(w.tmp, "plain"));
+    for (const a of ["stale", "urgent"] as const) expect(await staleLeftovers(w.tmp, a, w.deps)).toEqual([{ kind: "temp-build-output", name: "stage-out", path: dir }]);
+  });
+
+  it("lists no Cargo output owned by another user (spec 409 AC-2)", async () => {
+    const w = await world();
+    const dir = tempOutput(join(w.tmp, "stage-out"), 180);
+    const uid = lstatSync(dir).uid + 1;
+    for (const a of ["stale", "urgent"] as const) expect(await staleLeftovers(w.tmp, a, { ...w.deps, uid })).toEqual([]);
+  });
+
+  it("lists a test root with both marks once, as a test root (spec 409 AC-2)", async () => {
+    const w = await world();
+    const dir = tempOutput(join(w.tmp, `${PREFIX}both`), 180);
+    expect(await staleLeftovers(w.tmp, "stale", w.deps)).toEqual([{ kind: "test-root", name: `${PREFIX}both`, path: dir }]);
   });
 
   it("never lists a worktree with a claim, a paused or blocked record, a running agent or an active chain; reports a missing registered one", async () => {
@@ -374,6 +426,26 @@ describe("sweep_volume", () => {
     expect(existsSync(w.paths.patchesSweep) ? readdirSync(w.paths.patchesSweep) : []).toEqual([]);
     // target, CACHEDIR.TAG, debug, deps and its 4 files, .fingerprint and its file
     expect(lines).toEqual([expect.objectContaining({ kind: "disk-sweep", removed: ["issue-9/backend/target"], freed_inodes: 10, patches: [] })]);
+  });
+
+  it("removes only a Cargo output not written to for the age at the top of the temporary directory (spec 409 AC-4)", async () => {
+    const w = await world();
+    tempOutput(join(w.tmp, "stage-out"), 180);
+    tempOutput(join(w.tmp, "stage-live"), 180, 5);
+    put(join(w.tmp, "claude-1000")); mkdirSync(join(w.tmp, "cache")); writeFileSync(join(w.tmp, "cache", "CACHEDIR.TAG"), "x"); writeFileSync(join(w.tmp, "unrelated"), "x");
+    for (const p of ["claude-1000", "cache", "unrelated"]) age(join(w.tmp, p), 600);
+    const keep = () => {
+      const walk = (p: string): string[] => lstatSync(p).isDirectory() ? [p, ...readdirSync(p).flatMap((n) => walk(join(p, n)))] : [p];
+      return ["stage-live", "claude-1000", "cache", "unrelated"].flatMap((n) => walk(join(w.tmp, n))).sort();
+    };
+    const snapshot = keep();
+    const lines: Record<string, unknown>[] = [];
+    expect((await run(ctxOf(w, lines), { path: w.tmp, age: "stale" })).status).toBe("applied");
+    expect(existsSync(join(w.tmp, "stage-out"))).toBe(false);
+    expect(keep()).toEqual(snapshot);
+    expect(existsSync(w.paths.patchesSweep) ? readdirSync(w.paths.patchesSweep) : []).toEqual([]);
+    // stage-out, its two marks, debug, deps and one file
+    expect(lines).toEqual([expect.objectContaining({ kind: "disk-sweep", removed: ["stage-out"], freed_inodes: 6, patches: [] })]);
   });
 
   it("at the urgent age takes a root 20 minutes old and leaves one 10 minutes old", async () => {
