@@ -26,6 +26,7 @@ pub struct Settings {
     frames: u16,
     delays: [u16; MAX_FRAMES],
     delays_len: usize,
+    period_ms: u64,
 }
 
 impl Settings {
@@ -38,6 +39,7 @@ impl Settings {
             frames: 1,
             delays: [0; MAX_FRAMES],
             delays_len: 0,
+            period_ms: 0,
         }
     }
 
@@ -74,6 +76,9 @@ impl Settings {
                 *to = u16::try_from(*from).unwrap_or(0);
             }
             s.delays_len = n;
+            s.period_ms = (0..usize::from(s.frames))
+                .map(|i| u64::from(s.delays[i % n]))
+                .sum();
         }
         s
     }
@@ -113,9 +118,9 @@ pub fn frame_at(s: &Settings, tick: u64) -> u16 {
         return 0;
     }
     let delay = |i: u16| u64::from(s.delays[usize::from(i) % s.delays_len]);
-    let total: u64 = (0..s.frames).map(delay).sum();
-    // total >= 20: delays are 20 or more and there are frames of 1 or more.
-    let e = u64::try_from(u128::from(tick) * 50 / 3 % u128::from(total)).unwrap_or(0);
+    // The period is computed once while reading the config, so an update walks the delays
+    // only once. It is >= 20 for an animation. Widen before multiplying for every u64 tick.
+    let e = u64::try_from(u128::from(tick) * 50 / 3 % u128::from(s.period_ms)).unwrap_or(0);
     let mut end = 0;
     for i in 0..s.frames {
         end += delay(i);
@@ -372,8 +377,8 @@ mod tests {
     #[test]
     fn no_overflow_at_big_ticks() {
         let a = gif(3, "[100,200]");
-        let _ = frame_at(&a, 1 << 53);
-        let _ = frame_at(&a, u64::MAX);
+        assert_eq!(frame_at(&a, 1 << 53), 1);
+        assert_eq!(frame_at(&a, u64::MAX), 1);
     }
 
     #[test]
@@ -383,8 +388,23 @@ mod tests {
         let none = Settings::none();
         assert!((0..500).all(|t| frame_to_draw(&none, Some(0), t).is_none()));
         let a = gif(3, "[100,200]");
-        assert_eq!(frame_to_draw(&a, Some(0), 4), None);
-        assert_eq!(frame_to_draw(&a, Some(0), 6), Some(1));
+        let mut last = Some(0);
+        for (t, expected) in [
+            (0, None),
+            (4, None),
+            (6, Some(1)),
+            (16, None),
+            (18, Some(2)),
+            (22, None),
+            (24, Some(0)),
+            (30, Some(1)),
+        ] {
+            let drawn = frame_to_draw(&a, last, t);
+            assert_eq!(drawn, expected, "tick {t}");
+            if drawn.is_some() {
+                last = drawn;
+            }
+        }
         let b = gif(5, "[20]");
         // Updates come every second tick at 30 Hz: frames 2 and 4 are never drawn.
         let mut last = Some(0);
