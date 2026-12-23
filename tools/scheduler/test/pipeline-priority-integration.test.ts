@@ -1144,3 +1144,60 @@ describe("a held driver-owned fallback releases its resources and starts once (s
   it("yields at the fallback's gate while the stopper's security review prepares, with the slot, quota flight and build space released, then starts it once", () => scenario(true), 120_000);
   it("ordinary control: with no label the owed fallback spawns at once in the same drive, beside the other chain's preparing review", () => scenario(false), 120_000);
 });
+
+// Spec 380 AC-7: under the utilisation measure a stopper's protected dollars are one more term of each window's projection.
+describe("reserved headroom under the utilisation measure (spec 380 AC-7)", () => {
+  const FM = "claude-fable-5-2";
+  const T = new Date("2026-12-23T12:00:00Z");
+  const stage = (name: string) => ({ name, kind: "agent", harness: "claude", model: FM, tier: "strong" }) as never;
+  const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix"].map((n) => [n, stage(n)])) as never;
+  const ctx = { stoppers: [884], stages, rescueModel: FM };
+  const sample = (i: number, points: number, usd: number) => ({ resets_at: "2026-12-23T16:00:00Z", points, usd, model_usd: { mixed: usd }, closed_at: `2026-12-1${i}T00:00:00Z`, bucket: "mixed" });
+  // Rate 1/32 for each window; utilisation 0.5 in both; the stopper's remaining work is 4 + 2 + 2 = 8 USD, the candidate's plan is `plan`.
+  async function world(planCost: number, protectedWork = true) {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { ensureStateDirs, statePaths } = await import("../src/state/paths.ts");
+    const paths = statePaths(mkdtempSync(join(tmpdir(), "util-hold-")));
+    await ensureStateDirs(paths);
+    writeFileSync(paths.quota, JSON.stringify({
+      capacity: [], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, window: null, in_flight: {},
+      costs: { [`plan|${FM}`]: [planCost], ...(protectedWork ? { [`implement|${FM}`]: [4], [`review|${FM}`]: [2], [`fix|${FM}`]: [2] } : {}) },
+      claude_usage: {
+        report: { at: "2026-12-23T11:30:00.000Z", run_id: "r", five_hour: { utilization: 0.5, resets_at: "2026-12-23T16:00:00Z" }, seven_day: { utilization: 0.5, resets_at: "2026-12-26T10:00:00Z" } },
+        unreported_at: null, since: [], open: { five_hour: null, seven_day: null },
+        samples: { five_hour: [0, 1, 2, 3].map((i) => sample(i, 0.3125, 10)), seven_day: [0, 1, 2, 3].map((i) => sample(i, 1.25, 40)) },
+        deferred: { five_hour: {}, seven_day: {} }, measure: "utilisation",
+      },
+    }));
+    await writeClaim(paths, { issue: 884, state: { ...initialChainState(884), stage: "implement", track: "issue", sensitive: true } as never, worktree: "/w", started_at: "2026-12-23T01:00:00Z", last_activity_at: "2026-12-23T01:00:00Z", run_id: null });
+    return paths;
+  }
+  const req = { what: "issue:3", stage: "plan", tier: "strong" as const, harness: "claude" as const, model: FM, priority: ctx };
+
+  it("admits at a projection of exactly 1 and holds above it, through planLaunch, admitPinnedRun and headroomHeldNow", async () => {
+    const { planLaunch, admitPinnedRun, headroomHeldNow, DEFAULT_QUOTA_PARAMS } = await import("../src/quota/book.ts");
+    const admitted = await world(8);
+    expect(await headroomHeldNow(admitted, req as never, FM, DEFAULT_QUOTA_PARAMS, T)).toBe(false);
+    expect(await admitPinnedRun(admitted, req as never, FM, DEFAULT_QUOTA_PARAMS, T)).toEqual({ kind: "run" });
+    expect(await planLaunch(await world(8), req as never, DEFAULT_QUOTA_PARAMS, T)).toMatchObject({ kind: "run", harness: "claude" });
+    const held = await world(9);
+    expect(await headroomHeldNow(held, req as never, FM, DEFAULT_QUOTA_PARAMS, T)).toBe(true);
+    const pinned = await admitPinnedRun(held, req as never, FM, DEFAULT_QUOTA_PARAMS, T);
+    expect(pinned).toMatchObject({ kind: "hold", reason: "reserved-headroom", detail: { measure: "utilisation", window: "seven_day", utilization: 0.5, estimate: 9, reserved: 8, stoppers: [884], in_flight: 0, since_usd: 0 } });
+    const d = await planLaunch(await world(9), req as never, DEFAULT_QUOTA_PARAMS, T);
+    expect(d).toMatchObject({ kind: "hold", detail: { measure: "utilisation", window: "seven_day", window_end: "2026-12-26T10:00:00Z", projection: 0.5 + 17 / 32 } });
+    if (d.kind !== "hold") throw new Error("expected a hold");
+    expect(d.detail).not.toHaveProperty("spent");
+    expect(d.detail).not.toHaveProperty("capacity");
+  });
+
+  it("has no hold without protected dollars, and reads no deferral key", async () => {
+    const { planLaunch, DEFAULT_QUOTA_PARAMS, readBook } = await import("../src/quota/book.ts");
+    const paths = await world(9, false);
+    expect(await planLaunch(paths, req as never, DEFAULT_QUOTA_PARAMS, T)).toMatchObject({ kind: "run" });
+    const b = await readBook(paths);
+    expect(b.claude_usage!.deferred).toEqual({ five_hour: {}, seven_day: {} });
+  });
+});

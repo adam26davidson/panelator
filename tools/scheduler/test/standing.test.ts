@@ -458,14 +458,14 @@ describe('a standing agent leaves no run in flight in the quota book (spec 260 A
 // Spec 306 AC-3, AC-5: a standing agent the window plan defers waits unless its definition gives it a peer.
 describe('a standing agent the window plan defers (spec 306)',()=>{
  const AGENT='operator',END='2026-10-01T05:00:00.000Z';
- async function world(results:Scripted[],patch:Record<string,unknown>={}){
+ async function world(results:Scripted[],patch:Record<string,unknown>={},usage?:Record<string,unknown>){
   const w=await standingWorld({[AGENT]:results});
   const logs:Record<string,unknown>[]=[];w.deps.log=r=>{logs.push(r as Record<string,unknown>);};
   for(const name of Object.keys(w.registry).filter(n=>n!==AGENT))await writeAgentState(w.paths,name,{...(await readAgentState(w.paths,name))!,paused:true,paused_by:'maintainer'});
   w.registry[AGENT]={...w.registry[AGENT]!,...patch} as never;
   const def=w.registry[AGENT]!;
   w.setNow(new Date('2026-10-01T02:00:00Z'));
-  writeFileSync(w.paths.quota,JSON.stringify({capacity:[{kind:'hit',window_start:'2026-09-30T00:00:00.000Z',window_end:'2026-09-30T05:00:00.000Z',observed_at:'2026-09-30T04:00:00.000Z',spent_usd:22,model_spend_usd:{[def.model]:22},run_id:'standing-fixture-hit'}],capacity_rule:3,seeded:true,limits:{},backoff:{},costs:{[`${AGENT}|${def.model}`]:[6]},in_flight:{},window:{start:'2026-10-01T00:00:00.000Z',end:END,spent_usd:17.5,sampled:false,model_spend_usd:{[def.model]:17.5}}}));
+  writeFileSync(w.paths.quota,JSON.stringify({capacity:[{kind:'hit',window_start:'2026-09-30T00:00:00.000Z',window_end:'2026-09-30T05:00:00.000Z',observed_at:'2026-09-30T04:00:00.000Z',spent_usd:22,model_spend_usd:{[def.model]:22},run_id:'standing-fixture-hit'}],capacity_rule:3,seeded:true,limits:{},backoff:{},costs:{[`${AGENT}|${def.model}`]:[6]},in_flight:{},window:{start:'2026-10-01T00:00:00.000Z',end:END,spent_usd:17.5,sampled:false,model_spend_usd:{[def.model]:17.5}},...(usage?{claude_usage:usage}:{})}));
   const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},def,(await readAgentState(w.paths,AGENT))!);
   const deferred=async()=>(await readJsonLines<{kind:string;payload:Record<string,unknown>}>(join(w.paths.events,'2026-10.jsonl'))).filter(e=>e.kind==='quota.deferred');
   return {w,logs,def,wake,deferred,state:async()=>(await readAgentState(w.paths,AGENT))!};
@@ -478,6 +478,22 @@ describe('a standing agent the window plan defers (spec 306)',()=>{
   expect(t.logs.filter(l=>l.kind==='quota-defer')).toHaveLength(1);
   expect((await t.deferred()).map(e=>e.payload.cause)).toEqual(['window']);
   expect((await t.state()).postponed_until).toBe(END);
+ },30000);
+ it('waits to the reported weekly reset when the week is forecast full (spec 380 AC-6, AC-8)',async()=>{
+  const sample=(usd:number,points:number,i:number)=>({resets_at:'2026-10-01T05:00:00Z',points,usd,model_usd:{mixed:usd},closed_at:`2026-09-2${i}T00:00:00Z`,bucket:'mixed'});
+  const usage={
+   report:{at:'2026-10-01T01:55:00.000Z',run_id:'rep',five_hour:{utilization:0.1,resets_at:'2026-10-01T05:00:00Z'},seven_day:{utilization:0.97,resets_at:'2026-10-03T10:00:00Z'}},
+   unreported_at:null,since:[],open:{five_hour:null,seven_day:null},
+   samples:{five_hour:[0,1,2,3].map(i=>sample(10,0.2,i)),seven_day:[0,1,2,3].map(i=>sample(40,0.4,i))},
+   deferred:{five_hour:{},seven_day:{}},measure:'utilisation'};
+  const t=await world([{summary:'never'}],{},usage);
+  await t.wake();
+  expect(t.w.adapter.runs).toEqual([]);
+  const line=t.logs.find(l=>l.kind==='quota-defer')!;
+  expect(line).toMatchObject({agent:AGENT,measure:'utilisation',window:'seven_day',estimate:6,in_flight:0,since_usd:0,utilization:0.97,report_at:'2026-10-01T01:55:00.000Z',until:'2026-10-03T10:00:00Z'});
+  expect(line).not.toHaveProperty('spent');
+  expect((await t.deferred()).map(e=>e.payload)).toMatchObject([{cause:'window',scope:'weekly',window:'seven_day',measure:'utilisation',resets_at:'2026-10-03T10:00:00Z'}]);
+  expect((await t.state()).postponed_until).toBe('2026-10-03T10:00:00Z');
  },30000);
  it('runs on an independent agent\'s fallback and logs the move',async()=>{
   const t=await world([{summary:'all well'}],{independent:true,fallback:'openai/gpt-6.1-sol'});

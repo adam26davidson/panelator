@@ -1494,6 +1494,61 @@ describe("driver: quota (spec 013)", () => {
     expect(readQuota(w.paths).window.deferred).toEqual(["issue:7|plan"]);
   }, 60_000);
 
+  // Spec 380: a book whose report is current and whose rate is known judges the launch by the utilisation of the week.
+  async function weekWorld() {
+    const w = await lowSampleWorld();
+    const b = readQuota(w.paths);
+    const sample = (usd: number, points: number, i: number) => ({ resets_at: "2026-10-29T05:00:00Z", points, usd, model_usd: { mixed: usd }, closed_at: `2026-10-2${i}T00:00:00Z`, bucket: "mixed" });
+    b.claude_usage = {
+      report: { at: "2026-10-29T02:55:00.000Z", run_id: "rep", five_hour: { utilization: 0.1, resets_at: "2026-10-29T05:00:00Z" }, seven_day: { utilization: 0.97, resets_at: "2026-10-30T10:00:00Z" } },
+      unreported_at: null, since: [], open: { five_hour: null, seven_day: null },
+      samples: { five_hour: [0, 1, 2, 3].map((i) => sample(10, 0.2, i)), seven_day: [0, 1, 2, 3].map((i) => sample(40, 0.4, i)) },
+      deferred: { five_hour: {}, seven_day: {} }, measure: "utilisation",
+    };
+    writeFileSync(w.paths.quota, JSON.stringify(b));
+    return w;
+  }
+  const weekFields = { measure: "utilisation", window: "seven_day", estimate: 6, in_flight: 0, since_usd: 0, utilization: 0.97, report_at: "2026-10-29T02:55:00.000Z" };
+
+  it("waits to the reported weekly reset for a week forecast full, with the figures in its log line and event (spec 380 AC-6, AC-8)", async () => {
+    const w = await weekWorld();
+    const c = at(w.claim, { stage: "plan", fallbackWrongKind: true });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual([]);
+    expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-30T10:00:00Z" });
+    const line = w.logs.find((l) => l.kind === "quota-defer")!;
+    expect(line).toMatchObject({ issue: 7, stage: "plan", ...weekFields });
+    expect(line).toHaveProperty("projection", expect.closeTo(1.03, 8));
+    expect(line).not.toHaveProperty("spent");
+    expect(line).not.toHaveProperty("capacity");
+    const ev = quotaDeferred(w.paths);
+    expect(ev).toHaveLength(1);
+    expect(ev[0]!.payload).toMatchObject({ key: "claude", scope: "weekly", cause: "window", resets_at: "2026-10-30T10:00:00Z", ...weekFields });
+    expect(ev[0]!.payload).not.toHaveProperty("spent");
+    const book = readQuota(w.paths);
+    expect(book.claude_usage.deferred.seven_day).toEqual({ "issue:7|plan": "2026-10-30T10:00:00Z" });
+    expect(book.window.deferred).toBeUndefined();
+  }, 60_000);
+
+  it("runs a stage the week forecast full on its peer, without waiting, event or in-flight entry (spec 380 AC-6, AC-8)", async () => {
+    const w = await weekWorld();
+    const c = at(w.claim, { stage: "plan" });
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+    expect(r.claim.state.stage).toBe("implement");
+    const lines = w.logs.filter((l) => l.kind === "quota-fallback");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ from: "claude-fable-5-2", to: "openai/gpt-6.3-astra", key: "claude", cause: "window", ...weekFields });
+    expect(lines[0]).not.toHaveProperty("spent");
+    expect(w.logs.find((l) => l.kind === "quota-defer")).toBeUndefined();
+    expect(quotaDeferred(w.paths)).toHaveLength(0);
+    const book = readQuota(w.paths);
+    expect(book.claude_usage.deferred.seven_day).toEqual({});
+    expect(book.in_flight).toEqual({});
+  }, 60_000);
+
   it.each([
     ["runs Sol at the next tick", [plan], "implement"],
     ["waits when Sol is limited too", ["429"], "waiting"],
