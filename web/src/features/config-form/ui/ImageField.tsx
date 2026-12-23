@@ -112,7 +112,7 @@ export function ImageField({
         {chooseButton}
       </>,
     );
-  if (list.isPending)
+  if (!list.data && !list.isError)
     return frame(
       remove,
       <div aria-busy="true" className="flex items-center gap-3">
@@ -120,7 +120,7 @@ export function ImageField({
         <p className="text-muted">Loading the board's images…</p>
       </div>,
     );
-  if (list.isError)
+  if (!list.data && list.isError)
     return frame(
       remove,
       <div role="alert" className="flex flex-col gap-2 rounded-sm border-(length:--line) border-danger p-3">
@@ -128,7 +128,7 @@ export function ImageField({
         <p className="text-sm">
           The image this widget names is kept. It can be shown and changed here once the images load.
         </p>
-        <p className="rounded-sm bg-surface p-2 font-mono text-sm wrap-anywhere">{list.error.message}</p>
+        <p className="rounded-sm bg-surface p-2 font-mono text-sm wrap-anywhere">{list.error?.message}</p>
         <div className="flex">
           <Button variant="secondary" onClick={() => void list.refetch()}>
             Load again
@@ -136,7 +136,7 @@ export function ImageField({
         </div>
       </div>,
     );
-  const asset = list.data.assets.find((a) => a.id === image.asset);
+  const asset = list.data?.assets.find((a) => a.id === image.asset);
   if (!asset)
     return frame(
       remove,
@@ -156,7 +156,7 @@ export function ImageField({
     );
   const { width, height } = ctx;
   const bytes = framesBytes(width, height, asset.frames);
-  const { asset_bytes, board_bytes } = list.data.budget;
+  const { asset_bytes, board_bytes } = (list.data as NonNullable<typeof list.data>).budget;
   const over = bytes > asset_bytes;
   const draftOver = ctx.totals.bytes > board_bytes || ctx.totals.names > 32;
   return frame(

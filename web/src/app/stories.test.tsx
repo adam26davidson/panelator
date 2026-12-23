@@ -52,6 +52,7 @@ describe("the stories", () => {
         "ImagesLink.stories.tsx",
         "NotFoundState.stories.tsx",
         "Track.stories.tsx",
+        "EditorPickers.stories.tsx",
       ]),
     );
   });

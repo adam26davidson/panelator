@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { type Status, statusOf, useDraftStore } from "@/entities/screen";
 import { type Message, SaveMessage, StatusBar, useSaveApply } from "@/features/save-apply";
 import type { AppliedScreen, Board, Screen, ScreenSummary, WidgetManifest } from "@/shared/api";
@@ -92,6 +92,7 @@ export function EditorScreen({
   startAddOpen,
   zone = { kind: "pending" },
   connectionUnknown = false,
+  loadFrames,
 }: {
   board: Board;
   screens: ScreenSummary[];
@@ -110,6 +111,8 @@ export function EditorScreen({
   zone?: ZoneState;
   /** The board's last refresh failed: the connection reads unknown until one succeeds. */
   connectionUnknown?: boolean;
+  /** The frames request of the preview; stories give their own. */
+  loadFrames?: ComponentProps<typeof ScreenEditor>["loadFrames"];
 }) {
   const draft = useDraftStore((s) => s.draft);
   const client = useQueryClient();
@@ -176,6 +179,7 @@ export function EditorScreen({
       {sa.message && <SaveMessage message={sa.message} boardName={board.name} onLoadSaved={sa.loadSaved} />}
       <ScreenEditor
         board={board.id}
+        {...(loadFrames ? { loadFrames } : {})}
         chooser={(onChoose) => <AssetLibrary board={board.id} onChoose={onChoose} onSurface />}
         catalogue={catalogue}
         applied={applied}
