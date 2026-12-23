@@ -2,7 +2,10 @@
 
 Status: written 2026-12-23 for issue #971. A spec derived from its parent
 design needs no maintainer approval (delivery-system design section 11).
-Marks no landed spec's text:
+Marks one landed spec's text, spec 060 AC-6
+([060-out-of-scope-check-failure-blocks-on-main](../060-out-of-scope-check-failure-blocks-on-main/spec.md)),
+whose verdict is not honoured when the fix's description fails its check
+(AC-3). Marks no other landed spec's text:
 [006-no-human-stops](../006-no-human-stops/spec.md) AC-21 and
 [029-design-stage](../029-design-stage/spec.md) AC-2 give the checks on the
 spec stage's and the design stage's own result, and
