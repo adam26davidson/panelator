@@ -103,6 +103,8 @@ export function entriesFor(catalogue: Record<string, CredentialEntry> | undefine
   return (names ?? []).flatMap((n) => (catalogue?.[n] ? [catalogue[n]!] : []));
 }
 export interface DriverDeps {
+  /** Spec 381: tests inject a read-only unavailable source; production uses Codex. */
+  openaiReader?: import('../quota/openai-reader.ts').OpenAIReader;
   /** Spec 370: pipeline-priority admission; without it no launch is ever held. */
   priority?: PriorityAdmission;
   /** Spec 013: the quota parameters; defaults when absent. */
