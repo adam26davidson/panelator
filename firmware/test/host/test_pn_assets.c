@@ -240,6 +240,113 @@ static void test_replacement_publishes_inside_reclaim(void) {
   begin_with_render_handback(true);
 }
 
+static void reader_withholds_acknowledgement(void) {
+  TEST_ASSERT_EQUAL_UINT(2, asset_stub_attempts);
+  TEST_ASSERT_EQUAL_UINT(0, asset_stub_releases);
+  TEST_ASSERT_NOT_NULL(asset_stub_frames);
+  TEST_ASSERT_NULL(pn_assets_receiver()->incoming);
+  (void)assert_current("old", old_pixels);
+  assert_inventory(NULL);
+  assert_file("old", NULL);
+}
+
+static void test_reclaim_deadline_and_recovery(void) {
+  store_and_render("old");
+  reader_pixels = assert_current("old", old_pixels);
+  drop_asset("old");
+  const pc_asset_begin_t begin = begin_of("new", new_pixels);
+  asset_stub_on_delay = reader_withholds_acknowledgement;
+  const pc_asset_event_t event = relay_event(pc_asset_receive_begin(pn_assets_receiver(), &begin));
+  asset_stub_on_delay = NULL;
+  TEST_ASSERT_TRUE(event.has_result);
+  TEST_ASSERT_EQUAL_INT(PC_ASSET_NO_SPACE, event.result);
+  TEST_ASSERT_EQUAL_STRING("new", event.name);
+  TEST_ASSERT_EQUAL_UINT32(sizeof new_pixels, event.bytes);
+  TEST_ASSERT_FALSE(event.changed);
+  TEST_ASSERT_EQUAL_UINT32(250, asset_stub_ticks);
+  TEST_ASSERT_EQUAL_UINT(250, asset_stub_delays);
+  TEST_ASSERT_EQUAL_UINT(2, asset_stub_attempts); /* no allocation retry when the wait times out */
+  TEST_ASSERT_EQUAL_UINT(0, asset_stub_releases);
+  TEST_ASSERT_NULL(pn_assets_receiver()->incoming);
+  TEST_ASSERT_NULL(pn_assets_receiver()->writer.file);
+  TEST_ASSERT_EQUAL_UINT32(0, pn_assets_receiver()->received);
+  assert_inventory(NULL);
+  assert_file("old", NULL);
+  assert_file("new", NULL);
+  (void)assert_current("old", old_pixels);
+
+  /* Timing out does not invalidate the reader. A later render frame can still take and retire the removal. */
+  TEST_ASSERT_TRUE(pn_assets_poll());
+  (void)assert_current(NULL, NULL);
+  TEST_ASSERT_EQUAL_MEMORY(old_pixels, reader_pixels, sizeof old_pixels);
+  TEST_ASSERT_EQUAL_UINT(0, asset_stub_releases);
+  pn_assets_retire();
+  TEST_ASSERT_EQUAL_UINT(1, asset_stub_releases);
+  TEST_ASSERT_NULL(asset_stub_frames);
+  TEST_ASSERT_FALSE(relay_event(pc_asset_receive_begin(pn_assets_receiver(), &begin)).has_result);
+  TEST_ASSERT_EQUAL_UINT(3, asset_stub_attempts);
+  TEST_ASSERT_EQUAL_UINT(250, asset_stub_delays); /* free memory is taken without another wait */
+  finish_asset("new", new_pixels);
+  TEST_ASSERT_TRUE(pn_assets_poll());
+  pn_assets_retire();
+  (void)assert_current("new", new_pixels);
+}
+
+static void retire_older_generation_during_reclaim(void) {
+  TEST_ASSERT_EQUAL_UINT(2, asset_stub_attempts);
+  TEST_ASSERT_EQUAL_UINT(0, asset_stub_releases);
+  TEST_ASSERT_NOT_NULL(asset_stub_frames);
+  TEST_ASSERT_NULL(pn_assets_receiver()->incoming);
+  TEST_ASSERT_EQUAL_MEMORY(old_pixels, reader_pixels, sizeof old_pixels);
+  assert_inventory(NULL);
+  assert_file("old", NULL);
+  if (asset_stub_delays == 1U) {
+    /* A render poll before this begin left an older table pending retirement. Its acknowledgement is newer than
+     * the previous ack, but older than the reclaim publication, and must not satisfy this wait. */
+    pn_assets_retire();
+    (void)assert_current("old", old_pixels);
+    TEST_ASSERT_EQUAL_UINT(0, asset_stub_releases);
+  } else if (asset_stub_delays == 2U) {
+    /* Getting here proves the stale acknowledgement did not release the writer. Take the requested publication,
+     * skipping the queued drop it superseded, but do not acknowledge it yet. */
+    TEST_ASSERT_TRUE(pn_assets_poll());
+    (void)assert_current(NULL, NULL);
+    TEST_ASSERT_EQUAL_UINT(0, asset_stub_releases);
+    TEST_ASSERT_EQUAL_MEMORY(old_pixels, reader_pixels, sizeof old_pixels);
+  } else {
+    TEST_ASSERT_EQUAL_UINT(3, asset_stub_delays);
+    pn_assets_retire();
+    TEST_ASSERT_EQUAL_UINT(1, asset_stub_releases);
+    TEST_ASSERT_NULL(asset_stub_frames);
+    TEST_ASSERT_EQUAL_UINT(2, asset_stub_attempts);
+  }
+}
+
+static void test_older_ack_cannot_satisfy_newer_reclaim(void) {
+  store_and_render("old");
+  reader_pixels = assert_current("old", old_pixels);
+  pn_assets_publish();
+  TEST_ASSERT_TRUE(pn_assets_poll()); /* leave an older retirement pending */
+  (void)assert_current("old", old_pixels);
+  drop_asset("old");
+  const pc_asset_begin_t begin = begin_of("new", new_pixels);
+  asset_stub_on_delay = retire_older_generation_during_reclaim;
+  const pc_asset_event_t event = relay_event(pc_asset_receive_begin(pn_assets_receiver(), &begin));
+  asset_stub_on_delay = NULL;
+  TEST_ASSERT_FALSE(event.has_result);
+  TEST_ASSERT_FALSE(event.changed);
+  TEST_ASSERT_EQUAL_UINT(3, asset_stub_delays);
+  TEST_ASSERT_EQUAL_UINT32(3, asset_stub_ticks);
+  TEST_ASSERT_EQUAL_UINT(3, asset_stub_attempts);
+  TEST_ASSERT_EQUAL_UINT(1, asset_stub_releases);
+  TEST_ASSERT_NOT_NULL(pn_assets_receiver()->incoming);
+  finish_asset("new", new_pixels);
+  TEST_ASSERT_TRUE(pn_assets_poll());
+  pn_assets_retire();
+  (void)assert_current("new", new_pixels);
+  TEST_ASSERT_EQUAL_UINT(1, asset_stub_releases);
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     return 2;
@@ -251,6 +358,10 @@ int main(int argc, char** argv) {
     RUN_TEST(test_begin_immediately_after_drop);
   } else if (strcmp(argv[1], "replace") == 0) {
     RUN_TEST(test_replacement_publishes_inside_reclaim);
+  } else if (strcmp(argv[1], "timeout") == 0) {
+    RUN_TEST(test_reclaim_deadline_and_recovery);
+  } else if (strcmp(argv[1], "stale") == 0) {
+    RUN_TEST(test_older_ack_cannot_satisfy_newer_reclaim);
   } else {
     return 2;
   }

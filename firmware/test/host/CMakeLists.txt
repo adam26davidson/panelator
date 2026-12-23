@@ -191,7 +191,7 @@ target_link_libraries(test_pn_assets PRIVATE panelator_core unity)
 target_compile_definitions(test_pn_assets PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
 target_compile_options(test_pn_assets PRIVATE ${OURS})
 # Separate processes isolate the production static state without exposing a test-only reset API.
-foreach(scenario boot drop replace)
+foreach(scenario boot drop replace timeout stale)
   add_test(NAME pn_assets_${scenario} COMMAND test_pn_assets ${scenario})
   set_tests_properties(pn_assets_${scenario} PROPERTIES TIMEOUT 5)
 endforeach()
