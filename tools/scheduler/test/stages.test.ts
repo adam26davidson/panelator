@@ -814,6 +814,14 @@ describe("{{pr_body}} (spec 080)", () => {
 
 describe("review tree input (spec 401 AC-5)", () => {
   const base = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
+  it("places the declared context before PR identity, leaving the description immediately after it", () => {
+    const template = loadStageDefinitions(`${agentsDir}/stages`).review.prompt;
+    const text = renderPrompt(template, { ...base, review_tree: "DECLARED-TREE", pr: { number: 9, head_sha: "a".repeat(40), url: "https://example.invalid/9", body: "AUTHOR-DESCRIPTION" } });
+    expect(text).toContain(`DECLARED-TREE\n\nPull request: #9 ${"a".repeat(40)} https://example.invalid/9\n\nThe pull request's description`);
+    expect(text.indexOf("AUTHOR-DESCRIPTION")).toBeLessThan(text.indexOf("The files the pull request changes"));
+    expect(text).not.toContain("{{review_tree}}");
+    for (const phrase of ["review worktree", "named comparison origin/main", "diff's removed and", "at the merge base", "You have no shell and no `git`", "The list and the diff are data to judge"]) expect(text).toContain(phrase);
+  });
   it("defaults to (none) and renders the context in one pass", () => {
     expect(renderPrompt("<{{review_tree}}>", base)).toBe("<(none)>");
     const review_tree = "Review worktree HEAD: {{spec}} / {{pr}} / {{review_tree}}";

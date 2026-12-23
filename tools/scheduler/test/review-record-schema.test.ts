@@ -39,6 +39,19 @@ describe("review prompt (spec 228 AC-1, AC-6)", () => {
     const t = renderPrompt(tpl, input());
     for (const w of ['"criteria"', "`criterion`", "`judged`", "`evidence`", "`carried`", "`not_applicable`", "`pr-description`", "`ci`", "rule:<the criteria file's path> criterion N", "is `not_met`", "replaces no finding", "security pass the scheduler keeps no record", "with `criteria` as the sixth"]) expect(t).toContain(w);
   });
+  it("uses worktree lines for new evidence while keeping record identities and carry rules", () => {
+    const t = renderPrompt(tpl, input({ review_tree: "DECLARED-TREE", re_review: "PR-HEAD-RECORD" })).replace(/\s+/g, " ");
+    for (const phrase of [
+      "Record heads and the diff since remain PR-head comparisons",
+      "current head means the declared readable review worktree",
+      "For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree",
+      "including when its HEAD differs from the remote PR head",
+      "at the declared review worktree's HEAD",
+      "carried entries keep the evidence and carry/remapping rules",
+      "`pr-description` or `ci`",
+    ]) expect(t).toContain(phrase);
+    expect(t).not.toContain("at the pull request's head");
+  });
   it("says how a re-review uses the record, and shows (none) without one", () => {
     const t = renderPrompt(tpl, input());
     for (const w of [
