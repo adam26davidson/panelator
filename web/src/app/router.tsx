@@ -13,6 +13,7 @@ import {
 import { useEffect, useRef } from "react";
 import { useSessionEnd } from "@/entities/session";
 import { AccountPage } from "@/pages/account";
+import { BoardAssetsPage } from "@/pages/board-assets";
 import { BoardSettingsPage } from "@/pages/board-settings";
 import { BoardsPage } from "@/pages/boards";
 import { ClaimPage } from "@/pages/claim";
@@ -101,6 +102,10 @@ function makeSettings(root: ReturnType<typeof makeRoot>) {
   return createRoute({ getParentRoute: () => root, path: "/boards/$board/settings", component: BoardSettingsPage });
 }
 
+function makeAssets(root: ReturnType<typeof makeRoot>) {
+  return createRoute({ getParentRoute: () => root, path: "/boards/$board/assets", component: BoardAssetsPage });
+}
+
 function makeAccount(root: ReturnType<typeof makeRoot>) {
   return createRoute({ getParentRoute: () => root, path: "/account", component: AccountPage });
 }
@@ -129,6 +134,7 @@ function makeRoutes(root: ReturnType<typeof makeRoot>) {
     makeClaim(root),
     makeEditor(root),
     makeSettings(root),
+    makeAssets(root),
     makeAccount(root),
     makeLogin(root),
     makeLoginEmail(root),

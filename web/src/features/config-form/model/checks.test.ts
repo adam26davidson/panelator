@@ -63,3 +63,44 @@ describe("checkConfig", () => {
     ]);
   });
 });
+
+describe("the pickers (spec 379 AC-8, AC-13)", () => {
+  it("gives a kind to each picker row of the table and refuses the others", () => {
+    expect(kindOf({ type: "object", "x-picker": "image-asset" })).toBe("image-asset");
+    expect(kindOf({ type: "integer", "x-picker": "font" })).toBe("font");
+    expect(kindOf({ type: "integer", "x-picker": "font", enum: [1, 2] })).toBe("font");
+    expect(kindOf({ type: "string", "x-picker": "color" })).toBe("color");
+    for (const bad of [
+      { type: "object", "x-picker": "transit-stop" },
+      { type: "object", "x-picker": "calendar-source" },
+      { type: "string", "x-picker": "image-asset" },
+      { type: "string", "x-picker": "font" },
+      { type: "integer", "x-picker": "color" },
+      { type: "string", "x-picker": "color", format: "color" },
+      { type: "integer", "x-picker": "font", anyOf: [] },
+    ])
+      expect(kindOf(bad)).toBeNull();
+  });
+  const UUID = "0b6f2c4e-8d1a-4f3b-9c7e-5a2d1e0f9b31";
+  it("checks an image value: an object, a lower-case hyphenated uuid, a known fit", () => {
+    const p = { type: "object", "x-picker": "image-asset" };
+    expect(checkValue(p, { asset: UUID })).toBeNull();
+    expect(checkValue(p, { asset: UUID, fit: "cover" })).toBeNull();
+    expect(checkValue(p, "x")).not.toBeNull();
+    expect(checkValue(p, { asset: UUID.toUpperCase() })).not.toBeNull();
+    expect(checkValue(p, { asset: UUID.replaceAll("-", "") })).not.toBeNull();
+    expect(checkValue(p, { asset: UUID, fit: "zoom" })).not.toBeNull();
+  });
+  it("checks a font as an integer and a colour as #rrggbb in lower case", () => {
+    expect(checkValue({ type: "integer", "x-picker": "font" }, 3)).toBeNull();
+    expect(checkValue({ type: "integer", "x-picker": "font" }, 3.5)).not.toBeNull();
+    expect(checkValue({ type: "integer", "x-picker": "font" }, "3")).not.toBeNull();
+    const c = { type: "string", "x-picker": "color" };
+    expect(checkValue(c, "#ff8000")).toBeNull();
+    for (const bad of ["#FF8000", "ff8000", "#ff80", "#ff80000", 5]) expect(checkValue(c, bad)).not.toBeNull();
+  });
+  it("lists a failed picker property in checkConfig", () => {
+    const schema = { type: "object", properties: { c: { type: "string", "x-picker": "color" } } };
+    expect(checkConfig(schema, { c: "red" })).toEqual([{ key: "c", message: expect.any(String) }]);
+  });
+});

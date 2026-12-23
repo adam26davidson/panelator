@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { type Status, statusOf, useDraftStore } from "@/entities/screen";
 import { type Message, SaveMessage, StatusBar, useSaveApply } from "@/features/save-apply";
 import type { AppliedScreen, Board, Screen, ScreenSummary, WidgetManifest } from "@/shared/api";
 import { Connection, type Look, SettingsLink, Tag, WideColumn } from "@/shared/ui";
+import { AssetLibrary } from "@/widgets/asset-library";
 import { ScreenEditor, type View, type ZoneState } from "@/widgets/screen-editor";
 
 const LEAVE = "Leave this screen? Your unsaved changes will be lost.";
@@ -91,6 +92,8 @@ export function EditorScreen({
   startAddOpen,
   zone = { kind: "pending" },
   connectionUnknown = false,
+  loadFrames,
+  still,
 }: {
   board: Board;
   screens: ScreenSummary[];
@@ -109,6 +112,9 @@ export function EditorScreen({
   zone?: ZoneState;
   /** The board's last refresh failed: the connection reads unknown until one succeeds. */
   connectionUnknown?: boolean;
+  /** The frames request of the preview; stories give their own. */
+  loadFrames?: ComponentProps<typeof ScreenEditor>["loadFrames"];
+  still?: ComponentProps<typeof ScreenEditor>["still"];
 }) {
   const draft = useDraftStore((s) => s.draft);
   const client = useQueryClient();
@@ -174,6 +180,10 @@ export function EditorScreen({
       <StatusBar status={status} isNew={draft.screenId === null} busy={sa.busy} onSave={sa.save} onApply={sa.apply} />
       {sa.message && <SaveMessage message={sa.message} boardName={board.name} onLoadSaved={sa.loadSaved} />}
       <ScreenEditor
+        board={board.id}
+        {...(loadFrames ? { loadFrames } : {})}
+        {...(still ? { still } : {})}
+        chooser={(onChoose) => <AssetLibrary board={board.id} onChoose={onChoose} onSurface />}
         catalogue={catalogue}
         applied={applied}
         boardPanel={board.panel}

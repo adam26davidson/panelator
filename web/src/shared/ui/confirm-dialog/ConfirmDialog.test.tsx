@@ -105,3 +105,27 @@ describe("Field", () => {
     expect(screen.getByLabelText("Email address").getAttribute("aria-invalid")).toBeNull();
   });
 });
+
+describe("ConfirmDialog without a field", () => {
+  it("is ready at once and focuses Cancel on opening", async () => {
+    const onConfirm = vi.fn();
+    render(
+      <ConfirmDialog
+        open
+        onClose={() => undefined}
+        title="Delete family-photo?"
+        confirmLabel="Delete image"
+        busyLabel="Deleting…"
+        onConfirm={onConfirm}
+      >
+        <p>It goes.</p>
+      </ConfirmDialog>,
+    );
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+    const confirm = screen.getByRole("button", { name: "Delete image" });
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.setup().click(confirm);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});

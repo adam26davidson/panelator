@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { canResize, drawOrder, type Reorder, sizeBounds, useDraftStore } from "@/entities/screen";
 import { manifestFor } from "@/entities/widget";
 import { ConfigEditor, type ConfigProblem } from "@/features/config-form";
-import type { Placement, WidgetManifest } from "@/shared/api";
+import type { Asset, Placement, WidgetManifest } from "@/shared/api";
 import { Button, GroupHeading } from "@/shared/ui";
 
 type Field = "x" | "y" | "width" | "height";
@@ -46,6 +46,15 @@ function NumberField({
   );
 }
 
+/** What the inspector tells the config form of the board (spec 379 AC-9). */
+export interface ImageSupport {
+  board: string;
+  boardName: string;
+  /** The draft's distinct frames together. */
+  totals: { bytes: number; names: number };
+  chooser: (onChoose: (asset: Asset) => void) => ReactNode;
+}
+
 /** The inspector (spec 230 AC-9, AC-10, AC-11): position and size, order, delete, then the config form. */
 export function Inspector({
   placement,
@@ -54,7 +63,9 @@ export function Inspector({
   configProblems,
   readOnlyView,
   say,
+  images,
 }: {
+  images?: ImageSupport | undefined;
   placement: Placement | undefined;
   catalogue: WidgetManifest[];
   fieldProblems: Partial<Record<Field, string>>;
@@ -82,6 +93,7 @@ export function Inspector({
           configProblems={configProblems}
           say={say}
           store={store}
+          images={images}
         />
       )}
     </section>
@@ -97,7 +109,9 @@ function InspectorBody({
   configProblems,
   say,
   store,
+  images,
 }: {
+  images: ImageSupport | undefined;
   placement: Placement;
   manifest: WidgetManifest | undefined;
   position: number;
@@ -218,6 +232,27 @@ function InspectorBody({
         config={p.config}
         problems={configProblems}
         onChange={(config) => store.getState().setConfig(p.id, config)}
+        pickers={
+          manifest
+            ? {
+                abi: manifest.abi,
+                ...(images
+                  ? {
+                      image: {
+                        board: images.board,
+                        boardName: images.boardName,
+                        placement: p.id,
+                        width: p.width,
+                        height: p.height,
+                        totals: images.totals,
+                        chooser: images.chooser,
+                        announce: say,
+                      },
+                    }
+                  : {}),
+              }
+            : undefined
+        }
       />
     </>
   );

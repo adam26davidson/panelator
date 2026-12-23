@@ -6,6 +6,7 @@ import {
   Connection,
   FailedState,
   GroupHeading,
+  ImagesLink,
   Message,
   PageHeading,
   SettingsLink,
@@ -26,7 +27,7 @@ export type BoardsNotice =
 const LEAD =
   "The boards in this account. Open one to lay out its screen, or its settings to see its details or reset it.";
 const COLUMNS =
-  "desktop:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.2fr)_auto] desktop:gap-6";
+  "desktop:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,1.2fr)_var(--size-entry-links)] desktop:gap-6";
 
 const time = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -43,7 +44,8 @@ function Cell({ term, children }: { term: string; children: ReactNode }) {
 function Row({ board }: { board: Board }) {
   return (
     <li className={`grid gap-3 border-b-(length:--line) border-border py-4 desktop:items-center ${COLUMNS}`}>
-      <div className="flex items-center justify-between gap-4 desktop:contents">
+      {/* Below 1200px: the name, then the two links at the line's end; they wrap under a long name together. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 desktop:contents">
         <Link
           to="/boards/$board"
           params={{ board: board.id }}
@@ -51,7 +53,10 @@ function Row({ board }: { board: Board }) {
         >
           {board.name}
         </Link>
-        <SettingsLink id={board.id} name={board.name} className="desktop:order-6 desktop:justify-self-end" />
+        <div className="-mr-2 ml-auto flex items-center gap-2 desktop:order-6 desktop:justify-self-end">
+          <ImagesLink id={board.id} name={board.name} />
+          <SettingsLink id={board.id} name={board.name} />
+        </div>
       </div>
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 tablet:grid-cols-4 desktop:contents">
         <div className="desktop:order-2">
@@ -209,7 +214,7 @@ export function BoardsView({
               <span>Connection</span>
               <span>Firmware</span>
               <span>Last applied</span>
-              <span className="sr-only">Settings</span>
+              <span className="sr-only">Images and settings</span>
             </div>
             <ul className="m-[0px] flex list-none flex-col p-[0px]">
               {view.state === "loading" ? (

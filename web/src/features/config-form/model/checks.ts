@@ -1,7 +1,7 @@
 // The keyword checks of the generated form (spec 230 AC-11) as a pure module: the keywords the form renders are the
 // ones it checks. Anything else the schema says is checked by the backend on save.
 export type Schema = Record<string, unknown>;
-export type Kind = "enum" | "boolean" | "integer" | "number" | "string";
+export type Kind = "enum" | "boolean" | "integer" | "number" | "string" | "image-asset" | "font" | "color";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -16,6 +16,13 @@ const UNSUPPORTED = ["$ref", "allOf", "anyOf", "oneOf", "not", "if", "then", "el
 /** The kind of field a property becomes, or null when the form cannot edit it (it is edited as JSON). */
 export function kindOf(prop: Schema): Kind | null {
   if (UNSUPPORTED.some((k) => k in prop)) return null;
+  // Spec 379 AC-8: a picker with the type of its table row; any other `x-picker` or type is edited as JSON.
+  if ("x-picker" in prop) {
+    if (prop["x-picker"] === "image-asset" && prop.type === "object") return "image-asset";
+    if (prop["x-picker"] === "font" && prop.type === "integer") return "font";
+    if (prop["x-picker"] === "color" && prop.type === "string") return "color";
+    return null;
+  }
   if (Array.isArray(prop.enum))
     return prop.type === "string" && prop.enum.every((e) => typeof e === "string") ? "enum" : null;
   if (prop.type === "boolean") return "boolean";
@@ -25,12 +32,28 @@ export function kindOf(prop: Schema): Kind | null {
   return null;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const FITS = ["contain", "cover", "stretch"];
+export const COLOR = /^#[0-9a-f]{6}$/;
+
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
 
 /** A message for the first keyword `value` breaks in `prop`, or null when it breaks none the form honours. */
 export function checkValue(prop: Schema, value: unknown): string | null {
   const kind = kindOf(prop);
   if (kind === null) return null;
+  if (kind === "image-asset") {
+    const o = value as { asset?: unknown; fit?: unknown } | null;
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      return "Must be an image: an object with an asset.";
+    if (typeof o?.asset !== "string" || !UUID.test(o.asset)) return "The asset must be an upload's id.";
+    if (o.fit !== undefined && !FITS.includes(o.fit as string)) return "The fit must be contain, cover or stretch.";
+    return null;
+  }
+  if (kind === "font")
+    return typeof value === "number" && Number.isInteger(value) ? null : "Must be a font's id, a whole number.";
+  if (kind === "color")
+    return typeof value === "string" && COLOR.test(value) ? null : "Must be a colour as #rrggbb, in lower case.";
   if (kind === "boolean") return typeof value === "boolean" ? null : "Must be true or false.";
   if (kind === "enum") {
     const values = prop.enum as string[];

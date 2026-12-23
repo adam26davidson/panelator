@@ -87,6 +87,12 @@
   --size-dialog: 520px;
   /* spec 248: the open zone list's greatest height, six 48px options and its padding */
   --size-listbox: 296px;
+  /* spec 379: the budget meter's and the progress bar's track, a thumbnail's box, the image chooser from 720px, and
+     the last column of the boards list from 1200px (an entry's two links) */
+  --size-meter: 12px;
+  --size-thumb: 96px;
+  --size-chooser: 640px;
+  --size-entry-links: 208px;
 
   --line: 1px;
   --line-focus: 2px;
@@ -117,6 +123,9 @@
   --container-form: var(--size-form);
   --container-dialog: var(--size-dialog);
   --spacing-listbox: var(--size-listbox);
+  --spacing-meter: var(--size-meter);
+  --spacing-thumb: var(--size-thumb);
+  --container-chooser: var(--size-chooser);
 }
 
 @layer base {

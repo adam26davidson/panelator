@@ -216,3 +216,25 @@ describe("apply (AC-18)", () => {
     await act(async () => release(new Response(JSON.stringify({ pushed: true, applied_at: "2026-12-12T09:14:00Z" }))));
   });
 });
+
+describe("apply and the image library (spec 379 AC-2)", () => {
+  it("invalidates the board's list of images after an apply succeeds, and not after one that fails", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(client, "invalidateQueries");
+    useDraftStore.getState().openSaved(SCREEN);
+    serve({ [`POST ${base}/s1/apply`]: json(200, { pushed: true, applied_at: "2026-12-12T09:14:00Z" }) });
+    render(
+      <QueryClientProvider client={client}>
+        <Harness saved={SCREEN} />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText("Sent to the board");
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["assets", "b1"] });
+    spy.mockClear();
+    serve({ [`POST ${base}/s1/apply`]: json(422, { error: "invalid", message: "bad", problems: [] }) });
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await screen.findByText(/Not applied/);
+    expect(spy).not.toHaveBeenCalledWith({ queryKey: ["assets", "b1"] });
+  });
+});

@@ -1,6 +1,6 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDraftStore } from "@/entities/screen";
 import type { Placement, ScreenConfig, WidgetManifest } from "@/shared/api";
 import { renderUi } from "@/shared/lib";
@@ -33,6 +33,8 @@ const get = (id: string) => useDraftStore.getState().draft?.config.placements.fi
 const show = (catalogue = [CLOCK], extra: Partial<Parameters<typeof ScreenEditor>[0]> = {}) =>
   renderUi(
     <ScreenEditor
+      board="b1"
+      chooser={() => null}
       catalogue={catalogue}
       applied={null}
       boardPanel={{ width: 128, height: 64 }}
@@ -236,6 +238,129 @@ describe("the zone line (spec 249 AC-5)", () => {
   it("shows nothing while pending, and is never a live region", async () => {
     show();
     expect(await line()).toBeNull();
+  });
+});
+
+// Spec 379 AC-14, AC-15: the preview is given the frames of the draft's images.
+describe("the preview's images", () => {
+  const A = "0b6f2c4e-8d1a-4f3b-9c7e-5a2d1e0f9b31";
+  const GIF = "5d0e9a1c-3b7f-4a62-8e4d-7c1f2b3a4d55";
+  const IMAGE_REF = { namespace: "panelator", name: "image", version: "0.1.0" };
+  const IMAGE = {
+    ...CLOCK,
+    ...IMAGE_REF,
+    config_schema: { type: "object", properties: { image: { type: "object", "x-picker": "image-asset" } } },
+  } as unknown as WidgetManifest;
+  const LIST = {
+    assets: [
+      {
+        id: GIF,
+        name: "gif",
+        width: 64,
+        height: 32,
+        frames: 200,
+        delays_ms: [100],
+        applied: false,
+        created_at: "2026-12-12T09:00:00Z",
+      },
+      {
+        id: A,
+        name: "sunrise",
+        width: 64,
+        height: 32,
+        frames: 1,
+        delays_ms: [],
+        applied: false,
+        created_at: "2026-12-12T09:00:00Z",
+      },
+    ],
+    budget: { used_bytes: 0, board_bytes: 3500000, asset_bytes: 3000000 },
+  };
+  const img = (id: string, over: Partial<Placement> = {}) =>
+    place(id, { widget: IMAGE_REF, width: 20, height: 10, config: { image: { asset: A } }, ...over });
+  const frames = (w: number, h: number) => new Uint8Array(w * h * 3);
+  const showImages = (load: NonNullable<Parameters<typeof ScreenEditor>[0]["loadFrames"]>) =>
+    show([IMAGE], { loadFrames: load });
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(LIST))),
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("asks for nothing for a placement with no value, a deleted image or frames over the cap", async () => {
+    const load = vi.fn(async () => frames(20, 10));
+    open([
+      img("none", { config: {} }),
+      img("gone", { config: { image: { asset: "11111111-1111-1111-1111-111111111111" } } }),
+      img("big", { width: 128, height: 64, config: { image: { asset: GIF } }, x: 0, y: 0 }),
+    ]);
+    showImages(load);
+    await panel();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(load).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-note]")).toBeNull();
+  });
+
+  it("waits 500 ms, then makes one request for two placements of one name, and the note goes when it arrives", async () => {
+    let resolve: (b: Uint8Array) => void = () => undefined;
+    const load = vi.fn(() => new Promise<Uint8Array>((r) => (resolve = r)));
+    open([img("image-1"), img("image-2", { x: 60 })], "image-1");
+    showImages(load);
+    await panel();
+    expect(load).not.toHaveBeenCalled();
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(load).toHaveBeenCalledWith("b1", A, 20, 10, "contain", expect.any(AbortSignal));
+    await waitFor(() => expect(document.querySelectorAll("[data-note]")).toHaveLength(2));
+    expect(screen.getAllByText("loading image")).toHaveLength(2);
+    expect(document.querySelector("[aria-live=polite]")?.textContent).toBe(
+      "image-1: loading image. image-2: loading image.",
+    );
+    act(() => resolve(frames(20, 10)));
+    await waitFor(() => expect(document.querySelector("[data-note]")).toBeNull());
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts a request whose name the draft no longer needs", async () => {
+    let signal: AbortSignal | undefined;
+    const load = vi.fn((_b: string, _a: string, _w: number, _h: number, _f: string, s: AbortSignal) => {
+      signal = s;
+      return new Promise<Uint8Array>(() => undefined);
+    });
+    open([img("image-1")], "image-1");
+    showImages(load);
+    await panel();
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    act(() => open([img("image-1", { width: 30 })], "image-1"));
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+
+  it("says image failed with the backend's message, runs the rest, and Run again asks again", async () => {
+    const { ApiFailure } = await import("@/shared/lib");
+    const load = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiFailure(503, { error: "busy", message: "the transcoder is busy" }))
+      .mockResolvedValue(frames(20, 10));
+    open([img("image-1")], "image-1");
+    showImages(load);
+    await panel();
+    expect(await screen.findByText("An image could not be loaded", undefined, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByText("the transcoder is busy")).toBeTruthy();
+    expect(document.querySelector("[data-note]")?.textContent).toBe("image failed");
+    await userEvent.click(screen.getByRole("button", { name: "Run again" }));
+    await waitFor(() => expect(screen.queryByText("An image could not be loaded")).toBeNull());
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats a body of the wrong length as a failure", async () => {
+    const load = vi.fn(async () => frames(1, 1));
+    open([img("image-1")], "image-1");
+    showImages(load);
+    await panel();
+    expect(await screen.findByText(/are 3 bytes long, not the 600/, undefined, { timeout: 3000 })).toBeTruthy();
+    expect(document.querySelector("[data-note]")?.textContent).toBe("image failed");
   });
 });
 

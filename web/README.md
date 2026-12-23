@@ -86,3 +86,35 @@ only asks `GET /api/v0/account` who is signed in.
   with the provider (spec 231 AC-11 and section 5). A provider that is not configured is not offered on `/login`.
 - **Claiming a board.** `/boards/claim` takes the code the board's panel shows once it is set up and online, and a name
   for the board.
+
+## The pickers (spec 379)
+
+The editor's generated form gives a property of a widget's config a picker when its schema has `x-picker` and the
+type of this table. The raw JSON editor stays the fallback: any other `x-picker` (`transit-stop` and `calendar-source`
+among them), a picker with another type, or a schema with a keyword the form cannot honour is edited as JSON.
+
+| `x-picker`    | The property's `type` | The value the field writes                                                        |
+| ------------- | --------------------- | --------------------------------------------------------------------------------- |
+| `image-asset` | `object`              | `{ "asset": "<id>", "fit": "<fit>" }`, `fit` one of `contain`, `cover`, `stretch` |
+| `font`        | `integer`             | a host font's id                                                                  |
+| `color`       | `string`              | `#rrggbb`: `#` and six lower-case hexadecimal digits                              |
+
+An image property is a property of the config's root only (the backend reads no other, spec 349 AC-14).
+
+The host fonts (`docs/widget-abi.md` "Fonts and text"), offered as far as the widget's manifest `abi` has them and, of
+those, the ids of the property's `enum` when it has one:
+
+| Id  | Name        | Cell height | Since ABI |
+| --- | ----------- | ----------- | --------- |
+| 1   | Spleen 5×8  | 8           | 0.1       |
+| 2   | Spleen 8×16 | 16          | 0.1       |
+| 3   | Unifont     | 16          | 0.2       |
+| 4   | Unscii-8    | 8           | 0.2       |
+
+A widget reads an `ImageFrames` where its config names an image: the app (like the backend's apply) replaces the
+`ImageAsset` value with `{ name, width, height, frames, delays_ms }`, the name being
+`<asset>-<width>x<height>-<fit>` and the bytes the scene's asset of that name (`width * height * 3 * frames`). With no
+value, an image not in the board's library, or frames over the cap, the key is left out of the widget's config.
+
+The images of a board are managed at `/boards/<id>/assets` (linked from the boards page): upload with progress, the
+budget as used and free, and delete.

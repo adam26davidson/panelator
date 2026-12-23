@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { GroupHeading } from "@/shared/ui";
 import { rootProperties, type Schema } from "../model/checks";
-import { ConfigForm } from "./ConfigForm";
+import { ConfigForm, type PickerContext } from "./ConfigForm";
 import { JsonEditor } from "./JsonEditor";
 
 type Config = Record<string, unknown>;
@@ -20,7 +20,10 @@ export function ConfigEditor({
   config,
   problems = [],
   onChange,
+  pickers,
 }: {
+  /** The widget's abi, and the image field's board and placement; without it the pickers are edited as JSON. */
+  pickers?: PickerContext;
   schema: Schema | undefined;
   config: Config;
   problems?: ConfigProblem[];
@@ -82,6 +85,7 @@ export function ConfigEditor({
           problems={byKey}
           onChange={onChange}
           onOpenJson={() => setTab("json")}
+          pickers={pickers}
         />
       ) : (
         <JsonEditor schema={schema} config={config} onApply={onChange} />
