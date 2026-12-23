@@ -1,8 +1,17 @@
 # Firmware fonts and host animations: the measurement (issue #907)
 
-Status: **partial; the same-commit set is not complete.** The firmware and `tools/hil/` of the head `991f15e5` and of
-`0be207cf` are identical (the head differs from `0be207cf` only by a rebase onto newer `main`: specs, agent prompts and
-scheduler tests). The runs below are on `0be207cf` (the two measurement runs) and on `991f15e5` (`hil`). What is missing:
+Status: **historical, partial; not evidence for the current integration head.**
+The December 23 integration with `main` adds the built-in image module and its two
+conformance scenes: the suite now has thirteen scenes and 72 captured frames.
+That changes firmware and `tools/hil/` after all measurements recorded below.
+The current integration therefore needs a new same-commit default `hil`,
+`host-still`, `host-scroll` and `hil-aot` run set before AC-4 and AC-10 through
+AC-15 can be claimed. These older numbers are retained as history, not as the
+current head's performance or memory comparison.
+
+The firmware and `tools/hil/` of the earlier commits `991f15e5` and `0be207cf`
+were identical. The runs below are on `0be207cf` (the two measurement runs)
+and on `991f15e5` (`hil`). What was missing from that earlier set:
 
 | check | scene, mode | run | commit | conclusion | `spike-load` |
 |---|---|---|---|---|---|

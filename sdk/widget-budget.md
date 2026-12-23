@@ -86,6 +86,12 @@ From widget ABI 0.2 the board draws text in four fonts and moves and fades a
 layer itself ([spec 375](../specs/375-firmware-fonts-and-host-animations/spec.md)).
 The budget is unchanged: 5500 µs a call.
 
+**Historical measurements, not current-head verification.** The text, scrolling
+and memory numbers below predate the integration of the built-in image module
+and its two conformance scenes. They describe the explicitly named older
+commits, not the current firmware. A new same-commit run set is still required;
+see the [measurement record](../dev-logs/2026-12-23-firmware-fonts-and-host-animations.md).
+
 **Where the fonts are.** The glyphs of the three fonts (Spleen, Unifont and
 Unscii-8, about 1.75 MB of them Unifont's) are in the image's read-only
 data and are read in place from flash. Read-only data is no longer copied
@@ -94,7 +100,7 @@ PSRAM (`CONFIG_SPIRAM_FETCH_INSTRUCTIONS=y`). A font takes no heap.
 
 In the default scene (`spike`, interp) the least free memory of the
 `spike-load` window was 6,857,007 bytes of heap and 6,833,880 bytes of PSRAM
-in the `hil` run of this work's head (991f15e5), against 6,459,991 and 6,435,892 in
+in the `hil` run of the earlier head 991f15e5, against 6,459,991 and 6,435,892 in
 the latest run of `main` before it (2a4d71fb, read-only data in PSRAM):
 397,016 and 397,988 bytes more. The
 fonts took no PSRAM. The difference also holds the runtime's other changes,
@@ -106,7 +112,7 @@ of the table above.
 
 **A text call in each font.** Measured in the two runs (`host-still` and
 `host-scroll`, ten placements, the relay's traffic flowing; the most over both
-runs) on commit 0be207cf, whose firmware is that of the head. `spike-load`
+runs) on the earlier commit 0be207cf. `spike-load`
 passed in both. The `host-still` check concluded `failure` in a later rig test
 (`provision-claim-push`), so it is dispatched again and the numbers are not yet
 those of a complete set (the dev-log says which runs are missing).

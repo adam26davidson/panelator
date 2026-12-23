@@ -20,12 +20,12 @@ void setUp(void) {
 void tearDown(void) {
 }
 
-static char s_lines[64][256];
+static char s_lines[sizeof k_golden_lines / sizeof k_golden_lines[0] + 1U][256];
 static size_t s_count;
 
 static void collect(void* ctx, const char* line) {
   (void)ctx;
-  TEST_ASSERT_TRUE(s_count < 64U);
+  TEST_ASSERT_TRUE(s_count < sizeof s_lines / sizeof s_lines[0]);
   (void)snprintf(s_lines[s_count++], sizeof s_lines[0], "%s", line);
 }
 
