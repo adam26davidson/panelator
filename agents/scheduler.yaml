@@ -31,7 +31,7 @@ bounds:
   board_bricks: 2            # times one issue's firmware may brick the test board before it is abandoned (spec 070 AC-5)
   rig_reruns: 3              # times a HIL result the rig's link spoiled (outcome rig) is re-run before the check counts as failed (spec 276 AC-8)
 firmware:                    # spec 070 AC-1: the board gate and stable promotion; without this block firmware handling is off
-  paths: ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"]   # the path filter of the HIL workflow's pull_request and push triggers; a test keeps them equal (spec 291 AC-2, tools/scheduler/test/config.test.ts)
+  paths: ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock", "backend/crates/wire/**", "backend/Cargo.toml", "backend/build-relay-stub.sh", "sdk/rust/build-widgets.sh", "sdk/rust/panelator-widget/**", "sdk/conformance/**", "widgets/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"]   # the path filter of the HIL workflow's pull_request and push triggers; a test keeps them equal (spec 291 AC-2, tools/scheduler/test/config.test.ts)
   hil_check: hil
   hil_workflow: hil.yml
   release_tag_prefix: firmware-v

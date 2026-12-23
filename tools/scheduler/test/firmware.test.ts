@@ -33,18 +33,31 @@ describe("firmware paths (spec 070 AC-1, AC-5)", () => {
   });
 });
 
-describe("the deployed firmware.paths (spec 291 AC-3, AC-5)", () => {
+describe("the deployed firmware.paths (spec 291 AC-3, AC-5; spec 394 AC-3, AC-4)", () => {
   const paths = loadConfig(defaultConfigPath).firmware!.paths;
   const spec = (p: string) => `## Interfaces and files\n\n- \`${p}\`\n`;
-  const yes = ["tools/hil/src/run.ts", ".github/workflows/hil.yml", "backend/crates/relay/src/lib.rs", "backend/Cargo.lock"];
-  const no = ["tools/scheduler/src/config.ts", ".github/workflows/ci.yml", "backend/Cargo.toml", "backend/crates/api/src/lib.rs"];
-  it("makes a firmware PR of each of the five globs and of nothing else", () => {
-    for (const p of ["firmware/main/app_main.c", ...yes]) expect(isFirmwarePr([p], paths), p).toBe(true);
-    expect(isFirmwarePr([...no, "agents/scheduler.yaml"], paths)).toBe(false);
+  const sources = [
+    "firmware/main/app_main.c", "tools/hil/src/run.ts", ".github/workflows/hil.yml", "backend/crates/relay/src/lib.rs", "backend/Cargo.lock",
+    "backend/crates/wire/src/lib.rs", "backend/Cargo.toml", "backend/build-relay-stub.sh", "sdk/rust/build-widgets.sh",
+    "sdk/rust/panelator-widget/src/lib.rs", "sdk/conformance/golden/clock-default/frames.json", "widgets/clock/src/lib.rs",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
+  ];
+  const noPr = [
+    "tools/scheduler/src/config.ts", ".github/workflows/ci.yml", "backend/crates/api/src/lib.rs", "backend/README.md",
+    "backend/crates/server/Cargo.toml", "sdk/rust/test-host/src/main.rs", "sdk/rust/check.sh", "sdk/assemblyscript/package.json",
+    "web/Cargo.toml", "pnpm-lock.yaml", "agents/scheduler.yaml",
+  ];
+  const noSpec = [
+    "tools/scheduler/src/config.ts", ".github/workflows/ci.yml", "backend/crates/api/src/lib.rs", "backend/README.md",
+    "sdk/rust/test-host/src/main.rs", "sdk/assemblyscript/package.json",
+  ];
+  it("makes a firmware PR of each source and of nothing left out", () => {
+    for (const p of sources) expect(isFirmwarePr([p], paths), p).toBe(true);
+    expect(isFirmwarePr(noPr, paths)).toBe(false);
   });
-  it("makes a spec naming the paths firmware work, and not the others", () => {
-    for (const p of [...yes, "tools/hil/"]) expect(specNamesFirmware(spec(p), paths), p).toBe(true);
-    for (const p of no) expect(specNamesFirmware(spec(p), paths), p).toBe(false);
+  it("makes a spec naming the sources firmware work, and not the others", () => {
+    for (const p of [...sources, "tools/hil/", "widgets/", "widgets/clock/", "sdk/conformance/"]) expect(specNamesFirmware(spec(p), paths), p).toBe(true);
+    for (const p of noSpec) expect(specNamesFirmware(spec(p), paths), p).toBe(false);
   });
 });
 
