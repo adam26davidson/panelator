@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """gen_fixture_tables.py reads the index of the fixtures and nothing else (spec 224 AC-4)."""
+import contextlib
+import io
 import json
 import os
 import sys
@@ -10,6 +12,57 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_fixture_tables import BACKEND, BOARD, CaseError, c_text, generate, rows  # noqa: E402
 
 REAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "schemas", "product", "fixtures")
+
+
+def synthetic(entries, values=None):
+    """Generate from an independent temporary index; missing rejected twins are intentional."""
+    with tempfile.TemporaryDirectory() as directory:
+        for entry in entries:
+            with open(os.path.join(directory, entry["file"]), "wb") as f:
+                f.write(b"\xa0")
+        for name, value in (values or {}).items():
+            with open(os.path.join(directory, name), "w", encoding="utf-8") as f:
+                json.dump(value, f)
+        with open(os.path.join(directory, "index.json"), "w", encoding="utf-8") as f:
+            json.dump({"fixtures": entries}, f)
+        report = io.StringIO()
+        with contextlib.redirect_stderr(report):
+            text = generate(directory)
+        return text, report.getvalue()
+
+
+class Dispatch(unittest.TestCase):
+    def test_unknown_backend_with_no_screen_and_twinless_rejections_is_excluded(self):
+        entries = [
+            {"file": "config-push-future.cbor", "schema": BACKEND, "message_type": "future", "expect": "accept", "value": "future.json"},
+            {"file": "a.cbor", "schema": BACKEND, "message_type": "future", "expect": "reject", "error": "shape"},
+            {"file": "z.cbor", "schema": BACKEND, "message_type": "future", "expect": "reject", "error": "limit"},
+        ]
+        text, report = synthetic(entries, {"future.json": {"type": "future"}})
+        self.assertIn("fx_push_count = 0;", text)
+        for entry in entries:
+            self.assertNotIn(entry["file"], text)
+        self.assertNotIn("static const uint8_t bytes_", text)
+        self.assertEqual(report.splitlines(), [
+            "gen_fixture_tables: excluded a.cbor (backend-message, message_type=future)",
+            "gen_fixture_tables: excluded config-push-future.cbor (backend-message, message_type=future)",
+            "gen_fixture_tables: excluded z.cbor (backend-message, message_type=future)",
+        ])
+
+    def test_metadata_is_required_before_dispatch(self):
+        for tag in (None, "", 1, False, [], {}):
+            with self.subTest(tag=tag):
+                entry = {"file": "bad.cbor", "schema": BACKEND, "expect": "reject", "error": "shape", "message_type": tag}
+                with self.assertRaisesRegex(ValueError, "bad.cbor.*message_type"):
+                    synthetic([entry])
+        with self.assertRaisesRegex(ValueError, "missing.cbor.*message_type"):
+            synthetic([{"file": "missing.cbor", "schema": BOARD, "expect": "reject", "error": "shape"}])
+
+    def test_twin_type_is_checked_even_for_unsupported_messages(self):
+        for tag in ("config_push", "future"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "bad.cbor.*message_type.*mismatch"):
+                synthetic([{"file": "bad.cbor", "schema": BACKEND, "expect": "accept", "message_type": tag, "value": "bad.json"}],
+                          {"bad.json": {"type": "other"}})
 
 
 class Text(unittest.TestCase):
