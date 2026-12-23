@@ -6,9 +6,8 @@ import type { BlockedRecord } from "../src/state/blocked.ts";
 import { listClaims } from "../src/state/claims.ts";
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { repoFiles, PLAN, APPROVE, agents, serviceRecords, recordWorlds } from "./helpers/e2e-chain.ts";
+import { repoFiles, PLAN, APPROVE, agents, serviceRecords } from "./helpers/e2e-chain.ts";
 
-recordWorlds("e2e-404");
 
 // Spec 404 AC-8: an issue-track chain at verify whose PR's `test` check failed, with main red or green.
 describe("end to end: an implementation PR whose check also fails on main waits for main (spec 404)", () => {
