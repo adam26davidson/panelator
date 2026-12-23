@@ -202,7 +202,7 @@ is `sdk/conformance/`.
 
 **The tests**
 
-- AC-13. **Golden frames and logs under Node.** The golden test of
+- AC-13. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10: the test also runs the two scenes of the image widget. **Golden frames and logs under Node.** The golden test of
   `web/simulator/src/conformance.test.ts` runs the fourteen scenes of the
   suite: the eight it has, `conf-fonts`, `conf-scroll`, `conf-fade`,
   `conf-store-full`, `conf-store-oversize` and `conf-log-flood`, with the
