@@ -26,6 +26,10 @@ describe('381 AC-4 tick read cadence and admission',()=>{
   fail=false;h.setNow(new Date(start+120000));await h.s.tick();
   expect(serviceRecords(h.paths).filter(r=>r.kind==='quota-openai-source'&&r.state==='usable')).toHaveLength(1);
  });
+ it('does not read while the host remains paused',async()=>{
+  const h=await setup(routes([]));let calls=0;h.deps.openaiReader=async()=>{calls++;return figures(h.deps.now());};
+  h.setProbe('EAI_AGAIN');await h.deps.host!.pauseFor('EAI_AGAIN','offline');await h.s.tick();expect(calls).toBe(0);
+ });
  it('does not read under a write-floor pause',async()=>{
   const h=await setup(routes([]));let calls=0;h.deps.openaiReader=async()=>{calls++;return figures(h.deps.now());};
   h.deps.freeSpace=async()=>({bytes:0,inodes:0});await h.s.tick();expect(calls).toBe(0);

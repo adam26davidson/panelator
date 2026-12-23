@@ -20,7 +20,7 @@ const object = (v: unknown): v is Record<string, unknown> => typeof v === 'objec
 
 /** Copy only validated quota figures. Never retain the server's object or account metadata. */
 export function validateReading(value: unknown, now: Date): OpenAIReading | null {
-  if (!object(value) || !object(value.rateLimits)) return null;
+  if (!Number.isFinite(now.getTime()) || !object(value) || !object(value.rateLimits)) return null;
   const windows: UsageWindow[] = [];
   for (const raw of [value.rateLimits.primary, value.rateLimits.secondary]) {
     if (!object(raw)) return null;
@@ -108,13 +108,13 @@ export function readOpenAIUsage(options: { command?: string; env?: NodeJS.Proces
         const line = pending.slice(0, end); pending = pending.slice(end + 1);
         let msg: unknown;
         try { msg = JSON.parse(line); } catch { stop('protocol'); return; }
-        if (!object(msg)) { stop('protocol'); return; }
+        if (!object(msg) || (Object.hasOwn(msg, 'jsonrpc') && msg.jsonrpc !== '2.0')) { stop('protocol'); return; }
         if (!Object.hasOwn(msg, 'id')) {
-          if (typeof msg.method !== 'string') { stop('protocol'); return; }
+          if (typeof msg.method !== 'string' || !msg.method || Object.hasOwn(msg, 'result') || Object.hasOwn(msg, 'error')) { stop('protocol'); return; }
           continue; // Notifications are data only. They never trigger an outbound message.
         }
         const id = phase === 'initialize' ? 1 : 2;
-        if (msg.id !== id || Object.hasOwn(msg, 'method') || (Object.hasOwn(msg, 'jsonrpc') && msg.jsonrpc !== '2.0') || Object.hasOwn(msg, 'result') === Object.hasOwn(msg, 'error')) { stop('protocol'); return; }
+        if (msg.id !== id || Object.hasOwn(msg, 'method') || Object.hasOwn(msg, 'result') === Object.hasOwn(msg, 'error')) { stop('protocol'); return; }
         if (Object.hasOwn(msg, 'error')) { stop('rpc'); return; }
         if (!object(msg.result)) { stop('protocol'); return; }
         if (phase === 'initialize') { phase = 'read'; child.stdin?.write(READ); }

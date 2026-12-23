@@ -1310,10 +1310,12 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   };
   if (owed && (owed.kind === "fallback" || owed.kind === "rescue-fallback")) {
     // Spec 370 AC-6: the fallback a hold interrupted starts once, without rerunning or rejudging the primary.
-    const launch = await planLaunch(deps.paths, { what, stage, tier, harness: owed.harness as Harness, model: owed.model }, quota, deps.now(), deps.log, openai);
-    if (launch.kind === 'wait') {
-      deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: owed.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
-      return { type: 'stage_failed', stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true };
+    if (owed.harness === 'pi' && owed.model.startsWith('openai/')) {
+      const launch = await planLaunch(deps.paths, { what, stage, tier, harness: 'pi', model: owed.model }, quota, deps.now(), deps.log, openai);
+      if (launch.kind === 'wait') {
+        deps.log({ kind: launch.defer || launch.openai ? 'quota-defer' : 'quota-wait', issue: claim.issue, stage, model: owed.model, key: launch.key, until: launch.until, reason: launch.reason, ...launch.defer, ...launch.openai });
+        return { type: 'stage_failed', stage, reason: `quota: ${launch.reason}`, postpone: true, until: launch.until, quota: true };
+      }
     }
     if (await fallbackHeld(owed.model, owed.harness)) return holdNow("reserved-headroom");
     firstRun = { model: owed.model, harness: owed.harness as Harness };
@@ -2720,7 +2722,12 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   const actions = next.actions;
   // Spec 015 AC-10: the recorded run is the event's now.
   const { stageRun: _applied, priority_hold: _hold, pending_invocation: _owed, completed_run: _done, ...rest } = claim;
-  claim = { ...rest, state, last_activity_at: deps.now().toISOString() };
+  // Spec 381: an owed fallback that quota stopped before spawn is still owed
+  // after its wait and the waiting -> stage start transition. Only spawn consumes it.
+  const keepOwed = _owed && _owed.attempt === state.attempt &&
+    ((quotaWait && state.stage === 'waiting' && state.resumeStage === _owed.stage) ||
+     (before.stage === 'waiting' && event.type === 'start' && state.stage === _owed.stage));
+  claim = { ...rest, state, last_activity_at: deps.now().toISOString(), ...(keepOwed ? { pending_invocation: _owed } : {}) };
   // AC-7: the ledger is written whenever a counter or the history changes, before any action.
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
   await logQuestion(deps, before, state, event);

@@ -399,6 +399,15 @@ describe("driver: quota (spec 013)", () => {
     expect(reads).toBe(1);expect(w.adapter.ran).toEqual([]);expect(readdirSync(w.paths.usage)).toEqual([]);
     expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2,rescues:1,postponedUntil:'2026-10-29T03:58:53.000Z'});
   },30000);
+  it('381: an owed OpenAI fallback is checked again after a hold and waits without consuming its continuation',async()=>{
+    const w=await world({'openai/gpt-6.3-astra':[plan]},'2026-10-29T02:58:53Z');
+    const c=at(w.claim,{stage:'plan',attempt:2});c.pending_invocation={kind:'fallback',stage:'plan',attempt:2,head:'',run_id:'owed',model:'openai/gpt-6.3-astra',harness:'pi',reason:'limited primary'};
+    w.deps.openaiReader=async()=>fullFigures(w.deps.now());await writeClaim(w.paths,c);
+    const r=await step(w.deps,c);expect(w.adapter.ran).toEqual([]);expect(r.claim.pending_invocation).toEqual(c.pending_invocation);expect(r.claim.state).toMatchObject({stage:'waiting',attempt:2});
+    w.setNow('2026-10-29T04:00:00Z');w.deps.openaiReader=async()=>{const f=fullFigures(w.deps.now());f.reading.five_hour.usedPercent=10;return f;};
+    const ready=await step(w.deps,r.claim);expect(ready.claim.pending_invocation).toEqual(c.pending_invocation);
+    const next=await step(w.deps,ready.claim);expect(w.adapter.ran).toEqual(['plan:openai/gpt-6.3-astra']);expect(next.claim.pending_invocation).toBeUndefined();
+  },30000);
   it('381: a fresh in-step Astra route is checked before retry selection and full figures choose Opus instead',async()=>{
     const w=await world({'claude-fable-5-2':[FABLE],'claude-opus-5-5':[plan]},'2026-10-29T02:58:53Z');let reads=0;
     w.deps.openaiReader=async()=>{reads++;return fullFigures(w.deps.now());};

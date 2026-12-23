@@ -197,7 +197,11 @@ function fullOpenAILimit(reading: OpenAIReading, runId = ''): Limit | null {
 }
 
 /** Subprocess and usage I/O run outside the existing atomic book transaction. Errors are fail-open. */
-export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshOptions, deadlineAt = Date.now() + 3000): Promise<OpenAIReadResult> {
+export function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshOptions): Promise<OpenAIReadResult> {
+  return refreshOpenAIUsageBefore(paths, opts, Date.now() + 3000);
+}
+
+async function refreshOpenAIUsageBefore(paths: StatePaths, opts: OpenAIRefreshOptions, deadlineAt: number): Promise<OpenAIReadResult> {
   const clock = opts.now ?? (() => new Date());
   const log: Log = r => { try { (opts.log ?? (x => new ServiceLog(paths.serviceLog).write(x)))(r); } catch { /* diagnostics cannot prevent a launch */ } };
   try {
@@ -210,7 +214,7 @@ export async function refreshOpenAIUsage(paths: StatePaths, opts: OpenAIRefreshO
     if (ongoing) {
       // Do not reuse a pre-completion report for a failed run. The old attempt is already bounded.
       await ongoing.promise;
-      return refreshOpenAIUsage(paths, { ...opts, after: undefined }, deadlineAt);
+      return refreshOpenAIUsageBefore(paths, { ...opts, after: undefined }, deadlineAt);
     }
     const started = clock();
     const owner = { runId: opts.runId };
