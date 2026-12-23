@@ -259,9 +259,25 @@ record the answer this way in your own spec PR and carry on with the mode's work
 recorded text carries the mark described below.
 The answer to a question that asked to change a recorded maintainer decision is written,
 with its mark, into the document that holds the statement, whatever the question's kind:
-in this spec PR when that document is a top design; when it is `docs/design-tree.md`, the
-answer is recorded in the spec with its mark and the spec plans the entry's change for the
-implementation PR, which cites the answer.
+in this spec PR, whether that document is a top design or `docs/design-tree.md`.
+
+**The design-tree entry of a recorded answer.** Every answer you record as a product answer
+(the answer to a `product` question, and the answer to a question that asked to change a
+recorded maintainer decision, whatever its kind) also gets its entry in `docs/design-tree.md`,
+written in the same spec PR. The status line of `docs/product-spec.md` says every decision
+there has its question, alternatives and rationale in `docs/design-tree.md`, and the answer
+is verified only in this issue's chain, so the entry cannot be added later without asking
+again. A technical answer that is not such a change, and a capability answer, get no entry.
+Add it at the end of the section `## Later decisions`, in the form of the entries there: a
+bold id, the next free `L<n>` in the file on the PR's branch, a short title and the date of
+the answer; what was asked and what led to the question; the options the question offered,
+in the question's words; `**Decision:**` followed by the choice and the mark
+`(maintainer answer, question #<id>)`; and why, in the maintainer's words, or, when the
+answer gave no reason, a sentence saying so and the costs the question set beside the
+options. Invent no option and no reason. When a follow-up was answered on the same question,
+one entry carries the marks of both answers. When the answer changes what an existing entry
+decides, also change that entry's decision in place, with the mark, so that no entry still
+states the earlier decision as current. Nothing else in `docs/design-tree.md` changes.
 
 **What may be returned as a question.** Only product, uncertain large technical, or
 capability questions may be returned as `question`. The design's rule (section 3 of
@@ -329,6 +345,7 @@ branches.
   design that parent descends from (following `Parent:` lines), to list a new sub-design;
 - the `spec.md` of another spec that the new spec links to, for marks only (below);
 - the top designs in full, only while recording a maintainer's product answer or a maintainer's answer that changes a protected statement there.
+- `docs/design-tree.md`, only while recording a maintainer's product answer or a maintainer's answer that changes a protected statement, and only for that answer's entry.
 
 **Marking superseded text.** When the spec supersedes or amends a criterion, paragraph or
 section of a landed spec, write a mark on that text in the same PR and name it in the

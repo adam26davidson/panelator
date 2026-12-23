@@ -420,6 +420,23 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     expect(read("spec")).toContain("the document that holds the statement");
     expect(readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8")).toContain(phrase);
   });
+  it("spec.md has the spec PR write the design-tree entry of a recorded answer (spec 397 AC-3)", () => {
+    const t = read("spec").replace(/\s+/g, " ");
+    for (const p of ["The design-tree entry of a recorded answer.", "## Later decisions", "in the same spec PR", "only for that answer's entry"]) expect(t).toContain(p);
+    expect(t).not.toContain("plans the entry's change for the implementation PR");
+  });
+  it("the spec review criteria check the design-tree entry (spec 397 AC-5)", () => {
+    const raw = readFileSync(`${agentsDir}/profiles/spec/review-criteria.md`, "utf8");
+    const start = raw.search(/^14\. /m);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const rest = raw.slice(start + 3);
+    const next = rest.search(/^\d+\. /m);
+    const crit14 = (next < 0 ? rest : rest.slice(0, next)).replace(/\s+/g, " ");
+    expect(crit14).toContain("## Later decisions");
+    expect(crit14).toContain("a missing entry is a finding");
+    const c5 = raw.slice(raw.search(/^5\. /m), raw.search(/^6\. /m));
+    expect(c5).toContain("docs/design-tree.md");
+  });
   it("spec.md, the spec review criteria and specs/README.md state the mark on a spec not yet built (spec 141 AC-5)", () => {
     const phrase = "applying once NNN is built";
     expect(read("spec")).toContain(phrase);

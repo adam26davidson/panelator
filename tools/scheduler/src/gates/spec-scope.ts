@@ -5,11 +5,13 @@ import type { ScopeResult } from "./scope.ts";
 
 const DESIGNS = "docs/designs/";
 const DECISIONS = "docs/decisions/";
+const DESIGN_TREE = "docs/design-tree.md";
 
 /**
  * The spec PR's scope (AC-21, AC-22): the spec's directory, docs/designs/, docs/decisions/, and the
  * Children section of the parent when it is a top design (a parent under docs/designs/ is allowed in
  * full). With `recordsProductAnswer`, either top design in full. The charter is never allowed, and a
+ * Spec 397: with `recordsProductAnswer`, docs/design-tree.md is allowed too (the answer's entry). A
  * parent that is not a top design or under docs/designs/ is a violation whatever the diff. Spec 039: the
  * spec.md of another spec is also allowed when `specText` (the new spec's text) links to it, for marks only.
  * Spec 052: when the parent is under docs/designs/, the Children section of `top` (the top design the
@@ -37,7 +39,9 @@ export function specScopeGate(
     const other = /^(specs\/[^/]+\/)spec\.md$/.exec(f);
     // The charter and the top designs are decided before any prefix allow, so an unvalidated spec path cannot widen them.
     if (f === ROOT) violations.push(`${f}: the charter is never changed by a spec PR`);
-    else if (TOP_DESIGNS.includes(f)) {
+    else if (f === DESIGN_TREE) {
+      if (!recordsProductAnswer) violations.push(`${f}: outside spec PR scope`);
+    } else if (TOP_DESIGNS.includes(f)) {
       if (recordsProductAnswer) continue;
       if (f === parentPath && stripChildren(parentBefore) === stripChildren(parentAfter)) continue;
       const viaSubDesign = top !== null && f === top.path && parentPath !== null && parentPath.startsWith(DESIGNS);

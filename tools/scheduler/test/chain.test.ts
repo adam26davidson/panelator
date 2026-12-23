@@ -1057,6 +1057,11 @@ describe("chain: answers (AC-18)", () => {
       expect(r.state.pendingFixInput).toContain("(maintainer answer, question #5)");
     }
   });
+  it("a product answer on a spec PR also asks for its design-tree entry (spec 397 AC-4)", () => {
+    const run = (question: Question) => transition(at("paused", { question, askingStage: "review", track: "spec", pr: pr8 }), answered()).state.pendingFixInput;
+    expect(run(qProduct)).toBe(`Record the maintainer's decision in this spec PR, marked (maintainer answer, question #5), and add its entry under "## Later decisions" in docs/design-tree.md (the question, the options offered, the decision with the same mark, and why), then apply it:\nShip widget X?\nAnswer: use lru`);
+    expect(run(q)).toBe(`Record the maintainer's decision in this spec PR, marked (maintainer answer, question #5), then apply it:\nWhich cache?\nAnswer: use lru`);
+  });
   it("an answer at the fix bound escalates; the re-plan records the unrecorded answer first (AC-18, T4)", () => {
     const r = transition(at("paused", { question: q, askingStage: "review", fixes: 2, rescues: 1, pr: pr3 }), answered());
     expect(r.actions).toEqual([

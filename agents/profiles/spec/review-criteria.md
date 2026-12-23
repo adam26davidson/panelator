@@ -12,7 +12,7 @@
    the `## Children` section of the spec's parent design, the `## Children` section of the top design
    that a sub-design parent descends from, the `spec.md` of a spec the new spec links to
    (spec 039), and the top designs only while recording a maintainer's product answer or
-   a maintainer's answer that changes a protected statement there. Every change to
+   a maintainer's answer that changes a protected statement there (`docs/design-tree.md` is allowed too while the PR records such an answer, for that answer's entry only). Every change to
    another spec's `spec.md` is a mark: text prepended to the smallest unit it applies to (a criterion,
    after its `AC-n.` number and before its text or bold title; a titled paragraph inside a criterion,
    after its bold title; a section, as a block quote under its heading) that reads either
@@ -89,3 +89,9 @@
     every render there stays true, and changes no PNG there. A type-only fix
     that the design type check needs (spec 298), listed by the plan alone,
     is not a finding.
+14. A PR whose diff adds to `docs/product-spec.md` or `docs/delivery-system-design.md`, outside `## Children`,
+    a mark `(maintainer answer, question #<id>)` whose id no removed line of that file carries, also adds
+    under `## Later decisions` in `docs/design-tree.md` an entry that carries the same mark and gives the
+    question, the options, the decision and why; a missing entry is a finding, and so is a change to
+    `docs/design-tree.md` that is not the entry of an answer the PR records (a new entry, or the in-place
+    change of the entry the answer changes).
