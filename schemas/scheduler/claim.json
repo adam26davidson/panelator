@@ -471,6 +471,10 @@
         "checkRerun": {
           "type": ["string", "null"]
         },
+        "hilJudged": {
+          "type": ["number", "null"],
+          "description": "Spec 405 AC-1: the id of the HIL check run the chain last counted as failed; absent in a claim written before the spec."
+        },
         "unchangedWithoutVerdict": {
           "type": "boolean"
         },

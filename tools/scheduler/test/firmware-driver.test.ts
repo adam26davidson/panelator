@@ -20,9 +20,11 @@ import { spec } from "./helpers/driver-harness.ts";
 /** `main`: what origin's main gains after the PR's branch is cut (spec 293); `base`: files on main when the branch is cut. */
 async function world(files: Record<string, string>, opts: { main?: Record<string, string>; base?: Record<string, string>; remove?: string[] } = {}) {
   const runs: HilCheckRun[] = [];
+  /** Check runs of one head that replace `runs` for it. */
+  const byHead: Record<string, HilCheckRun[]> = {};
   const w = await setup(
     () => ({}),
-    (sha) => [...hilRoutes(() => runs), ...ghRoutes(sha)],
+    (sha) => [...hilRoutes((h) => byHead[h] ?? runs), ...ghRoutes(sha)],
     (_pair, wt) => {
       for (const f of opts.remove ?? []) git(wt, "rm", "-q", f);
       commitIn(wt, files);
@@ -38,7 +40,7 @@ async function world(files: Record<string, string>, opts: { main?: Record<string
   const logs: Record<string, unknown>[] = [];
   w.deps.log = (r) => void logs.push(r);
   const claim = at(w.claim, { stage: "verify", pr: { number: 9, head_sha: head(w.claim.worktree) }, plan: plan as never });
-  return { ...w, claim, runs, logs };
+  return { ...w, claim, runs, byHead, logs };
 }
 const firmware = { "firmware/main/x.c": "x\n", [HIL_WORKFLOW]: "name: hil\n" };
 const once = async (w: Awaited<ReturnType<typeof world>>, claim: Claim = w.claim) => (await step(w.deps, claim)).claim;
@@ -416,5 +418,133 @@ describe("a firmware PR cut before main gained the HIL workflow (spec 293)", () 
     expect(await listBlocked(w.paths)).toEqual([]);
     expect(() => readFileSync(w.paths.findingsQueue, "utf8")).toThrow();
     expect(w.gh.calls.some((c) => c.url.endsWith("/issues/7/comments"))).toBe(false);
+  }, 60_000);
+});
+
+describe("a failed HIL result is judged once (spec 405)", () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const reruns = (w: W) => w.logs.filter((l) => l.kind === "hil-rerun");
+  const refusals = (w: W) => w.logs.filter((l) => l.kind === "hil-rerun-error");
+  const hilTransitions = (w: W) => events(w.paths).filter((e) => e.kind === "chain.transition" && (e.payload.failed_checks ?? []).includes("hil"));
+  /** The fix ran and returned the head unchanged: back at verify, `fixes` as the fix left it. */
+  const afterFix = (c: Claim, fixes = 1): Claim => ({ ...c, state: { ...c.state, stage: "verify", fixes, pendingFixInput: null } });
+  const failOn = async (w: W, id = 11, extra: Parameters<typeof hilRun>[2] = { run_id: 611 }) => {
+    w.runs.push(hilRun(id, "fail", extra));
+    return once(w);
+  };
+
+  it("re-runs the judged result once, waits, and judges the new result as a first one", async () => {
+    const w = await world(firmware);
+    const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
+    const failed = await failOn(w);
+    expect(failed.state.stage).toBe("fix");
+    expect(failed.state.hilJudged).toBe(11);
+    const fixes = failed.state.fixes;
+    let c = await once(w, afterFix(failed, fixes));
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls[0]).toContain(611);
+    expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "judged" }]);
+    expect((await readHilReads(w.paths))[0]!.rerun_at).toBeDefined();
+    expect(c.state.stage).toBe("verify");
+    expect(c.state.fixes).toBe(fixes);
+    c = await once(w, c);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(c.state.stage).toBe("verify");
+    w.runs.push(hilRun(12, "pass"));
+    expect((await once(w, c)).state.stage).toBe("review");
+  }, 120_000);
+
+  it("is not abandoned at the fix bound by the result it already acted on", async () => {
+    const w = await world(firmware);
+    const failed = await failOn(w);
+    const c = await once(w, afterFix(failed, 4));
+    expect(c.state.stage).toBe("verify");
+    expect(reruns(w)).toHaveLength(1);
+  }, 120_000);
+
+  it("sends the re-run's failure to fix once more, from a check run of its own", async () => {
+    const w = await world(firmware);
+    const failed = await failOn(w);
+    const c = await once(w, afterFix(failed));
+    w.runs.push(hilRun(12, "fail", { run_id: 612 }));
+    const again = await once(w, c);
+    expect(again.state.stage).toBe("fix");
+    expect(again.state.hilJudged).toBe(12);
+    const t = hilTransitions(w);
+    expect(t).toHaveLength(2);
+    expect(events(w.paths).filter((e) => e.kind === "hil.result")).toHaveLength(2);
+  }, 120_000);
+
+  it("waits for the HIL check of a new head and asks for no re-run", async () => {
+    const w = await world(firmware);
+    const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
+    const failed = await failOn(w);
+    w.byHead[failed.state.pr!.head_sha] = [];
+    const c = await once(w, afterFix(failed));
+    expect(c.state.stage).toBe("verify");
+    expect(call).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("waits for a newer HIL check run that is not completed", async () => {
+    const w = await world(firmware);
+    const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
+    const failed = await failOn(w);
+    w.runs.push({ ...hilRun(12, "pass"), status: "in_progress", conclusion: null, output_text: null } as never);
+    const c = await once(w, afterFix(failed));
+    expect(c.state.stage).toBe("verify");
+    expect(call).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("names a refused request, writes no rerun_at and asks again at the next verify", async () => {
+    const w = await world(firmware);
+    const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun").mockRejectedValueOnce(new Error("403 refused"));
+    const failed = await failOn(w);
+    let c = await once(w, afterFix(failed));
+    expect(refusals(w)).toHaveLength(1);
+    expect((await readHilReads(w.paths))[0]).not.toHaveProperty("rerun_at");
+    c = await once(w, c);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "judged" }]);
+    expect((await readHilReads(w.paths))[0]!.rerun_at).toBeDefined();
+  }, 120_000);
+
+  it("re-runs a rig result past bounds.rig_reruns after a fix with the head unchanged", async () => {
+    const w = await world(firmware);
+    w.deps.cfg.bounds.rig_reruns = 0;
+    w.runs.push(hilRun(11, "rig", { run_id: 611 }));
+    const failed = await once(w);
+    expect(failed.state.stage).toBe("fix");
+    expect(failed.state.hilJudged).toBe(11);
+    await once(w, afterFix(failed));
+    expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "judged" }]);
+  }, 120_000);
+
+  it("counts an invalid output as failed at every read and asks for no re-run", async () => {
+    const w = await world(firmware);
+    const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
+    w.runs.push({ ...hilRun(11, "pass"), output_text: "{}" });
+    const failed = await once(w);
+    expect(failed.state.stage).toBe("fix");
+    expect(hilTransitions(w)[0]!.payload.failed_step).toBeNull();
+    const again = await once(w, afterFix(failed));
+    expect(again.state.stage).toBe("fix");
+    expect(call).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("blocks on a held board and makes no call", async () => {
+    const w = await world(firmware);
+    const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
+    const failed = await failOn(w);
+    await markBricked(w.paths, new Date(), "unplugged");
+    const c = await once(w, afterFix(failed));
+    expect(c.state.stage).toBe("blocked");
+    expect(call).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("records the failed tests on the transition", async () => {
+    const w = await world(firmware);
+    const t = (name: string, status: "pass" | "fail") => ({ name, status, duration_ms: 1 });
+    await failOn(w, 11, { run_id: 611, tests: [t("a", "fail"), t("m", "pass"), t("b", "fail")] });
+    expect(hilTransitions(w)[0]!.payload).toMatchObject({ failed_checks: ["hil"], failed_step: "a, b" });
   }, 60_000);
 });
