@@ -239,12 +239,13 @@ event's `log`, as in spec 060 AC-2. *Blocks* is `state.blocked?.blocks ?? 0`.
     `evidence` is the history entry's failing lines as on the other
     tracks, its `noticed_how` is `verify of PR #<n> on the issue track`,
     and it carries `stops_pipeline: true`;
-  - the comment is `The required check \`<name>\` fails on this
-    implementation PR and on origin/main <sha> too, so the chain spends no
-    fix on it. The PR stays open on its branch; the chain waits for check
-    <name> to be green on origin/main, then rebases the PR and verifies
-    again. The failure on main has been filed as a finding.`, with every
-    `@` replaced as today.
+  - the comment is the text below, with `<name>` and `<sha>` filled in, the
+    first `<name>` between backticks as on the other tracks, and every `@`
+    replaced as today:
+
+    ```
+    The required check `<name>` fails on this implementation PR and on origin/main <sha> too, so the chain spends no fix on it. The PR stays open on its branch; the chain waits for check <name> to be green on origin/main, then rebases the PR and verifies again. The failure on main has been filed as a finding.
+    ```
 
   On the spec and design tracks both texts are unchanged.
 - AC-6. **Spec 398's re-test and wait apply on the issue track.** Given a
