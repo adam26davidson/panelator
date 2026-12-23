@@ -12,12 +12,9 @@ export {
   draftTotals,
   type FrameRequest,
   framesBytes,
-  framesName,
   maxFrames,
-  type Resolved,
   resolveImages,
   sizeText,
-  thumbSize,
   uploadName,
 } from "./model/pure";
 export { AssetEntry } from "./ui/AssetEntry";

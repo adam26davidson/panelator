@@ -22,7 +22,10 @@ export function FieldFrame({
   children: ReactNode;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex flex-col gap-2 border-b-(length:--line) border-border py-3">
+    <fieldset
+      aria-label={label}
+      className="m-[0px] flex min-w-[0px] flex-col gap-2 border-b-(length:--line) border-border px-[0px] py-3"
+    >
       <div className="flex min-h-tap items-center justify-between gap-3">
         <span className="font-semibold">{label}</span>
         {"tag" in mark ? (
@@ -48,7 +51,7 @@ export function FieldFrame({
           <span className="wrap-anywhere">{error}</span>
         </p>
       )}
-    </div>
+    </fieldset>
   );
 }
 

@@ -29,7 +29,7 @@ export interface PreviewImagesInput {
 }
 
 /** A placement's note on its outline while its image is not ready (AC-15). */
-export type PreviewNote = "loading image" | "image failed";
+type PreviewNote = "loading image" | "image failed";
 
 /** `value` as it was `ms` after it last changed. */
 function useDebounced<T>(value: T, ms: number): T {
@@ -145,7 +145,6 @@ function useFrames(config: ScreenConfig, images: PreviewImagesInput | undefined,
   const bump = () => setVersion((n) => n + 1);
   const resolved = useMemo(
     () => (images ? previewImages(config, images.catalogue, images.list) : null),
-    // biome-ignore lint/correctness/useExhaustiveDependencies: the parts of `images` are listed
     [config, images?.catalogue, images?.list, images !== undefined],
   );
   const latest = useRef({ resolved, images });
@@ -176,7 +175,6 @@ function useFrames(config: ScreenConfig, images: PreviewImagesInput | undefined,
   }, [names]);
 
   // A name not yet held is asked for once the names have stood unchanged.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry's trigger
   useEffect(() => {
     const { resolved: r, images: i } = latest.current;
     if (!r || !i) return;
@@ -224,8 +222,6 @@ function useFrames(config: ScreenConfig, images: PreviewImagesInput | undefined,
     },
     [],
   );
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` stands for the held and failed maps
   return useMemo(() => {
     if (!resolved || !images)
       return {

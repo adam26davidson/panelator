@@ -33,7 +33,13 @@ const NOT_THERE = (
     aria-hidden="true"
     className="inline-flex size-16 flex-none items-center justify-center rounded-sm border-(length:--line) border-dashed border-border-strong bg-raised"
   >
-    <svg viewBox="0 0 24 24" className="size-6 fill-none stroke-muted" strokeWidth="1.5" strokeLinecap="round">
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="size-6 fill-none stroke-muted"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+    >
       <rect x="3" y="5" width="18" height="14" rx="1.5" />
       <path d="M4 20L20 4" />
     </svg>

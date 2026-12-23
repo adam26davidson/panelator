@@ -4,7 +4,7 @@ import { invalidateAssets, sizeText, uploadAsset, uploadName } from "@/entities/
 import { ApiFailure } from "@/shared/lib";
 
 export const TYPES = ["image/png", "image/jpeg", "image/gif"];
-export const MAX_BYTES = 10485760;
+const MAX_BYTES = 10485760;
 
 /** The kinds of a failed file's message (spec 379 AC-6 and flow.md's copy). */
 export type FailureKind =
@@ -34,7 +34,7 @@ export interface UploadFailureEntry {
 }
 
 /** The file being sent: `sent` of `bytes`. */
-export interface Sending {
+interface Sending {
   name: string;
   bytes: number;
   sent: number;

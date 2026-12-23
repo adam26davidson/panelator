@@ -4,7 +4,13 @@ import { fetchThumbnail } from "../api/assets";
 import { thumbSize } from "../model/pure";
 
 const PLACEHOLDER = (
-  <svg viewBox="0 0 24 24" className="size-6 fill-none stroke-muted" strokeWidth="1.5" strokeLinecap="round">
+  <svg
+    aria-hidden="true"
+    viewBox="0 0 24 24"
+    className="size-6 fill-none stroke-muted"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+  >
     <rect x="3" y="5" width="18" height="14" rx="1.5" />
     <path d="M4 20L20 4" />
   </svg>

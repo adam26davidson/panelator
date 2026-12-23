@@ -24,7 +24,7 @@ export function thumbSize(width: number, height: number, box = 96): { w: number;
 }
 
 /** The length in milliseconds of an image: the sum over its frames of `delays_ms[i mod length]`. */
-export function lengthMs(asset: Pick<Asset, "frames" | "delays_ms">): number {
+function lengthMs(asset: Pick<Asset, "frames" | "delays_ms">): number {
   const d = asset.delays_ms;
   if (asset.frames <= 1 || d.length === 0) return 0;
   let total = 0;
@@ -60,9 +60,9 @@ export interface FrameRequest {
   frames: number;
 }
 
-export type LeftOut = "no value" | "not an image value" | "not in the list" | "over the cap";
+type LeftOut = "no value" | "not an image value" | "not in the list" | "over the cap";
 
-export interface Resolved {
+interface Resolved {
   /** Each placement's config, in the placements' order, with each resolvable image value as `ImageFrames`. */
   configs: Placement["config"][];
   /** The distinct frames to fetch. */

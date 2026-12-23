@@ -4,7 +4,7 @@ import { COLOR, type Schema } from "../model/checks";
 import { FieldFrame } from "./Pickers";
 
 /** AC-11's presets with the names their controls have. */
-export const PRESETS: readonly (readonly [string, string])[] = [
+const PRESETS: readonly (readonly [string, string])[] = [
   ["#ffffff", "White"],
   ["#ff0000", "Red"],
   ["#ff8000", "Orange"],
@@ -16,7 +16,7 @@ export const PRESETS: readonly (readonly [string, string])[] = [
 ];
 
 /** Six hexadecimal digits in either case, with or without `#`, as lower-case `#rrggbb`; else null. */
-export function parseColor(text: string): string | null {
+function parseColor(text: string): string | null {
   const t = text.trim().replace(/^#/, "");
   return /^[0-9a-fA-F]{6}$/.test(t) ? `#${t.toLowerCase()}` : null;
 }
@@ -106,6 +106,7 @@ export function ColorField({
               >
                 {on && (
                   <svg
+                    aria-hidden="true"
                     viewBox="0 0 16 16"
                     className="size-4 fill-none stroke-panel-off"
                     strokeWidth="2.5"

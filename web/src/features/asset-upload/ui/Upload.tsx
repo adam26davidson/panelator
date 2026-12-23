@@ -4,7 +4,7 @@ import { Button, Dot, Message, SignedOutMessage, Track } from "@/shared/ui";
 import type { AssetUpload, UploadFailureEntry } from "../model/useAssetUpload";
 import { TYPES } from "../model/useAssetUpload";
 
-export const UPLOAD_HINT = "PNG, JPEG or GIF, up to 10 MB each.";
+const UPLOAD_HINT = "PNG, JPEG or GIF, up to 10 MB each.";
 
 /** `Upload images` (AC-5): a button that opens the browser's file chooser, and the rule beside it. */
 export function UploadControl({
