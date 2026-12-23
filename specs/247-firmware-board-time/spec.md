@@ -130,7 +130,7 @@ tests and for the device, calling no ESP-IDF function.
   allocates nothing, never recurses and reads nothing outside its buffer,
   and every other variant decodes as before.
 
-- AC-2. **Tested against the fixtures.** `firmware/scripts/gen_fixture_tables.py`
+- AC-2. Amended by [410-type-directed-firmware-fixtures](../410-type-directed-firmware-fixtures/spec.md) AC-2: time fixtures reach their table by schema and explicit message type rather than filename prefix. **Tested against the fixtures.** `firmware/scripts/gen_fixture_tables.py`
   no longer leaves out the index entries whose file name starts with
   `time-` (spec 233 AC-2): it turns each into a row of a table of `time`
   cases (the file, its bytes, accepted or not, the index's error, and for an

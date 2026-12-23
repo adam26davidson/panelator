@@ -175,7 +175,7 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   `BoardScreen::validate` together: a message the Rust side refuses is
   refused here.
 
-- AC-4. Amended by [376-firmware-assets](../376-firmware-assets/spec.md) AC-2: the host tests read the fixtures of the asset messages and of a hello with `assets` again, through the board's decoder and encoders. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-4: the host tests leave out the fixtures of the asset messages and of a hello with `assets` until `firmware-assets` builds their code. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-2: the host tests leave out the `widget-logs` and `widget-error` fixtures until `firmware-widget-storage-logs-and-overruns` writes their encoders. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-2: the host tests read the `time` fixtures again, through the board's decoder of `time`. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-2: the host tests leave out the `time` fixtures until `firmware-board-time` builds their decoder. **The decoder and the encoder are tested against the fixtures of
+- AC-4. Amended by [410-type-directed-firmware-fixtures](../410-type-directed-firmware-fixtures/spec.md) AC-2: fixture comparisons cover every applicable entry of firmware-supported schema/type pairs through positive type dispatch, with unsupported entries handled by its AC-3. Amended by [376-firmware-assets](../376-firmware-assets/spec.md) AC-2: the host tests read the fixtures of the asset messages and of a hello with `assets` again, through the board's decoder and encoders. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-4: the host tests leave out the fixtures of the asset messages and of a hello with `assets` until `firmware-assets` builds their code. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-2: the host tests leave out the `widget-logs` and `widget-error` fixtures until `firmware-widget-storage-logs-and-overruns` writes their encoders. Amended by [247-firmware-board-time](../247-firmware-board-time/spec.md) AC-2: the host tests read the `time` fixtures again, through the board's decoder of `time`. Amended by [233-backend-board-time](../233-backend-board-time/spec.md) AC-2: the host tests leave out the `time` fixtures until `firmware-board-time` builds their decoder. **The decoder and the encoder are tested against the fixtures of
   `schemas/`.** A generator under `firmware/scripts/` turns the index, every
   `.cbor` file it lists and the `.json` twin of every accepted relay message
   into C tables when the host tests are built; nothing from
@@ -474,6 +474,8 @@ ESP-IDF header and is built and tested by `firmware/scripts/check-host.sh`.
   partition and the screens directory.
 
 ## 4. Interfaces and files
+
+> Amended by [410-type-directed-firmware-fixtures](../410-type-directed-firmware-fixtures/spec.md) AC-2: a later firmware codec extends the positive type dispatcher, while new fixtures of an already supported type need no generator change.
 
 Sensitive paths this spec's implementation changes or adds (each listed in
 `agents/sensitive-paths.txt` by a glob):
