@@ -121,7 +121,7 @@ independent stage (spec 006 AC-26), each only when no limit blocks that
 model. A Claude model is never the session route, since it shares the
 window.
 
-- AC-1. **A deferred launch with a route runs on it.** Given a launch for
+- AC-1. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-6: under the utilisation measure the plan defers on a projection in points of utilisation, a week forecast full is routed as a weekly limit is, and the note's `defer` carries the projection's figures. **A deferred launch with a route runs on it.** Given a launch for
   which spec 289 AC-1 and AC-2 make the window plan defer
   (`window.spent_usd + in_flight + estimate > capacity`, the key not yet
   deferred in this window, planning on), whether its decided model is the
@@ -154,7 +154,7 @@ window.
   it off, a launch that a model limit blocks already waits before the plan
   is consulted.
 
-- AC-3. **Without a route the launch waits, and no longer than it must.**
+- AC-3. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-6: under the utilisation measure the wait goes to the reported reset of the window that deferred the launch, with scope `weekly` for the week, and the key is kept in the book's `claude_usage`. **Without a route the launch waits, and no longer than it must.**
   Given a launch the plan would defer that has no session route, then the
   decision is the `wait` of spec 289 AC-4, with the same `key`, `scope`,
   `reason` form and `defer` numbers, the `quota-defer` log line and exactly

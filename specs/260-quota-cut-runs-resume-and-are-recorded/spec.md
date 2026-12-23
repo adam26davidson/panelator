@@ -143,7 +143,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   minutes old is also removed at any update of the book, so a
   crash between the decision and the start does not hold the estimate for the
   window; an entry with `confirmed` is never pruned this way, whatever its age.
-- AC-2. Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-1: the comparison needs only one eligible sample and uses the lowest eligible capacity with the maximum-cost candidate and in-flight estimates of AC-2. **The comparison counts them.** Given the conditions of spec 013
+- AC-2. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-5: under the utilisation measure the in-flight estimates are multiplied by a rate and added to the reported utilisation, and the launch is deferred when that projection passes the full window or week. Amended by [289-window-plan-keeps-a-margin](../289-window-plan-keeps-a-margin/spec.md) AC-1: the comparison needs only one eligible sample and uses the lowest eligible capacity with the maximum-cost candidate and in-flight estimates of AC-2. **The comparison counts them.** Given the conditions of spec 013
   AC-8 for a deferral check (a strong-tier Claude stage, planning on, an
   estimate, at least two remaining samples, not yet deferred in this
   window), when the launch is decided, then the stage is deferred when
@@ -231,7 +231,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   source, stage, model }`, `run_id` the run's id, and `issue` the issue
   (for a chain run) or `agent` the agent's name (for a standing agent). The
   `quota-limit` log lines stay.
-- AC-9. **A deferred launch is an event.** Given a launch decision of kind
+- AC-9. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-8: a window deferral under the utilisation measure has scope `session` or `weekly` and carries `measure`, `window`, `since_usd`, `utilization`, `ahead`, `projection` and `report_at` in place of `spent` and `capacity`. **A deferred launch is an event.** Given a launch decision of kind
   `wait` (`planLaunch`, for a chain stage or a standing agent), when it is
   returned, then one `quota.deferred` event is recorded with payload
   `{ key, scope, resets_at, stage, model, cause }`, where `resets_at` is the
