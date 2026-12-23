@@ -851,3 +851,4 @@ changed through the backend's API.
     changes no product behaviour.
   after: firmware-installed-widgets, backend-self-host-marketplace-fetch, sdk-templates-and-guide
   class: class:product
+- `specs/392-screen-config-json-storage/spec.md` (issue #984)
