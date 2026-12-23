@@ -74,7 +74,7 @@ is not a reduction of the real-conflict budget.
   the cached coverage is insufficient, then the existing required review
   sequence runs, rather than manufacturing a security approval.
 
-- AC-2. **The rebase outcome, not the action's name, decides the route.**
+- AC-2. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-3: a draft refusal is repaired immediately instead of entering rebase recovery. **The rebase outcome, not the action's name, decides the route.**
   Given a not_mergeable result, when recovery runs the existing rebase/push
   operation, then the machine receives its actual outcome, including the
   head before and after and the origin/main SHA used. Given a clean rebase
@@ -91,7 +91,7 @@ is not a reduction of the real-conflict budget.
   treatment of a refused merge with no moving rebase; their real-conflict
   rules are unchanged.
 
-- AC-3. **An unchanged refusal waits for a changed observation.** Given the
+- AC-3. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-3: draft status is repaired without entering the unchanged-observation wait. **An unchanged refusal waits for a changed observation.** Given the
   head and origin/main remain unchanged after AC-2's non-moving recovery,
   when the chain resumes, then it polls GitHub and freshly fetched
   origin/main at most once per PENDING_WAIT_S (currently 60 seconds), returning
@@ -109,7 +109,7 @@ is not a reduction of the real-conflict budget.
   This is the replacement for spec 006 section 4's unconditional
   not-mergeable-to-verify loop on this non-moving path.
 
-- AC-4. **No-progress merge recovery has a small count bound and a time
+- AC-4. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-5: draft-only recovery bypasses these bounds and inability to make ready raises a capability question instead of a fix. **No-progress merge recovery has a small count bound and a time
   bound.** Given clean refusal recoveries do not move the same PR head,
   when the second such recovery occurs, then the chain escalates through
   the existing stuck-fix recovery ladder with the refusal details as input,
@@ -143,7 +143,7 @@ is not a reduction of the real-conflict budget.
   using old approvals. A return to a formerly approved SHA after observed
   movement does not resurrect invalidated evidence.
 
-- AC-6. **Each refusal is a raw event, not just history.** Given the merge
+- AC-6. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-6: the draft-message refusal event is retained at most once per PR and preemptive draft repair emits no refusal event. **Each refusal is a raw event, not just history.** Given the merge
   step refuses because GitHub reports mergeable false, or mergePullRequest
   returns merged false (including its handled HTTP refusal), when it takes
   the recovery path, then the scheduler records merge.refused through the
@@ -175,7 +175,7 @@ is not a reduction of the real-conflict budget.
   028 AC-5; the data comes from stored events, not new GitHub calls or claim
   history parsing.
 
-- AC-8. **Restart and regression coverage.** Given a claim is saved during
+- AC-8. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-4: a persisted draft-only refusal episode is repaired before its old rebase or poll deadline while other refusal episodes retain their restart behaviour. **Restart and regression coverage.** Given a claim is saved during
   completed review or an AC-3 wait, when it is loaded after restart, then
   its keyed approvals, refusal count, original running-time window and last
   retry observation round-trip, and the wait does not become an immediate
