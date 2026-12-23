@@ -120,7 +120,7 @@ a reason.
   *(agent's call: the two phrases rather than the whole sentence, so a
   reworded hint at its end does not bring the defect back)*
 
-- AC-3. **The limit covers every model on the subscription.** Given such a
+- AC-3. Amended by [381-openai-usage-read-through-codex](../381-openai-usage-read-through-codex/spec.md) AC-5 and AC-8: usable full-window Codex figures can record this limit without a run or give a failing run's limit a stated reset, and later figures can lift that reported limit without backoff. **The limit covers every model on the subscription.** Given such a
   run of `openai/gpt-6.3-astra` ends, then the book holds a limit with key
   `pi:openai` (the harness and the provider part of the model id), scope
   `unknown` and source `backoff`, with the reset of spec 013 AC-3: 15
