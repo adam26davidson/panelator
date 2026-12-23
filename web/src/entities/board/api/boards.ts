@@ -46,7 +46,7 @@ export function useClaimBoard() {
   });
 }
 
-/** Takes a board out of every cache: the list, the board, its screens, its applied screen and its timezone. */
+/** Takes a board out of every cache: the list, the board, its screens, its applied screen, its timezone and its reports. */
 function forget(client: QueryClient, id: string) {
   client.setQueryData<BoardList>(["boards"], (old) => (old ? { boards: old.boards.filter((b) => b.id !== id) } : old));
   for (const key of [
@@ -55,6 +55,7 @@ function forget(client: QueryClient, id: string) {
     ["screen", id],
     ["applied", id],
     ["timezone", id],
+    ["reports", id],
   ])
     client.removeQueries({ queryKey: key });
 }
