@@ -2001,7 +2001,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
           resume: { sessionId: refused.sessionId, harness: refused.usage.harness, model: refused.usage.model },
           replyPrompt: reviewRepairPrompt(refused.resultErrors, join(runDir(deps.paths, repairId), "result.json")),
           ...(prDiff === undefined ? {} : { keepPrDiffPath: join(runDir(deps.paths, refused.runId), "pr.diff") }),
-          priorityExempt: true, noFreshAfterLostSession: true, skipFindings: refused.resultParsed },
+          priorityExempt: true, noFreshAfterLostSession: true, skipFindings: refused.resultParsed && refused.findings.queued + refused.findings.rejected.length > 0 },
       );
       if ((rep.outcome === "timeout" || rep.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(repairId)).catch(() => {});
       if (rep.outcome === "ok") {
