@@ -1,5 +1,6 @@
 import { accumulateCompletion, addModelSpend, exceedsCapacity, reconstructEvidence, recordSessionHit, selectCapacity, type CapacityObservation, type EvidenceWindow, type WindowDrift } from "./capacity.ts";
 import { ServiceLog } from "../service/log.ts";
+import type { OpenAIUsageState } from './openai-usage.ts';
 import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Judgement } from "../adapters/types.ts";
@@ -34,6 +35,7 @@ export interface InFlight {
   confirmed?: true;
 }
 export interface Book {
+  openai_usage?: OpenAIUsageState;
   limits: Record<string, Limit>;
   /** Consecutive backoff hits per key (AC-3). */
   backoff: Record<string, number>;
