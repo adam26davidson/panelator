@@ -174,7 +174,9 @@ export type ChainEvent =
   | { type: "stage_ok"; stage: "plan"; result: PlanOutcome; head?: string }
   | { type: "stage_ok"; stage: "implement"; result: ImplementOutcome; scope?: ScopeResult; head?: string }
   /** Spec 060: `mainSha` is origin/main before the run; `outOfScope` the driver's judgement of a result's `out_of_scope` verdict. */
-  | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string } }
+  | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string };
+      /** Spec 389: the driver's check of a spec or design PR's description after a fix; absent on the issue track and for an escalation. */
+      body?: { ok: true } | { ok: false; reason: string } }
   /** `security`: this run was the security review; `sensitive`: the reviewed diff touches a sensitive path (C5). */
   /** `ownSpec` (spec 353 AC-2), set when the result has `spec_change`: the issue has a `Spec:` line and is not on the correction track. */
   | { type: "stage_ok"; stage: "review"; result: ReviewResult; security: boolean; sensitive?: boolean; ownSpec?: boolean }
@@ -209,6 +211,10 @@ export type ChainEvent =
   | { type: "refusal_poll"; head_sha: string; main_sha: string; mergeable_state: string; merged: boolean; at: string; downtime_ms?: number }
   /** Spec 024: before a conflict-pending fix runs, the driver found origin/main no longer conflicts with the head. Valid only in that fix. */
   | { type: "conflict_gone" }
+  /** Spec 387 AC-5: the PR could not be made ready for review; valid in stages verify and merge. `operation` names what was attempted, `failure` is the exact failure. */
+  | { type: "readiness_failed"; repository: string; pr: number; operation: string; failure: string }
+  /** Spec 387 AC-4: a persisted draft-only refusal episode is cleared (the PR is ready); valid in stage verify. */
+  | { type: "draft_cleared" }
   /** The PR head moved; valid in stages verify, review and merge (spec 352 AC-5), which go (back) to verify. */
   | { type: "head_moved"; head_sha: string }
   /** Spec 060 AC-8: the loop found the block's condition true on origin/main. */

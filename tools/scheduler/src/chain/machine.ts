@@ -662,6 +662,11 @@ function outOfScopeVerdict(
   return block(noted, { kind: "paths", paths: verdict.paths, main_sha: event.mainSha ?? "", source: "fix" }, verdict.cause);
 }
 
+/** Spec 389 AC-4: what a fix is told when the scheduler's check of a spec or design PR's description failed. */
+export function descriptionFixText(pr: number, reason: string): string {
+  return `The description of pull request #${pr} fails the scheduler's check: ${reason}. Edit the description to correct this, also when this run makes no commit, and change no file for this item. The description of a spec or design pull request holds no closing keyword (\`close\`, \`fix\`, \`resolve\` and their other forms) directly before an issue reference, because GitHub would close that issue when this pull request merges; reword such a sentence so that the keyword no longer stands before the reference.`;
+}
+
 /** Spec 353 AC-6: what a fix that applies an owed spec change is told; the driver adds it to the other fix inputs. */
 export function specChangeFixText(owed: NonNullable<ChainState["specChange"]>): string {
   return `The spec of this issue was revised to answer the objection below; the revision is merged and the plan updated for it. Bring pull request #${owed.pr} to both the revised spec and the plan. Undo a change to a file the plan no longer lists. When the head already meets both, change nothing and return it.\n\n${owed.objection}`;
@@ -721,7 +726,11 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (event.result.escalation) return ask(state, event.stage, event.result.escalation, event.head);
       const result = event.result as ImplementResult | { head_sha: string; out_of_scope?: { cause: string; paths: string[] } };
       if (event.stage === "fix" && state.conflictPending && result.head_sha === state.pr?.head_sha) return conflictUnresolved(state, result.head_sha);
-      if (event.stage === "fix" && "out_of_scope" in result && result.out_of_scope !== undefined) {
+      const badBody = event.stage === "fix" && event.body && !event.body.ok ? event.body.reason : null;
+      if (badBody !== null && "out_of_scope" in result && result.out_of_scope !== undefined) {
+        // Spec 389 AC-3: the verdict is not honoured while the description fails; honouring it would block with no fix result left to check.
+        state = note(state, "out_of_scope ignored: the pull request's description fails its check");
+      } else if (event.stage === "fix" && "out_of_scope" in result && result.out_of_scope !== undefined) {
         const verdict = outOfScopeVerdict(state, event, result.head_sha, result.out_of_scope);
         if ("actions" in verdict) return verdict;
         state = note(state, verdict.note);
@@ -747,12 +756,16 @@ function stageOk(state: ChainState, event: StageOk): Step {
         checkRerun: headUnchanged ? state.checkRerun : null, unchangedWithoutVerdict: unverdicted,
         ...(owed?.planned ? { specChange: null } : {}),
       };
+      const bodyText = badBody !== null && pr ? descriptionFixText(pr.number, badBody) : null;
+      const described = badBody !== null && pr ? note(done, `fix: the description of PR #${pr.number} fails its check: ${badBody}`) : done;
       if (!scope.ok) {
         const text = `Diff touches files outside the plan's file scope:\n${violationList(scope.violations)}`;
-        const noted = note(done, text);
-        if (state.scopeViolations >= 1) return escalate(noted, event.stage, "scope violated a second time", text);
-        return toFix(noted, text, { scopeViolations: 1 });
+        const noted = note(described, text);
+        const input = bodyText === null ? text : `${text}\n\n${bodyText}`;
+        if (state.scopeViolations >= 1) return escalate(noted, event.stage, "scope violated a second time", input);
+        return toFix(noted, input, { scopeViolations: 1 });
       }
+      if (bodyText !== null) return toFix(described, bodyText);
       if (owed && !owed.planned) return run({ ...done, pendingFixInput: null }, "plan");
       return { state: { ...done, stage: "verify", pendingFixInput: null }, actions: [{ type: "verify" }] };
     }
@@ -1003,6 +1016,34 @@ function neverReported(pr: number, names: string): Question {
     ],
     recommendation: "fixed, re-check, once the cause outside the repository is fixed",
   };
+}
+
+/** Spec 387 AC-3: GitHub's draft refusal, ignoring case, whitespace and terminal punctuation; a message that merely contains "draft" does not match. */
+export function isDraftRefusal(message: string | null | undefined): boolean {
+  return (message ?? "").trim().replace(/\s+/g, " ").replace(/[.!\s]+$/, "").toLowerCase() === "pull request is still a draft";
+}
+
+/** Spec 387 AC-5: the capability question a readiness failure raises; its options are actions the maintainer has done. */
+function readinessQuestion(e: Extract<ChainEvent, { type: "readiness_failed" }>): Question {
+  return {
+    kind: "capability",
+    question: `PR #${e.pr} in ${e.repository} is a draft and the scheduler could not mark it ready for review. Attempted: ${e.operation}. Failure: ${e.failure}`,
+    options: [
+      { label: "PR marked ready", cost: `you mark PR #${e.pr} ready for review in ${e.repository}; verify then rechecks it and every gate` },
+      { label: "App can mark it ready again", cost: `you restore the App's ability to mark a pull request ready for review in ${e.repository}; verify retries` },
+    ],
+    recommendation: "PR marked ready, the quickest way to carry on",
+  };
+}
+
+function readinessFailed(state: ChainState, e: Extract<ChainEvent, { type: "readiness_failed" }>): Step {
+  const noted = note({ ...state, refusal: null, approvals: null }, `PR #${e.pr} is a draft and could not be made ready: ${e.operation}: ${e.failure}`);
+  return run(noted, "question-check", {}, { question: readinessQuestion(e), askingStage: "verify", askingAttempt: null, pendingSince: null });
+}
+
+function draftCleared(state: ChainState): Step {
+  const s = note({ ...state, refusal: null, approvals: null, pendingSince: null }, "the PR was a draft and is ready for review; the draft-only refusal episode is cleared and verify runs again");
+  return { state: s, actions: [{ type: "verify" }] };
 }
 
 function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
@@ -1418,6 +1459,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       break;
     case "verify":
       if (event.type === "checks") return verifyChecks(state, event, bounds);
+      if (event.type === "readiness_failed") return readinessFailed(state, event);
+      if (event.type === "draft_cleared") return draftCleared(state);
       // Spec 352 AC-5: synchronization saw another head; it is bound, and verified, before anything else.
       if (event.type === "head_moved") return headMoved(state, event.head_sha);
       if (event.type === "refusal_rebased" && state.refusal?.phase === "recovering") return refusalRebased(state, event);
@@ -1436,6 +1479,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         return notMergeable(state, event);
       }
       if (event.type === "head_moved") return headMoved(state, event.head_sha);
+      if (event.type === "readiness_failed") return readinessFailed(state, event);
       break;
     case "paused":
       if (event.type === "answered") return answered(state, event);

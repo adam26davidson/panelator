@@ -2,6 +2,7 @@
 """The canonical form of gen_tables.py, against the suite's vectors when they exist (spec 128 AC-9)."""
 import hashlib
 import json
+import re
 import os
 import subprocess
 import sys
@@ -107,7 +108,7 @@ class Depth(unittest.TestCase):
                     handle.write(b"x")
                 with open(os.path.join(tmp, "deep.json"), "w", encoding="utf-8") as handle:
                     handle.write(scene_text("{}", '{"a":%s,"a":1}' % nested("arrays", depth)))
-                names = ["spike-clock", "spike-scroll", "spike-image", "clock", "conf-text", "conf-motion"]
+                names = ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"]
                 args = [sys.executable, "-B", os.path.join(here, "gen_tables.py"), "--conformance", root,
                         "--scenes", tmp, "--live", "deep", "--out", os.path.join(tmp, "t.c")]
                 args += [a for n in names for a in ("--module", f"{n}={wasm}")]
@@ -160,7 +161,7 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            names = ["spike-clock", "spike-scroll", "spike-image", "clock", "conf-text", "conf-motion"]
+            names = ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"]
             modules = [a for n in names for a in ("--module", f"{n}={aot}")]
             for n in names:
                 with open(os.path.join(tmp, f"{n}.wasm"), "wb") as handle:
@@ -184,7 +185,7 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "conf-text", "conf-motion"] for a in ("--module", f"{n}={wasm}")]
+            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"] for a in ("--module", f"{n}={wasm}")]
             subprocess.run(args + modules + ["--widget", f"clock={manifest}"], check=True)
             with open(out, encoding="utf-8") as handle:
                 text = handle.read()
@@ -193,6 +194,38 @@ class Directories(unittest.TestCase):
             self.assertIn('"clock-zones"', text)
             refused = subprocess.run(args + modules + ["--widget", f"nothing={manifest}"], capture_output=True)
             self.assertNotEqual(refused.returncode, 0)
+
+    def test_two_widget_arguments_give_two_rows(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        root = os.path.join(here, "..", "..", "sdk", "conformance")
+        manifests = {n: os.path.join(here, "..", "..", "widgets", n, "manifest.json") for n in ("clock", "image")}
+        with tempfile.TemporaryDirectory() as tmp:
+            # Modules of different lengths, so that a row tied to the wrong module fails.
+            lengths = {"spike-clock": 1, "spike-scroll": 2, "spike-image": 3, "clock": 11, "image": 22}
+            modules = []
+            for name, length in lengths.items():
+                path = os.path.join(tmp, f"{name}.wasm")
+                with open(path, "wb") as handle:
+                    handle.write(b"x" * length)
+                modules += ["--module", f"{name}={path}"]
+            out = os.path.join(tmp, "t.c")
+            args = [sys.executable, "-B", os.path.join(here, "gen_tables.py"), "--conformance", root,
+                    "--live", "spike", "--out", out]
+            subprocess.run(args + modules + [a for n in ("clock", "image") for a in ("--widget", f"{n}={manifests[n]}")],
+                           check=True)
+            with open(out, encoding="utf-8") as handle:
+                text = handle.read()
+            for name in ("clock", "image"):
+                with open(manifests[name], encoding="utf-8") as handle:
+                    data = json.load(handle)
+                row = re.search(
+                    r'\{"%s", "%s", "%s", "%s", (k_module_\d+), (\d+)U\}' % (
+                        data["namespace"], data["name"], data["version"], name), text)
+                self.assertIsNotNone(row, name)
+                self.assertEqual(int(row.group(2)), lengths[name], name)
+            self.assertIn("pn_builtin_count = 2U", text)
+            self.assertIn('"image-default"', text)
+            self.assertIn('"image-minimum"', text)
 
     def test_test_widget_row_only_with_the_option(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "conformance")
@@ -203,7 +236,7 @@ class Directories(unittest.TestCase):
             out = os.path.join(tmp, "t.c")
             args = [sys.executable, "-B", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gen_tables.py"),
                     "--conformance", root, "--live", "spike", "--out", out]
-            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "conf-text", "conf-motion"] for a in ("--module", f"{n}={wasm}")]
+            modules = [a for n in ["spike-clock", "spike-scroll", "spike-image", "clock", "image", "conf-text", "conf-motion"] for a in ("--module", f"{n}={wasm}")]
             subprocess.run(args + modules, check=True)
             with open(out, encoding="utf-8") as handle:
                 self.assertNotIn("panelator-test", handle.read())

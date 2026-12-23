@@ -1,6 +1,6 @@
 import type { Octokit } from "octokit";
 import type { IssueData, LabelEvent } from "../types.ts";
-import type { CheckRun, CheckSummary, HilCheckRun, WorkflowRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest, CommitPullRequest } from "./types.ts";
+import type { CheckRun, CheckSummary, HilCheckRun, WorkflowRun, Release, IssueComment, CommentAsItStands, IssueState, PullRequestInfo, ClosedPullRequest, CommitPullRequest, MarkReadyResult } from "./types.ts";
 import { cleanJobLog } from "./job-log.ts";
 
 type Rec = Record<string, unknown>;
@@ -248,7 +248,7 @@ export class GitHubClient {
 
   async pullRequest(n: number): Promise<PullRequestInfo> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { ...this.base, pull_number: n });
-    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null };
+    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null, draft: Boolean(data.draft), node_id: String(data.node_id ?? "") };
   }
 
   /** Spec 253 AC-5: one page of the PRs closed into `base`, most recently updated first. */
@@ -396,6 +396,29 @@ export class GitHubClient {
     } catch (e) {
       const err = e as { status?: number; message?: string; response?: { data?: { message?: string } } };
       if (err.status === 405 || err.status === 409 || err.status === 422) return { merged: false, message: err.response?.data?.message ?? err.message ?? `HTTP ${err.status}` };
+      throw e;
+    }
+  }
+
+  /**
+   * Spec 387 AC-2, AC-3: mark a pull request ready for review by its GraphQL node id (never built from a number).
+   * Ready only when the mutation's own result says `isDraft === false`; a denial, GraphQL error or other result is a
+   * failure with the exact message; a network error or 5xx is thrown.
+   */
+  async markPullRequestReady(nodeId: string): Promise<MarkReadyResult> {
+    if (!nodeId) return { ready: false, failure: "the pull request has no GraphQL node id" };
+    try {
+      const g = (await this.octokit.graphql(
+        "mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{number isDraft}}}",
+        { id: nodeId, request: { retries: 0 } },
+      )) as { markPullRequestReadyForReview?: { pullRequest?: { isDraft?: boolean } | null } | null };
+      const pr = g.markPullRequestReadyForReview?.pullRequest;
+      if (pr && pr.isDraft === false) return { ready: true };
+      return { ready: false, failure: pr ? "the pull request is still a draft after the mutation" : "the mutation returned no pull request" };
+    } catch (e) {
+      const err = e as { status?: number; message?: string; errors?: { message?: string }[]; name?: string };
+      if (Array.isArray(err.errors) && err.errors.length) return { ready: false, failure: err.errors.map((x) => String(x.message ?? "")).join("; ") || String(err.message ?? "GraphQL error") };
+      if (err.status === 401 || err.status === 403 || err.status === 404 || err.status === 422) return { ready: false, failure: String(err.message ?? `HTTP ${err.status}`) };
       throw e;
     }
   }

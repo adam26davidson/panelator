@@ -62,7 +62,7 @@ target.write_text(text)
   endif()
   set(module_args "")
   set(module_files "")
-  foreach(m spike-clock spike-scroll spike-image clock overrun conf-text conf-motion text-cost)
+  foreach(m spike-clock spike-scroll spike-image clock image overrun conf-text conf-motion text-cost)
     if(NOT EXISTS "${modules}/${m}.${ext}")
       message(FATAL_ERROR "${modules}/${m}.${ext} is missing: build with firmware/scripts/build.sh")
     endif()
@@ -77,8 +77,11 @@ target.write_text(text)
   add_custom_command(OUTPUT "${tables}"
     COMMAND ${python} "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" --conformance "${root}/sdk/conformance"
             --scenes "${root}/firmware/scenes" --wasm-dir "${root}/target/firmware/modules"
-            --widget "clock=${root}/widgets/clock/manifest.json" --live "${CONFIG_PANELATOR_LIVE_SCENE}" ${test_widget} --out "${tables}" ${module_args}
+            --widget "clock=${root}/widgets/clock/manifest.json" --widget "image=${root}/widgets/image/manifest.json" --live "${CONFIG_PANELATOR_LIVE_SCENE}" ${test_widget} --out "${tables}" ${module_args}
     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" ${module_files} ${scene_files}
             "${root}/sdk/conformance/assets/spike-image.rgb" "${root}/widgets/clock/manifest.json"
+            "${root}/widgets/image/manifest.json" "${root}/sdk/conformance/assets/image-still-64x32.rgb"
+            "${root}/sdk/conformance/assets/image-gif-64x32.rgb" "${root}/sdk/conformance/assets/image-still-8x8.rgb"
+            "${root}/sdk/conformance/assets/image-gif-8x8.rgb"
     VERBATIM)
 endif()

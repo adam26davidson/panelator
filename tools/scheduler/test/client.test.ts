@@ -206,9 +206,44 @@ describe("pull requests, checks, merge (AC-14)", () => {
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: pr }) },
       { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => ({ body: { merged: true, message: "Pull Request successfully merged", sha: "m" } }) },
     ]);
-    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open", author: "panelator-pipeline[bot]", merged_by: null });
+    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open", author: "panelator-pipeline[bot]", merged_by: null, draft: false, node_id: "" });
     expect(await c.mergePullRequest(9, "a".repeat(40))).toEqual({ merged: true, message: "Pull Request successfully merged" });
     expect(gh.calls.find((x) => x.method === "PUT")?.body).toEqual({ merge_method: "squash", sha: "a".repeat(40) });
+  });
+  it("maps the draft flag and node id (spec 387)", async () => {
+    const { c } = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { ...pr, draft: true, node_id: "PR_node" } }) }]);
+    expect(await c.pullRequest(9)).toMatchObject({ draft: true, node_id: "PR_node" });
+  });
+  describe("markPullRequestReady (spec 387)", () => {
+    const gql = (reply: () => { status?: number; body: unknown }): Route => ({ method: "POST", path: /^\/graphql$/, reply });
+    it("sends the mutation with the node id and confirms from its result", async () => {
+      const { c, gh } = client([gql(() => ({ body: { data: { markPullRequestReadyForReview: { pullRequest: { number: 9, isDraft: false } } } } }))]);
+      expect(await c.markPullRequestReady("PR_node")).toEqual({ ready: true });
+      const body = gh.calls.find((x) => x.url === "/graphql")?.body as { query: string; variables: Record<string, unknown> };
+      expect(body.query).toContain("markPullRequestReadyForReview");
+      expect(body.variables.id).toBe("PR_node");
+    });
+    it("refuses an empty node id without a request", async () => {
+      const { c, gh } = client([]);
+      expect(await c.markPullRequestReady("")).toMatchObject({ ready: false });
+      expect(gh.calls).toHaveLength(0);
+    });
+    it("is a failure when the result still says draft", async () => {
+      const { c } = client([gql(() => ({ body: { data: { markPullRequestReadyForReview: { pullRequest: { number: 9, isDraft: true } } } } }))]);
+      expect(await c.markPullRequestReady("n")).toMatchObject({ ready: false });
+    });
+    it("is a failure with the exact message on GraphQL errors", async () => {
+      const { c } = client([gql(() => ({ body: { data: null, errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }] } }))]);
+      expect(await c.markPullRequestReady("n")).toEqual({ ready: false, failure: expect.stringContaining("Resource not accessible by integration") });
+    });
+    it("is a failure on a denied HTTP status", async () => {
+      const { c } = client([gql(() => ({ status: 403, body: { message: "denied" } }))]);
+      expect(await c.markPullRequestReady("n")).toMatchObject({ ready: false });
+    });
+    it("throws on a 5xx", async () => {
+      const { c } = client([gql(() => ({ status: 502, body: { message: "bad gateway" } }))]);
+      await expect(c.markPullRequestReady("n")).rejects.toThrow();
+    });
   });
   it("returns merged:false with the message on a 405", async () => {
     const { c } = client([{ method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => ({ status: 405, body: { message: "Pull Request is not mergeable" } }) }]);

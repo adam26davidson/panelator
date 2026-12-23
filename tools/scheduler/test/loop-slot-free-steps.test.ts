@@ -35,7 +35,9 @@ async function world(slots: number, opts: { extra?: Route[]; listed?: unknown[] 
   const log = grantLog();
   // like the driver, the stub asks before its first step, which is how a pending restart learns that a writer is running
   const drive: Drive = async (d, claim, isStopping) => (isStopping(claim) ? claim : log.drive!(d, claim, isStopping));
-  const h = await setup([checkRuns, ...(opts.extra ?? []), ...routes(opts.listed ?? [])], slots, drive);
+  // Spec 387 AC-2: a green verify reads its PR once; any PR here is open and not a draft, after a test's own routes.
+  const prRead: Route = { method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)$/, reply: (m) => ({ body: { number: Number(m[1]), head: { ref: `issue-${m[1]}`, sha: "0".repeat(40) }, base: { ref: "main" }, state: "open", merged: false, draft: false, mergeable: true, mergeable_state: "clean", html_url: "u", body: "", user: { login: "x" } } }) };
+  const h = await setup([checkRuns, ...(opts.extra ?? []), prRead, ...routes(opts.listed ?? [])], slots, drive);
   h.deps.cfg.required_checks = ["test"];
   // a network failure of one head's check read, thrown past Octokit's own retries
   const read = h.deps.gh.checks.bind(h.deps.gh);

@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-SCENES = ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones", "conf-fonts", "conf-scroll", "conf-fade"]
+SCENES = ["spike-clock", "spike-scroll", "spike-image", "spike", "clock-default", "clock-formats", "clock-minimum", "clock-zones", "image-default", "image-minimum", "conf-fonts", "conf-scroll", "conf-fade"]
 LIMIT = 2**53
 # The most objects and arrays on a path from a config's root object, the root included (docs/widget-abi.md, "Config").
 MAX_DEPTH = 64

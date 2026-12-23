@@ -1,0 +1,17 @@
+{
+  "abi": "0.1",
+  "panel": { "width": 32, "height": 8 },
+  "start_unix_ms": 1798757998000,
+  "utc_offset_s": 3600,
+  "ticks": [0, 2, 4, 6],
+  "assets": [
+    { "name": "image-still-8x8-stretch", "file": "image-still-8x8.rgb", "width": 8, "height": 8, "frames": 1 },
+    { "name": "image-gif-8x8-contain", "file": "image-gif-8x8.rgb", "width": 8, "height": 8, "frames": 5 }
+  ],
+  "placements": [
+    { "module": "image", "x": 0, "y": 0, "width": 8, "height": 8, "z": 0, "opacity": 255, "config": {"image": {"name": "image-still-8x8-stretch", "width": 8, "height": 8, "frames": 1, "delays_ms": []}}, "seed": 1 },
+    { "module": "image", "x": 8, "y": 0, "width": 8, "height": 8, "z": 0, "opacity": 255, "config": {"image": {"name": "image-gif-8x8-contain", "width": 8, "height": 8, "frames": 5, "delays_ms": [20]}}, "seed": 2 },
+    { "module": "image", "x": 16, "y": 0, "width": 8, "height": 8, "z": 0, "opacity": 255, "config": {}, "seed": 3 },
+    { "module": "image", "x": 24, "y": 0, "width": 8, "height": 8, "z": 0, "opacity": 255, "config": {"image": {"name": "image-missing-8x8-contain", "width": 8, "height": 8, "frames": 1, "delays_ms": []}}, "seed": 4 }
+  ]
+}

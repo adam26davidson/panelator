@@ -1,0 +1,21 @@
+[package]
+name = "image-widget"
+description = "The built-in image widget: a still or a gif from the asset library (widget ABI 0.1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "image_widget"
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+panelator-widget = { path = "../../sdk/rust/panelator-widget", version = "0.1.0" }
+
+[dev-dependencies]
+serde_json = "1"

@@ -45,6 +45,7 @@ import { archiveLedger, writeLedger } from "../state/ledger.ts";
 import { classifyWork } from '../shortlist/rank.ts';
 import { appendMerge, recordMergeEvent } from "../state/merges.ts";
 import { record } from "../events/store.ts";
+import { openIndex } from "../events/index.ts";
 import { recordChecks } from "../events/ci.ts";
 import { workflowRunId } from "../standing/events.ts";
 import { boardGate, hilRunToRepeat, type HilRerun } from "../firmware/gate.ts";
@@ -63,7 +64,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
+import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replySuffix, replyToRead } from "./reply-as-it-stands.ts";
@@ -158,6 +159,17 @@ export const CHARTER_REVERT_LINE = `Revert every change this PR makes to ${ROOT}
 export const DESIGN_VIEWPORTS = "mobile 390x844, tablet 820x1180, desktop 1440x900 CSS px at device scale 2";
 /** AC-21: a spec PR body must not close any issue, by number, by owner/repo#N or by URL (D8). */
 export const CLOSING_KEYWORD = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+(#\d+|[\w.-]+\/[\w.-]+#\d+|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/i;
+
+/** Spec 389 AC-1: the rules a spec or design PR's body must pass, in order; each failure has a stage-failure reason and a fix-input sentence. */
+export function prBodyFailures(track: "spec" | "design", issue: number, body: string): { reason: string; sentence: string }[] {
+  const out: { reason: string; sentence: string }[] = [];
+  if (track === "design" && !body.startsWith(`Refs #${issue}`)) {
+    out.push({ reason: `result: invalid: design PR body does not start with Refs #${issue}`, sentence: `it does not start with \`Refs #${issue}\`` });
+  }
+  const match = CLOSING_KEYWORD.exec(body);
+  if (match) out.push({ reason: `result: ${track} PR body closes an issue`, sentence: `it holds a closing keyword before an issue reference: \`${match[0].replace(/\s+/g, " ")}\`` });
+  return out;
+}
 const DECISIONS = "docs/decisions/";
 const CITED = /question #(\d+)/g;
 const MARKED = /\(maintainer answer, question #(\d+)\)/g;
@@ -1950,7 +1962,8 @@ async function codeEvent(
   }
   const r = result as ImplementResult | { head_sha: string; spec_path?: string };
   const prNumber = stage === "implement" ? (r as ImplementResult).pr_number : state.pr?.number;
-  if (prNumber === undefined || !(await prBound(deps, claim, { prNumber, branch: branchOf(state) }, r.head_sha))) {
+  const bound = prNumber === undefined ? null : await prBound(deps, claim, { prNumber, branch: branchOf(state) }, r.head_sha);
+  if (prNumber === undefined || !bound) {
     // Spec 171: the fix's PR is the claim's bound one, never a stray.
     if (stage === "implement" && prNumber !== undefined) await dropStrayPr(deps, claim, prNumber);
     return { type: "stage_failed", stage, reason: "result: pr mismatch" };
@@ -1988,9 +2001,15 @@ async function codeEvent(
     await moveSpecLine(deps, claim, issueBody, linePath!, movedTo);
     issueBody = withSpecPath(issueBody, movedTo);
   }
+  // Spec 389 AC-2: a spec or design PR's description is checked after every fix, on the body `prBound` already read.
+  let body: { ok: true } | { ok: false; reason: string } | undefined;
+  if (state.track === "spec" || state.track === "design") {
+    const failures = prBodyFailures(state.track, claim.issue, bound.body);
+    body = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };
+  }
   const verdict = "out_of_scope" in fix ? fix.out_of_scope : undefined;
-  if (!verdict) return { type: "stage_ok", stage, result: fix, scope };
-  return { type: "stage_ok", stage, result: fix, scope, mainSha: mainSha ?? (await originMain(deps)), outOfScope: await judgeOutOfScope(deps, claim, issueBody, r.head_sha, verdict.paths) };
+  if (!verdict) return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}) };
+  return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}), mainSha: mainSha ?? (await originMain(deps)), outOfScope: await judgeOutOfScope(deps, claim, issueBody, r.head_sha, verdict.paths) };
 }
 
 /** Main's head, or the merge base of `checked` and it when the fix's rebase moved the head off `checked`; main's head when that base cannot be read. */
@@ -2045,7 +2064,8 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
     if (r.pr_number !== undefined) await dropStrayPr(deps, claim, r.pr_number);
     return failed("result: pr mismatch");
   }
-  if (CLOSING_KEYWORD.test(pr.body)) return failed("result: spec PR body closes an issue");
+  const bodyFailure = prBodyFailures("spec", claim.issue, pr.body)[0];
+  if (bodyFailure) return failed(bodyFailure.reason);
   if (issueSpec === null) {
     const number = Number(/^specs\/(\d{3})-/.exec(specPath)?.[1]);
     if (number !== state.reserved.spec) return failed(`result: spec number ${fmtSpec(number)} is not the reserved ${state.reserved.spec === null ? "(none)" : fmtSpec(state.reserved.spec)}`);
@@ -2084,8 +2104,8 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
     if (r.pr_number !== undefined) await dropStrayPr(deps, claim, r.pr_number);
     return failed("result: pr mismatch");
   }
-  if (!pr.body.startsWith(`Refs #${claim.issue}`)) return failed(`result: invalid: design PR body does not start with Refs #${claim.issue}`);
-  if (CLOSING_KEYWORD.test(pr.body)) return failed("result: design PR body closes an issue");
+  const bodyFailure = prBodyFailures("design", claim.issue, pr.body)[0];
+  if (bodyFailure) return failed(bodyFailure.reason);
   const scope = designScopeGate(await diffFilesAgainstBase(claim.worktree), specPath);
   return { type: "stage_ok", stage: "design", result: r, scope };
 }
@@ -2162,7 +2182,13 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     // Spec 097 AC-1: a required check with no run may be a PR GitHub runs no workflow on, one that conflicts with main.
     // Only then is the PR read; `mergeable: null` (still computing) is not a conflict.
     const noRun = required.length ? required.some((n) => !summary.runs.some((r) => r.name === n)) : summary.runs.length === 0;
-    const conflicts = noRun && (await deps.gh.pullRequest(pr.number)).mergeable === false;
+    const prRead = noRun ? await deps.gh.pullRequest(pr.number) : null;
+    const conflicts = prRead?.mergeable === false;
+    // Spec 387 AC-2: the one read also tells whether the PR is a draft; a draft is made ready before the wait or the rebase.
+    if (prRead) {
+      const notReady = await repairDraft(deps, claim, prRead);
+      if (notReady) return notReady;
+    }
     if (conflicts) deps.log({ kind: "verify-not-mergeable", issue: claim.issue, pr: pr.number, sha: pr.head_sha });
     // Spec 100 AC-7: the downtime inside the pending window, so the six-hour bound counts running time only.
     const at = deps.now();
@@ -2172,7 +2198,44 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const refusal_downtime_ms = began ? deps.host?.downtimeMs(began, at.getTime()) ?? 0 : undefined;
     return { type: "checks", status: "pending", sensitive, at: at.toISOString(), pending, downtime_ms, refusal_downtime_ms, ...(conflicts ? { conflicts } : {}) };
   }
+  // Spec 387 AC-2: a draft PR is made ready here, before a review or a merge is chosen.
+  const notReady = await repairDraft(deps, claim, await deps.gh.pullRequest(pr.number));
+  if (notReady) return notReady;
   return { type: "checks", status: "green", sensitive, at: deps.now().toISOString() };
+}
+
+const READY_OP = "markPullRequestReadyForReview";
+
+/**
+ * Spec 387 AC-2, AC-3: marks the claim's own PR ready for review when `info` (just read) says it is an open draft with
+ * the expected base and head branch. Null when it is ready (or needs nothing); the readiness failure event otherwise.
+ * Never looks at another PR.
+ */
+async function repairDraft(deps: DriverDeps, claim: Claim, info: PullRequestInfo): Promise<ChainEvent | null> {
+  const bound = claim.state.pr;
+  if (!bound || info.number !== bound.number || info.merged || info.state !== "open" || !info.draft) return null;
+  if (info.base_ref !== "main" || info.head_ref !== branchOf(claim.state)) return null;
+  const result = await deps.gh.markPullRequestReady(info.node_id);
+  deps.log({ kind: "pr-ready-for-review", issue: claim.issue, pr: info.number, operation: READY_OP, outcome: result.ready ? "ready" : "failed", ...(result.ready ? {} : { failure: result.failure }) });
+  return result.ready ? null : readinessFailed(deps, info.number, READY_OP, result.failure);
+}
+
+function readinessFailed(deps: DriverDeps, pr: number, operation: string, failure: string): ChainEvent {
+  return { type: "readiness_failed", repository: deps.cfg.repo, pr, operation, failure };
+}
+
+/** Spec 387 AC-6: whether the event store already holds a draft-message `merge.refused` event for this PR. Reads recorded evidence only. */
+function draftRefusalRecorded(deps: DriverDeps, issue: number, pr: number): boolean {
+  const db = openIndex(deps.paths, { readOnly: true });
+  try {
+    const rows = db.prepare("SELECT payload FROM events WHERE kind = 'merge.refused' AND issue = ?").all(issue) as { payload: string }[];
+    return rows.some((r) => {
+      const p = JSON.parse(r.payload) as { pr?: number; message?: string | null };
+      return p.pr === pr && isDraftRefusal(p.message);
+    });
+  } finally {
+    db.close();
+  }
 }
 
 /** AC-4: after a spec PR merges, spec-present (with the parent checks) and the UI-design gate run again on origin/main. */
@@ -2207,8 +2270,7 @@ export async function issueMergeClass(deps: Pick<DriverDeps, "gh" | "cfg" | "rep
 }
 const mergeClass = (deps: DriverDeps, claim: Claim) => issueMergeClass(deps, claim.issue);
 
-/** Spec 352 AC-6: records a refused merge, with a fresh origin/main, before the recovery runs. `message` is null without a PUT. */
-async function refused(deps: DriverDeps, claim: Claim, info: PullRequestInfo, message: string | null): Promise<ChainEvent> {
+async function recordRefusal(deps: DriverDeps, claim: Claim, info: PullRequestInfo, message: string | null): Promise<string> {
   const pr = claim.state.pr!;
   await deps.fetchOrigin();
   const main_sha = await originMain(deps);
@@ -2216,6 +2278,12 @@ async function refused(deps: DriverDeps, claim: Claim, info: PullRequestInfo, me
     pr: pr.number, head_sha: pr.head_sha, main_sha, mergeable: info.mergeable, mergeable_state: info.mergeable_state,
     message, source: message === null ? "precheck" : "merge_api",
   }, { issue: claim.issue });
+  return main_sha;
+}
+
+/** Spec 352 AC-6: records a refused merge, with a fresh origin/main, before the recovery runs. `message` is null without a PUT. */
+async function refused(deps: DriverDeps, claim: Claim, info: PullRequestInfo, message: string | null): Promise<ChainEvent> {
+  const main_sha = await recordRefusal(deps, claim, info, message);
   return { type: "merge_result", status: "not_mergeable", detail: message ?? info.mergeable_state, main_sha, mergeable_state: info.mergeable_state };
 }
 
@@ -2239,17 +2307,65 @@ async function refusalEvent(deps: DriverDeps, claim: Claim, refusal: Refusal): P
   };
 }
 
+/**
+ * Spec 387 AC-4: the step of a claim resumed inside a spec-352 refusal episode whose reason is the draft message. Null when
+ * the PR is merged (the episode's own handling then applies); otherwise a moved head, the readiness failure, or the
+ * cleared episode. No rebase, no poll, no use of `next_poll_at` or the ceiling.
+ */
+async function draftEpisodeEvent(deps: DriverDeps, claim: Claim, refusal: Refusal): Promise<ChainEvent | null> {
+  const info = await deps.gh.pullRequest(refusal.pr);
+  if (info.merged) return null;
+  if (info.head_sha !== refusal.head_sha) return { type: "head_moved", head_sha: info.head_sha };
+  const notReady = await repairDraft(deps, claim, info);
+  return notReady ?? { type: "draft_cleared" };
+}
+
 async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`merge without a PR (issue ${claim.issue})`);
-  const info = await deps.gh.pullRequest(pr.number);
+  let info = await deps.gh.pullRequest(pr.number);
   // Already merged (a crash between the merge PUT and writeClaim): record it and finish without merging again.
   if (!info.merged) {
     // C2: merge only the commit that verify and review ran on; a moved head goes back to verify.
     if (info.head_sha !== pr.head_sha) return { type: "head_moved", head_sha: info.head_sha };
-    if (info.mergeable === false) return refused(deps, claim, info, null);
-    const r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
-    if (!r.merged) return refused(deps, claim, info, r.message);
+    // Spec 387 AC-3: at most one readiness repair, and one merge request after it, in this invocation.
+    const repaired = { done: false };
+    // After a repair the PR is read afresh: merged, moved or still draft are told apart before any request (AC-4).
+    const afterRepair = async (): Promise<ChainEvent | null> => {
+      repaired.done = true;
+      info = await deps.gh.pullRequest(pr.number);
+      if (info.merged) return null;
+      if (info.head_sha !== pr.head_sha) return { type: "head_moved", head_sha: info.head_sha };
+      if (info.draft) return readinessFailed(deps, pr.number, READY_OP, "the pull request is still a draft after it was marked ready");
+      return null;
+    };
+    if (info.draft) {
+      const notReady = await repairDraft(deps, claim, info);
+      if (notReady) return notReady;
+      const stop = await afterRepair();
+      if (stop) return stop;
+    }
+    if (!info.merged) {
+      if (info.mergeable === false) return refused(deps, claim, info, null);
+      let r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
+      if (!r.merged && isDraftRefusal(r.message)) {
+        // Spec 387 AC-6: the first draft refusal of this PR is recorded; later ones are not, even after a restart.
+        if (!draftRefusalRecorded(deps, claim.issue, pr.number)) await recordRefusal(deps, claim, info, r.message);
+        if (repaired.done) return readinessFailed(deps, pr.number, `merge retried after ${READY_OP}`, r.message);
+        // The refusal says draft whatever the read said: mark the bound PR ready and try once more.
+        const notReady = await repairDraft(deps, claim, { ...info, draft: true });
+        if (notReady) return notReady;
+        const stop = await afterRepair();
+        if (stop) return stop;
+        const fresh: PullRequestInfo = info;
+        if (!fresh.merged) {
+          if (fresh.mergeable === false) return refused(deps, claim, fresh, null);
+          r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
+          if (!r.merged && isDraftRefusal(r.message)) return readinessFailed(deps, pr.number, `merge retried after ${READY_OP}`, r.message);
+          if (!r.merged) return refused(deps, claim, fresh, r.message);
+        }
+      } else if (!r.merged) return refused(deps, claim, info, r.message);
+    }
   }
   await deps.emitEvent?.('merge',{issue:claim.issue,pr:pr.number,sha:pr.head_sha});
   // AC-4: a spec PR is not a feature or debt merge; the chain goes on after the gates on main.
@@ -2741,6 +2857,7 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
     if (launchesNext) deps.priority?.markReady(claim.issue);
     else if (!AGENT_STAGES.includes(stage as AgentStageName)) deps.priority?.markNotReady(claim.issue);
     if (ENDED.includes(stage)) return { claim, status: "ended" };
+    const draftEvent = stage === "verify" && claim.state.refusal && isDraftRefusal(claim.state.refusal.detail) ? await draftEpisodeEvent(deps, claim, claim.state.refusal) : null;
     if (stage === "claimed") event = { type: "start" };
     else if (stage === "waiting") {
       const until = claim.state.postponedUntil;
@@ -2750,6 +2867,9 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
       const ev = await runAgentStage(deps, claim, stage as AgentStageName);
       if (ev === null) return { claim, status: "waiting" };
       event = ev;
+    } else if (draftEvent) {
+      // Spec 387 AC-4: a persisted draft-only refusal episode is cleared before any rebase, poll or ceiling is read.
+      event = draftEvent;
     } else if (stage === "verify" && claim.state.refusal && claim.state.refusal.phase !== "retry") {
       const ev = await refusalEvent(deps, claim, claim.state.refusal);
       if (ev === null) return { claim, status: "waiting" };
