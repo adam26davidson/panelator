@@ -145,6 +145,8 @@ settles a later question only if carried out) does no harm.
 
 ## 2. Out of scope
 
+> Amended by [397-product-answer-adds-its-design-tree-entry](../397-product-answer-adds-its-design-tree-entry/spec.md) AC-2: a spec PR may edit docs/design-tree.md while it records a product answer or a protected-change answer, and it writes the entry itself.
+
 - Design section 3, section 5 and every other protected statement: unchanged.
   This spec changes how an answer is routed, not who decides what.
 - The enforcement of the charter rule and of the protected decisions
@@ -255,7 +257,7 @@ is the maintainer's answer to one.
   nothing to record). The existing test "on a spec PR that recorded a
   product answer, a later capability answer is not a decision to record"
   keeps passing unchanged.
-- AC-4. **The spec PR that records a protected-change answer may edit the
+- AC-4. Amended by [397-product-answer-adds-its-design-tree-entry](../397-product-answer-adds-its-design-tree-entry/spec.md) AC-2: docs/design-tree.md is in scope too while the chain records a product answer or a protected-change answer. **The spec PR that records a protected-change answer may edit the
   top designs.** Given a spec-track chain that holds a protected-change
   answer (still to record, or recorded earlier on this spec PR), when the
   scheduler gates the spec PR's diff (spec 006 AC-22), then a change to
@@ -285,7 +287,7 @@ is the maintainer's answer to one.
   answered `capability` question without the field and one answered
   `product` question on the issue asserts both strings; it fails on `main`
   before the change.
-- AC-6. **The prompts say it.**
+- AC-6. Amended by [397-product-answer-adds-its-design-tree-entry](../397-product-answer-adds-its-design-tree-entry/spec.md) AC-3: when the document that holds the statement is docs/design-tree.md, the spec PR itself changes the entry, and nothing is planned for the implementation PR. **The prompts say it.**
   - `agents/stages/question-check.md`: after the sentence that a question
     asking to change a recorded maintainer decision is always `send`, the
     prompt says, in these words or words that keep them: when you return
