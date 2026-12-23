@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyActions, step } from "../src/chain/driver.ts";
-import { blockOnIssues, transition } from "../src/chain/machine.ts";
+import { blockOnIssues } from "../src/chain/machine.ts";
+import type { StageRun } from "../src/adapters/types.ts";
 import { openIndex } from "../src/events/index.ts";
 import { validate } from "../src/schema/validate.ts";
 import { readClaim, writeClaim } from "../src/state/claims.ts";
 import { git } from "./helpers/repo-pair.ts";
-import { at, plan, setup, writes } from "./helpers/driver-harness.ts";
+import { at, commitIn, plan, setup, writes } from "./helpers/driver-harness.ts";
 
 // Spec 390 AC-3, AC-5: a block on issues has no PR; the resume plans again and pushes nothing.
 describe("driver: a wait on issues (spec 390)", () => {
@@ -34,17 +35,31 @@ describe("driver: a wait on issues (spec 390)", () => {
   }, 60_000);
 
   it("a claim holding unblocked posts one comment, launches a plan run and pushes nothing", async () => {
-    const { deps, claim, gh, paths, pair } = await setup(() => ({ plan: [{ result: plan }] as never }));
+    let mainHead: string;
+    const { deps, claim, gh, paths, pair, adapter } = await setup(() => ({ plan: [(run: StageRun) => {
+      expect(git(run.worktree, "rev-parse", "HEAD").trim()).toBe(mainHead);
+      expect(readFileSync(join(run.worktree, "a.txt"), "utf8")).toBe("predecessor work\n");
+      return plan;
+    }] }));
     const blocked = blockOnIssues(at(claim, { stage: "plan" }).state, "plan", { issues: [5], main_sha: sha, reason: "r" }).state;
     const c = { ...claim, state: blocked, pendingEvent: { type: "unblocked" as const, main_sha: sha } };
     await writeClaim(paths, c);
+    // Main moves while the chain waits; leave the worktree and its shared tracking ref stale.
+    const oldMain = git(c.worktree, "rev-parse", "origin/main").trim();
+    mainHead = commitIn(pair.repo, { "a.txt": "predecessor work\n" }, "predecessor work");
+    git(pair.repo, "push", "-q", "origin", "main");
+    git(pair.repo, "update-ref", "refs/remotes/origin/main", oldMain);
+    expect(git(c.worktree, "rev-parse", "origin/main").trim()).not.toBe(mainHead);
     const before = git(pair.origin, "for-each-ref").trim();
-    const r = await step(deps, c);
+    const resumed = await step(deps, c);
+    expect(resumed.claim.state.stage).toBe("plan");
+    expect(resumed.claim.state.plan).toBeNull();
+    expect(adapter.ran).toEqual([]);
+    const executed = await step(deps, resumed.claim);
+    expect(adapter.ran.map((run) => run.split(":")[0])).toEqual(["plan"]);
+    expect(executed.claim.state.plan).toEqual(plan);
     expect(writes(gh).filter((w) => /\/issues\/7\/comments$/.test(w))).toHaveLength(1);
     expect(writes(gh).some((w) => /git\/refs|\/pulls/.test(w))).toBe(false);
     expect(git(pair.origin, "for-each-ref").trim()).toBe(before);
-    expect(r.claim.state.stage).not.toBe("blocked");
-    expect(r.claim.state.plan === null || r.claim.state.stage !== "plan").toBe(true);
-    expect(transition(blocked, { type: "unblocked", main_sha: sha }).state.stage).toBe("plan");
   }, 60_000);
 });
