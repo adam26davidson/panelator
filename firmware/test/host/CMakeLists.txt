@@ -184,6 +184,15 @@ target_compile_definitions(test_asset_receiver PRIVATE _POSIX_C_SOURCE=200809L _
 target_compile_options(test_asset_receiver PRIVATE ${OURS})
 add_test(NAME asset_receiver COMMAND test_asset_receiver)
 
+# The device's asset mailbox and bounded reclaim wait (spec 376 AC-6, AC-12), not a replacement reclaim hook.
+add_executable(test_pn_assets test_pn_assets.c asset_stubs/asset_stubs.c ${FIRMWARE}/main/wasm/pn_assets.c)
+target_include_directories(test_pn_assets PRIVATE asset_stubs ${FIRMWARE}/main/wasm)
+target_link_libraries(test_pn_assets PRIVATE panelator_core unity)
+target_compile_definitions(test_pn_assets PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
+target_compile_options(test_pn_assets PRIVATE ${OURS})
+add_test(NAME pn_assets_boot COMMAND test_pn_assets)
+set_tests_properties(pn_assets_boot PROPERTIES TIMEOUT 5)
+
 add_executable(test_asset_store test_asset_store.c)
 target_link_libraries(test_asset_store PRIVATE panelator_core unity)
 target_compile_definitions(test_asset_store PRIVATE _POSIX_C_SOURCE=200809L _DEFAULT_SOURCE)
