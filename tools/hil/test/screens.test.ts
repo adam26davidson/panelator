@@ -21,12 +21,13 @@ const boot = (over: Partial<ReturnType<typeof network>> = {}, head: string[] = b
 async function run(lines: string[], relay = new FakeRelay(), resettable = true) {
   const clock = new FakeClock();
   const serial = new FakeSerial(clock, [lines]);
+  serial.assetDumps = 2;
   let current = await serial.open("p", { reset: true });
   const session: SerialSession = { nextLine: (ms) => current.nextLine(ms), close: () => current.close() };
   const reopen = async (): Promise<void> => {
     current = await serial.open("p", { reset: true, again: true });
   };
-  const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", resettable ? reopen : undefined);
+  const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", resettable ? reopen : undefined, { writeLine: (l) => current.write!(l) });
   const certDir = mkdtempSync(join(tmpdir(), "hil-screens-"));
   board.relay = {
     genCert: (d) => relay.genCert(d),
@@ -47,11 +48,11 @@ const statuses = (o: Record<string, TestOutcome>) => NAMES.map((n) => o[n]!.stat
 
 describe("the five screen tests (spec 224 AC-19)", () => {
   it("run after spike-load, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-18, -12)).toEqual(["spike-load", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-22, -16)).toEqual(["spike-load", ...NAMES]);
     const { outcomes, relay } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(5).fill("pass"));
     // Every stub of the five runs without filler, with the screen file the harness wrote.
-    const pushing = relay.stubs.filter((s) => s.options.pushScreen !== undefined);
+    const pushing = relay.stubs.filter((s) => s.options.pushScreen !== undefined).slice(0, 3);
     expect(pushing.map((s) => s.options.downRate)).toEqual([0, 0, 0]);
     expect(serveArgs(pushing[0]!.options)).toContain("--push-screen");
   });
@@ -61,7 +62,7 @@ describe("the five screen tests (spec 224 AC-19)", () => {
     expect(committed).not.toMatch(/"panel"/);
     const { outcomes, relay } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(5).fill("pass"));
-    const files = relay.stubs.filter((s) => s.options.pushScreen !== undefined).map((s) => JSON.parse(readFileSync(s.options.pushScreen!, "utf8")));
+    const files = relay.stubs.filter((s) => s.options.pushScreen !== undefined).slice(0, 3).map((s) => JSON.parse(readFileSync(s.options.pushScreen!, "utf8")));
     const { w, h } = config.expected.panel;
     expect(files.map((f) => f.panel)).toEqual([{ width: w, height: h }, { width: w, height: h }, { width: w - 1, height: h }]);
     expect(files[0].placements).toEqual(JSON.parse(committed).placements);

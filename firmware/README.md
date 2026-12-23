@@ -413,6 +413,49 @@ Two variables of `build.sh`, read as `PANELATOR_RELAY_UP_RATE` is and refused be
 
 The diagnostics create no task and no timer and allocate nothing from the heap. Both opening and periodic heap samples are printed by the existing status task: a task notification wakes its delay for the opening sample without moving the next periodic status deadline. The lines are formatted by `pc_format_portal_diag_*` in `pc_lines.c` (host-tested) and hold numbers and the two words only.
 
+## Image assets (spec 376)
+
+**Files under `/storage`.** `screen.cbor` is the stored screen. Each asset is one file `assets/<name>` (no extension; the
+name is 1 to 64 bytes of `[a-z0-9-]`, so LittleFS's 64-byte file names hold it). The file is a 16-byte header (the magic `PNA1`, then width,
+height and frame count as little-endian 32-bit values) and then the raw RGB888 frames. A file is written under
+`assets/../asset.tmp`, flushed, closed and renamed, so a failure at any step leaves no file of that name. Everything is
+at most one directory deep, so the factory reset's wipe removes it with the rest.
+
+**Limits** (`pc_asset_store.h`, equal to the wire crate's constants, checked by `backend/crates/wire/tests/board_limits.rs`):
+3000000 bytes an asset, 3500000 bytes in all (the budget), 512 frames, 64 assets held, chunks of 16384 bytes.
+
+**Boot.** Before the stored screen's scene is created the board removes a leftover `asset.tmp` and every entry of `assets/`
+that is not a whole asset (bad name, bad header, or a length that is not the header's), keeps the rest in byte order of
+their names while they are at most 64 and within the budget, and removes the others. It prints
+`panelator assets source=boot count=<n> bytes=<n> removed=<n>`, or `panelator assets source=boot state=off` when storage
+failed. Frames are loaded into PSRAM, so the render task opens no file once it draws and a reboot with no network draws the
+same picture.
+
+**Receiving.** With storage mounted, widget content and `PANELATOR_RELAY_MAX_DOWN` at least 16448 the hello has `assets`
+(`name`, `bytes`, by byte order of name; an empty list when none is held), and the backend then sends `asset_begin`,
+`asset_chunk` and `asset_drop`. A begin discards an incomplete asset and removes a held asset of the same name; it is refused
+with `no_space` at once when the budget, the count of 64 or memory has no room. Memory that a dropped or replaced asset
+held is free only after the render task has let go of its table, at its next frame; a begin whose memory cannot be had
+waits for that hand-back, for at most 250 ms, and tries once more before it refuses. A chunk is taken only at the offset of the
+bytes received so far and within `bytes`; any other chunk of an open asset discards it with `corrupt`. A chunk with no asset open is
+ignored and counted. When `bytes` have arrived the SHA-256 is compared: unequal is `corrupt`, equal is stored and the result
+is `stored` (`failed` when a file step fails). A drop removes each held name. The end of the connection discards an incomplete
+asset with no result. Exactly one `asset_result` (`stored`, `no_space`, `corrupt` or `failed`) is sent for each begin the board
+refuses and each asset it completes or finds corrupt. No asset message closes the connection or stops the picture.
+
+**Lines.** `panelator asset name=<name> result=<result> bytes=<n>`, `panelator asset-drop names=<n> removed=<n>`; a message
+that does not decode is counted in `msg_refused` and printed as a refused message (no result).
+
+**Drawing.** The relay task publishes an immutable table of the held assets; the render task takes it between two frames and gives it to
+the running screen's placements without creating the scene again, so `draw_image` of a name returns 0, -1 or -2 by the ABI
+document for that frame's table, also when the next config push is `unchanged`. A screen that names a missing asset still applies.
+The image built with `CONFIG_PANELATOR_FRAME_DUMP` alone has the built-in row `panelator-test` / `spike-image` / `0.1.0`, whose
+config `{"asset":"<name>"}` names the asset it blits.
+
+**Tests.** Host tests: `test_asset_store.c`, `test_asset_receiver.c`, the decoder and encoder cases of `test_codec.c` and
+`test_messages.c` against the asset fixtures, and `test_screen_scene.c` (an asset table changing between frames). On the rig:
+`asset-store`, `asset-offline`, `asset-no-space` and `asset-drop` (`tools/README.md`).
+
 ## The board's time (spec 247)
 
 - **The clock.** `components/panelator_core/pc_clock.c`: until a `time` message arrives the board's wall clock is the monotonic timer (`esp_timer_get_time()`) divided by 1000, so `time_unix_ms` counts from 0 at boot; the clock is *unset*. A `time` message sets it to its `unix_ms` at the instant the relay task decoded it, and it runs on from there on the monotonic timer, through a lost connection, and is *set* for the rest of the boot. Each later `time` sets it again, forward or back. Every scene the board shows (a stored or pushed screen or the live scene) reads it; only the conformance run keeps its scenes' fixed values. Setting the clock never makes a widget call due or skips one, which stay on the monotonic timer and the tick. The clock is written by the relay task and read by the render and status tasks under a critical section that holds no call (`main/board_time.c`).

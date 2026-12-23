@@ -28,6 +28,7 @@
 #if CONFIG_PANELATOR_PORTAL_DIAG
 #include "net.h"
 #endif
+#include "pn_assets.h"
 #include "provisioning/wipe.h"
 #include "relay.h"
 #include "render.h"
@@ -319,6 +320,8 @@ void app_main(void) {
     console_line(line);
   }
   wipe_set_storage(volume.state);
+  /* The assets before any scene is created (spec 376 AC-5). */
+  pn_assets_boot(volume.state != PC_STORAGE_FAILED);
   /* The panel first: the first status line then covers start-up, and every later window a running loop. */
   /* A one-shot driver initialization sent while the carrier translators are disabled would be lost. */
   vTaskDelay(pdMS_TO_TICKS(BOARD_PANEL_SETTLE_MS));

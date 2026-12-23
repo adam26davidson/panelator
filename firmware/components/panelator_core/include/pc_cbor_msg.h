@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pc_asset_store.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -66,7 +68,29 @@ bool pc_msg_is_non_map_item(const uint8_t* data, size_t size);
 
 /* The hello as spec 210 AC-6 fixes the bytes; returns the length written, or 0 and nothing written for a version that
  * is not 1 to 64 bytes each 0x20 to 0x7e, a side outside 1 to 16384, or a buffer too small. */
-size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height, uint8_t* out, size_t capacity);
+typedef struct {
+  const char* name; /* terminated */
+  uint32_t bytes;
+} pc_asset_inventory_entry_t;
+
+typedef struct {
+  const pc_asset_inventory_entry_t* entries;
+  size_t count;
+} pc_asset_inventory_t;
+
+/* NULL inventory omits assets; a non-NULL inventory with count zero writes an empty list. */
+size_t pc_msg_encode_hello(const char* version, uint32_t width, uint32_t height, const pc_asset_inventory_t* inventory, uint8_t* out,
+                           size_t capacity);
+
+typedef enum {
+  PC_ASSET_STORED = 0,
+  PC_ASSET_NO_SPACE,
+  PC_ASSET_CORRUPT,
+  PC_ASSET_FAILED,
+} pc_asset_result_t;
+
+const char* pc_asset_result_name(pc_asset_result_t result);
+size_t pc_msg_encode_asset_result(const char* name, pc_asset_result_t result, uint8_t* out, size_t capacity);
 
 /* The auth message of spec 210 AC-6 / spec 232 (BoardMessage::auth): a map of type, public_key, signature, in that
  * order, definite lengths, shortest heads, the two byte strings as canonical base64url. Returns the length written, or
@@ -90,7 +114,27 @@ typedef enum {
   PC_BACKEND_CLAIMED,
   PC_BACKEND_FACTORY_RESET,
   PC_BACKEND_TIME, /* spec 247 AC-1 */
+  PC_BACKEND_ASSET_BEGIN,
+  PC_BACKEND_ASSET_CHUNK,
+  PC_BACKEND_ASSET_DROP,
 } pc_backend_type_t;
+
+typedef struct {
+  pc_text_t name;
+  uint32_t width, height, frames, bytes;
+  uint8_t sha256[32];
+} pc_asset_begin_t;
+
+typedef struct {
+  uint32_t offset;
+  const uint8_t* data;
+  size_t length;
+} pc_asset_chunk_t;
+
+typedef struct {
+  pc_text_t names[PC_ASSET_MAX_HELD];
+  size_t count;
+} pc_asset_drop_t;
 
 typedef struct {
   pc_backend_type_t type;
@@ -101,7 +145,10 @@ typedef struct {
   uint64_t unix_ms;                    /* time */
   char timezone[PC_MSG_TEXT_MAX + 1U]; /* time: 1 to 64 bytes of [A-Za-z0-9/_+-], terminated */
   char rule[PC_MSG_TEXT_MAX + 1U];     /* time: 1 to 64 bytes each 0x21 to 0x7e, terminated */
-  pc_text_t unknown_type;              /* PC_MSG_UNKNOWN_TYPE: the type's name, in data */
+  pc_asset_begin_t asset_begin;
+  pc_asset_chunk_t asset_chunk;
+  pc_asset_drop_t asset_drop;
+  pc_text_t unknown_type; /* PC_MSG_UNKNOWN_TYPE: the type's name, in data */
 } pc_backend_msg_t;
 
 /* The one decoder of a backend message: reads type, then the variant it names. Members come in any order. A missing,

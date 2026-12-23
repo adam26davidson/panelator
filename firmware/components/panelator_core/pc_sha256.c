@@ -43,29 +43,60 @@ static void compress(uint32_t state[8], const uint8_t block[64]) {
   }
 }
 
-void pc_sha256_hex(const uint8_t* data, size_t len, char hex[PC_SHA256_HEX]) {
-  uint32_t state[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-  size_t at = 0;
-  for (; len - at >= 64U; at += 64U) {
-    compress(state, data + at);
+void pc_sha256_init(pc_sha256_t* context) {
+  *context = (pc_sha256_t){.state = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19}};
+}
+
+void pc_sha256_update(pc_sha256_t* context, const uint8_t* data, size_t length) {
+  context->length += length;
+  while (length > 0U) {
+    if (context->used == 0U && length >= sizeof context->block) {
+      compress(context->state, data);
+      data += sizeof context->block;
+      length -= sizeof context->block;
+      continue;
+    }
+    const size_t room = sizeof context->block - context->used;
+    const size_t n = length < room ? length : room;
+    memcpy(context->block + context->used, data, n);
+    context->used += n;
+    data += n;
+    length -= n;
+    if (context->used == sizeof context->block) {
+      compress(context->state, context->block);
+      context->used = 0;
+    }
   }
+}
+
+void pc_sha256_finish(pc_sha256_t* context, uint8_t digest[PC_SHA256_BYTES]) {
   uint8_t tail[128] = {0};
-  const size_t rest = len - at;
-  if (rest > 0U) {
-    memcpy(tail, data + at, rest);
-  }
-  tail[rest] = 0x80U;
-  const size_t blocks = rest + 9U <= 64U ? 1U : 2U;
-  const uint64_t bits = (uint64_t)len * 8U;
+  memcpy(tail, context->block, context->used);
+  tail[context->used] = 0x80U;
+  const size_t blocks = context->used + 9U <= 64U ? 1U : 2U;
+  const uint64_t bits = context->length * 8U;
   for (size_t i = 0; i < 8U; i++) {
     tail[blocks * 64U - 1U - i] = (uint8_t)(bits >> (8U * i));
   }
   for (size_t i = 0; i < blocks; i++) {
-    compress(state, tail + 64U * i);
+    compress(context->state, tail + 64U * i);
   }
+  for (size_t i = 0; i < PC_SHA256_BYTES; i++) {
+    digest[i] = (uint8_t)(context->state[i / 4U] >> (24U - 8U * (i % 4U)));
+  }
+  memset(context, 0, sizeof *context);
+}
+
+void pc_sha256_hex(const uint8_t* data, size_t len, char hex[PC_SHA256_HEX]) {
+  pc_sha256_t context;
+  uint8_t digest[PC_SHA256_BYTES];
+  pc_sha256_init(&context);
+  pc_sha256_update(&context, data, len);
+  pc_sha256_finish(&context, digest);
   static const char k_digits[] = "0123456789abcdef";
-  for (size_t i = 0; i < 64U; i++) {
-    hex[i] = k_digits[(state[i / 8U] >> (28U - 4U * (i % 8U))) & 0xFU];
+  for (size_t i = 0; i < PC_SHA256_BYTES; i++) {
+    hex[2U * i] = k_digits[digest[i] >> 4U];
+    hex[2U * i + 1U] = k_digits[digest[i] & 0xfU];
   }
   hex[64] = '\0';
 }

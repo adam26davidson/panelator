@@ -21,7 +21,7 @@ class Tables(unittest.TestCase):
     def test_real_index_has_pushes_and_hellos(self):
         out = generate(REAL)
         self.assertIn("config_push_three_placements", out)
-        self.assertIn("fx_hello_count = 1", out)
+        self.assertIn("fx_hello_count = 3;", out)
         self.assertIn('"trailing-bytes"', out)
 
     def test_real_index_has_the_identity_messages(self):
@@ -128,14 +128,21 @@ class Reports(unittest.TestCase):
         ]
         self.assertEqual(rows({"entries": entries}), [])
 
-    def test_the_real_index_still_gives_one_hello(self):
+    def test_the_real_index_gives_three_hellos(self):
         out = generate(REAL)
-        self.assertIn("fx_hello_count = 1;", out)
+        self.assertIn("fx_hello_count = 3;", out)
         self.assertNotIn("bytes_widget", out)
 
 
 class Assets(unittest.TestCase):
-    def test_asset_fixtures_give_no_row_and_plain_ones_still_do(self):
+    def test_asset_rows_include_twin_values(self):
+        out = generate(REAL)
+        self.assertIn("fx_asset_count = 6;", out)
+        self.assertIn("fx_asset_result_count = 1;", out)
+        self.assertIn("data_asset_chunk[] = {0,1,2,3", out)
+        self.assertIn("inventory_hello_assets[]", out)
+
+    def test_asset_fixtures_and_plain_ones_are_rows(self):
         entries = [
             {"file": "asset-begin.cbor", "schema": BACKEND, "expect": "accept"},
             {"file": "asset-drop-empty.cbor", "schema": BACKEND, "expect": "reject"},
@@ -147,7 +154,7 @@ class Assets(unittest.TestCase):
         ]
         self.assertEqual(
             [e["file"] for e in rows({"entries": entries})],
-            ["config-push-one-placement.cbor", "hello.cbor"],
+            sorted(e["file"] for e in entries),
         )
 
 

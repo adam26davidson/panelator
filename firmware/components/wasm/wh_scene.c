@@ -376,6 +376,16 @@ wh_scene_t* wh_scene_create(const wh_scene_def_t* def, const wh_scene_options_t*
   return scene;
 }
 
+void wh_scene_set_assets(wh_scene_t* scene, const pc_asset_t* assets, size_t count) {
+  if (scene == NULL) {
+    return;
+  }
+  for (size_t i = 0; i < scene->count; i++) {
+    scene->placements[i].state.assets = assets;
+    scene->placements[i].state.asset_count = count;
+  }
+}
+
 void wh_scene_destroy(wh_scene_t* scene) {
   if (scene == NULL) {
     return;

@@ -18,6 +18,7 @@ const boot = (over: Partial<ReturnType<typeof network>> = {}) => [...bootLines(S
 async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", skew?: { test: string; ms: number }) {
   const clock = new FakeClock();
   const serial = new FakeSerial(clock, [lines]);
+  serial.assetDumps = 2;
   let current = await serial.open("p", { reset: true });
   const session: SerialSession = { nextLine: (ms) => current.nextLine(ms), close: () => current.close() };
   const reopen = async (): Promise<void> => {
@@ -27,6 +28,7 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
   const steps: string[] = [];
   let now = "";
   const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", reopen, {
+    writeLine: (l: string) => current.write!(l),
     holdBoot: (ms: number) => current.holdBoot!(ms),
     writeNetwork: async () => {
       steps.push(`${now} write`);

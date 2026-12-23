@@ -58,8 +58,8 @@ describe("what the suite expects of the runtime (AC-15)", () => {
 
   it("passes every test on a healthy board", async () => {
     const outcomes = await run(boot());
-    // The five network tests, spike-load and the five screen tests , the six provisioning tests the three time tests , portal-screen, portal-join and provision-claim-push are skipped without a relay rig (network.test.ts runs them).
-    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(23).fill("skip")]);
+    // The five network tests, spike-load and the five screen tests, the four asset tests, the six provisioning tests the three time tests , portal-screen, portal-join and provision-claim-push are skipped without a relay rig (network.test.ts runs them).
+    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(27).fill("skip")]);
   });
 });
 

@@ -6,7 +6,7 @@ endif()
 if(CONFIG_PANELATOR_PORTAL_DIAG)
   list(APPEND dump_srcs "portal_diag.c")
 endif()
-idf_component_register(SRCS ${dump_srcs} "main.c" "render.c" "tasks.c" "net.c" "relay.c" "board_time.c" "button.c" "provisioning/setup_state.c" "provisioning/identity.c" "provisioning/portal.c" "provisioning/wipe.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_screen.c" "wasm/pn_aot_memory.c"
+idf_component_register(SRCS ${dump_srcs} "main.c" "render.c" "tasks.c" "net.c" "relay.c" "board_time.c" "button.c" "provisioning/setup_state.c" "provisioning/identity.c" "provisioning/portal.c" "provisioning/wipe.c" "wasm/pn_platform.c" "wasm/pn_runtime.c" "wasm/pn_screen.c" "wasm/pn_assets.c" "wasm/pn_aot_memory.c"
                             "${tables}"
                        INCLUDE_DIRS "." "wasm"
                        REQUIRES board panel panelator_core wasm storage nvs_flash esp_psram esp_timer spi_flash esp_system heap pthread
@@ -43,10 +43,14 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     list(APPEND module_files "${modules}/${m}.${ext}")
   endforeach()
   file(GLOB scene_files "${root}/sdk/conformance/scenes/*.json" "${root}/firmware/scenes/*.json")
+  set(test_widget "")
+  if(CONFIG_PANELATOR_FRAME_DUMP)
+    set(test_widget --test-widget)
+  endif()
   add_custom_command(OUTPUT "${tables}"
     COMMAND ${python} "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" --conformance "${root}/sdk/conformance"
             --scenes "${root}/firmware/scenes" --wasm-dir "${root}/target/firmware/modules"
-            --widget "clock=${root}/widgets/clock/manifest.json" --live "${CONFIG_PANELATOR_LIVE_SCENE}" --out "${tables}" ${module_args}
+            --widget "clock=${root}/widgets/clock/manifest.json" --live "${CONFIG_PANELATOR_LIVE_SCENE}" ${test_widget} --out "${tables}" ${module_args}
     DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../scripts/gen_tables.py" ${module_files} ${scene_files}
             "${root}/sdk/conformance/assets/spike-image.rgb" "${root}/widgets/clock/manifest.json"
     VERBATIM)

@@ -151,6 +151,7 @@ pub fn base_config() -> Config {
         push: None,
         challenge: None,
         time: None,
+        assets: None,
     }
 }
 

@@ -400,6 +400,42 @@ export function parseScreen(line: string): ScreenLine | null {
   return out;
 }
 
+// The asset lines (spec 376 AC-5, AC-9, AC-10).
+export const ASSETS_PATTERN = /panelator assets /;
+export const ASSET_PATTERN = /panelator asset name=/;
+export const ASSET_DROP_PATTERN = /panelator asset-drop /;
+
+export type AssetsLine = { source: "boot"; state: "off" } | { source: "boot"; count: number; bytes: number; removed: number };
+export interface AssetLine {
+  name: string;
+  result: string;
+  bytes: number;
+}
+export interface AssetDropLine {
+  names: number;
+  removed: number;
+}
+
+const ASSETS = /^panelator assets source=boot (?:state=(off)|count=(\d+) bytes=(\d+) removed=(\d+))(?:\s.*)?$/;
+const ASSET = /^panelator asset name=(\S+) result=(\S+) bytes=(\d+)(?:\s.*)?$/;
+const ASSET_DROP = /^panelator asset-drop names=(\d+) removed=(\d+)(?:\s.*)?$/;
+
+export function parseAssets(line: string): AssetsLine | null {
+  const m = match(ASSETS, line);
+  if (!m) return null;
+  return m[1] === "off" ? { source: "boot", state: "off" } : { source: "boot", count: Number(m[2]), bytes: Number(m[3]), removed: Number(m[4]) };
+}
+
+export function parseAsset(line: string): AssetLine | null {
+  const m = match(ASSET, line);
+  return m ? { name: m[1]!, result: m[2]!, bytes: Number(m[3]) } : null;
+}
+
+export function parseAssetDrop(line: string): AssetDropLine | null {
+  const m = match(ASSET_DROP, line);
+  return m ? { names: Number(m[1]), removed: Number(m[2]) } : null;
+}
+
 /** The state of a storage line, or null for another line. */
 export function parseStorage(line: string): "mounted" | "formatted" | "failed" | null {
   const m = match(STORAGE, line);

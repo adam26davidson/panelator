@@ -93,6 +93,34 @@ pub enum Event {
         panel: Panel,
         /// The frame's length in bytes.
         bytes: usize,
+        /// The assets the hello lists; absent when it lists none (spec 376 AC-17).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        assets: Option<Vec<panelator_wire::HeldAsset>>,
+    },
+    /// An `asset_drop` was sent to a board (spec 376 AC-17).
+    Drop {
+        /// The connection number.
+        conn: u64,
+        /// The names dropped.
+        names: Vec<String>,
+    },
+    /// An asset's last chunk was sent to a board (spec 376 AC-17).
+    Asset {
+        /// The connection number.
+        conn: u64,
+        /// The asset's name.
+        name: String,
+        /// Its size in bytes.
+        bytes: u32,
+    },
+    /// A board's result for an asset (spec 376 AC-17).
+    AssetResult {
+        /// The connection number.
+        conn: u64,
+        /// The asset's name.
+        name: String,
+        /// What the board did.
+        result: panelator_wire::AssetOutcome,
     },
     /// The configured screen was sent to a board.
     Push {

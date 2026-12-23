@@ -30,6 +30,10 @@ export interface StubOptions {
   timeStartMs?: number;
   timeZone?: string;
   timeRule?: string;
+  /** Assets the stub pushes to a hello that does not list them (spec 376 AC-17): `--push-asset <name>:<w>x<h>x<frames>:<file>`. */
+  pushAssets?: { name: string; width: number; height: number; frames: number; file: string }[];
+  /** Names the stub drops from a hello that lists them: `--drop-asset <name>`. */
+  dropAssets?: string[];
 }
 
 export interface Stub {
@@ -72,6 +76,8 @@ export const serveArgs = (o: StubOptions): string[] => [
   ...(o.timeStartMs === undefined ? [] : ["--time-start-ms", String(o.timeStartMs)]),
   ...(o.timeZone === undefined ? [] : ["--time-zone", o.timeZone]),
   ...(o.timeRule === undefined ? [] : ["--time-rule", o.timeRule]),
+  ...(o.pushAssets ?? []).flatMap((a) => ["--push-asset", `${a.name}:${a.width}x${a.height}x${a.frames}:${a.file}`]),
+  ...(o.dropAssets ?? []).flatMap((n) => ["--drop-asset", n]),
 ];
 
 class Process implements Stub {

@@ -90,6 +90,8 @@ pub struct Config {
     pub challenge: Option<crate::challenge::ChallengeConfig>,
     /// The `time` message of spec 247 AC-11, when asked for.
     pub time: Option<crate::push::TimeConfig>,
+    /// The assets of spec 376 AC-17, when asked for.
+    pub assets: Option<crate::push::AssetConfig>,
 }
 
 #[derive(Clone)]
@@ -135,6 +137,7 @@ async fn upgrade(
         push: st.cfg.push.clone(),
         challenge: st.cfg.challenge.clone(),
         time: st.cfg.time.clone(),
+        assets: st.cfg.assets.clone(),
     };
     ws.max_frame_size(limit)
         .max_message_size(limit)

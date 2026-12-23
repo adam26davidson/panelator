@@ -8,18 +8,20 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use panelator_wire::{BoardMessage, decode_board_message};
+use panelator_wire::{
+    AssetOutcome, AssetResult, BoardMessage, HeldAsset, Hello, decode_board_message,
+};
 
 use crate::service::{CLOSE_BAD_SIGNATURE, verify_auth};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, interval_at, sleep_until, timeout};
 
 use crate::cbor::is_well_formed;
 use crate::challenge::{ChallengeConfig, key_sha256, new_challenge};
 use crate::events::{Event, EventSink, Reason};
-use crate::push::Push;
 use crate::push::TimeConfig;
+use crate::push::{AssetConfig, Push, drop_frame};
 use crate::server::Timings;
 use crate::traffic::{Counters, Slot, generate};
 
@@ -51,10 +53,14 @@ pub struct Context {
     pub challenge: Option<ChallengeConfig>,
     /// The `time` message sent after the frames that follow the hello (spec 247 AC-11).
     pub time: Option<TimeConfig>,
+    /// The assets and drops of spec 376 AC-17, when asked for.
+    pub assets: Option<AssetConfig>,
 }
 
+/// How long the stub waits after a begin for the board's answer to a refused asset before it sends the chunks.
+const BEGIN_GRACE: Duration = Duration::from_millis(100);
+
 enum Ctl {
-    Ping,
     Send(Bytes),
     Close(u16),
 }
@@ -84,6 +90,7 @@ fn classify(e: &axum::Error) -> Reason {
 fn spawn_writer(
     mut sink: SplitSink<WebSocket, Message>,
     mut ctl_rx: mpsc::Receiver<Ctl>,
+    ping: Arc<Notify>,
     slot: Arc<Slot>,
     counters: Arc<Counters>,
     down_size: u64,
@@ -92,8 +99,8 @@ fn spawn_writer(
         loop {
             tokio::select! {
                 biased;
+                () = ping.notified() => if sink.send(Message::Ping(Bytes::new())).await.is_err() { break },
                 ctl = ctl_rx.recv() => match ctl {
-                    Some(Ctl::Ping) => if sink.send(Message::Ping(Bytes::new())).await.is_err() { break },
                     Some(Ctl::Send(frame)) => if sink.send(Message::Binary(frame)).await.is_err() { break },
                     Some(Ctl::Close(code)) => {
                         return sink.send(close_message(code)).await.is_ok();
@@ -126,17 +133,84 @@ fn count_received(counters: &Counters, frame: &[u8]) {
 }
 
 /// A connection's first binary frame: when it decodes as a hello, reports it and returns true.
-fn greet(conn: u64, frame: &[u8], events: &EventSink) -> bool {
+fn greet(conn: u64, frame: &[u8], events: &EventSink) -> Option<Hello> {
     let Ok(BoardMessage::Hello(hello)) = decode_board_message(frame) else {
-        return false;
+        return None;
     };
     events.emit(&Event::Hello {
         conn,
-        firmware_version: hello.firmware_version,
-        panel: hello.panel,
+        firmware_version: hello.firmware_version.clone(),
+        panel: hello.panel.clone(),
         bytes: frame.len(),
+        assets: hello.assets.clone(),
     });
-    true
+    Some(hello)
+}
+
+/// Sends the drop and the assets the hello does not list (spec 376 AC-17), waiting for nothing but the writer.
+/// A result other than `stored` for the asset being sent ends its chunks.
+async fn send_assets(
+    conn: u64,
+    cfg: AssetConfig,
+    held: Vec<HeldAsset>,
+    events: EventSink,
+    ctl_tx: mpsc::Sender<Ctl>,
+    mut results: mpsc::UnboundedReceiver<AssetResult>,
+) {
+    let names = cfg.drops(&held);
+    if !names.is_empty() {
+        if ctl_tx.send(Ctl::Send(drop_frame(&names))).await.is_err() {
+            return;
+        }
+        events.emit(&Event::Drop { conn, names });
+    }
+    let refused = |results: &mut mpsc::UnboundedReceiver<AssetResult>, name: &str| {
+        let mut refused = false;
+        while let Ok(r) = results.try_recv() {
+            refused |= r.name == name && r.result != AssetOutcome::Stored;
+        }
+        refused
+    };
+    for asset in cfg.pushes(&held) {
+        let name = asset.begin.name.clone();
+        if ctl_tx.send(Ctl::Send(asset.begin_frame())).await.is_err() {
+            return;
+        }
+        // A board that refuses a begin answers at once; give it the time before the chunks go.
+        let early = timeout(BEGIN_GRACE, async {
+            while let Some(r) = results.recv().await {
+                if r.name == name {
+                    return Some(r.result);
+                }
+            }
+            None
+        })
+        .await;
+        let mut stop = matches!(early, Ok(Some(o)) if o != AssetOutcome::Stored);
+        if !stop {
+            for chunk in asset.chunk_frames() {
+                if refused(&mut results, &name) {
+                    stop = true;
+                    break;
+                }
+                if ctl_tx.send(Ctl::Send(chunk)).await.is_err() {
+                    return;
+                }
+            }
+        }
+        if !stop {
+            events.emit(&Event::Asset {
+                conn,
+                name,
+                bytes: asset.begin.bytes,
+            });
+        }
+    }
+    // What follows (the push, the `time`) is sent without waiting, and is lost when the queue is full: a board
+    // that refused an asset may still be reading the chunks sent before its answer. Wait until it has them all.
+    if let Ok(room) = ctl_tx.reserve_many(ctl_tx.max_capacity()).await {
+        drop(room);
+    }
 }
 
 /// Sends the configured push, when there is one, and reports it.
@@ -267,6 +341,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         push,
         challenge,
         time,
+        assets,
     } = ctx;
     events.emit(&Event::Connected { conn, peer });
     let counters = Arc::new(Counters::default());
@@ -274,7 +349,15 @@ pub async fn run(socket: WebSocket, ctx: Context) {
     let (sink, mut stream) = socket.split();
     let (ctl_tx, ctl_rx) = mpsc::channel::<Ctl>(4);
 
-    let writer = spawn_writer(sink, ctl_rx, slot.clone(), counters.clone(), down_size);
+    let ping_notify = Arc::new(Notify::new());
+    let writer = spawn_writer(
+        sink,
+        ctl_rx,
+        ping_notify.clone(),
+        slot.clone(),
+        counters.clone(),
+        down_size,
+    );
     // With a screen to push, the filler waits for the first frame so that the push comes before any of it.
     let start_filler = || {
         tokio::spawn(generate(
@@ -284,12 +367,46 @@ pub async fn run(socket: WebSocket, ctx: Context) {
             counters.clone(),
         ))
     };
-    let mut generator = if push.is_some() || challenge.is_some() || time.is_some() {
-        None
-    } else {
-        Some(start_filler())
-    };
+    let mut generator =
+        if push.is_some() || challenge.is_some() || time.is_some() || assets.is_some() {
+            None
+        } else {
+            Some(start_filler())
+        };
     let mut first_frame = true;
+    // The assets a hello listed, the task sending them and its end, and where the board's results go.
+    let mut hello_assets: Option<Vec<HeldAsset>> = None;
+    let mut asset_task: Option<JoinHandle<()>> = None;
+    let mut asset_done: Option<oneshot::Receiver<()>> = None;
+    let mut results_tx: Option<mpsc::UnboundedSender<AssetResult>> = None;
+    // What follows the assets: the push, the `time` and the filler.
+    macro_rules! finish_hello {
+        () => {{
+            send_push(conn, push.as_ref(), &events, &ctl_tx);
+            send_time(conn, time.as_ref(), &events, &ctl_tx);
+            if generator.is_none() {
+                generator = Some(start_filler());
+            }
+        }};
+    }
+    macro_rules! after_hello {
+        () => {{
+            if let (Some(cfg), Some(held)) = (&assets, &hello_assets) {
+                let (rtx, rrx) = mpsc::unbounded_channel();
+                results_tx = Some(rtx);
+                let (done_tx, done_rx) = oneshot::channel();
+                asset_done = Some(done_rx);
+                let (cfg, held, events, ctl_tx) =
+                    (cfg.clone(), held.clone(), events.clone(), ctl_tx.clone());
+                asset_task = Some(tokio::spawn(async move {
+                    send_assets(conn, cfg, held, events, ctl_tx, rrx).await;
+                    let _ = done_tx.send(());
+                }));
+            } else {
+                finish_hello!();
+            }
+        }};
+    }
     // After a challenge: the nonce and the moment the answer is due.
     let mut awaiting: Option<(Vec<u8>, Instant)> = None;
 
@@ -322,11 +439,7 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                         if let Some((nonce, _)) = awaiting.take() {
                             let cfg = challenge.as_ref().expect("a challenge was sent");
                             match check_auth(conn, &b, &nonce, cfg, &events, &ctl_tx) {
-                                Answer::Continue => {
-                                    send_push(conn, push.as_ref(), &events, &ctl_tx);
-                                    send_time(conn, time.as_ref(), &events, &ctl_tx);
-                                    generator = Some(start_filler());
-                                }
+                                Answer::Continue => after_hello!(),
                                 Answer::Reset => {
                                     close_code = Some(1000);
                                     break Reason::FactoryReset;
@@ -337,7 +450,9 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                                 }
                             }
                         } else if std::mem::take(&mut first_frame) {
-                            let hello = greet(conn, &b, &events);
+                            let greeting = greet(conn, &b, &events);
+                            let hello = greeting.is_some();
+                            hello_assets = greeting.and_then(|h| h.assets);
                             let challenged = match (&challenge, hello) {
                                 (Some(cfg), true) => match new_challenge() {
                                     Ok((nonce, frame)) if ctl_tx.try_send(Ctl::Send(frame.clone())).is_ok() => {
@@ -353,13 +468,20 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                             };
                             if !challenged {
                                 if hello {
-                                    send_push(conn, push.as_ref(), &events, &ctl_tx);
-                                    send_time(conn, time.as_ref(), &events, &ctl_tx);
-                                }
-                                if generator.is_none() {
+                                    after_hello!();
+                                } else if generator.is_none() {
                                     generator = Some(start_filler());
                                 }
                             }
+                        } else if let Some(tx) = &results_tx
+                            && let Ok(BoardMessage::AssetResult(r)) = decode_board_message(&b)
+                        {
+                            events.emit(&Event::AssetResult {
+                                conn,
+                                name: r.name.clone(),
+                                result: r.result,
+                            });
+                            let _ = tx.send(r);
                         }
                     }
                     Some(Ok(Message::Text(_))) => {
@@ -370,7 +492,16 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 }
             }
-            _ = ping.tick() => { let _ = ctl_tx.try_send(Ctl::Ping); }
+            _ = ping.tick() => ping_notify.notify_one(),
+            () = async {
+                match asset_done.as_mut() {
+                    Some(done) => { let _ = done.await; }
+                    None => std::future::pending().await,
+                }
+            } => {
+                asset_done = None;
+                finish_hello!();
+            }
             _ = stats.tick() => events.emit(&Event::Stats { conn, counts: counters.snapshot() }),
             () = sleep_until(idle_deadline) => break Reason::Timeout,
             () = async {
@@ -389,6 +520,9 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         }
     };
 
+    if let Some(task) = asset_task {
+        task.abort();
+    }
     if let Some(generator) = generator {
         generator.abort();
     }
@@ -418,4 +552,74 @@ pub async fn run(socket: WebSocket, ctx: Context) {
         reason,
         counts: counters.snapshot(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use panelator_wire::ASSET_CHUNK_BYTES;
+
+    /// Spec 376 AC-17 with a slow board: the refusal comes while chunks sent before it still wait in the queue,
+    /// and the sender does not end (so the push is not sent, and lost) until the writer has taken them.
+    #[tokio::test]
+    async fn the_asset_sender_ends_only_once_the_queue_is_empty() {
+        // 4096 x 40 x 1: thirty chunks.
+        let cfg = AssetConfig::new(
+            vec![("big".into(), 4096, 40, 1, vec![7; 30 * ASSET_CHUNK_BYTES])],
+            vec![],
+        )
+        .unwrap();
+        let (ctl_tx, mut ctl_rx) = mpsc::channel::<Ctl>(4);
+        let (results_tx, results_rx) = mpsc::unbounded_channel();
+        let events = EventSink::new(std::io::sink());
+        let mut sender = tokio::spawn(send_assets(
+            7,
+            cfg,
+            Vec::new(),
+            events,
+            ctl_tx.clone(),
+            results_rx,
+        ));
+        // The writer takes nothing: the begin and three chunks fill the queue.
+        timeout(Duration::from_secs(5), async {
+            while ctl_tx.capacity() > 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the queue fills");
+        results_tx
+            .send(AssetResult {
+                name: "big".into(),
+                result: AssetOutcome::NoSpace,
+            })
+            .unwrap();
+        // The writer takes one frame: the sender sees the refusal and sends no further chunk, but waits.
+        assert!(ctl_rx.recv().await.is_some());
+        assert!(
+            timeout(Duration::from_millis(300), &mut sender)
+                .await
+                .is_err(),
+            "the sender ended with frames still queued"
+        );
+        // The writer takes the rest; the sender ends once nothing is queued.
+        let mut taken = 1;
+        timeout(Duration::from_secs(5), async {
+            while !sender.is_finished() {
+                match ctl_rx.try_recv() {
+                    Ok(_) => taken += 1,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        })
+        .await
+        .expect("the sender ends once the queue is empty");
+        sender.await.unwrap();
+        assert!(ctl_rx.try_recv().is_err(), "a frame was still queued");
+        assert!(
+            taken <= 5,
+            "{taken} frames were sent, more than the begin and the chunks queued before the refusal"
+        );
+        assert!(ctl_tx.try_send(Ctl::Close(1000)).is_ok());
+    }
 }

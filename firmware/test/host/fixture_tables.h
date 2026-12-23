@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "pc_cbor_msg.h"
+
 typedef struct {
   const char* id;
   const char* ns;
@@ -31,7 +33,34 @@ typedef struct {
   size_t length;
   const char* version;
   int width, height;
+  int has_assets;
+  pc_asset_inventory_t assets;
 } fx_hello_t;
+
+typedef struct {
+  const char* file;
+  const uint8_t* bytes;
+  size_t length;
+  int accept;
+  const char* error;
+  const char* type;
+  const char* name;
+  uint32_t width, height, frames, asset_bytes;
+  uint8_t sha256[32];
+  uint32_t offset;
+  const uint8_t* data;
+  size_t data_length;
+  const char* const* names;
+  size_t count;
+} fx_asset_t;
+
+typedef struct {
+  const char* file;
+  const uint8_t* bytes;
+  size_t length;
+  const char* name;
+  const char* result;
+} fx_asset_result_t;
 
 /* The backend messages spec 232 added: accepted ones carry their twin's values. */
 typedef struct {
@@ -123,6 +152,10 @@ extern const fx_tz_case_t fx_tz_cases[];
 extern const size_t fx_tz_case_count;
 extern const char* const fx_tz_refused[];
 extern const size_t fx_tz_refused_count;
+extern const fx_asset_t fx_assets[];
+extern const size_t fx_asset_count;
+extern const fx_asset_result_t fx_asset_results[];
+extern const size_t fx_asset_result_count;
 extern const fx_auth_t fx_auths[];
 extern const size_t fx_auth_count;
 

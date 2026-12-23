@@ -110,6 +110,12 @@ void wh_scene_destroy(wh_scene_t* scene) {
   (void)scene;
 }
 
+void wh_scene_set_assets(wh_scene_t* scene, const pc_asset_t* assets, size_t count) {
+  (void)scene;
+  (void)assets;
+  (void)count;
+}
+
 size_t wh_scene_count(const wh_scene_t* scene) {
   return scene->def->count;
 }

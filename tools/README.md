@@ -417,6 +417,19 @@ The relay tests judge the firmware by what crosses the rig's WiFi, which a slow 
 Reading its message: `portal ssid=<name>; join=ok|join=failed step=… |join=not-tried reason=…; page=<status> redirect=<status>; client=joined x<n> client=left x<n>; refused=<n> min=<bytes> max=<bytes> caps=<8 hex>` (`refused=0` when the heap refused nothing since `portal state=up`, summed from the image's `portal-diag alloc` lines) `; lowest internal=<n> dma=<n> largest=<n>` (or `diag=off` for an image without the diagnostics, which then judges neither the client line nor the memory). A failure starts with its step, one of `boot`, `hold`, `dump`, `qr`, `not-tried`, `scan`, `join`, `address`, `page`, `redirect`, `client`, `memory`, `secret`, `cleanup`, and then the board's lines of the test with dump lines withheld. The step `client` means no `client=joined` line followed the join; `memory` means a heap line had `largest` under `expected.provisioning.portal_largest_min` (2048 bytes in `tools/hil/board.json`: one full frame of the WiFi driver can be had in one block) or an `alloc` line was printed between the window's opening and the first status line after it. The message holds no password, no network name but `<name>`, no address but `192.168.4.1`, no MAC address, no dump data and nothing of the page's body but which checks failed.
 
 
+## HIL asset tests (spec 376)
+
+Four tests of a flashing run, after `screen-offline`, with the relay stub (`--push-asset`, `--drop-asset`) and the frame dump.
+`A` is an asset of the panel's size, one frame, all columns different, under a name of 64 bytes; the screen is one placement of
+`panelator-test` / `spike-image` over the whole panel naming `A`. `asset-store`: the stub gets `stored`, the board prints the
+screen's `applied` line, a dumped frame equals `A` rotated left by whole columns (the same on every row), and after a reconnect
+the hello lists `A` and no asset is sent. `asset-offline`: the stub is stopped, the board is reset, prints `panelator assets
+source=boot count=1 ...` and the screen's boot line, and a dumped frame passes the same comparison with the relay never connected.
+`asset-no-space`: the stub pushes `B` (at least 500001 bytes) and `C` (together over 3500000 bytes) and a screen naming `B`; `stored`
+for `B`, `no_space` for `C`, the screen is applied and the next hello lists `B` only. `asset-drop`: the stub drops every listed name,
+the board prints `panelator asset-drop names=<n> removed=<n>` and the next hello's `assets` is empty. The rig has no panel, so the
+frame dump is the evidence; no optical check is made.
+
 ## HIL provision, claim and push (spec 309)
 
 `provision-claim-push` (`tools/hil/src/suite/provision-claim-push.ts`) is the suite's last test, after `portal-join`, and milestone 3's proof. It runs where the `hil` workflow flashes an image (pull requests and pushes to `main` that touch its paths, and a dispatched flashing run); the scheduled soak run flashes nothing and does not run it. The frame it compares is the frame the firmware composed, read over USB by the frame dump: no light from a panel is checked.

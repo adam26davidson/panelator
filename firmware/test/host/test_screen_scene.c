@@ -176,6 +176,66 @@ static void a_missing_widget_draws_nothing(void) {
   wh_scene_destroy(scene);
 }
 
+static bool lit(const pc_fb_t* fb) {
+  for (size_t i = 0; i < (size_t)fb->width * fb->height * PC_FB_BYTES_PER_LED; i++) {
+    if (fb->pixels[i] != 0U) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/* The first byte of the composed frame, for telling two frames of an asset apart. */
+static uint8_t drawn_after(wh_scene_t* scene, pc_fb_t* fb, uint64_t tick) {
+  wh_scene_step(scene, tick);
+  wh_scene_compose(scene, fb);
+  return lit(fb) ? fb->pixels[0] | (uint8_t)(fb->pixels[1] << 1U) | (uint8_t)(fb->pixels[2] << 2U) : 0U;
+}
+
+/* Spec 376 AC-12, AC-13: a scene that names an asset it does not hold still runs; the table taken between two frames,
+ * with no new scene, draws it by name, each frame of it, and drops it again. */
+static void an_asset_table_changes_between_frames_without_a_new_scene(void) {
+  const pn_blob_t* blit = module_named("blit-assets");
+  const wh_builtin_t table[] = {{"example", "blit", "0.1.0", "blit-assets", blit->data, blit->len}};
+  pc_screen_t screen = {.panel_width = 4, .panel_height = 4, .count = 1};
+  screen.placements[0] = (pc_placement_t){.id = text_of("p"),
+                                          .widget_namespace = text_of("example"),
+                                          .widget_name = text_of("blit"),
+                                          .widget_version = text_of("0.1.0"),
+                                          .width = 4,
+                                          .height = 4,
+                                          .config = text_of("{}")};
+  static wh_screen_scene_t built;
+  wh_screen_build(&screen, table, 1, &built);
+  const wh_scene_options_t options = {0};
+  wh_scene_t* scene = wh_scene_create(&built.def, &options);
+  TEST_ASSERT_NOT_NULL(scene);
+  TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
+  pc_fb_t fb;
+  TEST_ASSERT_TRUE(pc_fb_alloc(&fb, 4, 4));
+  /* Missing: nothing is drawn and the placement is not in error (-1 is not a trap). */
+  TEST_ASSERT_EQUAL_UINT8(0, drawn_after(scene, &fb, 0));
+  static uint8_t frames[2][4 * 4 * 3];
+  for (size_t i = 0; i < sizeof frames[0]; i += 3U) {
+    frames[0][i] = 255U;      /* red */
+    frames[1][i + 1U] = 255U; /* green */
+  }
+  static uint8_t both[sizeof frames];
+  memcpy(both, frames, sizeof both);
+  const pc_asset_t stored[] = {{"pic", both, 4, 4, 2}};
+  wh_scene_set_assets(scene, stored, 1);
+  const uint8_t first = drawn_after(scene, &fb, 60);   /* frame 0 */
+  const uint8_t second = drawn_after(scene, &fb, 120); /* frame 1 */
+  TEST_ASSERT_NOT_EQUAL_UINT8(0, first);
+  TEST_ASSERT_NOT_EQUAL_UINT8(0, second);
+  TEST_ASSERT_NOT_EQUAL_UINT8(first, second);
+  wh_scene_set_assets(scene, NULL, 0);
+  TEST_ASSERT_EQUAL_UINT8(0, drawn_after(scene, &fb, 180));
+  TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
+  pc_fb_free(&fb);
+  wh_scene_destroy(scene);
+}
+
 /* A version must match exactly, and the others of the screen run. */
 static void only_the_exact_version_matches(void) {
   const pn_blob_t* red = module_named("fill-red");
@@ -358,6 +418,7 @@ int main(void) {
   RUN_TEST(a_clock_screen_gives_the_golden_frames);
   RUN_TEST(the_compositor_orders_by_z_and_then_message_order);
   RUN_TEST(a_missing_widget_draws_nothing);
+  RUN_TEST(an_asset_table_changes_between_frames_without_a_new_scene);
   RUN_TEST(only_the_exact_version_matches);
   RUN_TEST(the_decisions);
   RUN_TEST(the_decision_refuses_a_deep_config);

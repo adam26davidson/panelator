@@ -69,7 +69,8 @@ static void test_hello_against_the_index(void) {
   for (size_t i = 0; i < fx_hello_count; i++) {
     const fx_hello_t* f = &fx_hellos[i];
     uint8_t out[256];
-    const size_t n = pc_msg_encode_hello(f->version, (uint32_t)f->width, (uint32_t)f->height, out, sizeof out);
+    const size_t n =
+        pc_msg_encode_hello(f->version, (uint32_t)f->width, (uint32_t)f->height, f->has_assets ? &f->assets : NULL, out, sizeof out);
     TEST_ASSERT_EQUAL_size_t_MESSAGE(f->length, n, f->file);
     TEST_ASSERT_EQUAL_MEMORY_MESSAGE(f->bytes, out, n, f->file);
   }
@@ -78,24 +79,71 @@ static void test_hello_against_the_index(void) {
 static void test_hello_refusals(void) {
   uint8_t out[128];
   memset(out, 0xaa, sizeof out);
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("", 128, 64, out, sizeof out));
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("a\x7f", 128, 64, out, sizeof out));
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("a\n", 128, 64, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("", 128, 64, NULL, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("a\x7f", 128, 64, NULL, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("a\n", 128, 64, NULL, out, sizeof out));
   char longer[66];
   memset(longer, 'v', 65);
   longer[65] = '\0';
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello(longer, 128, 64, out, sizeof out));
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 0, 64, out, sizeof out));
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 128, 16385, out, sizeof out));
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 16384, 1, out, 10));
-  TEST_ASSERT_GREATER_THAN_size_t(0, pc_msg_encode_hello("v", 16384, 1, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello(longer, 128, 64, NULL, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 0, 64, NULL, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 128, 16385, NULL, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 16384, 1, NULL, out, 10));
+  TEST_ASSERT_GREATER_THAN_size_t(0, pc_msg_encode_hello("v", 16384, 1, NULL, out, sizeof out));
   /* A buffer one byte short writes nothing past it. */
-  const size_t exact = pc_msg_encode_hello("0.0.0-dev", 128, 64, out, sizeof out);
+  const size_t exact = pc_msg_encode_hello("0.0.0-dev", 128, 64, NULL, out, sizeof out);
   uint8_t small[128];
   memset(small, 0x55, sizeof small);
-  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("0.0.0-dev", 128, 64, small, exact - 1U));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("0.0.0-dev", 128, 64, NULL, small, exact - 1U));
   for (size_t i = exact - 1U; i < sizeof small; i++) {
     TEST_ASSERT_EQUAL_UINT8(0x55, small[i]);
+  }
+}
+
+static void test_inventory_bounds_and_atomic_output(void) {
+  pc_asset_inventory_entry_t entries[PC_ASSET_MAX_HELD];
+  char names[PC_ASSET_MAX_HELD][PC_ASSET_NAME_MAX + 1U];
+  for (size_t i = 0; i < PC_ASSET_MAX_HELD; i++) {
+    memset(names[i], 'a', PC_ASSET_NAME_MAX);
+    names[i][0] = (char)('a' + i / 26U);
+    names[i][1] = (char)('a' + i % 26U);
+    names[i][PC_ASSET_NAME_MAX] = '\0';
+    entries[i] = (pc_asset_inventory_entry_t){names[i], PC_ASSET_MAX_BYTES};
+  }
+  pc_asset_inventory_t inventory = {entries, PC_ASSET_MAX_HELD};
+  uint8_t out[6000];
+  const size_t n = pc_msg_encode_hello("v", 1, 1, &inventory, out, sizeof out);
+  TEST_ASSERT_GREATER_THAN_size_t(5000, n);
+  /* The 3000000-byte count needs a shortest four-byte uint head. */
+  TEST_ASSERT_EQUAL_UINT8(0x1a, out[n - 5U]);
+  TEST_ASSERT_EQUAL_UINT8(0x00, out[n - 4U]);
+  TEST_ASSERT_EQUAL_UINT8(0x2d, out[n - 3U]);
+  TEST_ASSERT_EQUAL_UINT8(0xc6, out[n - 2U]);
+  TEST_ASSERT_EQUAL_UINT8(0xc0, out[n - 1U]);
+  memset(out, 0x55, sizeof out);
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 1, 1, &inventory, out, n - 1U));
+  inventory.count++;
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 1, 1, &inventory, out, sizeof out));
+  inventory.count = 1;
+  entries[0].bytes = 0;
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 1, 1, &inventory, out, sizeof out));
+  entries[0].bytes = PC_ASSET_MAX_BYTES + 1U;
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 1, 1, &inventory, out, sizeof out));
+  entries[0].bytes = 1;
+  entries[0].name = "-bad";
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 1, 1, &inventory, out, sizeof out));
+  entries[0].name = NULL;
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 1, 1, &inventory, out, sizeof out));
+  inventory.entries = NULL;
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_hello("v", 1, 1, &inventory, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_asset_result("Bad", PC_ASSET_STORED, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_asset_result("a", (pc_asset_result_t)-1, out, sizeof out));
+  TEST_ASSERT_EQUAL_size_t(0, pc_msg_encode_asset_result("a", (pc_asset_result_t)4, out, sizeof out));
+  for (size_t i = 0; i < sizeof out; i++) {
+    TEST_ASSERT_EQUAL_UINT8(0x55, out[i]);
+  }
+  for (pc_asset_result_t r = PC_ASSET_STORED; r <= PC_ASSET_FAILED; r++) {
+    TEST_ASSERT_GREATER_THAN_size_t(0, pc_msg_encode_asset_result(names[1], r, out, sizeof out));
   }
 }
 
@@ -194,6 +242,7 @@ int main(void) {
   RUN_TEST(test_pushes_against_the_index);
   RUN_TEST(test_hello_against_the_index);
   RUN_TEST(test_hello_refusals);
+  RUN_TEST(test_inventory_bounds_and_atomic_output);
   RUN_TEST(test_unknown_type_returns_the_name);
   RUN_TEST(test_other_shapes);
   RUN_TEST(test_mutations_and_truncations);
