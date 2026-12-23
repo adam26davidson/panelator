@@ -690,6 +690,7 @@ describe("spec 125: the blocked record and claim schemas", () => {
     const ev = { type: "unblocked", main_sha: "a".repeat(40) };
     expect(claim({}, { ...ev, by: "age" })).toBe(true);
     expect(claim({}, { ...ev, by: "path" })).toBe(false);
+    expect(claim({}, { ...ev, by: "stops_pipeline" })).toBe(true); // spec 404 AC-7
   });
 });
 
@@ -827,6 +828,7 @@ describe("spec 390: waits and the issues condition", () => {
     expect(validate("blocked", { ...rec, condition: { kind: "main_green", check: "test", main_sha: "a" } }).ok).toBe(false);
     expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "abandoned", abandoned: [5] } })).toEqual({ ok: true });
     expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "path" } }).ok).toBe(false);
+    expect(validate("blocked", { ...rec, ended: { at: "t", main_sha: "a", by: "stops_pipeline" } })).toEqual({ ok: true }); // spec 404 AC-7
   });
   it("a ledger with waits validates", () => {
     expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), waits: 2 }).ok).toBe(true);

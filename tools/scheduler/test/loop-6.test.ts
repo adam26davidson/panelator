@@ -475,6 +475,41 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     expect(await listBlocked(h.paths)).toHaveLength(1);
   }, 30_000);
 
+  describe("spec 404 AC-7: an implementation chain whose issue carries the stops-pipeline label is released", () => {
+    const labelled = ["validated", "class:product", "in-progress", "stops-pipeline"];
+    const world404 = async (labels: string[], track: "issue" | "spec") => {
+      const world = { calls: [] as string[], conclusion: "failure" as string | null, status: "completed" };
+      const h = await setup([...routes([waiting(labels)]), checkRoute(world)], 1, holdingDrive().drive);
+      h.deps.cfg.required_checks = ["test"];
+      await block(h, { kind: "main_green", check: "test", main_sha: mainHead(h) }, { state: blockedState({ track }) });
+      return { h, world };
+    };
+
+    it("the label holds the condition with no read of main, and by is stops_pipeline on the event, the log, the record and the claim", async () => {
+      const { h, world } = await world404(labelled, "issue");
+      const t = await h.s.tick();
+      expect(t.claimed).toEqual([7]);
+      expect(world.calls).toEqual([]);
+      expect((await readClaim(h.paths, 7))!.pendingEvent).toEqual({ type: "unblocked", main_sha: mainHead(h), by: "stops_pipeline" });
+      expect(serviceRecords(h.paths).find((r) => r.kind === "block-ended")).toMatchObject({ issue: 7, by: "stops_pipeline" });
+      expect(serviceRecords(h.paths).find((r) => r.kind === "unblocked")).toMatchObject({ issue: 7, by: "stops_pipeline" });
+    }, 30_000);
+
+    it("without the label the record is tested as today (main's checks are read, red keeps the block)", async () => {
+      const { h, world } = await world404(["validated", "class:product", "in-progress"], "issue");
+      await h.s.tick();
+      expect(world.calls).toHaveLength(1);
+      expect(await listBlocked(h.paths)).toHaveLength(1);
+    }, 30_000);
+
+    it("a spec-track record with the label is tested as today", async () => {
+      const { h, world } = await world404(labelled, "spec");
+      await h.s.tick();
+      expect(world.calls).toHaveLength(1);
+      expect(await listBlocked(h.paths)).toHaveLength(1);
+    }, 30_000);
+  });
+
   const T0 = Date.parse("2026-10-12T12:00:00Z");
   const later = (s: number) => new Date(T0 + s * 1000);
   const pendingWorld = async (world: { calls: string[]; conclusion: string | null; status: string; noRun?: boolean }) => {

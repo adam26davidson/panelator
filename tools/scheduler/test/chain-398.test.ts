@@ -96,9 +96,9 @@ describe("spec 398: a stale result on main is re-tested first", () => {
   it("AC-5: no main, the issue track, or the check in neither list is processed as before", () => {
     expect(types(transition(verifying("spec"), failed(undefined)).actions)).toEqual(["rerun_check", "wait"]);
     expect(types(transition(verifying("spec"), failed({ stale: ["lint"], pending: ["lint"] })).actions)).toEqual(["rerun_check", "wait"]);
+    // Spec 404 AC-6: the issue track is processed like the others, but its fix after the wait has no re-run.
     const issue = transition(verifying("issue"), failed({ stale: ["test"], pending: ["test"] }));
-    expect(issue.state.stage).toBe("fix");
-    expect(issue.state.mainRetest).toBeNull();
+    expect(types(issue.actions)).toEqual(["retest_main", "wait"]);
   });
 
   it("AC-5: a new head clears mainRetest, as it clears checkRerun; normalizeChainState reads a state without it as null", () => {
