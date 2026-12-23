@@ -69,7 +69,7 @@ This is a small, reversible input change, not a large technical decision.
   protected-change flag and answer time. It does not depend on a citation
   appearing in a diff.
 
-- AC-2. **No unestablished predecessor contributes an answer.** Given C8
+- AC-2. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-5: an entry on another issue is included when the issue's body names it and the maintainer's reply stands. **No unestablished predecessor contributes an answer.** Given C8
   input construction, when an entry is on an unrelated issue, on a
   successor rather than a predecessor, later than its predecessor's
   rewrite, or has an unparseable inherited answer or replacement time,
@@ -105,7 +105,7 @@ This is a small, reversible input change, not a large technical decision.
   Rendered question-check prompts carry both complete strings, including
   provenance, just as their stage input does.
 
-- AC-4. **The prompt describes both sources without changing judgement.**
+- AC-4. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-6: the introductions also describe the answers the issue's body names. **The prompt describes both sources without changing judgement.**
   Given the question-check prompt, when its two answer sections are
   rendered, then their introductions say that the lists include this
   issue and predecessors replaced by scheduler-recorded rewrites, and

@@ -58,6 +58,8 @@ verifies a citation (spec 006 AC-10, spec 145 AC-6).
 
 ## 2. Out of scope
 
+> Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-1: for an answer given on another issue that the chain's issue body names, the reply comment read from GitHub decides whether the id is verified, and the question check's line for it may carry the reply as it stands.
+
 - Which ids are verified. Nothing read from GitHub makes an id verified or
   unverified; the rule of spec 006 AC-10 as extended by spec 145 stands.
 - Rewriting the questions log. The `answered` entry keeps the answer as the
@@ -81,6 +83,8 @@ verifies a citation (spec 006 AC-10, spec 145 AC-6).
 
 ## 3. Acceptance criteria
 
+> Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-4: `<how>` may also be `(asked on #<n>; named in this issue's body)`, and a named id that AC-2 of that spec leaves unverified may carry its reason.
+
 The cited-answers line (spec 006 AC-10, spec 145 AC-3) is, for a verified id,
 `#<id>: verified<how>. Question: <question>. Answer: <answer>`, where `<how>`
 is empty or spec 145's `(asked on ...; rewritten as ...)`. "Today's line"
@@ -101,7 +105,7 @@ below means that line, unchanged. `<maintainer>` is `cfg.maintainer`.
   the joined logged answer (the maintainer edited before the scheduler read
   it), then nothing is appended.
 
-- AC-2. **Nothing is read or appended where there is nothing to show.** Given
+- AC-2. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-3: for an id named in the issue's body the reply is read before the id is decided, so a NOT verified line for such an id may carry a reason. **Nothing is read or appended where there is nothing to show.** Given
   a verified id whose log entry has no `reply_comment_id`, or whose `channel`
   is `telegram`, then the scheduler reads nothing from GitHub for it and the
   line is today's line. Given a verified id whose reply comment has never been
@@ -126,7 +130,7 @@ below means that line, unchanged. `<maintainer>` is `cfg.maintainer`.
   In none of these cases does the review fail, wait or retry: the line is
   written and the review runs.
 
-- AC-4. **Verification is unchanged.** Given the cases of spec 006 AC-10 and
+- AC-4. Amended by [395-issue-body-names-a-maintainer-answer](../395-issue-body-names-a-maintainer-answer/spec.md) AC-3: `citedAnswer` reads the reply comment of an answer the issue's body names, and that read decides whether the id is verified. **Verification is unchanged.** Given the cases of spec 006 AC-10 and
   spec 145 AC-3 and AC-4, then each id is listed verified or not exactly as
   today, whatever GitHub returns for its reply comment. `citedAnswer` reads
   nothing from GitHub, and `verifiedDecisionFiles` is unchanged.
