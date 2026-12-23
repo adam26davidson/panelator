@@ -314,6 +314,6 @@ export type Action =
   /** Spec 406 AC-4: dispatch the entry's run of the hil workflow on the PR's branch; the claim is written first. */
   | { type: "board_dispatch"; run: BoardRun }
   /** Spec 406: a comment on the pull request. */
-  | { type: "pr_comment"; text: string }
+  | { type: "pr_comment"; text: string; /** Spec 406 AC-4: write the claim before posting, so a restart does not post the comment twice. */ claimFirst?: true }
   /** Spec 070 AC-6: after a board block's rebase, re-run the head's HIL run if the head is still `head`. */
   | { type: "rerun_hil"; head: string };

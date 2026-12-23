@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_BOARD_WAITS } from "../src/gates/index.ts";
-import { step } from "../src/chain/driver.ts";
+import { applyActions, step } from "../src/chain/driver.ts";
 import { boardEvidenceParagraph, evidenceInput } from "../src/chain/board-wait.ts";
 import { initialChainState, transition } from "../src/chain/machine.ts";
 import type { BoardEntry, BoardWait, ChainState } from "../src/chain/types.ts";
@@ -21,10 +21,12 @@ const still = { mode: "interp" as const, scene: "host-still" };
 const scroll = { mode: "interp" as const, scene: "host-scroll" };
 const aot = { mode: "aot" as const, scene: "spike" };
 
-interface Named { id: number; name: string; status: string; conclusion: string | null; started_at: string; details_url: string }
+interface Named { output: { text: string | null }; id: number; name: string; status: string; conclusion: string | null; started_at: string; details_url: string | null }
 const named = (id: number, name: string, conclusion: string | null, startedMin: number): Named => ({
   id, name, status: conclusion === null ? "in_progress" : "completed", conclusion, started_at: new Date(T0 + startedMin * MIN).toISOString(),
-  details_url: `https://github.com/o/r/actions/runs/${id * 10}/job/${id}`,
+  // The harness creates these check runs through the API: no workflow-run details URL; the run id is in the HIL result.
+  details_url: null,
+  output: { text: hilRun(id, "pass", { run_id: id * 10 }).output_text },
 });
 
 /** A verify world: HIL passes; named check runs and dispatches are kept for the assertions; time is `clock.ms`. */
@@ -36,7 +38,7 @@ async function world(files: Record<string, string> = firmware, opts: { main?: Re
   const extra: Route[] = [
     { method: "GET", path: /^\/repos\/o\/r\/commits\/([0-9a-f]+)\/check-runs$/, reply: (_m, _b, url) => {
       const n = url.searchParams.get("check_name") ?? "";
-      if (n === "hil") return { body: { total_count: hil.length, check_runs: hil.map((r) => ({ id: r.id, name: "hil", status: r.status, conclusion: r.conclusion, completed_at: r.completed_at, html_url: r.html_url, details_url: "https://github.com/o/r/actions/runs/4/job/1", output: { text: r.output_text } })) } };
+      if (n === "hil") return { body: { total_count: hil.length, check_runs: hil.map((r) => ({ id: r.id, name: "hil", status: r.status, conclusion: r.conclusion, completed_at: r.completed_at, html_url: r.html_url, details_url: null, output: { text: r.output_text } })) } };
       if (!n.startsWith("hil-")) return { body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "completed", conclusion: "success" }] } };
       const found = namedRuns.filter((r) => r.name === n);
       return { body: { total_count: found.length, check_runs: found } };
@@ -73,6 +75,7 @@ describe("board dispatch and wait (spec 406 AC-3 to AC-5)", () => {
     const c = await w.once(waiting);
     expect(w.dispatches).toEqual([{ ref: "issue-7", inputs: { soak: "false", mode: "interp", scene: "host-still", budget_us: "" } }]);
     expect(c.state).toMatchObject({ stage: "verify", fixes: 0, pendingSince: null, boardWaits: 1, boardRequest: null });
+    expect(c.state.boardWait!.hil).toEqual({ conclusion: "success", run_id: 900, url: "https://github.com/o/r/actions/runs/900" });
     expect(c.state.boardWait!.entries.map((e) => [e.check, e.dispatches])).toEqual([["hil-interp-host-still", 1], ["hil-interp-host-scroll", 0], ["hil-aot", 0]]);
     expect(w.comments().join("\n")).toContain("hil-interp-host-still, hil-interp-host-scroll, hil-aot");
     expect(w.comments()).toHaveLength(1);
@@ -129,7 +132,9 @@ describe("board dispatch and wait (spec 406 AC-3 to AC-5)", () => {
     expect(c.state.stage).toBe("fix");
     expect(c.state.boardEvidenceRun).toBe(true);
     expect(c.state.fixes).toBe(0);
-    expect(c.state.boardWait!.entries[0]).toMatchObject({ conclusion: "success", run_id: 30 });
+    expect(c.state.boardWait!.entries[0]).toMatchObject({ conclusion: "success", run_id: 30, url: "https://github.com/o/r/actions/runs/30" });
+    expect(c.state.pendingFixInput).toContain("hil (the pull request's own check): workflow run 900 https://github.com/o/r/actions/runs/900, conclusion success");
+    expect(c.state.pendingFixInput).toContain("hil-aot (mode aot, scene spike): workflow run 30 https://github.com/o/r/actions/runs/30, conclusion success");
   }, 60_000);
 
   it("drops a request on a head that moved, and a wait on another head, with a note", async () => {
@@ -142,6 +147,47 @@ describe("board dispatch and wait (spec 406 AC-3 to AC-5)", () => {
     const t = transition({ ...initialChainState(7), stage: "verify", pr: { number: 9, head_sha: w.C }, boardWait: { head: w.C, hil: { conclusion: "success", run_id: 1, url: "u" }, entries: [{ run: aot, check: "hil-aot", dispatches: 1, dispatched_at: "x", conclusion: null, run_id: null, url: null }] } }, { type: "head_moved", head_sha: "e".repeat(40) });
     expect(t.state.boardWait).toBeNull();
     expect(t.state.history.join("\n")).toContain("board runs dropped");
+  }, 60_000);
+});
+
+describe("persisting a wait before its comment (spec 406 AC-4)", () => {
+  it.each([false, true])("survives a stop after posting the comment (already successful: %s)", async (succeeded) => {
+    const w = await world();
+    if (succeeded) w.namedRuns.push(named(3, "hil-aot", "success", -60));
+    const comment = w.deps.gh.comment.bind(w.deps.gh);
+    w.deps.gh.comment = async (...args) => {
+      const result = await comment(...args);
+      if (args[1].startsWith("Waiting for board runs")) {
+        const saved = (await readClaim(w.paths, 7))!;
+        expect(saved.state.boardRequest).toBeNull();
+        expect(saved.state.boardWaits).toBe(1);
+        expect(saved.state.boardWait!.head).toBe(w.C);
+        expect(saved.state.boardWait!.entries[0]!.dispatches).toBe(succeeded ? 0 : 1);
+        throw new Error("stop after comment");
+      }
+      return result;
+    };
+    await expect(w.once(at(w.claim, { boardRequest: { head: w.C, runs: [aot] } }))).rejects.toThrow("stop after comment");
+    w.deps.gh.comment = comment;
+    const restarted = await w.once((await readClaim(w.paths, 7))!);
+    expect(restarted.state.boardWaits).toBe(1);
+    expect(w.comments().filter((c) => c.startsWith("Waiting for board runs"))).toHaveLength(1);
+    expect(w.dispatches).toHaveLength(succeeded ? 0 : 1);
+  }, 60_000);
+});
+
+describe("the scheduler's own rebase (spec 406 AC-6)", () => {
+  it.each(["request", "wait"] as const)("drops an open %s when rebase_push changes the head, with a record", async (kind) => {
+    const w = await world(firmware, { main: { "other.txt": "main moved\n" } });
+    const c = kind === "request" ? w.claim : await w.once();
+    const dispatches = w.dispatches.length;
+    await applyActions(w.deps, c, [{ type: "rebase_push" }]);
+    expect(c.state.pr!.head_sha).not.toBe(w.C);
+    expect(c.state.boardRequest).toBeNull();
+    expect(c.state.boardWait ?? null).toBeNull();
+    expect(c.state.history.join("\n")).toContain("board runs dropped");
+    expect(c.state.history.join("\n")).toContain("the scheduler's own rebase");
+    expect(w.dispatches).toHaveLength(dispatches);
   }, 60_000);
 });
 
@@ -228,6 +274,29 @@ describe("the evidence run (spec 406 AC-7)", () => {
   });
 });
 
+describe("a request through an intermediate repair (spec 406 AC-2)", () => {
+  it.each(["description", "scope"] as const)("keeps the request through a same-head %s fix", (kind) => {
+    const C = "a".repeat(40);
+    const state: ChainState = { ...initialChainState(7), stage: kind === "scope" ? "implement" : "fix", pr: { number: 9, head_sha: C }, plan: plan as never };
+    const repair = transition(state, kind === "scope" ? {
+      type: "stage_ok", stage: "implement",
+      result: { pr_number: 9, head_sha: C, tasks_done: ["T1"], board_runs: [aot] },
+      scope: { ok: false, violations: ["extra.ts: outside plan file scope"] },
+    } : {
+      type: "stage_ok", stage: "fix",
+      result: { head_sha: C, addressed: [0], board_runs: [aot] },
+      scope: { ok: true }, body: { ok: false, reason: "missing verification" },
+    });
+    expect(repair.state.stage).toBe("fix");
+    expect(repair.state.boardRequest).toEqual({ head: C, runs: [aot] });
+    const repaired = transition(repair.state, { type: "stage_ok", stage: "fix", result: { head_sha: C, addressed: [0] }, scope: { ok: true } });
+    expect(repaired.state.stage).toBe("verify");
+    expect(repaired.state.boardRequest).toEqual({ head: C, runs: [aot] });
+    const changed = transition(repair.state, { type: "stage_ok", stage: "fix", result: { head_sha: "b".repeat(40), addressed: [0] }, scope: { ok: true } });
+    expect(changed.state.boardRequest).toBeNull();
+  });
+});
+
 describe("a failed check and the request (spec 406 AC-3)", () => {
   it("drops the request and tells the fix", () => {
     const C = "a".repeat(40);
@@ -236,6 +305,24 @@ describe("a failed check and the request (spec 406 AC-3)", () => {
     expect(t.state.boardRequest).toBeNull();
     expect(t.state.pendingFixInput).toContain("hil-aot, hil-interp-host-still");
     expect(t.state.pendingFixInput).toContain(`were not dispatched because that check failed on ${C}`);
+  });
+  it.each(["pending", "stale", "failed"] as const)("keeps the request while main's result is %s, and tells the fix that follows", (status) => {
+    const C = "a".repeat(40);
+    const state: ChainState = { ...initialChainState(7), stage: "verify", pr: { number: 9, head_sha: C }, plan: plan as never, boardRequest: { head: C, runs: [aot] } };
+    const waiting = transition(state, { type: "checks", status: "failed", log: "test\nboom", sensitive: false, at: "2026-12-23T10:00:00Z", main: { sha: "m", failed: status === "failed" ? ["test"] : [], pending: status === "pending" ? ["test"] : [], stale: status === "stale" ? ["test"] : [] } });
+    expect(waiting.state.stage).toBe(status === "failed" ? "blocked" : "verify");
+    expect(waiting.state.boardRequest).toEqual({ head: C, runs: [aot] });
+    const resumed = status === "failed" ? transition(waiting.state, { type: "unblocked", main_sha: "n" }).state : waiting.state;
+    const fix = transition(resumed, { type: "checks", status: "failed", log: "test\nboom", sensitive: false, at: "2026-12-23T10:01:00Z" });
+    expect(fix.state.boardRequest).toBeNull();
+    expect(fix.state.pendingFixInput).toContain(`were not dispatched because that check failed on ${C}`);
+  });
+  it("posts the wait's comment only after the claim is written", () => {
+    const C = "a".repeat(40);
+    const wait: BoardWait = { head: C, hil: { conclusion: "success", run_id: 1, url: "u" }, entries: [{ run: aot, check: "hil-aot", dispatches: 1, dispatched_at: "x", conclusion: null, run_id: null, url: null }] };
+    const t = transition({ ...initialChainState(7), stage: "verify", pr: { number: 9, head_sha: C }, boardRequest: { head: C, runs: [aot] } }, { type: "board", action: "wait", wait, dispatch: 0, counted: true, comment: "Waiting", sensitive: false, at: "x" });
+    expect(t.actions.find((a) => a.type === "pr_comment")).toMatchObject({ claimFirst: true });
+    expect(t.actions.map((a) => a.type).indexOf("board_dispatch")).toBeLessThan(t.actions.map((a) => a.type).indexOf("pr_comment"));
   });
 });
 

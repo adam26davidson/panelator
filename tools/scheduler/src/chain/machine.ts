@@ -790,10 +790,12 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (unverdicted) state = note(state, "fix returned the head unchanged without a verdict");
       // Spec 353 AC-6: the fix that applies the planned spec change settles it; another fix on the issue PR leaves the plan owed.
       const owed = event.stage === "fix" && state.track === "issue" ? state.specChange : null;
+      // A fix that returns the same head without the field (a description or scope repair) keeps the request the earlier result made.
+      const carriedRequest = !boardRuns && pr && state.pr?.number === pr.number && state.boardRequest?.head === pr.head_sha ? state.boardRequest : null;
       const done = {
         ...unholdIfBound(settle(state, event.stage)), pr, fixes, conflictRounds, conflictPending: false, conflictRound: false,
         checkRerun: headUnchanged ? state.checkRerun : null, mainRetest: headUnchanged ? state.mainRetest : null, unchangedWithoutVerdict: unverdicted,
-        boardRequest: boardRuns && pr ? { head: pr.head_sha, runs: boardRuns } : null, boardWait: keptWait, boardEvidenceRun: false,
+        boardRequest: boardRuns && pr ? { head: pr.head_sha, runs: boardRuns } : carriedRequest, boardWait: keptWait, boardEvidenceRun: false,
         boardWaits: event.stage === "implement" && state.pr?.number !== pr?.number ? 0 : state.boardWaits ?? 0,
         ...(owed?.planned ? { specChange: null } : {}),
       };
@@ -1172,8 +1174,8 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
   // Verify moves on: the window closes, and a reply that resumed verify is no longer an input (AC-18).
   const moved: ChainState = { ...checked, pendingSince: null, checksRerun: false, answer: null, securityPass: false };
   // Spec 406 AC-3: a failed check drops the request; the fix that follows is told why the runs were not dispatched.
+  // The request stays in the state until the fix that follows starts, so a check that is re-run or waited for first does not lose it.
   const request = event.status === "failed" ? state.boardRequest ?? null : null;
-  if (request) moved.boardRequest = null;
   const requestText = request ? `\n\nThe board runs the last result asked for (${request.runs.map(boardCheckName).join(", ")}) were not dispatched because that check failed on ${request.head}.` : "";
   if (state.track === "issue") Object.assign(moved, { answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null });
   if (event.status === "failed") {
@@ -1212,7 +1214,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       };
     }
     const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
-    return toFix(bounded, `A required check failed:\n${log}${requestText}`);
+    return toFix(request ? { ...bounded, boardRequest: null } : bounded, `A required check failed:\n${log}${requestText}`);
   }
   // Spec 352 AC-1: after a refused merge, approvals of this head that cover it are not asked for again.
   if (moved.refusal && approvalsCover(moved)) return { state: { ...moved, stage: "merge" }, actions: [{ type: "merge" }] };
@@ -1226,7 +1228,7 @@ function boardStep(state: ChainState, event: Extract<ChainEvent, { type: "board"
     ...noted, boardRequest: null, boardWait: event.wait ?? noted.boardWait ?? null, boardWaits: (noted.boardWaits ?? 0) + (event.counted ? 1 : 0),
     sensitive: event.sensitive, pendingSince: null, checksRerun: false,
   };
-  const comment: Action[] = event.comment ? [{ type: "pr_comment", text: event.comment }] : [];
+  const comment: Action[] = event.comment ? [{ type: "pr_comment", text: event.comment, claimFirst: true }] : [];
   if (event.action === "refused" || event.action === "dropped") {
     const step = verifyChecks(base, { type: "checks", status: "green", sensitive: event.sensitive, at: event.at }, bounds);
     return { state: step.state, actions: [...comment, ...step.actions] };
@@ -1234,7 +1236,7 @@ function boardStep(state: ChainState, event: Extract<ChainEvent, { type: "board"
   if (event.action === "wait") {
     const dispatch: Action[] = [];
     if (event.dispatch !== undefined && event.wait) dispatch.push({ type: "board_dispatch", run: event.wait.entries[event.dispatch]!.run });
-    return { state: { ...base, stage: "verify" }, actions: [...comment, ...dispatch, { type: "wait", seconds: PENDING_WAIT_S }] };
+    return { state: { ...base, stage: "verify" }, actions: [...dispatch, ...comment, { type: "wait", seconds: PENDING_WAIT_S }] };
   }
   const input = event.input ?? "";
   const evidence = { boardEvidenceRun: true };

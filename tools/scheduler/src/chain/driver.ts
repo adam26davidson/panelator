@@ -73,7 +73,7 @@ import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
 import { namedEntries, namesEntry } from "./named-answers.ts";
-import { describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
+import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, type FindingCounts } from "./review-record.ts";
 
@@ -2868,6 +2868,15 @@ async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?
   claim.state.pr = { ...pr, head_sha: after };
   // Spec 352 AC-5: a session that waits to be resumed judged the old head.
   if (after !== pr.head_sha) claim.state.resumeSession = null;
+  // Spec 406 AC-6: a request or an open wait on the old head is dropped with a note; runs already dispatched are left to end.
+  if (after !== pr.head_sha) {
+    const st = claim.state;
+    const open = st.boardWait && !boardEnded(st.boardWait) ? st.boardWait : null;
+    if (st.boardRequest || open) {
+      const text = `board runs dropped: the head moved to ${after.slice(0, 12)} (the scheduler's own rebase)`;
+      claim.state = { ...st, boardRequest: null, boardWait: open ? null : st.boardWait, history: [...st.history, text].slice(-20) };
+    }
+  }
   deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: lease, to: after });
   return after;
 }
@@ -3040,6 +3049,7 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         status = "ended";
         break;
       case "pr_comment":
+        if (a.claimFirst) await writeClaim(deps.paths, claim);
         if (claim.state.pr) await deps.gh.comment(claim.state.pr.number, neutraliseMarkers(a.text));
         break;
       case "board_dispatch": {

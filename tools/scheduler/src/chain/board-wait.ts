@@ -1,4 +1,5 @@
 import { MAX_BOARD_WAITS } from "../gates/index.ts";
+import { parseHil } from "../firmware/hil.ts";
 import { workflowRunId } from "../standing/events.ts";
 import type { HilCheckRun } from "../github/types.ts";
 import type { Claim } from "../state/claims.ts";
@@ -23,10 +24,15 @@ type BoardEvent = Extract<ChainEvent, { type: "board" }>;
 /** The latest check run of a list: the highest id. */
 const latest = (runs: HilCheckRun[]): HilCheckRun | undefined => runs.reduce<HilCheckRun | undefined>((a, r) => (a === undefined || r.id > a.id ? r : a), undefined);
 
-/** The workflow run's id and URL of a check run, from its details URL. */
-function factsOf(r: HilCheckRun): BoardFacts {
-  const run_id = workflowRunId(r.details_url ?? null);
-  const url = run_id === null ? r.details_url ?? r.html_url ?? null : `${(r.details_url ?? "").split("/actions/runs/")[0]}/actions/runs/${run_id}`;
+/**
+ * The workflow run's id and URL of a check run. The harness creates the `hil-*` check runs itself, so their details URL is not a
+ * workflow run's: the id is the `run_id` of the HIL result in the check's output text, as the board gate reads it. The details
+ * URL is the fallback for a check run a job created.
+ */
+function factsOf(r: HilCheckRun, repo: string): BoardFacts {
+  const parsed = parseHil(r.output_text);
+  const run_id = parsed.ok ? parsed.result.run_id : workflowRunId(r.details_url ?? null);
+  const url = run_id === null ? r.details_url ?? r.html_url ?? null : `https://github.com/${repo}/actions/runs/${run_id}`;
   return { conclusion: r.conclusion ?? "unknown", run_id, url };
 }
 
@@ -56,7 +62,7 @@ export async function boardEvent(deps: DriverDeps, claim: Claim, green: Green): 
     const hil = latest(await deps.gh.checkRunsNamed(request.head, fw!.hil_check));
     const wait: BoardWait = {
       head: request.head,
-      hil: hil ? factsOf(hil) : { conclusion: null, run_id: null, url: null },
+      hil: hil ? factsOf(hil, deps.cfg.repo) : { conclusion: null, run_id: null, url: null },
       entries: request.runs.map((run) => ({ run, check: boardCheckName(run), dispatches: 0, dispatched_at: null, conclusion: null, run_id: null, url: null })),
     };
     const comment = `Waiting for board runs on ${request.head}: ${names.join(", ")}. They are dispatched one at a time once the head's own checks have passed.`;
@@ -79,7 +85,7 @@ async function advance(deps: DriverDeps, claim: Claim, base: Pick<BoardEvent, "t
     if (e.dispatches === 0) {
       const last = latest(runs);
       if (last && last.status === "completed" && last.conclusion === "success") {
-        Object.assign(e, factsOf(last));
+        Object.assign(e, factsOf(last, deps.cfg.repo));
         continue;
       }
       Object.assign(e, { dispatches: 1, dispatched_at: now.toISOString() });
@@ -89,7 +95,7 @@ async function advance(deps: DriverDeps, claim: Claim, base: Pick<BoardEvent, "t
     const since = Date.parse(e.dispatched_at!);
     const mine = latest(runs.filter((r) => r.started_at && Date.parse(r.started_at) >= since));
     if (mine && mine.status === "completed") {
-      Object.assign(e, factsOf(mine));
+      Object.assign(e, factsOf(mine, deps.cfg.repo));
       continue;
     }
     const downtime = deps.host?.downtimeMs(since, now.getTime()) ?? 0;
