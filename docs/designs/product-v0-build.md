@@ -301,17 +301,7 @@ changed through the backend's API.
   class: class:product
 - `specs/349-backend-assets/spec.md` (issue #912)
 - `specs/376-firmware-assets/spec.md` (issue #913)
-- planned: web-assets-and-pickers
-  title: Web app: the asset library with its budget, and the image, font and colour pickers
-  brief: Milestone 4 (product spec 5.3, 7.4, 7.1). A per-board asset library: upload with progress and the
-    errors of the cap and the budget, a list with previews, delete, and the board's asset budget shown as
-    used and free. The named pickers `image-asset`, `font` and `color` in the generated config form, chosen
-    by the picker type in the manifest's JSON Schema (the raw JSON editor stays the fallback). The simulator
-    draws the same transcoded frames the board gets, fetched from the backend. Its UI design covers the
-    library and the three pickers at the three viewports. The transit and calendar pickers are
-    `web-feed-pickers-and-integrations`.
-  after: specs/349-backend-assets/spec.md
-  class: class:product
+- `specs/379-web-assets-and-pickers/spec.md` (issue #914)
 - planned: builtin-text-widget
   title: Built-in widget: plain text
   brief: Milestone 4 (product spec 11, 10). The plain text widget in `widgets/` on the Rust SDK: the text,
@@ -321,7 +311,7 @@ changed through the backend's API.
     frames, and its module in the firmware image beside the clock. Its UI design covers the widget at its
     default and minimum sizes in each font. The spec gives the widget's measured call time against the
     budget.
-  after: specs/375-firmware-fonts-and-host-animations/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md, web-assets-and-pickers
+  after: specs/375-firmware-fonts-and-host-animations/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md, specs/379-web-assets-and-pickers/spec.md
   class: class:product
 - planned: builtin-image-widget
   title: Built-in widget: image or gif
@@ -331,7 +321,7 @@ changed through the backend's API.
     the placement's size). Manifest, config JSON Schema, size constraints, golden frames, and its module in
     the firmware image. The spike's image module stays a test module. Its UI design covers the widget with a
     still and with a gif at its default and minimum sizes.
-  after: specs/376-firmware-assets/spec.md, web-assets-and-pickers, specs/378-simulator-fonts-animations-storage-and-logs/spec.md
+  after: specs/376-firmware-assets/spec.md, specs/379-web-assets-and-pickers/spec.md, specs/378-simulator-fonts-animations-storage-and-logs/spec.md
   class: class:product
 - planned: hil-text-and-image-screen
   title: End-to-end on the rig: a screen of clock, text and gif, and the load check on built-in widgets

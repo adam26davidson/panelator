@@ -216,7 +216,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   (the control, or the Delete or Backspace key on the panel view) removes
   the selection.
 
-- AC-11. **The generated form.** For the selected placement whose widget is
+- AC-11. Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) AC-8: a root property whose schema names the picker `image-asset`, `font` or `color` with that picker's type gets the picker's field, not the note that it is edited as JSON. **The generated form.** For the selected placement whose widget is
   in the catalogue, the inspector renders a form from its manifest's
   `config_schema` when the root is `type: object` with `properties`. Each
   property becomes a field labelled by its `title` (else its key) with its
@@ -237,7 +237,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   invalid entry shows its message at the field and leaves the config as it
   was.
 
-- AC-12. **The raw JSON editor.** A tab beside the form shows the
+- AC-12. Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) AC-13: the check of the text also covers the value of a picker property. **The raw JSON editor.** A tab beside the form shows the
   placement's config as JSON indented by two spaces. Applying the text
   replaces the config when it parses as a JSON object and passes the
   keywords AC-11 honours for the properties it covers; otherwise the
@@ -248,7 +248,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
 
 **The simulator**
 
-- AC-13. Amended by [249-editor-preview-in-board-timezone](../249-editor-preview-in-board-timezone/spec.md) AC-1: the preview's environment gives the browser's time and the offset of the board's timezone at that time, so a clock whose `timezone` is `board` shows the board's zone (with spec 249's fallbacks of AC-3 and AC-4). **The draft runs.** The panel view runs `screenScene` of the draft
+- AC-13. Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) AC-14: the config is resolved first, so that an image property holds its `ImageFrames` and the scene has the frames the backend would send the board. Amended by [249-editor-preview-in-board-timezone](../249-editor-preview-in-board-timezone/spec.md) AC-1: the preview's environment gives the browser's time and the offset of the board's timezone at that time, so a clock whose `timezone` is `board` shows the board's zone (with spec 249's fallbacks of AC-3 and AC-4). **The draft runs.** The panel view runs `screenScene` of the draft
   in the engine with spec 115's live environment: the browser's time and
   its timezone offset. A clock whose `timezone` is `board` therefore shows
   the browser's zone in the preview. When the draft changes, the preview is
