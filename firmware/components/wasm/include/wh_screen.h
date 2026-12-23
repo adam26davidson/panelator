@@ -97,6 +97,9 @@ typedef bool (*wh_screen_create_fn)(void* context, const uint8_t* message, size_
 wh_screen_outcome_t wh_screen_fall_back(const wh_screen_message_t* pushed, const wh_screen_message_t* kept, wh_screen_record_t* record,
                                         wh_screen_create_fn create, void* context);
 
+/* Writes the record after a fallback: untouched after the kept screen ran again, else *after. */
+void wh_screen_commit(wh_screen_record_t* shared, const wh_screen_record_t* after, wh_screen_outcome_t outcome);
+
 #ifdef __cplusplus
 }
 #endif
