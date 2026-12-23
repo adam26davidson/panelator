@@ -15,6 +15,7 @@ import type { Notifier } from "../notify/types.ts";
 import { readUsageRecord, type UsageRecord } from "../state/runs.ts";
 import { ASTRA, STRONG_OPENAI_FALLBACK, type AgentStageName, type Harness, type StageDefinition, type Tier } from "../types.ts";
 import { JUST_RESET_WAIT_MS, keyCovers, parseLimit, type LimitScope } from "./parse.ts";
+import { WINDOWS, applyCompletion, emptyUsage, measureAt, normalizeUsage, project, settle, type ClaudeUsage, type Completion, type WindowName } from "./utilisation.ts";
 
 /** Spec 013: the quota book, `quota.json` in the state directory. */
 export interface Limit {
@@ -50,6 +51,8 @@ export interface Book {
   in_flight: Record<string, InFlight>;
   /** Spec 363 AC-4: 3 after typed evidence is reconstructed once. */
   capacity_rule?: number;
+  /** Spec 380 AC-1: the latest Claude report and the evidence of the utilisation measure. Absent until a locked update creates it. */
+  claude_usage?: ClaudeUsage;
 }
 
 export const BACKOFF_BASE_MS = 15 * 60_000;
@@ -155,6 +158,17 @@ function update<T>(paths: StatePaths, now: Date | null, fn: (book: Book) => Prom
     }
     if (now) prune(book, now);
     const out = await fn(book);
+    if (now) {
+      // Spec 380 AC-1, AC-2, AC-5: apply completions before dropping expired-week
+      // dollars needed by their report pairs; every clocked update still expires keys,
+      // without seeding evidence.
+      try {
+        if (book.claude_usage) {
+          book.claude_usage = normalizeUsage(book.claude_usage);
+          settle(book.claude_usage, now);
+        }
+      } catch { /* malformed utilisation evidence never fails the existing update */ }
+    }
     await writeBook(paths, book);
     return out;
   });
@@ -183,6 +197,68 @@ async function seed(paths: StatePaths, book: Book): Promise<void> {
 
 const inFlightKey = (what: string, stage: string): string => `${what}|${stage}`;
 
+/** Spec 380 AC-9: the usage records of Claude runs, oldest first, the observed run left out. */
+async function claudeCompletions(paths: StatePaths, excludeRunId?: string): Promise<Completion[]> {
+  const out: Completion[] = [];
+  for (const f of await readdir(paths.usage).catch(() => [] as string[])) {
+    if (!f.endsWith(".json")) continue;
+    try {
+      const r = JSON.parse(await readFile(join(paths.usage, f), "utf8")) as UsageRecord;
+      if (r && r.harness === "claude" && r.run_id !== excludeRunId && Number.isFinite(Date.parse(r.ended_at))) out.push(r);
+    } catch {
+      /* a record that does not parse is skipped */
+    }
+  }
+  return out.sort((a, b) => Date.parse(a.ended_at) - Date.parse(b.ended_at));
+}
+
+/**
+ * Spec 380 AC-9: the book's `claude_usage`, created and seeded from the usage records on its first locked update.
+ * Nothing here throws: a failure leaves the book without the measure.
+ */
+async function prepareUsage(paths: StatePaths, book: Book, now: Date, excludeRunId?: string, log?: Log): Promise<ClaudeUsage | null> {
+  try {
+    if (book.claude_usage) {
+      book.claude_usage = normalizeUsage(book.claude_usage);
+    } else {
+      const cu = emptyUsage();
+      for (const c of await claudeCompletions(paths, excludeRunId)) applyCompletion(cu, c);
+      settle(cu, now);
+      book.claude_usage = cu;
+      checkMeasure(paths, book, now, log);
+    }
+    return book.claude_usage;
+  } catch {
+    return null;
+  }
+}
+
+/** Spec 380 AC-4: the measure at `now`; one service-log line on each change. */
+function checkMeasure(paths: StatePaths, book: Book, now: Date, log?: Log): void {
+  try {
+    const cu = book.claude_usage;
+    if (!cu) return;
+    const m = measureAt(cu, now);
+    if (m.measure === cu.measure) return;
+    cu.measure = m.measure;
+    (log ?? ((r) => new ServiceLog(paths.serviceLog).write(r)))({
+      kind: "quota-measure", measure: m.measure, ...(m.measure === "dollars" ? { reason: m.reason } : {}),
+      report_at: m.report_at, five_hour_rate: m.five_hour_rate, seven_day_rate: m.seven_day_rate,
+    });
+  } catch { /* the line never fails the update */ }
+}
+
+/** The usage evidence when its measure at `now` is the utilisation one, else null. A copy: only `decide` writes it back. */
+function utilisationOf(book: Book, now: Date): ClaudeUsage | null {
+  try {
+    if (!book.claude_usage) return null;
+    const cu = normalizeUsage(book.claude_usage);
+    return measureAt(cu, now).measure === "utilisation" ? cu : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Spec 260 AC-1: the runner's write for a Claude run that starts: the entry is confirmed. */
 export function noteRunStarted(paths: StatePaths, r: { what: string; stage: string; model: string; started_at: string }): Promise<void> {
   return update(paths, new Date(r.started_at), (book) => {
@@ -209,10 +285,15 @@ export async function observeRun(paths: StatePaths, usage: UsageRecord, judgemen
   let drift = null as Record<string, unknown> | null;
   const limit = await update(paths, now, async (book) => {
     await seed(paths, book);
+    await prepareUsage(paths, book, now, usage.run_id, opts.log);
     delete book.in_flight[inFlightKey(opts.what ?? `issue:${usage.issue}`, usage.stage)];
     if (usage.harness === "claude") {
       accumulateCompletion(book, usage, sessionWindowMs, { run_id: usage.run_id, ended_at: usage.ended_at });
       drift = checkReport(book, usage, now);
+      try {
+        if (book.claude_usage) { applyCompletion(book.claude_usage, usage); settle(book.claude_usage, now); }
+      } catch { /* the evidence of the measure never fails a run's bookkeeping */ }
+      checkMeasure(paths, book, now, opts.log);
     }
     if (judgement.outcome === "ok") {
       if (typeof usage.cost_usd === "number") book.costs[`${usage.stage}|${usage.model}`] = push(book.costs[`${usage.stage}|${usage.model}`] ?? [], usage.cost_usd, COST_SAMPLES);
@@ -330,14 +411,23 @@ export interface HeadroomHold {
   window_end: string; spent: number; in_flight: number; estimate: number; capacity: number; reserved: number;
   known: { key: string; usd: number }[]; unknown: string[]; stoppers: number[];
 }
-type Defer = { estimate: number; in_flight: number; spent: number; capacity: number };
+/** Spec 380 AC-7: the hold's detail under the utilisation measure. */
+export interface UtilisationHold {
+  measure: "utilisation"; window: WindowName; window_end: string; utilization: number; since_usd: number; in_flight: number; estimate: number;
+  reserved: number; projection: number; known: { key: string; usd: number }[]; unknown: string[]; stoppers: number[];
+}
+/** Spec 380 AC-6: what a deferral under the utilisation measure carries. */
+export interface UtilisationDefer {
+  measure: "utilisation"; window: WindowName; estimate: number; in_flight: number; since_usd: number; utilization: number; ahead: number; projection: number; report_at: string;
+}
+type Defer = { estimate: number; in_flight: number; spent: number; capacity: number } | UtilisationDefer;
 /** `cause` and `defer` only on a launch the window plan moved (spec 306 AC-1). */
 type FallbackNote = { kind: "quota-fallback"; from: string; key: string; cause?: "window"; defer?: Defer };
 export type LaunchDecision =
   | { kind: "run"; model: string; harness: Harness; note?: FallbackNote }
   | { kind: "wait"; until: string; key: string; scope: LimitScope; reason: string; defer?: Defer };
 /** Spec 370 AC-6: not a quota failure; no run, no in-flight entry, no deferral key, no event. */
-export type HoldDecision = { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold };
+export type HoldDecision = { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold | UtilisationHold };
 
 const harnessOf = (model: string): Harness => (model.includes("/") ? "pi" : "claude");
 
@@ -367,8 +457,8 @@ function limitRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: Da
  * book (the book itself is persisted). Without a route, `resets` are the resets of the non-Claude models it could have
  * named: `limitRoute` is asked again with each earlier answer limited.
  */
-function sessionRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: Date, end: string): { to: string | null; resets: string[] } {
-  const limit = (key: string): Limit => ({ key, scope: "session", resets_at: end, source: "stated", reason: "forecast", hit_at: now.toISOString(), run_id: "" });
+function sessionRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: Date, end: string, scope: LimitScope = "session"): { to: string | null; resets: string[] } {
+  const limit = (key: string): Limit => ({ key, scope, resets_at: end, source: "stated", reason: "forecast", hit_at: now.toISOString(), run_id: "" });
   const session = { ...book, limits: { ...book.limits, claude: limit("claude") } };
   const to = limitRoute(session, req, params, now);
   if (to) return { to, resets: [] };
@@ -382,6 +472,49 @@ function sessionRoute(book: Book, req: LaunchRequest, params: QuotaParams, now: 
   return { to: null, resets };
 }
 
+const percent = (x: number): number => Math.round(x * 100);
+
+/** Spec 380 AC-5, AC-6: the launch judged on the projected utilisation of the week, then of the five-hour window. Null: it runs as decided. */
+function decideUtilisation(book: Book, cu: ClaudeUsage, req: LaunchRequest, params: QuotaParams, now: Date, model: string, harness: Harness): LaunchDecision | null {
+  const estimates = book.costs[`${req.stage}|${model}`];
+  if (!params.planWindows || req.tier !== "strong" || harness !== "claude" || !estimates?.length) return null;
+  const estimate = highest(estimates);
+  const own = inFlightKey(req.what, req.stage);
+  let inFlight = 0;
+  const extra: Record<string, number> = { [model]: estimate };
+  for (const [k, e] of Object.entries(book.in_flight)) {
+    if (k === own || harnessOf(e.model) !== "claude") continue;
+    const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
+    if (c?.length) {
+      const reserved = highest(c);
+      inFlight += reserved;
+      extra[e.model] = (extra[e.model] ?? 0) + reserved;
+    }
+  }
+  const once = `${req.what}|${req.stage}`;
+  for (const k of ["seven_day", "five_hour"] as const) {
+    const until0 = cu.deferred[k][once];
+    if (until0 !== undefined && Date.parse(until0) > now.getTime()) continue;
+    const p = project(cu, k, now, extra, params.sessionWindowMs);
+    if (!p || !p.over) continue;
+    const defer: UtilisationDefer = { measure: "utilisation", window: k, estimate, in_flight: inFlight, since_usd: p.since_usd, utilization: p.utilization, ahead: p.ahead, projection: p.projection, report_at: cu.report!.at };
+    const scope: LimitScope = k === "five_hour" ? "session" : "weekly";
+    const route = req.noSessionRoute ? { to: null, resets: [] } : sessionRoute(book, req, params, now, p.end, scope);
+    if (route.to) return { kind: "run", model: route.to, harness: harnessOf(route.to), note: { kind: "quota-fallback", from: req.model, key: "claude", cause: "window", defer } };
+    const until = route.resets.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a), p.end);
+    if (until === p.end) {
+      cu.deferred[k][once] = until;
+      book.claude_usage = cu;
+    }
+    return {
+      kind: "wait", until, key: "claude", scope,
+      reason: `deferred to the ${k === "five_hour" ? "five-hour window's" : "week's"} reset: reported ${percent(p.utilization)}% + ahead ${percent(p.ahead)}% (since the report ${p.since_usd.toFixed(2)} + in flight ${inFlight.toFixed(2)} + estimate ${estimate.toFixed(2)} USD) > 100%`,
+      defer,
+    };
+  }
+  return null;
+}
+
 function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
   let model = req.model;
   let harness = req.harness;
@@ -393,6 +526,13 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
     note = { kind: "quota-fallback", from: model, key: blk.key };
     model = to;
     harness = harnessOf(to);
+  }
+  // Spec 380: with a current report and a rate for each window, the plan measures utilisation, not dollars.
+  const cu = utilisationOf(book, now);
+  if (cu) {
+    const out = decideUtilisation(book, cu, req, params, now, model, harness);
+    if (out) return out;
+    return note ? { kind: "run", model, harness, note } : { kind: "run", model, harness };
   }
   // AC-8: a strong-tier Claude stage that would likely be cut off near the end of the window waits for its end,
   // at most once per stage per window. Spec 306: unless it has a session route, which it then runs on.
@@ -447,10 +587,37 @@ function ordinaryRoute(book: Book, issue: number, params: QuotaParams, now: Date
   };
 }
 
-async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest, model: string, params: QuotaParams, now: Date): Promise<HeadroomHold | null> {
+/** Spec 380 AC-7: the stoppers' protected dollars are one more term of each window's projection; the week is judged first. */
+function utilisationHold(book: Book, cu: ClaudeUsage, req: LaunchRequest, model: string, params: QuotaParams, now: Date, estimate: number, total: Reservation): UtilisationHold | null {
+  const own = inFlightKey(req.what, req.stage);
+  const extra: Record<string, number> = { [model]: estimate };
+  let inFlight = 0;
+  for (const [k, e] of Object.entries(book.in_flight)) {
+    if (k === own || harnessOf(e.model) !== "claude") continue;
+    const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
+    if (c?.length) {
+      inFlight += highest(c);
+      extra[e.model] = (extra[e.model] ?? 0) + highest(c);
+    }
+  }
+  for (const [m, usd] of Object.entries(total.byModel)) extra[m] = (extra[m] ?? 0) + usd;
+  for (const k of WINDOWS.slice().reverse()) {
+    const p = project(cu, k, now, extra, params.sessionWindowMs);
+    if (!p || !p.over) continue;
+    return {
+      measure: "utilisation", window: k, window_end: p.end, utilization: p.utilization, since_usd: p.since_usd, in_flight: inFlight, estimate, reserved: total.total,
+      projection: p.projection, known: total.known, unknown: total.unknown, stoppers: req.priority!.stoppers,
+    };
+  }
+  return null;
+}
+
+async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest, model: string, params: QuotaParams, now: Date): Promise<HeadroomHold | UtilisationHold | null> {
   const ctx = req.priority;
   const w = book.window;
-  if (!ctx || !ctx.stoppers.length || !params.planWindows || req.tier !== "strong" || !w || Date.parse(w.end) <= now.getTime()) return null;
+  // Spec 380 AC-7: under the utilisation measure no live dollar window is required.
+  const cu = utilisationOf(book, now);
+  if (!ctx || !ctx.stoppers.length || !params.planWindows || req.tier !== "strong" || (!cu && (!w || Date.parse(w.end) <= now.getTime()))) return null;
   const costs = book.costs[`${req.stage}|${model}`];
   if (!costs?.length) return null;
   const estimate = highest(costs);
@@ -488,6 +655,8 @@ async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest
     total.unknown.push(...r.unknown);
   }
   if (total.total <= 0) return null;
+  if (cu) return utilisationHold(book, cu, req, model, params, now, estimate, total);
+  if (!w) return null;
   let mix = addModelSpend(w.model_spend_usd ?? null, model, estimate);
   for (const [k, e] of Object.entries(book.in_flight)) {
     const c = book.costs[`${k.slice(k.indexOf("|") + 1)}|${e.model}`];
@@ -524,7 +693,7 @@ export async function headroomHeldNow(paths: StatePaths, req: LaunchRequest & { 
  * Spec 370 AC-5: the extra gate alone, for a run that skips `planLaunch` (a resumed session, a conversation turn). On
  * admit it writes the same unconfirmed in-flight entry the caller's exit path releases; the session's model is unchanged.
  */
-export async function admitPinnedRun(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, model: string, params: QuotaParams, now: Date, log?: Log): Promise<{ kind: "run" } | { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold }> {
+export async function admitPinnedRun(paths: StatePaths, req: LaunchRequest & { priority: PriorityContext }, model: string, params: QuotaParams, now: Date, log?: Log): Promise<{ kind: "run" } | { kind: "hold"; reason: "reserved-headroom"; detail: HeadroomHold | UtilisationHold }> {
   return update(paths, now, async (book) => {
     if (harnessOf(model) === "claude") {
       const detail = await reservationHold(paths, book, req, model, params, now);
@@ -541,6 +710,9 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
 export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log): Promise<LaunchDecision | HoldDecision> {
   const d: LaunchDecision | HoldDecision = await update(paths, now, async (book) => {
     await seed(paths, book);
+    await prepareUsage(paths, book, now, undefined, log);
+    if (book.claude_usage) { try { settle(book.claude_usage, now); } catch { /* nothing new throws out of the plan */ } }
+    checkMeasure(paths, book, now, log);
     const out: LaunchDecision = decide(book, req, params, now);
     if (out.kind === "run" && out.harness === "claude" && req.priority) {
       const detail = await reservationHold(paths, book, req, out.model, params, now);
