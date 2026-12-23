@@ -2,7 +2,6 @@
 //! The store records keys; the server deletes files.
 
 use panelator_wire::{Panel, ScreenConfig};
-use sqlx::types::Json;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -509,7 +508,7 @@ impl Store {
             to_i32(expected),
             i32::from(panel.width),
             i32::from(panel.height),
-            Json(resolved) as _,
+            crate::JsonParam(resolved) as _,
         )
         .fetch_optional(&mut *tx)
         .await?

@@ -17,7 +17,7 @@
       {
         "ordinal": 1,
         "name": "applied_config: Json<ScreenConfig>",
-        "type_info": "Jsonb",
+        "type_info": "Json",
         "origin": {
           "Table": {
             "table": "boards",
@@ -28,7 +28,7 @@
       {
         "ordinal": 2,
         "name": "applied_resolved: Json<ScreenConfig>",
-        "type_info": "Jsonb",
+        "type_info": "Json",
         "origin": {
           "Table": {
             "table": "boards",

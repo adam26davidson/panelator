@@ -50,7 +50,7 @@
       {
         "ordinal": 4,
         "name": "config: Json<ScreenConfig>",
-        "type_info": "Jsonb",
+        "type_info": "Json",
         "origin": {
           "Table": {
             "table": "screens",
@@ -87,7 +87,7 @@
         "Uuid",
         "Int4",
         "Text",
-        "Jsonb"
+        "Json"
       ]
     },
     "nullable": [

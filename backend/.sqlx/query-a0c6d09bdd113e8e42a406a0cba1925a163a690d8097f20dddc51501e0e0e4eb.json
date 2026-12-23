@@ -6,7 +6,7 @@
       {
         "ordinal": 0,
         "name": "applied_config: Json<ScreenConfig>",
-        "type_info": "Jsonb",
+        "type_info": "Json",
         "origin": {
           "Table": {
             "table": "boards",

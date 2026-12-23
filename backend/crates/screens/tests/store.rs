@@ -351,3 +351,154 @@ async fn health_answers(pool: PgPool) {
         Err(StoreError::Unavailable(_))
     ));
 }
+
+/// A config whose one placement's config is `inner` (spec 392).
+fn with_inner(inner: &serde_json::Value) -> ScreenConfig {
+    serde_json::from_value(json!({
+        "panel": { "width": 64, "height": 32 },
+        "placements": [{
+            "id": "p0",
+            "widget": { "namespace": "example", "name": "dot", "version": "1.0.0" },
+            "x": 0, "y": 0, "width": 1, "height": 1, "z": 0, "config": inner
+        }]
+    }))
+    .expect("a screen config")
+}
+
+/// U+0000 in string values only: top level, nested, in an array, in an object in an array.
+fn nul_in_values() -> serde_json::Value {
+    json!({
+        "text": "a\u{0}b",
+        "nested": { "deep": "\u{0}" },
+        "list": ["x\u{0}", { "k": "\u{0}y" }],
+        "literal": "\\u0000",
+        "control": "\u{1}\n",
+        "wide": "héllo ✓"
+    })
+}
+
+/// U+0000 in object member names only.
+fn nul_in_names() -> serde_json::Value {
+    json!({
+        "a\u{0}b": 1,
+        "nested": { "\u{0}": true },
+        "list": [{ "k\u{0}": "v" }],
+        "\\u0000": "literal",
+        "ctl\u{1}": "\n"
+    })
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn the_config_columns_are_json(pool: PgPool) {
+    for (table, column, nullable) in [
+        ("screens", "config", "NO"),
+        ("boards", "applied_config", "YES"),
+        ("boards", "applied_resolved", "YES"),
+    ] {
+        let (kind, null): (String, String) = sqlx::query_as(
+            "SELECT data_type, is_nullable FROM information_schema.columns
+             WHERE table_name = $1 AND column_name = $2",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(&pool)
+        .await
+        .expect("column");
+        assert_eq!(
+            (kind.as_str(), null.as_str()),
+            ("json", nullable),
+            "{table}.{column}"
+        );
+    }
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn u0000_round_trips_through_create_and_replace(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let b = board(&store, &pool, "kitchen").await;
+    for (i, inner) in [nul_in_values(), nul_in_names()].iter().enumerate() {
+        let c = with_inner(inner);
+        let made = store
+            .create_screen(b, &format!("s{i}"), &c)
+            .await
+            .expect("create");
+        assert_eq!(made.revision, 1);
+        assert_eq!(made.config, c);
+        assert_eq!(store.screen(b, made.id).await.expect("read").config, c);
+        let other = with_inner(&json!({ "again": inner }));
+        let replaced = store
+            .replace_screen(b, made.id, 1, &format!("s{i}"), &other)
+            .await
+            .expect("replace");
+        assert_eq!(replaced.revision, 2);
+        assert_eq!(replaced.config, other);
+        assert_eq!(store.screen(b, made.id).await.expect("read").config, other);
+    }
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn u0000_survives_apply_the_raw_fallback_edit_and_delete(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let b = board(&store, &pool, "kitchen").await;
+    let c = with_inner(&nul_in_values());
+    let s = store.create_screen(b, "one", &c).await.expect("create");
+    store.apply(b, s.id, 1, &PANEL).await.expect("apply");
+    assert_eq!(store.applied(b).await.expect("a").expect("some").config, c);
+    let both = Some(ResolvedApplied {
+        config: c.clone(),
+        frames: Vec::new(),
+    });
+    assert_eq!(store.applied_by_key(&key(b'k')).await.expect("key"), both);
+
+    // A resolved config that differs from the raw one.
+    let r = with_inner(&nul_in_names());
+    store
+        .apply_resolved(b, s.id, 1, &PANEL, &r, &[])
+        .await
+        .expect("apply resolved");
+    let applied = store.applied(b).await.expect("a").expect("some");
+    assert_eq!(applied.config, c);
+    let resolved_only = Some(ResolvedApplied {
+        config: r.clone(),
+        frames: Vec::new(),
+    });
+    assert_eq!(
+        store.applied_by_key(&key(b'k')).await.expect("key"),
+        resolved_only
+    );
+    let HelloOutcome::Board { applied: hello, .. } = store
+        .hello(&key(b'k'), "0.1.0", &PANEL)
+        .await
+        .expect("hello")
+    else {
+        panic!("a board")
+    };
+    assert_eq!(hello, resolved_only);
+
+    // With no resolved snapshot the raw one is read.
+    sqlx::query("UPDATE boards SET applied_resolved = NULL WHERE id = $1")
+        .bind(b)
+        .execute(&pool)
+        .await
+        .expect("null");
+    assert_eq!(store.applied_by_key(&key(b'k')).await.expect("key"), both);
+    let HelloOutcome::Board { applied: hello, .. } = store
+        .hello(&key(b'k'), "0.1.0", &PANEL)
+        .await
+        .expect("hello")
+    else {
+        panic!("a board")
+    };
+    assert_eq!(hello, both);
+
+    // An edit leaves the snapshots; a delete clears only the screen id.
+    store
+        .replace_screen(b, s.id, 1, "one", &config(2))
+        .await
+        .expect("edit");
+    assert_eq!(store.applied(b).await.expect("a").expect("some").config, c);
+    store.delete_screen(b, s.id).await.expect("delete");
+    let after = store.applied(b).await.expect("a").expect("some");
+    assert_eq!((after.screen_id, after.config), (None, c));
+    assert_eq!(store.applied_by_key(&key(b'k')).await.expect("key"), both);
+}
