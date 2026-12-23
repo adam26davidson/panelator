@@ -201,7 +201,7 @@ class Directories(unittest.TestCase):
         manifests = {n: os.path.join(here, "..", "..", "widgets", n, "manifest.json") for n in ("clock", "image")}
         with tempfile.TemporaryDirectory() as tmp:
             # Modules of different lengths, so that a row tied to the wrong module fails.
-            lengths = {"spike-clock": 1, "spike-scroll": 2, "spike-image": 3, "clock": 11, "image": 22}
+            lengths = {"spike-clock": 1, "spike-scroll": 2, "spike-image": 3, "clock": 11, "image": 22, "conf-text": 5, "conf-motion": 6}
             modules = []
             for name, length in lengths.items():
                 path = os.path.join(tmp, f"{name}.wasm")
