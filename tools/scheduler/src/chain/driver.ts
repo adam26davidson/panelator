@@ -745,7 +745,7 @@ async function strayPrOwner(deps: DriverDeps, claim: Claim, pr: PullRequestInfo)
   if (claimed.some((s) => namedBy(s).prs.includes(pr.number))) return "bound pr";
   const records = [
     ["paused", paused.map((r) => namedBy(r.state))],
-    ["blocked", blocked.map((r) => namedBy(r.state, r.pr.number))],
+    ["blocked", blocked.map((r) => namedBy(r.state, r.pr?.number))],
   ] as const;
   for (const [kind, named] of records) {
     if (named.some((o) => o.branches.includes(branch))) return `${kind} branch`;
@@ -2479,6 +2479,7 @@ function blockStartedPayload(state: ChainState, a: Extract<Action, { type: "bloc
   switch (c.kind) {
     case "main_green": return { ...base, reason: "main_red", check: c.check };
     case "board": return { ...base, reason: "board", check: null };
+    case "issues": return { ...base, reason: "issues", check: null, issues: c.issues };
     case "paths":
       return c.source === "gate"
         ? { ...base, reason: "paths", check: state.blocked?.check ?? null, paths: c.paths, source: "gate" }
@@ -2489,10 +2490,10 @@ function blockStartedPayload(state: ChainState, a: Extract<Action, { type: "bloc
 /** Spec 060 AC-4: the record, then the claim goes; the worktree and the in-progress label stay. A crash between the two is completed by the loop. */
 async function blockIssue(deps: DriverDeps, claim: Claim, a: Extract<Action, { type: "block" }>): Promise<void> {
   const pr = claim.state.pr;
-  if (!pr) throw new Error(`block without a PR (issue ${claim.issue})`);
+  if (!pr && a.condition.kind !== "issues") throw new Error(`block without a PR (issue ${claim.issue})`);
   const since = deps.now().toISOString();
   const state = { ...claim.state, blocked: claim.state.blocked && { ...claim.state.blocked, since } };
-  await writeBlocked(deps.paths, { issue: claim.issue, state, worktree: claim.worktree, since, condition: a.condition, pr: { number: pr.number, head_sha: pr.head_sha }, last_check: null });
+  await writeBlocked(deps.paths, { issue: claim.issue, state, worktree: claim.worktree, since, condition: a.condition, ...(pr ? { pr: { number: pr.number, head_sha: pr.head_sha } } : {}), last_check: null });
   await record(deps.paths, "block.started", deps.now(), blockStartedPayload(claim.state, a), { issue: claim.issue });
   await removeClaim(deps.paths, claim.issue);
   await record(deps.paths, "issue.released", deps.now(), { reason: "blocked" }, { issue: claim.issue });
