@@ -1,11 +1,11 @@
 import type { ScopeResult } from "../gates/scope.ts";
 import type {
-  AgentStageName, AskingStage, Finding, FixOutcome, ImplementOutcome, PendingAnswer, NonWaitingPlanResult, PlanOutcome, Question, QuestionCheckResult, ReviewResult, SpecMode,
+  AgentStageName, AskingStage, Finding, FixOutcome, ImplementOutcome, NoChangeCheckResult, NoChangeClaim, PendingAnswer, NonWaitingPlanResult, PlanOutcome, Question, QuestionCheckResult, ReviewResult, SpecMode,
   SpecResult, DesignResult,
 } from "../types.ts";
 
 export type ChainStage =
-  | "claimed" | "plan" | "implement" | "verify" | "review" | "fix" | "merge" | "spec" | "design" | "question-check"
+  | "claimed" | "plan" | "implement" | "verify" | "review" | "fix" | "merge" | "spec" | "design" | "question-check" | "no-change-check"
   | "done" | "released" | "waiting" | "paused" | "blocked" | "abandoned";
 
 /** Spec 060 AC-4: what a blocked chain waits for on origin/main. */
@@ -152,6 +152,10 @@ export interface ChainState {
   unchangedWithoutVerdict: boolean;
   /** Spec 200 AC-6: the plan stage refused this chain's correction track; a later `correction` verdict fails. */
   correctionRefused?: boolean;
+  /** Spec 393 AC-6: the no-change check refused a claim on this chain; kept for the chain's life. */
+  noChangeRefused?: boolean;
+  /** Spec 393 AC-3: the claim the check judges, who made it, that stage's attempt before it and, for spec, its mode. */
+  noChange?: { claim: NoChangeClaim; by: "spec" | "plan"; attempt: number; mode: SpecMode | null } | null;
   /** Spec 060 AC-4: the block's condition while blocked; `blocks` counts this issue's blocks and is kept in the ledger. */
   blocked: { on: BlockCondition | null; since: string | null; check: string | null; main_sha: string | null; blocks: number; /** Spec 125 AC-4: the paths of a block that ended by age; the next fix input names them. */ agedPaths?: string[] | null } | null;
   /** Spec 065 AC-1, AC-2: the spec and ADR numbers the scheduler reserved for this chain's next runs; null when none. */
@@ -202,6 +206,8 @@ export type ChainEvent =
   /** `scope`: the design PR's scope check (spec 029 AC-2), required for `designed`, absent for `question`. */
   | { type: "stage_ok"; stage: "design"; result: DesignResult; scope?: ScopeResult; head?: string }
   | { type: "stage_ok"; stage: "question-check"; result: QuestionCheckResult }
+  /** Spec 393 AC-4: `model` is the model that ran the check, named in the closing comment. */
+  | { type: "stage_ok"; stage: "no-change-check"; result: NoChangeCheckResult; model?: string }
   | { type: "stage_failed"; stage: AgentStageName; reason: string; postpone?: boolean; /** Spec 053: implement only: the commits the stopped run left on its branch. */ head?: string; /** Spec 013 AC-5: when the quota that postponed it resets. */ until?: string; /** Spec 169 AC-5: the run was killed at its wall-clock budget. */ timeout?: true; /** Spec 260 AC-10: the stage waits for a usage limit or the window's end. */ quota?: true; /** Spec 386 AC-3: the postponement is a launch decision's wait that carries window-plan figures; the machine does not read it. */ plan?: true }
   /** `at`: when the checks were read; `pending`: the required checks still pending or missing. */
   | { type: "checks"; status: "green" | "failed" | "pending"; log?: string; sensitive: boolean; at: string; pending?: string[];
@@ -257,6 +263,10 @@ export type Action =
   | { type: "delete_branch"; branch: string }
   /** Spec 031 AC-9: comments on the issue, then closes it. */
   | { type: "close_issue"; comment: string }
+  /** Spec 393 AC-5: the chain's own branch for the issue is deleted on origin where it exists; local work is not touched. */
+  | { type: "delete_remote_branch"; branch: string }
+  /** Spec 393 AC-5: the job log record of a verdict on a claim. */
+  | { type: "no_change_log"; by: "spec" | "plan"; ground: NoChangeClaim["ground"]; outcome: "confirmed" | "refused" }
   /** Spec 341: after an implementation merge, close the issue if the merge did not. */
   | { type: "ensure_closed" }
   | { type: "finding"; stage: AgentStageName; finding: Finding }

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "no-change.json",
+  "description": "Spec 393 AC-1: a stage's claim that an issue needs no change, with the evidence on main.",
+  "type": "object",
+  "required": ["ground", "reason", "evidence"],
+  "additionalProperties": false,
+  "properties": {
+    "ground": { "enum": ["closing_condition", "on_main"] },
+    "reason": { "type": "string", "minLength": 1 },
+    "issue_quote": { "type": "string", "minLength": 15 },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["path", "shows"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "shows": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "merged_prs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 1 }
+    }
+  },
+  "allOf": [
+    { "if": { "properties": { "ground": { "const": "closing_condition" } }, "required": ["ground"] }, "then": { "required": ["issue_quote"] } },
+    { "if": { "properties": { "ground": { "const": "on_main" } }, "required": ["ground"] }, "then": { "not": { "required": ["issue_quote"] } } }
+  ]
+}

@@ -152,6 +152,15 @@
     },
     "cited_paths": {
       "type": "string"
+    },
+    "claim_stage": { "type": "string" },
+    "no_change_claim": {
+      "type": "string",
+      "description": "Spec 393 AC-4: the no-change check's input: the claim and the stage that made it."
+    },
+    "merged_prs": {
+      "type": "string",
+      "description": "Spec 393 AC-4: the number, title and changed paths of each pull request the claim names."
     }
   }
 }

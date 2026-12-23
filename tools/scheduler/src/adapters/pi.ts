@@ -30,7 +30,7 @@ export function piToolNames(tools: string[]): string[] {
 }
 
 /** Stages that run read-only on pi: no tool can write their result file, so it comes back in the final text (T1). */
-const READ_ONLY_STAGES: AgentStageName[] = ["plan", "review", "question-check"];
+const READ_ONLY_STAGES: AgentStageName[] = ["plan", "review", "question-check", "no-change-check"];
 
 function buildCommand(run: PiStageRun): Command {
   const argv = ["pi", "--mode", "json", "--model", run.model, ...(run.resume?['--session',run.resume.sessionId]:['--session-id',run.sessionId]), "--approve"];

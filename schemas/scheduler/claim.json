@@ -53,6 +53,7 @@
             "spec",
             "design",
             "question-check",
+            "no-change-check",
             "done",
             "released",
             "waiting",
@@ -135,6 +136,7 @@
             "spec",
             "design",
             "question-check",
+            "no-change-check",
             null
           ]
         },
@@ -474,6 +476,27 @@
         },
         "correctionRefused": {
           "type": "boolean"
+        },
+        "noChangeRefused": {
+          "type": "boolean",
+          "description": "Spec 393 AC-6: the no-change check refused a claim on this chain; a later no_change result fails."
+        },
+        "noChange": {
+          "description": "Spec 393 AC-3: the claim the check is judging, the stage that made it, that stage's attempt before the claim and, for the spec stage, its mode.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["claim", "by", "attempt", "mode"],
+              "properties": {
+                "claim": { "$ref": "no-change.json" },
+                "by": { "enum": ["spec", "plan"] },
+                "attempt": { "type": "integer", "minimum": 1 },
+                "mode": { "enum": ["write", "answer", "revise", "decide", "record", null] }
+              }
+            }
+          ]
         },
         "blocked": {
           "oneOf": [
@@ -962,7 +985,7 @@
       "additionalProperties": false,
       "required": ["stage", "attempt", "run_id", "result", "start", "security", "sensitive"],
       "properties": {
-        "stage": { "enum": ["plan", "implement", "review", "fix", "spec", "design", "question-check"] },
+        "stage": { "enum": ["plan", "implement", "review", "fix", "spec", "design", "question-check", "no-change-check"] },
         "attempt": { "type": "integer", "minimum": 1 },
         "run_id": { "type": "string", "minLength": 1 },
         "result": {},

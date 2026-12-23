@@ -2,7 +2,7 @@ export type Harness = "claude" | "pi" | "fake";
 export const ASTRA = "openai/gpt-6.3-astra";
 export const STRONG_OPENAI_FALLBACK = "openai/gpt-6.1-sol";
 export type Tier = "strong" | "standard";
-export type AgentStageName = "plan" | "implement" | "review" | "fix" | "spec" | "design" | "question-check";
+export type AgentStageName = "plan" | "implement" | "review" | "fix" | "spec" | "design" | "question-check" | "no-change-check";
 export type StageName = AgentStageName | "verify" | "merge";
 
 export interface Bounds {
@@ -116,9 +116,33 @@ export interface EscalationOnly {
   findings?: Finding[];
 }
 
+/** Spec 393 AC-1: a stage's claim that an issue needs no change; `issue_quote` goes with `closing_condition` only. */
+export interface NoChangeClaim {
+  ground: "closing_condition" | "on_main";
+  reason: string;
+  issue_quote?: string;
+  evidence: { path: string; shows: string }[];
+  merged_prs?: number[];
+}
+
+/** Spec 393 AC-4: the independent check's verdict on a claim. */
+export interface NoChangeCheckResult {
+  verdict: "confirm" | "refuse";
+  reasoning: string;
+  findings?: Finding[];
+}
+
+/** Spec 393 AC-1: the result that holds only `verdict`, `no_change` and `findings`. */
+export interface NoChangeResult {
+  verdict: "no_change";
+  no_change: NoChangeClaim;
+  findings?: Finding[];
+}
+
 export interface SpecResult {
-  /** Spec 200 AC-3: `correction` names the landed spec the issue corrects, with no PR. */
-  verdict: "revised" | "question" | "correction";
+  /** Spec 200 AC-3: `correction` names the landed spec the issue corrects, with no PR. Spec 393: `no_change` claims the issue needs no change. */
+  verdict: "revised" | "question" | "correction" | "no_change";
+  no_change?: NoChangeClaim;
   spec_path?: string;
   pr_number?: number;
   head_sha?: string;
@@ -179,7 +203,7 @@ export interface WaitingPlanResult {
 }
 
 export type PlanResult = NonWaitingPlanResult | WaitingPlanResult;
-export type PlanOutcome = PlanResult | EscalationOnly;
+export type PlanOutcome = PlanResult | NoChangeResult | EscalationOnly;
 
 export interface ImplementResult {
   pr_number: number;

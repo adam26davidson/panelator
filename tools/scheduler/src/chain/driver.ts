@@ -11,6 +11,7 @@ import { ROOT, TOP_DESIGNS } from "../gates/design-tree.ts";
 import { designScopeGate, isSensitive, scopeGate, specPresentGate, specScopeGate, uiDesignGate, type ScopeResult } from "../gates/index.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
+import { noChangeCheck } from "./no-change.ts";
 import type { PullRequestInfo } from "../github/types.ts";
 import type { Notifier } from "../notify/types.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
@@ -62,7 +63,7 @@ import { rewriteLineage } from "../filer/lineage.ts";
 import { newRunId, runDir } from "../state/runs.ts";
 import { classOf } from "../shortlist/rank.ts";
 import type {
-  AgentStageName, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
+  AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
 import { CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
@@ -149,7 +150,7 @@ export interface DriverDeps {
 }
 
 export type StepStatus = "continue" | "waiting" | "ended";
-const AGENT_STAGES: AgentStageName[] = ["plan", "implement", "review", "fix", "spec", "design", "question-check"];
+const AGENT_STAGES: AgentStageName[] = ["plan", "implement", "review", "fix", "spec", "design", "question-check", "no-change-check"];
 const ENDED: ChainState["stage"][] = ["done", "released", "abandoned", "paused", "blocked"];
 /** C1: prepended to the fix input when the fix stage has to resolve a conflict itself. Spec 024: names no method; the input says which. */
 export const CONFLICT_FIX_LINE = "Bring this branch up to date with origin/main and resolve the conflicts before addressing the items below.";
@@ -639,7 +640,7 @@ async function buildInput(
     viewports: DESIGN_VIEWPORTS,
     answered_questions: answered,
     reported_actions: reported,
-    held_work: claim.state.stage === "question-check" ? undefined : await heldWorkText(deps, claim),
+    held_work: claim.state.stage === "question-check" || claim.state.stage === "no-change-check" ? undefined : await heldWorkText(deps, claim),
     earlier_answers: await earlierAnswersText(deps, s, claim.issue),
     mention_accounts: await mentionAccounts(deps.paths, deps.cfg),
     result_path: "", profile_instructions: "",
@@ -647,7 +648,7 @@ async function buildInput(
 }
 
 function pickProfile(deps: DriverDeps, def: StageDefinition, state: ChainState, security: boolean): Profile | null {
-  if (def.name === "question-check") return null;
+  if (def.name === "question-check" || def.name === "no-change-check") return null;
   // AC-4, AC-21: the security profile wins over spec on a spec PR.
   if (def.name === "review" && security) return resolveProfile(deps.agentsDir, "security");
   // D9: everything on the spec PR (its review, fix and implement) works under the spec profile.
@@ -805,7 +806,7 @@ async function openPrsFrom(deps: DriverDeps, issue: number, branch: string): Pro
  * Spec 011 AC-1: a stage's result carries a question, so the work it left is kept. The commits not on origin/main are
  * saved as a `held` patch first (a lost worktree costs nothing), then logged; the returned head goes on the event.
  */
-async function holdWork(deps: DriverDeps, claim: Claim, stage: Exclude<AgentStageName, "question-check" | "review">, carried?: string): Promise<string> {
+async function holdWork(deps: DriverDeps, claim: Claim, stage: Exclude<AgentStageName, "question-check" | "no-change-check" | "review">, carried?: string): Promise<string> {
   const head = await worktreeHead(claim.worktree);
   // Spec 015 AC-10: a recorded run checked again after a throw already saved and logged this head's held work.
   if (claim.stageRun?.held?.head === head) return head;
@@ -1433,7 +1434,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   }
   // Spec 205 AC-1: a resumed step fetches and fast-forwards a branch with no work of its own, and notes how its tree stands.
   const resumeTree = state.conversation || state.resumeSession ? await prepareResumedTree(deps, claim, stage) : undefined;
-  if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
+  // Spec 393 AC-4: the check reads a tree of its own, and the claiming stage's worktree is left as it is until the verdict.
+  if (stage === "no-change-check") await deps.fetchOrigin();
+  else if(!state.conversation&&!state.resumeSession)await syncWorktree(deps, claim);
   if (stage === "plan" && !state.conversation && !state.resumeSession) await pushHeldForPlan(deps, claim);
   // The preparation may have replaced the state object (a hold kept, advanced, dropped or pushed; issue #1384).
   state = claim.state;
@@ -1451,7 +1454,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 011: held work on the PR's branch is not rebased: the rewritten commits would be unpushed and diverged, and
   // the next preparation would drop them. The resumed stage pushes it; a later stage rebases.
   const heldOnPr = heldOn(claim.state, branchOf(claim.state)) !== null;
-  if (!state.conversation&&!state.resumeSession&&stage !== "spec" && stage !== "design" && stage !== "question-check" && state.pr !== null && !heldOnPr && (!state.conflictPending || stage === "fix")) {
+  if (!state.conversation&&!state.resumeSession&&stage !== "spec" && stage !== "design" && stage !== "question-check" && stage !== "no-change-check" && state.pr !== null && !heldOnPr && (!state.conflictPending || stage === "fix")) {
     const before = await worktreeHead(claim.worktree);
     // Spec 355: the PR's head on origin when the worktree holds commits on top of it, read before the rebase moves HEAD.
     const remote = stage === "fix" ? await keptOn(claim.worktree, `origin/${branchOf(claim.state)}`) : null;
@@ -1558,6 +1561,22 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       deps.log({ kind: "plan-open-issues-failed", issue: claim.issue, error: (e as Error).message });
     }
   }
+  // Spec 393 AC-4: the check gets the claim, the stage that made it and the pull requests it names.
+  if (stage === "no-change-check" && state.noChange) {
+    const k = state.noChange;
+    input.claim_stage = k.by;
+    input.no_change_claim = `Made by the ${k.by} stage:\n${JSON.stringify(k.claim, null, 2)}`;
+    try {
+      const lines: string[] = [];
+      for (const n of k.claim.merged_prs ?? []) {
+        const pr = await deps.gh.pullRequestSummary(n);
+        lines.push(`#${pr.number} ${pr.title}\n${pr.files.map((f) => `  ${f}`).join("\n") || "  (no changed paths)"}`);
+      }
+      if (lines.length) input.merged_prs = lines.join("\n\n");
+    } catch (e) {
+      return postponed(`merged pull requests: ${(e as Error).message}`, undefined, false);
+    }
+  }
   // Spec 307 AC-1, AC-4: the spec run alone gets what its issue cites.
   if (stage === "spec") input.cited_paths = citedPathsText(issue.title, issue.body, claim.worktree);
   // Spec 305 AC-2, spec 307 AC-2: the plan and the spec run get the globs the scope gate is given.
@@ -1620,6 +1639,12 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       },
     } : undefined;
     const h = harness ?? def.harness;
+    // Spec 393 AC-4: the no-change check reads `origin/main` in a tree of its own; the claiming stage's worktree is not touched.
+    const checkTree = stage === "no-change-check" ? join(deps.paths.worktrees, `no-change-check-${claim.issue}`) : null;
+    if (checkTree) {
+      await removeWorktree(deps.repoDir, checkTree).catch(() => {});
+      await gitOut(claim.worktree, "worktree", "add", "--detach", "--force", checkTree, "origin/main");
+    }
     // I2: the real run id, persisted before the run, so a restart can find the run's scope unit. A rescue or a
     // fallback, or a run in the same second as an earlier one, gets its own id so no run record is overwritten.
     const base = newRunId(claim.issue, stage, attempt, deps.now()) + (tag ? `-${tag}` : "");
@@ -1628,7 +1653,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     claim.run_id = runId;
     await writeClaim(deps.paths, claim);
     try {
-      const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
+      const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: checkTree ?? claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
           resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined };
       const out = await runStage(
@@ -1647,6 +1672,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       if (out.outcome === "ok") claim.completed_run = { run_id: runId, stage };
       return out;
     } finally {
+      if (checkTree) await removeWorktree(deps.repoDir, checkTree).catch((e) => deps.log({ kind: "warn", issue: claim.issue, msg: `no-change check tree: ${(e as Error).message}` }));
       // Persisted, not only in memory: a throw here or later in the step must not leave a run "in flight" on disk (AC-15).
       // Spec 370 AC-5: an ok run is marked completed in this same write, so no decision reserves it again.
       claim.run_id = null;
@@ -1882,7 +1908,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       reviewer_model: out.usage.model, security, re_review: rr !== null, ...counts,
     }, { issue: claim.issue, run_id: out.runId });
   }
-  return stageEvent(deps, claim, stage, out.result, { runId: out.runId, issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha });
+  return stageEvent(deps, claim, stage, out.result, { runId: out.runId, issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha, model: out.usage.model });
 }
 
 /** Spec 234 AC-5: the hand of the record to this normal review's run, or null when it was handed none. */
@@ -1915,7 +1941,7 @@ async function keepReviewRecord(deps: DriverDeps, claim: Claim, result: ReviewRe
   return refused;
 }
 
-interface StageContext { runId: string; mainSha?: string; issueBody: string; specText: string; sensitiveGlobs: string[]; start: string; security: boolean; sensitive: boolean }
+interface StageContext { model?: string; runId: string; mainSha?: string; issueBody: string; specText: string; sensitiveGlobs: string[]; start: string; security: boolean; sensitive: boolean }
 
 /** The event of a stage run that ended `ok`, after the checks on its result (the PR binding, the scope gates). */
 async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName, result: unknown, ctx: StageContext): Promise<ChainEvent> {
@@ -1923,6 +1949,8 @@ async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName,
   switch (stage) {
     case "plan": {
       const plan = result as PlanOutcome;
+      // Spec 393 AC-3: before the waiting and domain checks.
+      if ("verdict" in plan && plan.verdict === "no_change") return noChangeEvent(deps, claim, "plan", plan.no_change);
       // Spec 391 AC-3: classify fresh and kept waiting results alike, before the domain check.
       if ("verdict" in plan && plan.verdict === "waiting") {
         const classes: { issue: number; class: WaitClass }[] = [];
@@ -1983,6 +2011,8 @@ async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName,
     }
     case "question-check":
       return { type: "stage_ok", stage: "question-check", result: result as never };
+    case "no-change-check":
+      return { type: "stage_ok", stage: "no-change-check", result: result as never, model: ctx.model };
     case "spec":
       return specEvent(deps, claim, issueBody, result as SpecResult, start);
     case "design":
@@ -2088,6 +2118,7 @@ async function judgeOutOfScope(deps: DriverDeps, claim: Claim, issueBody: string
 async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: SpecResult, start: string): Promise<ChainEvent> {
   const state = claim.state;
   const failed = (reason: string): ChainEvent => ({ type: "stage_failed", stage: "spec", reason });
+  if (r.verdict === "no_change") return noChangeEvent(deps, claim, "spec", r.no_change!, r);
   if (r.verdict === "question") return { type: "stage_ok", stage: "spec", result: r, head: await holdWork(deps, claim, "spec") };
   // Spec 200 AC-3: a correction names a landed spec and opens no PR.
   if (r.verdict === "correction") {
@@ -2125,6 +2156,22 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
     state.reserved = { ...state.reserved, spec: null };
   }
   return { type: "stage_ok", stage: "spec", result: r, scope };
+}
+
+/** Spec 393 AC-3: the six checks on a claim, in order, after one fetch of origin; a failure is a failed run of the claiming stage with its reason. */
+async function noChangeEvent(deps: DriverDeps, claim: Claim, by: "spec" | "plan", noChange: NoChangeClaim, whole?: SpecResult): Promise<ChainEvent> {
+  const issue = await fetchIssue(deps, claim.issue);
+  await deps.fetchOrigin();
+  const bad = await noChangeCheck(claim.state, noChange, issue, {
+    fileOnMain: async (path) => (await gitOut(claim.worktree, "cat-file", "-t", `origin/main:${path}`).catch(() => "")).trim() === "blob",
+    openPrsFrom: (branch) => deps.gh.openPullRequestsFrom(branch),
+    mergedIntoMain: async (n) => {
+      const pr = await deps.gh.pullRequest(n).catch(() => null);
+      return pr !== null && pr.merged && pr.base_ref === "main";
+    },
+  });
+  if (bad) return { type: "stage_failed", stage: by, reason: bad };
+  return { type: "stage_ok", stage: by, result: (whole ?? { verdict: "no_change", no_change: noChange }) as never };
 }
 
 /** Spec 029 AC-2: the checks on a design stage result, in order, then the design PR's scope. */
@@ -2793,6 +2840,14 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         await deps.gh.deleteBranch(a.branch);
         break;
       }
+      case "delete_remote_branch": {
+        // Spec 393 AC-5: on origin only, and only where it exists; the worktree is not touched.
+        if ((await gitOut(claim.worktree, "ls-remote", "--heads", "origin", `refs/heads/${a.branch}`)).trim()) await deps.gh.deleteBranch(a.branch);
+        break;
+      }
+      case "no_change_log":
+        deps.log({ kind: "no_change", issue: claim.issue, by: a.by, ground: a.ground, outcome: a.outcome });
+        break;
       case "close_issue":
         await deps.gh.closeIssue(claim.issue, neutraliseMarkers(a.comment));
         break;

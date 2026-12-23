@@ -78,7 +78,7 @@ export async function classifyUpdate(commits: { sha: string; changedPaths: strin
 const servingStage = (claim: Claim, stage: string | null): boolean =>
   stage === "verify" || stage === "merge" || (stage === "review" && !claim.state.conversation);
 
-const WRITER_STAGES = ["spec", "design", "plan", "implement", "fix", "question-check"];
+const WRITER_STAGES = ["spec", "design", "plan", "implement", "fix", "question-check", "no-change-check"];
 
 /** Whether the claim's next step only applies a transition or pending actions, running no stage. */
 const carries = (claim: Claim): boolean => Boolean(claim.pendingActions?.length) || claim.pendingEvent !== undefined;

@@ -251,6 +251,13 @@ export class GitHubClient {
     return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null, draft: Boolean(data.draft), node_id: String(data.node_id ?? "") };
   }
 
+  /** Spec 393 AC-4: a pull request's number, title and every changed path. */
+  async pullRequestSummary(n: number): Promise<{ number: number; title: string; files: string[] }> {
+    const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { ...this.base, pull_number: n });
+    const files = (await this.octokit.paginate("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", { ...this.base, pull_number: n, per_page: 100 })) as Rec[];
+    return { number: data.number, title: String(data.title ?? ""), files: files.map((f) => String(f.filename)) };
+  }
+
   /** Spec 253 AC-5: one page of the PRs closed into `base`, most recently updated first. */
   async closedPullRequests(base: string): Promise<ClosedPullRequest[]> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls", { ...this.base, state: "closed", base, sort: "updated", direction: "desc", per_page: 100 });
