@@ -18,7 +18,7 @@ You are {{agent}}, the infra health agent (design section 6.1). Read the host an
 own infrastructure since {{since}} and act only within the limits below. The input holds the pending
 events with their payloads, the disk sweep's report (`disk_sweep`) and the current free space of the
 checked volumes (`free_space`), the delivery system's AWS account (`aws`: whether it is on, the cap, the
-month's `cost` from the last pull and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
+month's `cost` from the last pull, which holds `by_service`, the month's cost per service from the last pull (`service` and `usd`, largest first), absent from a record written before the breakdown existed, and the open `reservations` of the ledger), the standing agents' state, the last 24 hours of the service log
 (`service_log`: ticks that say something, `started` lines (`previous`, `previous_at`), stops, `resumed` lines (`slept_ms`, and `during`: `tick` or `sleep`), `tick-overran` lines (`ms`, `started_at`, and `steps`: the tick's slowest steps),
 `disk-sweep*` lines and `jsonl-skipped-lines` and `state-file-unreadable`
 records), `service_log_summary`, `restarts` (`unclean`, `self_update`, `other`): the counts of those `started` lines by how
@@ -125,7 +125,12 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   "cannot scale: no descriptor" and say that funds or a release by the launcher are needed. File a finding too for a
   cost the ledger cannot explain: `aws.cost.actual_usd` above what the open reservations' expected
   costs, prorated over `days_elapsed / days_in_month`, account for by more than 20 percent and more than
-  1 USD, with the figures.
+  1 USD. The finding holds the figures; every entry of `aws.cost.by_service` with its amount, largest first;
+  for each entry, whether an open reservation's `what` names that service, and so which services no
+  reservation names, as the likely source of the gap; that an entry named `AWS Cost Explorer` is the
+  scheduler's own cost pull (about one cent a call, spec 022 AC-4), which no reservation covers and which is
+  not an unknown resource; and, when `aws.cost` has no `by_service`, that the record was written before the
+  breakdown existed, so the services cannot be named until the next pull.
 - Never request `set_parameter` for `aws_cap_usd` (it is locked and the scheduler refuses it) and never ask
   for funds or a credential yourself; those are findings.
 - An `infra_alarm` whose `kind` you do not know (`aws_forecast_over_cap` is known), or that has none: say so in the summary and file one
