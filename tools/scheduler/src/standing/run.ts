@@ -37,6 +37,7 @@ import {buildReflectionInput,periodStart,type CheckResult} from '../reflection/i
 import {applyReflectionResult,rankingOf,type ReflectionResult} from '../reflection/apply.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
+import {REPAIR_MAX_TURNS,repairPrompt} from '../runner/repair-prompt.ts';
 const exec=promisify(execFile);
 export interface StandingDeps extends DriverDeps {/** Spec 370 AC-3: the pipeline-priority coordinator; without it nothing is held. */pipelinePriority?:PipelinePriority;aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
 /** The end of the agent's latest successful run: its state record, else its latest `ok` agent.run event (a failed pair of attempts leaves `last_run` failed). */
@@ -45,9 +46,6 @@ function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):str
  const db=openIndex(d.paths,{readOnly:true});
  try{return (db.prepare("SELECT max(at) AS at FROM events WHERE kind = 'agent.run' AND agent = ? AND json_extract(payload, '$.outcome') = 'ok'").get(def.name) as {at:string|null}).at;}finally{db.close();}
 }
-/** A repair turn only rewrites JSON it already has; the cap also keeps a session-lost fresh run from a full investigation. */
-const REPAIR_MAX_TURNS=5,REPAIR_MAX_ERRORS=40;
-const repairPrompt=(errors:string[])=>`Your result failed validation:\n${errors.slice(0,REPAIR_MAX_ERRORS).map(e=>`- ${e}`).join('\n')}${errors.length>REPAIR_MAX_ERRORS?`\n- and ${errors.length-REPAIR_MAX_ERRORS} more`:''}\n\nDo not investigate further and call no tools. Return the complete corrected result JSON as your final message, every decision included, changing only what these errors name. Keep your decisions as they are.`;
 /** Spec 260 AC-1: every exit after a `run` decision, a return or a throw, releases the decision's in-flight entry (a started run's stays until it ends). */
 export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,state:AgentState):Promise<void> {
  const decided:{what:string|null}={what:null};
