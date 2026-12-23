@@ -398,3 +398,42 @@ the first hosted product has only a clock on one screen. In every order
 the marketplace follows the hosted launch, because publishing exists only
 on the hosted instance (product spec 9.3). Recorded here for issue #970
 (maintainer answer, question #7635194379).
+
+**L2 Approvals across the scheduler's update from main (2026-12-23).**
+Asked for issue #1046, after a pull request was merged on checks that ran
+against an older `main` and left `main` red for 13 hours. The fix has the
+scheduler merge `main` into an approved pull request's branch before it
+merges, and the issue proposed not to repeat the review when the pull
+request's own diff is unchanged. That would change how the required reviews
+are enforced, so the question was: "should approvals remain bound to the
+reviewed PR head, or do you authorize a narrowly scoped exception allowing
+completed normal and security approvals to carry across a scheduler-owned
+merge of main when the PR's own patch is unchanged?" Options: "1. Keep
+approvals head-bound — Agents update the branch, re-verify, and run the
+required reviews on the new head, using spec 228's normal-review evidence
+reuse where permitted. Sensitive diffs receive a fresh security review. This
+preserves current enforcement but drops the issue's no-repeat-review
+optimization and adds review latency and token cost."; "2. Authorize bounded
+cross-head approval reuse — Agents amend enforcement to carry completed
+approvals only across a scheduler-owned main update with an unchanged PR
+patch, sufficient approval coverage for current sensitivity, no intervening
+finding or fix, and passing checks on the new head. External head changes
+and changed patches still require fresh reviews. This avoids repeat-review
+cost but accepts that main may have changed dependent code, specifications,
+or review instructions without either reviewer assessing that new context."
+**Decision:** option 1, keep approvals head-bound, with one condition: a
+review that runs only because `main` was merged into the branch is told that
+the pull request was already approved on the earlier head, that the head
+moved only through a scheduler-owned update from `main`, whether the pull
+request's own patch is unchanged, and what `main` brought in; with an
+unchanged patch the reviewer focuses on whether `main`'s changes affect the
+pull request and carries the rest forward from the earlier review. This
+applies to the security review too: it is still a fresh run with its own
+verdict, but gets the same context, with an earlier record of its own, and
+is scoped the same way. When the patch did change, the review is as today
+(maintainer answer, question #8003529078). The answer gave no reason for
+choosing option 1 beyond the choice; the costs the question set beside the
+options are quoted with them above. For the condition the maintainer's
+reason was that such a review "must know that, so it does not turn into
+another full review". Recorded in delivery-system design section 6.3 and
+built by spec 403.
