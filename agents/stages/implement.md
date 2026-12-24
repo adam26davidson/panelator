@@ -76,7 +76,8 @@ actually ran, each with the output it observed, quoted rather than paraphrased w
 criterion asks for output; a check the plan or spec names which the run did not make is stated
 as not run, never described as done. When the work above names an open pull request from the
 branch, push to it and report its number rather than opening a second one. Write the JSON result to {{result_path}}:
-{ "pr_number": <n>, "head_sha": "<40 hex>", "tasks_done": ["T1", ...], "findings": [] }
+{ "pr_number": <n>, "head_sha": "<40 hex>", "tasks_done": ["T1", ...], "board_runs": [...], "findings": [] }
+where `board_runs` is optional (next paragraphs).
 
 Never open or leave the pull request as a draft: create it without the draft flag, and if your existing pull request is a draft, mark it ready (`gh pr ready <number>`) before you return a completed result. This holds for an investigation checkpoint before a question and for work resumed after a maintainer's answer or a usage limit. A question may leave committed and pushed work with no pull request; it is never a reason to open a draft.
 
@@ -94,6 +95,14 @@ otherwise say in your result that it had not. Stop every background
 process you started (`run_in_background`, `&`, `nohup`) before you write
 your result, and never end your turn to wait for one: the run ends five
 minutes after your last turn, whatever is still running.
+
+**Board runs that outlast the run.** When the spec asks for dispatched runs of the `hil`
+workflow on one commit (other modes, scenes or budgets than the pull request's own `hil`
+check), finish and push all other work first, dispatch none of them and wait for none of
+them, and add `"board_runs": [{ "mode": "interp" | "aot", "scene": "<scene>", "budget_us": "<us>" }, ...]`
+(one to four entries; `budget_us` optional) beside the head. The scheduler then waits for
+the head's own checks, dispatches the runs one at a time, and starts a fix run with their
+conclusions; a run that records such conclusions commits only the record.
 
 **The correction track (spec 200).** When the issue body has the line `Track: correction`,
 the fix corrects the landed spec its `Spec:` line names, under this rule:

@@ -16,7 +16,9 @@ import type { PullRequestInfo } from "../github/types.ts";
 import type { Notifier } from "../notify/types.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
 import { runCheck, type CheckContext } from "../credentials/check.ts";
-import type { Question } from "../types.ts";
+import type { BoardRun, Question } from "../types.ts";
+import { boardCheckName, boardRunsReason } from "./board-runs.ts";
+import { boardEvent, boardEvidenceParagraph, dropBoardRef } from "./board-wait.ts";
 import { approveParty } from "../contacts/approve.ts";
 import { mentionAccounts } from "../contacts/mentions.ts";
 import { actOnAnswer, approvedAnswer, doneAnswer } from "./question.ts";
@@ -71,7 +73,7 @@ import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
 import { namedEntries, namesEntry } from "./named-answers.ts";
-import { describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
+import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { containsMain, docsOnlyCanSkip, exclusivelyMerge, mergeBase, patchUnchanged } from "./merge-freshness.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, prepareReview, type FindingCounts } from "./review-record.ts";
@@ -1520,9 +1522,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (stage === "plan" && !state.conversation && !state.resumeSession) await pushHeldForPlan(deps, claim);
   // The preparation may have replaced the state object (a hold kept, advanced, dropped or pushed; issue #1384).
   state = claim.state;
-  // Spec 352 AC-5: a moved head is verified before it is reviewed.
-  // A resumed review keeps the tree it was prepared with.
-  const moved = stage === "review" && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
+  // Spec 352 AC-5, spec 406 AC-7: a moved head is verified before a review or an evidence fix.
+  // Skipping the evidence fix's rebase is not enough: sync may have advanced the branch since C was measured.
+  // A resumed run keeps the tree it was prepared with, but still checks the remote head.
+  const boundStage = stage === "review" || (stage === "fix" && state.boardEvidenceRun === true);
+  const moved = boundStage && !state.conversation ? await (state.resumeSession ? movedHead(claim) : toBoundHead(deps, claim)) : null;
   if (moved) return { type: "head_moved", head_sha: moved };
   // Spec 401: pin the comparison commit once, before a fresh review's rebase. Both artifacts below use this
   // immutable main/worktree pair, even if a fetch elsewhere moves the remote-tracking ref during preparation.
@@ -1546,7 +1550,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 011: held work on the PR's branch is not rebased: the rewritten commits would be unpushed and diverged, and
   // the next preparation would drop them. The resumed stage pushes it; a later stage rebases.
   const heldOnPr = heldOn(claim.state, branchOf(claim.state)) !== null;
-  if (!state.conversation&&!state.resumeSession&&stage !== "spec" && stage !== "design" && stage !== "question-check" && stage !== "no-change-check" && state.pr !== null && !heldOnPr && (!state.conflictPending || stage === "fix")) {
+  if (!state.conversation&&!state.resumeSession&&stage !== "spec" && stage !== "design" && stage !== "question-check" && stage !== "no-change-check" && state.pr !== null && !heldOnPr && (!state.conflictPending || stage === "fix")
+    // Spec 406 AC-7: the evidence run starts on the head the runs measured; its plain push fast-forwards.
+    && !(stage === "fix" && state.boardEvidenceRun === true)) {
     const before = await worktreeHead(claim.worktree);
     // Spec 355: the PR's head on origin when the worktree holds commits on top of it, read before the rebase moves HEAD.
     const remote = stage === "fix" ? await keptOn(claim.worktree, `origin/${branchOf(claim.state)}`) : null;
@@ -1700,6 +1706,14 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
   input.pr_files = prFiles;
   if (reviewTree !== undefined) input.review_tree = reviewTree;
+  // Spec 406 AC-9: a review, and a fix that is not the evidence run, learn whether the measured inputs changed since the runs' head.
+  if ((stage === "review" || stage === "fix") && !state.conversation && !(stage === "fix" && state.boardEvidenceRun)) {
+    const para = await boardEvidenceParagraph(deps, claim);
+    if (para !== null) {
+      if (stage === "fix") input.fix_input = `${input.fix_input ?? ""}${input.fix_input ? "\n\n" : ""}${para}`;
+      else input.review_tree = input.review_tree ? `${input.review_tree}\n\n${para}` : para;
+    }
+  }
   // Spec 353 AC-5: the plan of an owed spec change reads what the kept PR holds, on the tree the rebase above left.
   if (stage === "plan" && state.specChange && state.pr) {
     try {
@@ -2223,6 +2237,13 @@ async function codeEvent(
     return stage === "implement" ? { type: "stage_ok", stage, result: result as ImplementOutcome, head } : { type: "stage_ok", stage, result: result as FixOutcome, head };
   }
   const r = result as ImplementResult | { head_sha: string; spec_path?: string };
+  // Spec 406 AC-1: `board_runs` is for the issue track only, and its entries must name distinct runs other than the PR's own `hil`.
+  const boardRuns = (result as { board_runs?: BoardRun[] }).board_runs;
+  if (boardRuns !== undefined) {
+    if (state.track === "spec" || state.track === "design") return { type: "stage_failed", stage, reason: "result: invalid board_runs: not allowed on the spec and design tracks" };
+    const bad = boardRunsReason(boardRuns);
+    if (bad) return { type: "stage_failed", stage, reason: bad };
+  }
   const prNumber = stage === "implement" ? (r as ImplementResult).pr_number : state.pr?.number;
   const bound = prNumber === undefined ? null : await prBound(deps, claim, { prNumber, branch: branchOf(state) }, r.head_sha);
   if (prNumber === undefined || !bound) {
@@ -2522,7 +2543,9 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   // Spec 387 AC-2: a draft PR is made ready here, before a review or a merge is chosen.
   const notReady = await repairDraft(deps, claim, await deps.gh.pullRequest(pr.number));
   if (notReady) return notReady;
-  return { type: "checks", status: "green", sensitive, at: deps.now().toISOString() };
+  const green = { type: "checks" as const, status: "green" as const, sensitive, at: deps.now().toISOString() };
+  // Spec 406: a board request or an open board wait is handled before the review.
+  return (await boardEvent(deps, claim, green)) ?? green;
 }
 
 const READY_OP = "markPullRequestReadyForReview";
@@ -2923,6 +2946,15 @@ async function pushRebased(deps: DriverDeps, claim: Claim, lease: string, stage?
   claim.state.pr = { ...pr, head_sha: after };
   // Spec 352 AC-5: a session that waits to be resumed judged the old head.
   if (after !== pr.head_sha) claim.state.resumeSession = null;
+  // Spec 406 AC-6: a request or an open wait on the old head is dropped with a note; runs already dispatched are left to end.
+  if (after !== pr.head_sha) {
+    const st = claim.state;
+    const open = st.boardWait && !boardEnded(st.boardWait) ? st.boardWait : null;
+    if (st.boardRequest || open) {
+      const text = `board runs dropped: the head moved to ${after.slice(0, 12)} (the scheduler's own rebase)`;
+      claim.state = { ...st, boardRequest: null, boardWait: open ? null : st.boardWait, history: [...st.history, text].slice(-20) };
+    }
+  }
   deps.log({ kind: "rebase-pushed", issue: claim.issue, ...(stage ? { stage } : {}), from: lease, to: after });
   return after;
 }
@@ -3063,12 +3095,14 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         await deps.notifier.notify({ issue: claim.issue, gate: a.gate, label: a.label, text: a.text });
         break;
       case "release":
+        await dropBoardRef(deps.repoDir, claim.issue);
         if (a.savePatch) await savePatch(deps.paths, claim.issue, await uncommittedPatch(claim.worktree).catch(() => ""), deps.now(), "release");
         await removeClaim(deps.paths, claim.issue);
         await record(deps.paths, "issue.released", deps.now(), { reason: /chain error|ui design/.test(a.reason) ? "error" : "stopped" }, { issue: claim.issue });
         status = "ended";
         break;
       case "done":
+        await dropBoardRef(deps.repoDir, claim.issue);
         if (claim.state.stage === "abandoned") {
           // Spec 005: nothing the worktree removal discards goes unsaved (the last run's leftovers, commits never in a PR).
           await saveWorktreeWork(deps, claim, "abandoned");
@@ -3092,6 +3126,25 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         }
         status = "ended";
         break;
+      case "pr_comment":
+        if (a.claimFirst) await writeClaim(deps.paths, claim);
+        if (claim.state.pr) await deps.gh.comment(claim.state.pr.number, neutraliseMarkers(a.text));
+        break;
+      case "board_dispatch": {
+        // Spec 406 AC-4: the dispatch is on disk before the request is made, so a restart never repeats it.
+        const fw = deps.cfg.firmware;
+        const pr = claim.state.pr;
+        if (!fw || !pr) break;
+        await writeClaim(deps.paths, claim);
+        try {
+          await deps.gh.dispatchWorkflow(fw.hil_workflow, branchOf(claim.state), { soak: "false", mode: a.run.mode, scene: a.run.scene, budget_us: a.run.budget_us ?? "" });
+          deps.log({ kind: "board-dispatch", issue: claim.issue, pr: pr.number, head: pr.head_sha, check: boardCheckName(a.run) });
+        } catch (e) {
+          // The entry's period runs on: the second dispatch after 30 minutes repeats it.
+          deps.log({ kind: "board-dispatch-failed", issue: claim.issue, pr: pr.number, check: boardCheckName(a.run), error: (e as Error).message });
+        }
+        break;
+      }
       case "wait":
         claim.state.postponedUntil = a.until ?? (a.seconds >= POSTPONE_WAIT_S ? new Date(deps.now().getTime() + a.seconds * 1000).toISOString() : null);
         status = "waiting";

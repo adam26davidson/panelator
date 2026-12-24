@@ -301,6 +301,7 @@ export class GitHubClient {
     return raw.filter((r) => r.name === name).map((r) => ({
       id: Number(r.id), status: r.status, conclusion: r.conclusion ?? null, completed_at: r.completed_at ?? null,
       html_url: r.html_url ?? null, output_text: r.output?.text ?? null,
+      started_at: r.started_at ?? null, details_url: r.details_url ?? null,
     }));
   }
 
@@ -390,6 +391,11 @@ export class GitHubClient {
 
   async rerunWorkflowRun(runId: number): Promise<void> {
     await this.octokit.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun', {...this.base,run_id:runId,request:{retries:0}});
+  }
+
+  /** Spec 406 AC-4: GitHub's "create a workflow dispatch event". Never retried by the client: the caller records a dispatch before it is repeated. */
+  async dispatchWorkflow(workflow: string, ref: string, inputs: Record<string, string>): Promise<void> {
+    await this.octokit.request("POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches", { ...this.base, workflow_id: workflow, ref, inputs, request: { retries: 0 } });
   }
 
   async cancelWorkflowRun(runId: number): Promise<void> {

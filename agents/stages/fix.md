@@ -97,9 +97,10 @@ Address each item, run `pnpm test:affected` from the repo root
 foreground, commit and push. When it fails only in a file that passes when run alone with
 `pnpm exec vitest run <file>`, report both outputs, record the failure as a finding, and do not
 run it again for that file. Write the JSON
-result to {{result_path}}: { "head_sha": "<40 hex>", "addressed": [0, 1], "spec_path": "specs/NNN-slug/spec.md", "findings": [] }
+result to {{result_path}}: { "head_sha": "<40 hex>", "addressed": [0, 1], "spec_path": "specs/NNN-slug/spec.md", "board_runs": [...], "findings": [] }
 where addressed lists the indices of the items you resolved. `spec_path` is optional: add it
-only when you moved the spec (next paragraph).
+only when you moved the spec (next paragraph). `board_runs` is optional too (see
+**Board runs that outlast the run.**).
 
 **Time and waiting.** This run is stopped at the time in the environment
 variable `PANELATOR_STAGE_DEADLINE` (UTC), and a stopped run's result is
@@ -115,6 +116,14 @@ otherwise say in your result that it had not. Stop every background
 process you started (`run_in_background`, `&`, `nohup`) before you write
 your result, and never end your turn to wait for one: the run ends five
 minutes after your last turn, whatever is still running.
+
+**Board runs that outlast the run.** When the spec asks for dispatched runs of the `hil`
+workflow on one commit (other modes, scenes or budgets than the pull request's own `hil`
+check), finish and push all other work first, dispatch none of them and wait for none of
+them, and add `"board_runs": [{ "mode": "interp" | "aot", "scene": "<scene>", "budget_us": "<us>" }, ...]`
+(one to four entries; `budget_us` optional) beside the head. The scheduler then waits for
+the head's own checks, dispatches the runs one at a time, and starts a fix run with their
+conclusions; a run that records such conclusions commits only the record.
 
 **The correction track (spec 200).** When the issue body has the line `Track: correction`,
 the pull request corrects the landed spec its `Spec:` line names, under this rule:

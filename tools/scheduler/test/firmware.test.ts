@@ -196,7 +196,7 @@ describe("GitHub calls for firmware", () => {
       { method: "PATCH", path: /\/releases\/9$/, reply: () => ({ body: {} }) },
     ]);
     const c = new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r");
-    expect(await c.checkRunsNamed("s", "hil")).toEqual([{ id: 3, status: "completed", conclusion: "success", completed_at: "t", html_url: "u", output_text: "x" }]);
+    expect(await c.checkRunsNamed("s", "hil")).toEqual([{ id: 3, status: "completed", conclusion: "success", completed_at: "t", html_url: "u", output_text: "x", started_at: null, details_url: null }]);
     expect(await c.listReleases()).toEqual([{ tag_name: "firmware-v1", prerelease: true, draft: false, published_at: "t" }]);
     expect(await c.tagCommit("firmware-v1")).toBe("c1");
     await c.setReleasePrerelease("firmware-v1", false);

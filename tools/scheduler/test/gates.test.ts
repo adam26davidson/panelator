@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  authorityGate, fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, MAX_FIXES, REPLAN_FIXES, RESCUE_FIXES, SPEC_REVISION_FIXES, isSensitive, latestLabelActor, livenessGate,
+  authorityGate, fixBound, fixLoopGate, MAX_BOARD_WAITS, MAX_CONFLICT_ROUNDS, MAX_FIXES, REPLAN_FIXES, RESCUE_FIXES, SPEC_REVISION_FIXES, isSensitive, latestLabelActor, livenessGate,
   readyGate, scopeGate, specPresentGate, specScopeGate, designScopeGate, uiDesignGate, validatedGate,
 } from "../src/gates/index.ts";
 import { parseSpec } from "../src/spec/parse.ts";
@@ -337,7 +337,7 @@ describe("fixLoopGate (AC-13)", () => {
     expect(fixLoopGate({ ...first, rescueActive: true, fixes: 3 }).ok).toBe(false);
     expect(fixLoopGate({ ...first, specRevisions: 1, fixes: 3 }).ok).toBe(true);
     expect(fixLoopGate({ ...first, specRevisions: 1, fixes: 4 }).ok).toBe(false);
-    expect([MAX_FIXES, RESCUE_FIXES, REPLAN_FIXES, SPEC_REVISION_FIXES, MAX_CONFLICT_ROUNDS]).toEqual([2, 3, 3, 4, 20]);
+    expect([MAX_FIXES, RESCUE_FIXES, REPLAN_FIXES, SPEC_REVISION_FIXES, MAX_CONFLICT_ROUNDS, MAX_BOARD_WAITS]).toEqual([2, 3, 3, 4, 20, 4]);
   });
 });
 

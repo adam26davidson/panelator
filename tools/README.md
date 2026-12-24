@@ -143,6 +143,16 @@ download mode with BOOT and RESET, restore the last-good image, wait for the boo
 `panelator-scheduler board back`. Firmware work waits until then; other work continues. One reminder follows
 after 24 hours.
 
+**Board runs that outlast a stage (spec 406).** An implement or fix result may carry `board_runs` (one to four
+entries of `mode`, `scene` and optionally `budget_us`) when its spec asks for runs of the `hil` workflow beyond the
+pull request's own check. After the head's own checks (and `hil`) pass, the scheduler dispatches the runs one at a time
+on the PR's branch, holding no stage slot while it waits. A run whose check does not report in 30 minutes of running
+time is dispatched once more, then ends as `unreported`. When every run has ended, a fix run, the evidence run, starts
+on that head without a rebase onto `origin/main` and records the results; it counts as a fix only when a run did not
+succeed. Later reviews and fixes get a `Board evidence` paragraph saying whether any file matching `firmware.paths`
+differs from the measured head. A PR has at most four board waits (`MAX_BOARD_WAITS`). No setting is added to
+`agents/scheduler.yaml`.
+
 ## Credentials (specs 030 and 069)
 
 - The `credentials` block of `agents/scheduler.yaml` (both keys optional): `dir`

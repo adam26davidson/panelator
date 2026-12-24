@@ -487,6 +487,179 @@
           "type": "integer",
           "minimum": 0
         },
+        "boardRequest": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "head",
+                "runs"
+              ],
+              "properties": {
+                "head": {
+                  "type": "string"
+                },
+                "runs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "mode",
+                      "scene"
+                    ],
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "interp",
+                          "aot"
+                        ]
+                      },
+                      "scene": {
+                        "type": "string"
+                      },
+                      "budget_us": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "boardWait": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "head",
+                "entries",
+                "hil"
+              ],
+              "properties": {
+                "head": {
+                  "type": "string"
+                },
+                "hil": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "conclusion",
+                    "run_id",
+                    "url"
+                  ],
+                  "properties": {
+                    "conclusion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "run_id": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "run",
+                      "check",
+                      "dispatches",
+                      "dispatched_at",
+                      "conclusion",
+                      "run_id",
+                      "url"
+                    ],
+                    "properties": {
+                      "run": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "mode",
+                          "scene"
+                        ],
+                        "properties": {
+                          "mode": {
+                            "enum": [
+                              "interp",
+                              "aot"
+                            ]
+                          },
+                          "scene": {
+                            "type": "string"
+                          },
+                          "budget_us": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "check": {
+                        "type": "string"
+                      },
+                      "dispatches": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "dispatched_at": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "conclusion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "run_id": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "url": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "boardWaits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "boardEvidenceRun": {
+          "type": "boolean"
+        },
         "checkRerun": {
           "type": ["string", "null"]
         },

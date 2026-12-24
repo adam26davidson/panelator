@@ -205,10 +205,19 @@ export interface WaitingPlanResult {
 export type PlanResult = NonWaitingPlanResult | WaitingPlanResult;
 export type PlanOutcome = PlanResult | NoChangeResult | EscalationOnly;
 
+/** Spec 406 AC-1: one dispatched run of the hil workflow the result asks the scheduler to make on its head. */
+export interface BoardRun {
+  mode: "interp" | "aot";
+  scene: string;
+  budget_us?: string;
+}
+
 export interface ImplementResult {
   pr_number: number;
   head_sha: string;
   tasks_done: string[];
+  /** Spec 406 AC-1. */
+  board_runs?: BoardRun[];
   escalation?: Question;
   findings?: Finding[];
 }
@@ -249,6 +258,8 @@ export interface FixResult {
   out_of_scope?: { cause: string; paths: string[] };
   /** Spec 071 AC-5: the spec's new path when this fix moved it. */
   spec_path?: string;
+  /** Spec 406 AC-1. */
+  board_runs?: BoardRun[];
   escalation?: Question;
   findings?: Finding[];
 }

@@ -24,10 +24,23 @@
         "out_of_scope": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cause", "paths"],
+          "required": [
+            "cause",
+            "paths"
+          ],
           "properties": {
-            "cause": { "type": "string", "minLength": 1 },
-            "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            "cause": {
+              "type": "string",
+              "minLength": 1
+            },
+            "paths": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           },
           "description": "Spec 060 AC-5: the failing check's cause lies outside the PR's scope; the paths whose change would clear it."
         },
@@ -55,6 +68,36 @@
               }
             }
           ]
+        },
+        "board_runs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode",
+              "scene"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "interp",
+                  "aot"
+                ]
+              },
+              "scene": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]*$"
+              },
+              "budget_us": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{2,6}$"
+              }
+            }
+          },
+          "description": "Spec 406 AC-1: dispatched runs of the hil workflow on the returned head; the scheduler dispatches and awaits them."
         }
       },
       "oneOf": [
@@ -90,7 +133,8 @@
             "escalation": true,
             "head_sha": true,
             "addressed": true,
-            "spec_path": false
+            "spec_path": false,
+            "board_runs": false
           }
         }
       ]

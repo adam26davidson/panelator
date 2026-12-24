@@ -4,7 +4,7 @@ import {
   MAX_BLOCKS, MAX_WAITS, blockOnIssues, MAX_SPEC_ANSWERS, MAX_SPEC_RESCUES, MAX_TIMEOUT_RETRIES, MAX_SPEC_REVISIONS, normalizeChainState, prFixBound, transition, VERIFY_PENDING_MAX_H, MAX_UNMOVED_REFUSALS, PENDING_WAIT_S, isDraftRefusal, type LedgerCounts,
 } from "../src/chain/machine.ts";
 import type { Action, ChainEvent, ChainStage, ChainState } from "../src/chain/types.ts";
-import { MAX_CONFLICT_ROUNDS, MAX_FIXES, REPLAN_FIXES, RESCUE_FIXES, SPEC_REVISION_FIXES } from "../src/gates/index.ts";
+import { MAX_BOARD_WAITS, MAX_CONFLICT_ROUNDS, MAX_FIXES, REPLAN_FIXES, RESCUE_FIXES, SPEC_REVISION_FIXES } from "../src/gates/index.ts";
 import { realShapeLog } from "./fixtures/real-shape-log.ts";
 import { cleanJobLog } from "../src/github/job-log.ts";
 import { validate } from "../src/schema/validate.ts";
@@ -485,7 +485,7 @@ describe("chain: escalation path (AC-1 to AC-6)", () => {
   });
   it("the escalation bounds (AC-6)", () => {
     expect([MAX_RESCUES, MAX_REPLANS, MAX_SPEC_REVISIONS, MAX_SPEC_ANSWERS, MAX_DECIDE_RETURNS, VERIFY_PENDING_MAX_H, MAX_FIXES, MAX_BLOCKS, MAX_WAITS]).toEqual([1, 1, 1, 1, 1, 6, 2, 3, 3]);
-    expect([MAX_SPEC_RESCUES, RESCUE_FIXES, REPLAN_FIXES, SPEC_REVISION_FIXES, MAX_CONFLICT_ROUNDS]).toEqual([2, 3, 3, 4, 20]);
+    expect([MAX_SPEC_RESCUES, RESCUE_FIXES, REPLAN_FIXES, SPEC_REVISION_FIXES, MAX_CONFLICT_ROUNDS, MAX_BOARD_WAITS]).toEqual([2, 3, 3, 4, 20, 4]);
     expect([HISTORY_ENTRY_MAX, HISTORY_MAX_ENTRIES]).toEqual([4000, 20]);
     // Spec 169 AC-4: counted per stage run, not per issue.
     expect(MAX_TIMEOUT_RETRIES).toBe(1);
@@ -1416,6 +1416,7 @@ describe("chain: every event in every stage (AC-27)", () => {
       case "verify_scope_failed": return stage === "verify";
       case "main_update": return stage === "merge" && state.pr?.head_sha === e.before;
       case "checks": return stage === "verify";
+      case "board": return stage === "verify";
       case "merge_result": return stage === "merge";
       // Spec 352 AC-5: a sync in verify or before a review can see it too.
       case "head_moved": return ["verify", "review", "merge"].includes(stage);

@@ -483,3 +483,22 @@ describe("commitPullRequests (spec 345 AC-6)", () => {
     await expect(c.commitPullRequests("abc")).rejects.toThrow("Not Found");
   });
 });
+
+describe("board runs: dispatch and check start (spec 406)", () => {
+  it("dispatches the workflow on a ref with its inputs, once", async () => {
+    const { c, gh } = client([{ method: "POST", path: /^\/repos\/o\/r\/actions\/workflows\/hil\.yml\/dispatches$/, reply: () => ({ status: 204, body: {} }) }]);
+    await c.dispatchWorkflow("hil.yml", "issue-7", { soak: "false", mode: "aot", scene: "spike", budget_us: "" });
+    expect(gh.calls).toHaveLength(1);
+    expect(gh.calls[0]!.body).toEqual({ ref: "issue-7", inputs: { soak: "false", mode: "aot", scene: "spike", budget_us: "" } });
+  });
+  it("does not repeat a failed dispatch", async () => {
+    const { c, gh } = client([{ method: "POST", path: /dispatches$/, reply: () => ({ status: 500, body: { message: "x" } }) }]);
+    await expect(c.dispatchWorkflow("hil.yml", "b", {})).rejects.toBeTruthy();
+    expect(gh.calls).toHaveLength(1);
+  });
+  it("checkRunsNamed carries started_at and details_url", async () => {
+    const runs = [{ id: 1, name: "hil-aot", status: "completed", conclusion: "success", started_at: "2026-12-23T10:00:00Z", details_url: "https://github.com/o/r/actions/runs/5/job/6" }];
+    const { c } = client([{ method: "GET", path: /\/commits\/abc\/check-runs$/, reply: () => ({ body: { total_count: 1, check_runs: runs } }) }]);
+    expect(await c.checkRunsNamed("abc", "hil-aot")).toMatchObject([{ started_at: "2026-12-23T10:00:00Z", details_url: "https://github.com/o/r/actions/runs/5/job/6" }]);
+  });
+});
