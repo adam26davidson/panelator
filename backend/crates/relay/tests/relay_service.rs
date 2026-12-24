@@ -414,6 +414,293 @@ fn status_of(e: &tokio_tungstenite::tungstenite::Error) -> u16 {
     }
 }
 
+// Spec 436: do not use `next` for these checks: it hides reset, EOF and timeout alike.
+async fn closing_frame(ws: &mut Ws) -> Option<u16> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Close(frame))) => return frame.map(|f| f.code.into()),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                other => panic!("expected close, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("close arrived")
+}
+
+async fn clean_end(ws: &mut Ws) {
+    use tokio_tungstenite::tungstenite::Error;
+    timeout(Duration::from_secs(5), async {
+        match ws.next().await {
+            None | Some(Err(Error::ConnectionClosed)) => {}
+            other => panic!("not a clean WebSocket end: {other:?}"),
+        }
+        // Tungstenite can call a reset after Close a normal close. Check TCP too.
+        let MaybeTlsStream::Plain(tcp) = ws.get_mut() else {
+            panic!("loopback is plain TCP");
+        };
+        let mut byte = [0];
+        assert_eq!(tcp.read(&mut byte).await.expect("orderly TCP end"), 0);
+    })
+    .await
+    .expect("connection ended promptly");
+}
+
+async fn slot_held(addr: SocketAddr) {
+    let error = connect_async(format!("ws://{addr}/relay"))
+        .await
+        .expect_err("closing socket still holds its slot");
+    assert_eq!(status_of(&error), 503);
+}
+
+async fn slot_recovered(addr: SocketAddr) {
+    timeout(Duration::from_secs(3), async {
+        loop {
+            match connect_async(format!("ws://{addr}/relay")).await {
+                Ok((ws, _)) => {
+                    drop(ws);
+                    return;
+                }
+                Err(error) => assert_eq!(status_of(&error), 503),
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("slot recovered well before the long close wait");
+}
+
+fn closing_config(wait: Duration) -> RelayConfig {
+    let mut cfg = fast();
+    cfg.max_boards = 1;
+    cfg.close_wait = wait;
+    cfg
+}
+
+#[tokio::test]
+async fn closing_peer_registered_echoes_status_and_no_status() {
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+    for status in [Some(CloseCode::Normal), None] {
+        let (relay, addr) = start(
+            Arc::new(TestStore::default()),
+            closing_config(Duration::from_secs(10)),
+        )
+        .await;
+        let client = Client::generate();
+        let mut ws = handshake(addr, &client).await;
+        let code = code_of(&mut ws).await;
+        ws.send(Message::Close(status.map(|code| CloseFrame {
+            code,
+            reason: "".into(),
+        })))
+        .await
+        .unwrap();
+        assert_eq!(closing_frame(&mut ws).await, status.map(u16::from));
+        clean_end(&mut ws).await;
+        assert!(!relay.is_connected(&client.public));
+        assert!(relay.board_with_code(&code).is_none());
+        slot_recovered(addr).await;
+    }
+}
+
+#[tokio::test]
+async fn closing_peer_before_hello_and_before_auth() {
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+    for after_challenge in [false, true] {
+        let (_, addr) = start(
+            Arc::new(TestStore::default()),
+            closing_config(Duration::from_secs(10)),
+        )
+        .await;
+        let mut ws = connect(addr).await;
+        if after_challenge {
+            send(&mut ws, hello_frame(64, 32)).await;
+            let _ = challenge(&mut ws).await;
+        }
+        ws.send(Message::Close(Some(CloseFrame {
+            code: CloseCode::Normal,
+            reason: "".into(),
+        })))
+        .await
+        .unwrap();
+        assert_eq!(closing_frame(&mut ws).await, Some(1000));
+        clean_end(&mut ws).await;
+        slot_recovered(addr).await;
+    }
+}
+
+async fn unread_uplink_close(registered: bool) {
+    let (relay, addr) = start(
+        Arc::new(TestStore::default()),
+        closing_config(Duration::from_secs(10)),
+    )
+    .await;
+    let client = Client::generate();
+    let (mut ws, code) = if registered {
+        let mut ws = handshake(addr, &client).await;
+        let code = code_of(&mut ws).await;
+        (ws, Some(code))
+    } else {
+        (connect(addr).await, None)
+    };
+    // Feed the whole uplink before reading: data queued after the refused frame must be drained.
+    ws.feed(Message::Text("not binary".into())).await.unwrap();
+    for _ in 0..32 {
+        ws.feed(Message::Binary(vec![0; 1024].into()))
+            .await
+            .unwrap();
+    }
+    ws.flush().await.unwrap();
+    assert_eq!(closing_frame(&mut ws).await, Some(1003));
+    // Reading the close queues, but does not flush, the automatic echo.
+    slot_held(addr).await;
+    assert!(!relay.is_connected(&client.public));
+    if let Some(code) = code {
+        assert!(relay.board_with_code(&code).is_none());
+    }
+    assert_eq!(relay.unknown_frames(), 0);
+    ws.flush().await.unwrap();
+    clean_end(&mut ws).await;
+    slot_recovered(addr).await;
+}
+
+#[tokio::test]
+async fn closing_local_drains_unread_uplink_before_hello() {
+    unread_uplink_close(false).await;
+}
+
+#[tokio::test]
+async fn closing_local_drains_unread_uplink_after_registration() {
+    unread_uplink_close(true).await;
+}
+
+#[tokio::test]
+async fn closing_no_answer_releases_slot_within_bound() {
+    let mut cfg = closing_config(Duration::from_millis(200));
+    cfg.close_grace = Duration::from_millis(100);
+    let (_, addr) = start(Arc::new(TestStore::default()), cfg).await;
+    let mut ws = connect(addr).await;
+    let began = tokio::time::Instant::now();
+    ws.send(Message::Text("refused".into())).await.unwrap();
+    assert_eq!(closing_frame(&mut ws).await, Some(1003));
+    // Never flush the echo.
+    slot_recovered(addr).await;
+    assert!(
+        began.elapsed() < cfg.close_grace + Duration::from_millis(200) + Duration::from_secs(3)
+    );
+}
+
+#[tokio::test]
+async fn closing_oversize_holds_socket_when_reading_cannot_continue() {
+    let wait = Duration::from_secs(3);
+    let cfg = closing_config(wait);
+    let (_, addr) = start(Arc::new(TestStore::default()), cfg).await;
+    let ws = connect(addr).await;
+    let (mut sink, mut stream) = ws.split();
+    let began = tokio::time::Instant::now();
+    // Keep writing alongside reading: an oversized frame need not fit the kernel buffer.
+    let write = async {
+        let _ = sink.send(Message::Binary(vec![0; 131072].into())).await;
+    };
+    let read = async {
+        let frame = timeout(Duration::from_secs(2), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(frame, Message::Close(Some(f)) if u16::from(f.code) == 1009));
+        assert!(began.elapsed() < wait);
+        slot_held(addr).await;
+        tokio::time::sleep_until(began + wait - Duration::from_millis(100)).await;
+        slot_held(addr).await;
+    };
+    timeout(Duration::from_secs(8), async {
+        tokio::join!(write, read);
+    })
+    .await
+    .unwrap();
+    slot_recovered(addr).await;
+}
+
+#[tokio::test]
+async fn closing_replacement_registers_before_old_socket_ends() {
+    let mut cfg = closing_config(Duration::from_secs(10));
+    cfg.max_boards = 2;
+    let (relay, addr) = start(Arc::new(TestStore::default()), cfg).await;
+    let client = Client::generate();
+    let mut old = handshake(addr, &client).await;
+    let old_code = code_of(&mut old).await;
+    let mut new = timeout(Duration::from_secs(3), async {
+        let mut new = handshake(addr, &client).await;
+        let _ = code_of(&mut new).await;
+        new
+    })
+    .await
+    .expect("replacement does not wait for the old close");
+    assert_eq!(closing_frame(&mut old).await, Some(4001));
+    assert!(relay.is_connected(&client.public));
+    assert!(relay.board_with_code(&old_code).is_none());
+    // Both slots must remain held; latency alone passed before spec 436.
+    slot_held(addr).await;
+    old.flush().await.unwrap();
+    clean_end(&mut old).await;
+    slot_recovered(addr).await;
+    new.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn closing_shutdown_answer_finishes_promptly_and_cleanly() {
+    let (relay, addr) = start(
+        Arc::new(TestStore::default()),
+        closing_config(Duration::from_secs(10)),
+    )
+    .await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let code = code_of(&mut ws).await;
+    timeout(Duration::from_secs(3), async {
+        let shutdown = relay.shutdown();
+        let answer = async {
+            assert_eq!(closing_frame(&mut ws).await, Some(1001));
+            assert!(!relay.is_connected(&client.public));
+            assert!(relay.board_with_code(&code).is_none());
+            ws.flush().await.unwrap();
+            clean_end(&mut ws).await;
+        };
+        tokio::join!(shutdown, answer);
+    })
+    .await
+    .expect("shutdown ends well before its long wait");
+}
+
+#[tokio::test]
+async fn closing_shutdown_no_answer_obeys_both_bounds() {
+    let wait = Duration::from_millis(1200);
+    let mut cfg = closing_config(wait);
+    cfg.close_grace = Duration::from_millis(100);
+    let (relay, addr) = start(Arc::new(TestStore::default()), cfg).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = code_of(&mut ws).await;
+    let began = tokio::time::Instant::now();
+    timeout(
+        wait + cfg.close_grace + Duration::from_millis(500) + Duration::from_secs(3),
+        async {
+            tokio::join!(relay.shutdown(), async {
+                assert_eq!(closing_frame(&mut ws).await, Some(1001));
+                // No flush and no further read: never answer.
+            });
+        },
+    )
+    .await
+    .expect("shutdown upper bound");
+    assert!(
+        began.elapsed() >= wait,
+        "shutdown returned before the close wait"
+    );
+}
+
 #[tokio::test]
 async fn the_endpoint_has_no_name() {
     let store = Arc::new(TestStore::default());
