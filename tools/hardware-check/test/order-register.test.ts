@@ -1,5 +1,6 @@
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { MAX_SUMMARY_BYTES, summarizeV2, readSummaryV2, type RegisterInput } from "../src/evidence-summary.ts";
@@ -458,4 +459,40 @@ describe("AC-14 sensitive input and the bound", () => {
     expect(readSummaryV2(s).ok).toBe(true);
     expect(s.order.status).toBe("available");
   }, 60000);
+});
+
+describe("AC-17 no access beyond the two directories", () => {
+  const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+  const text = (f: string) => readFileSync(join(dir, f), "utf8");
+  const specifiers = (f: string) =>
+    [...text(f).matchAll(/(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["']([^"']+)["']/gm)].map((m) => m[1]!);
+  const own = /^\.\/[a-z-]+\.ts$/;
+
+  it("the projection module imports only the summary module, yaml and node:fs", () => {
+    expect(specifiers("order-register.ts").sort()).toEqual(["./evidence-summary.ts", "./evidence-summary.ts", "node:fs", "yaml"]);
+  });
+  it("the two command modules import only the package's modules and four node modules", () => {
+    for (const f of ["register-summary.ts", "register-drill.ts"]) {
+      const sp = specifiers(f);
+      expect(sp.length).toBeGreaterThan(0);
+      for (const x of sp) expect(own.test(x) || ["node:fs", "node:path", "node:url", "node:crypto"].includes(x), `${f}: ${x}`).toBe(true);
+    }
+  });
+  it("names no environment, home directory, process start, socket or writing function", () => {
+    const forbidden = new RegExp(
+      [
+        "process\\.env", "homedir", "\\.local/share", "child_process", "node:(net|http|https|http2|dgram|tls|dns|worker_threads|cluster|vm)\\b", "createServer",
+        "(?<![.\\w])(exec|execSync|execFile|spawn|spawnSync|fork)\\s*\\(",
+        "\\b(writeFile|appendFile|createWriteStream|writeSync|rename|unlink|rm|rmdir|mkdir|mkdtemp|copyFile|cp|truncate|ftruncate|chmod|chown|symlink|link|utimes)(Sync)?\\s*\\(",
+      ].join("|"),
+    );
+    for (const f of ["order-register.ts", "register-summary.ts", "register-drill.ts"]) expect(text(f)).not.toMatch(forbidden);
+  });
+  it("the command modules start only when they are the entry module", () => {
+    for (const f of ["register-summary.ts", "register-drill.ts"]) {
+      const t = text(f);
+      expect(t.match(/process\.(argv|stdout|stderr|exitCode)/g)?.length).toBeGreaterThan(0);
+      expect(t.slice(0, t.indexOf("if (import.meta.main)"))).not.toMatch(/process\./);
+    }
+  });
 });
