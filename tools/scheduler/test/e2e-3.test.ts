@@ -392,7 +392,7 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
         results: {
           spec: [a.spec(12, amended(1)), rebasesAndFails, pushesOrdinarily],
           fix: [keepsCharter(1), keepsCharter(2), keepsCharter(3)],
-          review: [APPROVE, APPROVE], plan: [PLAN], implement: [a.implement(13, { "a.txt": "pr 13\n" })],
+          review: [APPROVE, APPROVE, APPROVE], plan: [PLAN], implement: [a.implement(13, { "a.txt": "pr 13\n" })],
         },
       });
       await w.tick();

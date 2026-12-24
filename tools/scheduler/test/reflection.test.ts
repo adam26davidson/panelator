@@ -252,6 +252,8 @@ describe("reflection input (spec 028 AC-5)", () => {
     const paths = await world();
     const refusal = { pr: 9, head_sha: "h", main_sha: "m", mergeable: false, mergeable_state: "dirty", message: null, source: "precheck" };
     const second = { ...refusal, mergeable: true, message: "Base branch was modified", source: "merge_api" };
+    const update = { pr: 9, before: "a".repeat(40), after: "b".repeat(40), base: "c".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true };
+    await record(paths, "merge.main_update", "2026-11-04T02:30:00.000Z", update, { issue: 7 });
     await record(paths, "merge.refused", "2026-11-04T02:00:00.000Z", second, { issue: 7 });
     await record(paths, "merge.refused", "2026-11-04T01:00:00.000Z", refusal, { issue: 7 });
     await recordBackfillEvent(paths, { kind: "review.result", at: "2026-11-04T01:00:00.000Z", issue: 7, payload: { verdict: "approve", findings: 0, security: false } });
@@ -262,6 +264,8 @@ describe("reflection input (spec 028 AC-5)", () => {
     const none = timeline(db, 8);
     db.close();
     expect(t.merge_refusals).toEqual([{ at: "2026-11-04T01:00:00.000Z", ...refusal }, { at: "2026-11-04T02:00:00.000Z", ...second }]);
+    expect(t.main_updates).toEqual([{ at: "2026-11-04T02:30:00.000Z", ...update }]);
+    expect(none.main_updates).toEqual([]);
     expect(t.reviews.map((r) => [r.pr, r.head_sha])).toEqual([[null, null], [9, "h"]]);
     expect(t.total_cost_usd).toBe(0);
     expect(none.merge_refusals).toEqual([]);
@@ -270,6 +274,9 @@ describe("reflection input (spec 028 AC-5)", () => {
     await record(paths, "merge.refused", "2026-09-01T00:00:00.000Z", refusal, { issue: 22 });
     const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-1", FROM, mkdtempSync(join(tmpdir(), "root-")));
     expect((input.issues as { issue: number }[]).map((i) => i.issue)).toEqual([7, 21]);
+    await record(paths, "merge.main_update", "2026-11-04T06:00:00.000Z", update, { issue: 23 });
+    const withUpdate = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-2", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    expect((withUpdate.issues as { issue: number }[]).map((i) => i.issue)).toEqual([7, 21, 23]);
   });
 
   it("lists an open question although nothing else is pending, and drops an answered one", async () => {

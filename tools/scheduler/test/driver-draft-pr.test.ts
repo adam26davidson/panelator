@@ -90,6 +90,28 @@ async function toVerify(t: Awaited<ReturnType<typeof chain>>): Promise<Claim> {
 }
 
 describe("driver: a draft PR is made ready (spec 387)", () => {
+  it("checks freshness again after a draft refusal repair before its retry (spec 403)", async () => {
+    const t = await chain("feature.txt", 2);
+    t.world.draft = false;
+    let c = t.claim;
+    for (let i = 0; i < 10 && c.state.stage !== "merge"; i++) c = (await step(t.deps, c)).claim;
+    expect(c.state.stage).toBe("merge");
+    const before = t.originHead();
+    let main = "";
+    t.world.putQueue = ["draft-body"];
+    t.world.readyHook = () => {
+      main = commitIn(t.pair.repo, { "other.txt": "main moved during repair\n" });
+      git(t.pair.repo, "push", "-q", "origin", "main");
+    };
+    c = (await step(t.deps, c)).claim;
+    expect(t.world.puts).toEqual([before]);
+    expect(c.state.stage).toBe("verify");
+    expect(git(c.worktree, "show", "-s", "--format=%P").trim()).toBe(`${before} ${main}`);
+    c = await drive(t.deps, c);
+    expect(c.state.stage).toBe("done");
+    expect(t.world.puts).toEqual([before, c.state.pr!.head_sha]);
+    expect(reviewsRun(t)).toBe(2);
+  }, 120_000);
   it("green checks on a draft PR: marked ready before the review, reviewed, merged in one drive, with no fix and no refusal", async () => {
     const t = await chain();
     const c = await drive(t.deps, t.claim);

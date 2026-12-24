@@ -192,6 +192,37 @@ export async function rebaseOntoMain(worktree: string, base = "origin/main", ide
   return withResolved(before !== after, resolved);
 }
 
+/** Spec 403: merge the pinned main into the bound head, never rebase or fast-forward.
+ * On any unresolved conflict abort back to the original head, pushing nothing.
+ */
+export async function mergeMain(worktree: string, main: string, identity: GitIdentity): Promise<RebaseResult> {
+  const run = (...args: string[]) => exec("git", [...mergeArgs(identity), ...args], {
+    cwd: worktree, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, GIT_EDITOR: "true", LC_ALL: "C", LANGUAGE: "C",
+      GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email,
+      GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email },
+  });
+  try {
+    await run("merge", "--no-ff", "--no-edit", main);
+    return { ok: true, moved: true };
+  } catch (e) {
+    const output = errOutput(e);
+    if (!existsSync(await gitPath(worktree, "MERGE_HEAD"))) throw e;
+    try {
+      const paths = await resolveStop(worktree, output, "theirs");
+      if (paths !== null) {
+        await run("commit", "--no-edit");
+        return withResolved(true, new Set(paths));
+      }
+    } catch (resolutionError) {
+      await git(worktree, "merge", "--abort");
+      throw resolutionError;
+    }
+    await git(worktree, "merge", "--abort");
+    return { ok: false, conflict: output };
+  }
+}
+
 /**
  * Spec 201 AC-3: merges `base` into a branch holding a merge when every conflict is a Children append, and commits it with
  * git's default message; otherwise aborts the merge, leaving the tree as it was, and returns null.

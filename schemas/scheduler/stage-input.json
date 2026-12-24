@@ -138,6 +138,7 @@
     "re_review": {
       "type": "string"
     },
+    "main_update": { "type": "string" },
     "spec_change": {
       "type": "string"
     },

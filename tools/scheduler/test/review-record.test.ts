@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MAX_DIFF_CHARS, analyzeEvidence, buildRecord, checkReReview, decideCriteria, prepareReReview, type Git } from "../src/chain/review-record.ts";
+import { MAX_DIFF_CHARS, analyzeEvidence, buildRecord, checkReReview, decideCriteria, prepareReReview, prepareReview, type Git } from "../src/chain/review-record.ts";
 import type { ReviewRecord } from "../src/state/claims.ts";
 import type { ReviewResult } from "../src/types.ts";
 
@@ -236,5 +236,58 @@ describe("prepareReReview (AC-4, AC-5)", () => {
     writeFileSync(join(dir, "a.ts"), "x".repeat(MAX_DIFF_CHARS + 10) + "\n");
     const big = commit("big");
     expect(await reason({ head: big })).toBe("diff too long");
+  });
+});
+
+
+describe("main update review preparation (spec 403)", () => {
+  const context = { pr: 7, approved_head: "a".repeat(40), head: "b".repeat(40), base: "c".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, security: true };
+  const rec = record({ verdict: "approve", findings_on_pr: [], criteria: [E("AC-1", "met", ["a.ts:1"])] });
+  const gitFor = (paths = "backend/types.rs\0", commits = "1234567 Change type\n"): Git => async (...args) => {
+    if (args[0] === "log") return commits;
+    if (args.includes("--name-status")) return paths.split("\0").filter(Boolean).map((p) => `M\t${p}`).join("\n");
+    if (args.includes("--name-only")) return args.includes("--no-renames") && args.includes(context.base) ? paths : "";
+    return "";
+  };
+  const input = (security = false) => ({ pr: 7, head: context.head, profile: "backend", rescue: false, security, record: rec, mainUpdate: context, specPath: "specs/403/spec.md" });
+  it.each([false, true])("hands each pass its own record in scoped mode (security=%s)", async (security) => {
+    const out = await prepareReview(gitFor(), input(security));
+    expect(out.mode).toBe("scoped"); expect(out.reason).toBeNull();
+    expect(out.re_review?.handed).toBe(true);
+    expect(out.main_update).toContain(context.approved_head);
+    expect(out.main_update).toContain("normal and security");
+    expect(out.main_update).toContain("1234567 Change type");
+    expect(out.main_update).toContain("M\tbackend/types.rs");
+    expect(out.main_update).toContain("Mode: scoped");
+  });
+  it.each([
+    ["rescue", { rescue: true }],
+    ["patch changed", { mainUpdate: { ...context, patch_unchanged: false } }],
+    ["no approved record", { record: undefined }],
+    ["no approved record", { record: { ...rec, head_sha: "x" } }],
+    ["no approved record", { record: { ...rec, verdict: "changes_requested" as const } }],
+    ["no approved record", { profile: "security" }],
+  ])("uses full mode for %s and hands security no record", async (reason, over) => {
+    const out = await prepareReview(gitFor(), { ...input(true), ...over });
+    expect(out.mode).toBe("full"); expect(out.reason).toBe(reason); expect(out.re_review).toBeNull();
+  });
+  it.each(["agents/rules.md", "AGENTS.md", "specs/403/spec.md"])("detects changed rules %s before truncation", async (path) => {
+    const out = await prepareReview(gitFor(`backend/types.rs\0${path}\0`), input(true));
+    expect(out.reason).toBe("rules changed on main");
+  });
+  it("caps lists, counts omitted lines, and applies reason priority", async () => {
+    const log = Array.from({ length: 1000 }, (_, n) => `${n} ${"x".repeat(100)}`).join("\n");
+    const out = await prepareReview(gitFor("backend/x\0", log), input(true));
+    expect(out.reason).toBe("main change too long");
+    expect(out.main_update).toMatch(/\d+ lines omitted/);
+    expect(out.main_update!.length).toBeLessThan(21_000);
+    expect((await prepareReview(gitFor("AGENTS.md\0", log), input(true))).reason).toBe("rules changed on main");
+    expect((await prepareReview(gitFor("AGENTS.md\0", log), { ...input(true), rescue: true })).reason).toBe("rescue");
+  });
+  it("ignores stale provenance and never hands security an ordinary record", async () => {
+    const out = await prepareReview(gitFor(), { ...input(true), head: "other" });
+    expect(out.main_update).toBeUndefined(); expect(out.re_review).toBeNull();
+    const ordinary = await prepareReview(gitFor(), { ...input(false), mainUpdate: null });
+    expect(ordinary.main_update).toBeUndefined(); expect(ordinary.re_review?.handed).toBe(true);
   });
 });

@@ -28,6 +28,8 @@ export interface Claim {
   stageRun?: StageRunRecord;
   /** Spec 228 AC-3: the last normal review's record, handed to the next review of the same pull request and profile. */
   review_record?: ReviewRecord;
+  /** Spec 403: the security pass owns a separate record. */
+  security_review_record?: ReviewRecord;
   /** Spec 015 AC-5: the claim's consecutive transient failures; the chain is not started again before `retry_at`. */
   outage?: Outage;
   /** Spec 370 AC-6: local timing of a scheduler-imposed priority hold; liveness excludes it. Old claims lack it. */
@@ -148,6 +150,8 @@ export interface StageRunRecord {
   sensitive: boolean;
   /** Spec 393 AC-5: the model that ran the stage, so a kept result names it as a fresh run does. */
   model?: string;
+  /** Exact handed evidence survives replay even if later result accounting removes a record. */
+  review_handoff?: { record: ReviewRecord; review: Extract<import('../chain/review-record.ts').ReReview, { handed: true }> } | null;
   /** Spec 011 AC-1: the held work this run's question already saved (its patch) and logged, so a recheck does neither again. */
   held?: { head: string; patch: string | null };
 }

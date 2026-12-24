@@ -53,6 +53,8 @@ export interface PrOver { headRef?: string; head?: string | (() => string); body
 /** The login of the App in agents/scheduler.yaml: the author of every PR a stage opens. */
 export const BOT = "panelator-pipeline[bot]";
 export interface RouteOver { openPrs?: { number: number; added: string[]; author?: string; headRef?: string; fork?: boolean }[]; checks?: unknown[]; mergeable?: boolean; merged?: boolean; issueLabels?: string[]; prHead?: string; headRef?: string; issueBody?: string; prs?: Record<number, PrOver>; replyComments?: Record<number, { author?: string; body: string; lastEditedAt?: string | null; editors?: (string | null)[]; fail?: boolean; missing?: boolean; deletedBy?: string; editCount?: number }>;
+  /** Land the simulated merge only when GitHub receives the PUT, never before freshness is checked. */
+  mergeHook?: () => void;
   /** Spec 341: issue 7 stays open after its implementation PR merges (by default GitHub closes it). */ issueLeftOpen?: boolean }
 
 export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
@@ -95,7 +97,7 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
     { method: "DELETE", path: /^\/repos\/o\/r\/git\/refs\/heads\/.+$/, reply: () => ({ status: 204, body: null }) },
     { method: "GET", path: /^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/, reply: () => ({ body: { total_count: checks.length, check_runs: checks } }) },
     { method: "POST", path: /^\/repos\/o\/r\/check-runs\/\d+\/rerequest$/, reply: () => ({ status: 201, body: {} }) },
-    { method: "PUT", path: /^\/repos\/o\/r\/pulls\/(\d+)\/merge$/, reply: (m) => { if (implements7(Number(m[1]))) implMerged = true; return { body: { merged: true, message: "ok" } }; } },
+    { method: "PUT", path: /^\/repos\/o\/r\/pulls\/(\d+)\/merge$/, reply: (m) => { over.mergeHook?.(); if (implements7(Number(m[1]))) implMerged = true; return { body: { merged: true, message: "ok" } }; } },
   ];
 }
 

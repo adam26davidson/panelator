@@ -76,7 +76,7 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
         results: {
           plan: [PLAN, PLAN],
           implement: [asksAfterPushing(() => w, ask("technical", "Cache the frames in RAM or in flash?"), held), a.implement(9, { "a.txt": "pr 9\n" }, (run) => starts.push(rev(run)))],
-          review: [APPROVE, APPROVE], "question-check": [SEND], spec: [record],
+          review: [APPROVE, APPROVE, APPROVE], "question-check": [SEND], spec: [record],
         },
       });
       await w.tick();
@@ -84,7 +84,7 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       await w.tick();
       await expectSettled(w);
 
-      expect(w.adapter.ran).toEqual(["plan", "implement", "question-check", "spec", "review", "plan", "implement", "review"]);
+      expect(w.adapter.ran).toEqual(["plan", "implement", "question-check", "spec", "review", "plan", "implement", "review", "review"]);
       expect(runsOf(w, "spec")[0]).toMatchObject({ branch: "spec-7" });
       expect(runsOf(w, "spec")[0].input.mode).toBe("record");
       expect(runsOf(w, "spec")[0].input.held_work).toBeUndefined();
@@ -119,7 +119,7 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
             results: {
               plan: [PLAN, PLAN],
               implement: [asksAfterPushing(() => w, ask("technical", "Cache the frames in RAM or in flash?"), held), a.implement(9, { "a.txt": "pr 9\n" }, (run) => starts.push(rev(run)))],
-              review: [APPROVE, APPROVE], "question-check": [SEND, SEND], spec: [asks, revises],
+              review: [APPROVE, APPROVE, APPROVE], "question-check": [SEND, SEND], spec: [asks, revises],
             },
           });
           await w.tick();
@@ -132,8 +132,8 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
           await expectSettled(w);
 
           const ran = kind === "capability"
-            ? ["plan", "implement", "question-check", "spec", "question-check", "spec", "review", "plan", "implement", "review"]
-            : ["plan", "implement", "question-check", "spec", "spec", "review", "plan", "implement", "review"];
+            ? ["plan", "implement", "question-check", "spec", "question-check", "spec", "review", "plan", "implement", "review", "review"]
+            : ["plan", "implement", "question-check", "spec", "spec", "review", "plan", "implement", "review", "review"];
           expect(w.adapter.ran).toEqual(ran);
           const resumed = inputsOf(w, "spec")[1].held_work as string;
           expect(specHeads).toEqual([recording.head]);
@@ -172,7 +172,7 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
             results: {
               plan: [PLAN, PLAN],
               implement: [asksAfterPushing(() => w, ask("technical", "Cache the frames in RAM or in flash?"), held), a.implement(9, { "a.txt": "pr 9\n" }, (run) => starts.push(rev(run)))],
-              review: [APPROVE, APPROVE],
+              review: [APPROVE, APPROVE, APPROVE],
               "question-check": failing ? [SEND] : [SEND, FAIL, FAIL],
               spec: failing ? [FAIL, FAIL, revises] : [asks, revises],
             },
@@ -183,8 +183,8 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
           await expectSettled(w);
 
           expect(w.adapter.ran).toEqual(failing
-            ? ["plan", "implement", "question-check", "spec", "spec", "spec", "review", "plan", "implement", "review"]
-            : ["plan", "implement", "question-check", "spec", "question-check", "question-check", "spec", "review", "plan", "implement", "review"]);
+            ? ["plan", "implement", "question-check", "spec", "spec", "spec", "review", "plan", "implement", "review", "review"]
+            : ["plan", "implement", "question-check", "spec", "question-check", "question-check", "spec", "review", "plan", "implement", "review", "review"]);
           expect(runsOf(w, "spec").filter((r) => r.model === w.cfg.rescue_model)).toHaveLength(1);
           expect(kinds(w, "stale-branch-dropped").filter((r) => r.branch === "issue-7")).toEqual([]);
           expect(kinds(w, "recovered-commits").filter((r) => r.branch === "issue-7")).toEqual([]);

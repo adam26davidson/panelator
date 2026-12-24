@@ -92,7 +92,7 @@ describe("end to end: the design stage (spec 029)", () => {
         plan: [PLAN, PLAN],
         implement: [asksAfterPushing(() => w, ask("technical", "Does saving need its own screen?"), held), a.implement(13, { "a.txt": "pr 13\n" }, (run) => starts.push(rev(run)))],
         "question-check": [SEND], spec: [record],
-        review: [APPROVE, CHANGES, APPROVE, APPROVE],
+        review: [APPROVE, CHANGES, APPROVE, APPROVE, APPROVE],
         design: [design(() => w, 14, { screens: [...SCREENS, THIRD] })],
         fix: [a.fix({ [`${DESIGN}editor-empty.png`]: "re-rendered\n" })],
       },
@@ -103,7 +103,7 @@ describe("end to end: the design stage (spec 029)", () => {
     await expectSettled(w);
 
     // AC-1: the whole path, in order.
-    expect(w.adapter.ran).toEqual(["plan", "implement", "question-check", "spec", "review", "design", "review", "fix", "review", "plan", "implement", "review"]);
+    expect(w.adapter.ran).toEqual(["plan", "implement", "question-check", "spec", "review", "design", "review", "fix", "review", "plan", "implement", "review", "review"]);
     expect(w.mergeRequests).toEqual([12, 14, 13]);
     expect(runsOf(w, "spec")[0]).toMatchObject({ branch: "spec-7" });
     expect(runsOf(w, "spec")[0].input.mode).toBe("record");
@@ -111,7 +111,7 @@ describe("end to end: the design stage (spec 029)", () => {
     expect(d).toMatchObject({ branch: "design-7", profile: "design" });
     for (const f of [`${THIRD}.png`, `${THIRD}.mobile.png`, `${THIRD}.tablet.png`]) expect(d.input.design_problem).toContain(f);
     expect(d.input.design_problem).not.toMatch(/editor-empty|editor-populated/);
-    expect(runsOf(w, "review").map((r) => [r.branch, r.profile])).toEqual([["spec-7", "spec"], ["design-7", "design"], ["design-7", "design"], ["issue-7", "backend"]]);
+    expect(runsOf(w, "review").map((r) => [r.branch, r.profile])).toEqual([["spec-7", "spec"], ["design-7", "design"], ["design-7", "design"], ["issue-7", "backend"], ["issue-7", "backend"]]);
     expect(runsOf(w, "fix")[0]).toMatchObject({ branch: "design-7", profile: "design" });
     expect(w.onMain(`${DESIGN}${THIRD}.tablet.png`)).not.toBeNull();
     expect(w.labelLog).toEqual(["+in-progress", "+needs-decision", "-in-progress", "+in-progress", "-needs-decision", "-in-progress"]);
@@ -155,11 +155,11 @@ describe("end to end: the design stage (spec 029)", () => {
         results: viaRevision
           ? {
             plan: [PLAN, PLAN], implement: [asksAfterPushing(() => w, ask("technical", "Does saving need its own screen?"), held), a.implement(13, { "a.txt": "pr 13\n" }, (r) => starts.push(rev(r)))],
-            "question-check": [SEND], spec: [record, revise], review: [APPROVE, APPROVE, APPROVE], design: [FAIL, FAIL, FAIL],
+            "question-check": [SEND], spec: [record, revise], review: [APPROVE, APPROVE, APPROVE, APPROVE], design: [FAIL, FAIL, FAIL],
           }
           : {
             plan: [PLAN, PLAN], implement: [asksAfterPushing(() => w, ask("technical", "Does saving need its own screen?"), held), a.implement(13, { "a.txt": "pr 13\n" }, (r) => starts.push(rev(r)))],
-            "question-check": [SEND], spec: [record], review: [APPROVE, APPROVE, APPROVE], design: [FAIL, FAIL, design(() => w, 14, { screens: [...SCREENS, THIRD] })],
+            "question-check": [SEND], spec: [record], review: [APPROVE, APPROVE, APPROVE, APPROVE], design: [FAIL, FAIL, design(() => w, 14, { screens: [...SCREENS, THIRD] })],
           },
       });
       await w.tick();

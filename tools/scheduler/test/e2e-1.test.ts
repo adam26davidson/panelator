@@ -177,3 +177,50 @@ describe("end to end: a refused merge (spec 352)", () => {
     await expectSettled(w);
   }, 120_000);
 });
+
+
+describe("end to end: verified heads contain main (spec 403)", () => {
+  it("rechecks and independently re-reviews both passes on a scheduler-owned merge", async () => {
+    let w!: ChainWorld;
+    const a = agents(() => w);
+    let before = "", main = "", after = "";
+    const normal = { ...APPROVE, criteria: [{ criterion: "AC-1", judged: "met", evidence: ["a.txt:1"], carried: false }] };
+    const security = { ...APPROVE, criteria: [{ criterion: "AC-9", judged: "met", evidence: ["agents/note.md:1"], carried: false }] };
+    const updatedReview = (securityPass: boolean) => (run: StageRun) => {
+      const input = w.adapter.runs.at(-1)!.input;
+      expect(input.main_update).toContain("Mode: scoped");
+      expect(input.main_update).toContain(before);
+      expect(input.main_update).toContain(main);
+      expect(input.main_update).toContain("backend/types.rs");
+      expect(input.re_review).toContain(securityPass ? '"criterion":"AC-9"' : '"criterion":"AC-1"');
+      expect(input.re_review).not.toContain(securityPass ? '"criterion":"AC-1"' : '"criterion":"AC-9"');
+      after = input.pr!.head_sha;
+      expect(git(run.worktree, "show", "-s", "--format=%P", after).trim()).toBe(`${before} ${main}`);
+      return securityPass ? security : normal;
+    };
+    w = await chainWorld({ files: repoFiles({ spec: specOf(["agents/note.md"]) }), results: {
+      plan: [{ ...PLAN, tasks: [{ id: "T1", description: "d", files: ["a.txt", "agents/note.md"] }] }],
+      implement: [a.implement(9, { "a.txt": "implementation\n", "agents/note.md": "sensitive change\n" })],
+      review: [normal, () => {
+        before = w.adapter.runs.at(-1)!.input.pr!.head_sha;
+        main = w.moveMain({ "backend/types.rs": "new interface\n" });
+        return security;
+      }, updatedReview(false), updatedReview(true)],
+    } });
+    // Slot-free verify/merge take one step per tick. The update must never
+    // send a merge request, and only the new head's reviews can finish it.
+    for (let n = 0; n < 20 && w.mergeRequests.length === 0; n++) await w.tick();
+    expect(w.mergeRequests, JSON.stringify({ logs: w.logs, claims: await listClaims(w.paths) }, null, 2)).toEqual([9]);
+    expect(after).not.toBe(before);
+    expect(w.checkRequests).toContain(after);
+    const reviews = w.adapter.runs.filter((r) => r.stage === "review");
+    expect(reviews).toHaveLength(4);
+    expect(new Set(reviews.map((r) => r.sessionId)).size).toBe(4);
+    const events = readdirSync(w.paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n")).map((s) => JSON.parse(s));
+    expect(events.filter((e) => e.kind === "merge.main_update").map((e) => e.payload)).toEqual([
+      { pr: 9, before, after, base: git(w.pair.origin, "merge-base", before, main).trim(), main_sha: main, patch_unchanged: true },
+    ]);
+    expect(w.logs.filter((r) => r.kind === "main-update-review").map((r) => [r.security, r.mode])).toEqual([[false, "scoped"], [true, "scoped"]]);
+    await expectSettled(w);
+  }, 120_000);
+});

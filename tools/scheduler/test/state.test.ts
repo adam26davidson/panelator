@@ -37,6 +37,20 @@ describe("statePaths", () => {
 });
 
 describe("claims", () => {
+  it("round-trips main update provenance and independent review records; older claims omit both", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const c: Claim = { issue: 7, state: initialChainState(7), worktree: "/w/7", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    await writeClaim(p, c);
+    expect((await readClaim(p, 7))!.state.mainUpdate).toBeUndefined();
+    expect((await readClaim(p, 7))!.security_review_record).toBeUndefined();
+    c.state.pr = { number: 9, head_sha: "b".repeat(40) };
+    c.state.mainUpdate = { pr: 9, approved_head: "a".repeat(40), head: c.state.pr.head_sha, base: "c".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, security: true };
+    c.security_review_record = { pr: 9, head_sha: "a".repeat(40), profile: "security", run_id: "security-run", verdict: "approve", findings_on_pr: [], criteria: [] };
+    await writeClaim(p, c);
+    expect(await readClaim(p, 7)).toEqual(c);
+    await expect(writeClaim(p, { ...c, state: { ...c.state, mainUpdate: { ...c.state.mainUpdate, main_sha: "invalid" } } })).rejects.toThrow("invalid claim");
+  });
   it("writes, reads, lists, touches and removes", async () => {
     const p = fresh();
     await ensureStateDirs(p);

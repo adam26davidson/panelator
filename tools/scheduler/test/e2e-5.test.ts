@@ -157,7 +157,7 @@ describe("end to end: the chain keeps its work (spec 015 AC-12)", () => {
       git(w.pair.repo, "push", "-q", "origin", "main");
     };
     // Main moves on after the PR is opened: every review is prepared with a rebase that moves HEAD.
-    w = await chainWorld({ files: repoFiles(), results: { plan: [PLAN], implement: [(run: StageRun) => { const r = a.implement(9)(run); moveMain(); return r; }], review: [RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, APPROVE] } });
+    w = await chainWorld({ files: repoFiles(), results: { plan: [PLAN], implement: [(run: StageRun) => { const r = a.implement(9)(run); moveMain(); return r; }], review: [RATE_LIMITED, RATE_LIMITED, RATE_LIMITED, APPROVE, APPROVE] } });
     // Each rate limit must postpone review to exercise rebase rollback.
     delete w.deps.stages.review.fallback;
     const n = network(w);
@@ -169,10 +169,11 @@ describe("end to end: the chain keeps its work (spec 015 AC-12)", () => {
       await w.tick();
     }
     await expectSettled(w);
-    expect(w.adapter.ran).toEqual(["plan", "implement", "review", "review", "review", "review"]);
+    expect(w.adapter.ran).toEqual(["plan", "implement", "review", "review", "review", "review", "review"]);
     expect(w.mergeRequests).toEqual([9]);
     expect(patchesOf(w, "dropped")).toEqual([]);
-    expect(w.logs.filter((r) => r.kind === "worktree-synced" && r.dropped)).toEqual([]);
+    // The main-update operation drops the unpushed review rebase, not work.
+    for (const r of w.logs.filter((r) => r.kind === "worktree-synced" && r.dropped)) expect(r).toMatchObject({ patch: null, rebased: true });
     expect(w.logs.filter((r) => r.kind === "rebase-undone")).toHaveLength(3);
   }, 180_000);
 

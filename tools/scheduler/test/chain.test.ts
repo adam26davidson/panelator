@@ -1383,6 +1383,8 @@ describe("chain: every event in every stage (AC-27)", () => {
     { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: AT },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"], conflicts: true },
+    { type: "main_update", before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true },
+    { type: "verify_scope_failed", scope: { ok: false, violations: ["outside.ts"] } },
     { type: "merge_result", status: "merged" },
     { type: "merge_result", status: "merged", specGate: { ok: true } },
     { type: "merge_result", status: "merged", specGate: { ok: false, gate: "spec-present", reason: "no Parent" } },
@@ -1411,6 +1413,8 @@ describe("chain: every event in every stage (AC-27)", () => {
       case "start": return stage === "claimed" || stage === "waiting";
       case "stage_ok":
       case "stage_failed": return e.stage === stage;
+      case "verify_scope_failed": return stage === "verify";
+      case "main_update": return stage === "merge" && state.pr?.head_sha === e.before;
       case "checks": return stage === "verify";
       case "merge_result": return stage === "merge";
       // Spec 352 AC-5: a sync in verify or before a review can see it too.
@@ -3600,5 +3604,34 @@ describe("chain: a wait on other issues (spec 390)", () => {
     expect(pending.actions.at(-1)).toMatchObject({ type: "run_stage", stage: "spec" });
     const paths = transition(at("blocked", { pr: pr3, blocked: { on: { kind: "paths", paths: ["a"], main_sha: sha }, since: null, check: null, main_sha: sha, blocks: 1 } }), { type: "unblocked", main_sha: sha });
     expect(types(paths.actions)).toEqual(["rebase_push", "verify"]);
+  });
+});
+
+
+describe("spec 403 main update evidence", () => {
+  const event = { type: "main_update" as const, before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true };
+  const approved = () => at("merge", { pr: pr3, sensitive: true, approvals: { pr: 3, head_sha: pr3.head_sha, normal: true, security: true }, pendingSince: AT, checkRerun: pr3.head_sha, hilJudged: 12 });
+  it("binds the updated head, resets all gates and keeps only provenance, not approvals", () => {
+    const next = transition(approved(), event);
+    expect(next.state).toMatchObject({ stage: "verify", attempt: 1, pr: { number: 3, head_sha: event.after }, approvals: null, refusal: null, resumeSession: null, pendingSince: null, checkRerun: null, hilJudged: null, securityPass: false,
+      mainUpdate: { pr: 3, approved_head: event.before, head: event.after, base: event.base, main_sha: event.main_sha, patch_unchanged: true, security: true } });
+    expect(next.actions).toEqual([{ type: "verify" }]);
+  });
+  it("updates old claims and incomplete approvals without scoped provenance", () => {
+    for (const approvals of [undefined, null, { pr: 3, head_sha: pr3.head_sha, normal: true, security: false }]) {
+      expect(transition({ ...approved(), approvals }, event).state).toMatchObject({ stage: "verify", mainUpdate: null, approvals: null });
+    }
+  });
+  it("loses provenance on external movement, fixes, findings, and track changes", () => {
+    const updated = transition(approved(), event).state;
+    expect(transition(updated, { type: "head_moved", head_sha: "e".repeat(40) }).state.mainUpdate).toBeNull();
+    const review = { ...updated, stage: "review" as const };
+    expect(transition(review, { type: "stage_ok", stage: "review", result: changes, security: false }).state.mainUpdate).toBeNull();
+    expect(transition({ ...updated, stage: "fix" }, fixOk("e".repeat(40))).state.mainUpdate).toBeNull();
+  });
+  it("replaces provenance after a later fully approved update", () => {
+    const first = transition(approved(), event).state;
+    const next = transition({ ...first, stage: "merge", approvals: { pr: 3, head_sha: event.after, normal: true, security: true } }, { ...event, before: event.after, after: "e".repeat(40) });
+    expect(next.state.mainUpdate?.approved_head).toBe(event.after);
   });
 });
