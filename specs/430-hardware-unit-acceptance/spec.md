@@ -1,7 +1,9 @@
 # 430. Received units, rig assignment and recorded acceptance, by unit
 
 Status: written 2026-12-24 from the hardware-lifecycle design for issue #1202
-(its planned child `hardware-unit-acceptance`). Amends
+(its planned child `hardware-unit-acceptance`); completed the same day with
+the answers to the plan stage's five questions (the opening of section 3,
+AC-2, AC-8, AC-11, AC-13, AC-16 and AC-17). Amends
 [spec 425](../425-hardware-evidence-summary/spec.md) AC-18, which carries its
 mark; spec 425 is built. Builds on
 [spec 429](../429-hardware-supplier-reconciliation/spec.md) AC-13 (version 4
@@ -80,8 +82,11 @@ The functions, types, lists and constants named here are those of section 4.
 `observed` and the issue codes are those of spec 427 AC-3 and AC-4. One entry
 of `unit_log` is **later** than another when its day is later, or the days
 are equal and it is listed later. Every count is an integer from 0 to 999
-(999 for more). Every test passes its own `now` and builds its register in a
-temporary directory it removes.
+(999 for more). *(agent's call)* Each count is bounded on its own, so a sum
+these criteria state between counts (AC-5's and AC-8's) holds as written
+while its total is below 999, and with a total of 999 the parts sum to at
+least 999: the parts of 1500 units may read 800 and 700. Every test passes
+its own `now` and builds its register in a temporary directory it removes.
 
 AC-1. **The three lists.** Given a register that `loadRegister` read, when
 `projectAcceptance` is called, then it reads the lists `units`, `unit_log`
@@ -99,8 +104,15 @@ AC-2. **Units.** A unit entry is a mapping with `id` (a string of 1 to 64
 characters), `attempt` (a kept attempt's `id`) and `kind`. An entry that is
 not a mapping, has no valid `id`, repeats an earlier `id` or names no kept
 attempt is dropped with `entry-malformed`. A `kind` outside `UNIT_KINDS`
-keeps the unit, with `unrecognized-value`; such a unit counts in `registered`
-alone and is never a passing unit. The current attempt is the one
+keeps the unit, with `unrecognized-value`. *(agent's call)* Such a unit
+counts in `registered` and in neither `assembled` nor `bare`, has no state in
+`checks` and is never a passing unit. In every other respect it is a kept
+unit of its attempt: it has its place in `assigned` (AC-8), it counts in
+`reworked` when it has a kept `rework` entry (AC-6), and its kept log entries
+count for `evidence_after_acceptance` (AC-9) and `observed_on` (AC-11). A
+test holds one such unit, assigned to `bench` and reworked: `registered` 1,
+`assembled` 0, `bare` 0, `assigned.bench` 1, the six `assigned` counts
+summing to 1, and `reworked` 1. The current attempt is the one
 `resolveCurrentAttempt` gives. `registered`, `assembled` and `bare` count the
 kept units of the current attempt; `other_attempts` counts the kept units of
 every other attempt, and nothing else of them is read. A planned or ordered
@@ -206,7 +218,14 @@ gives the number of kept units of the current attempt at each of `rig`,
 rig lists `panel`, and `"unknown"` unless exactly one is there. In the
 version 5 summary `units.installed` is `assigned.rig` when the section is
 available with a current attempt, and otherwise what version 4 gives.
-`acceptance-rig-assigned-to-several` is listed when `assigned.rig` exceeds 1.
+*(agent's call)* `units-installed-exceed-received` keeps the meaning spec 425
+gives it and is listed in version 5 exactly when the `installed` that the
+version 5 summary carries exceeds its `received`, a `null` side listing
+nothing: from `assigned.rig` when that is the `installed`, and never from an
+input `installed` that `assigned.rig` replaced. The summary's conflicts then
+agree with its own numbers. From `assigned.rig` it is never listed without
+`acceptance-units-exceed-counts`, since no more units are on the rig than are
+registered. `acceptance-rig-assigned-to-several` is listed when `assigned.rig` exceeds 1.
 `acceptance-rig-differs-from-reported-wiring` is listed when
 `reported_wiring` is available and its `carrier_attached` is `true` with
 `assigned.rig` 0, or `false` with `assigned.rig` at least 1, or
@@ -216,8 +235,11 @@ tests hold: a unit with a `firmware` pass from the rig's HIL run and no
 assignment is `unassigned` with `installed` 0; unit A to `rig`, then A to
 `bench` and B to `rig` gives `rig` 1 and `bench` 1; without A's second entry
 `rig` is 2 with the first conflict; an older assignment of B appended late
-changes nothing; and each case of the second conflict, with an `"unknown"`
-side listing nothing.
+changes nothing; each case of the second conflict, with an `"unknown"`
+side listing nothing; and two units assigned to `rig` with one receipt of 1
+list `units-installed-exceed-received`, `acceptance-units-exceed-counts` and
+the first conflict, while with a receipt of 2 the first conflict is listed
+and neither of the other two.
 
 AC-9. **Recorded acceptance.** An acceptance entry is a mapping with
 `attempt` (a kept attempt's `id`), `decision`, `by`, `observed` and `units`
@@ -272,8 +294,21 @@ mapping, and then has exactly `registered`, `assembled`, `bare`, `assigned`
 `0` with `unrecognized-value`. A `current` whose counts, once so
 sanitized, break a sum of AC-5 or AC-8 (the six counts of a check do not sum
 to `assembled`, or the six `assigned` counts do not sum to `registered`) is
-not kept: `current` is `null` and the issue is `source-malformed`, so the
-summary stays one `readSummaryV5` accepts. The input's `observed_on`, the latest day
+not kept *(agent's call)*: the section stays available with its `revision`
+and `other_attempts`, `current` is `null`, and one issue is counted under the
+section `acceptance` with the code `entry-malformed`, beside the
+`unrecognized-value` of each count that was replaced. (`source-malformed` is
+a reason of an unavailable section and no issue code; the codes of version 5
+are the seven of `ISSUE_CODES`, unchanged.) Everything else in the summary
+reads such a `current` as it reads any `current` of `null`:
+`units.installed` is what version 4 gives (AC-8), a conflict that reads
+`current` is listed only as it is with no current attempt (AC-10), and every
+gate is `open` (AC-12). So the summary stays one `readSummaryV5` accepts. A
+test holds, for an input whose `registered` is not a count while its
+`assigned` counts sum to 2, and for one whose counts are all counts and do
+not sum, the available section, the `null` `current`, the one
+`entry-malformed` and that `readSummaryV5` accepts the result. The input's
+`observed_on`, the latest day
 among the kept log entries of the current attempt's units and its kept
 acceptance entries, is read and aged as spec 427 AC-11 says of the order's,
 with `UNIT_EVIDENCE_FRESH_DAYS` (30) and both sides of the boundary tested;
@@ -308,7 +343,8 @@ section it reads is unavailable.
 
 AC-13. **Reading version 5.** `readSummaryV5` is to version 5 what
 `readSummaryV4` is to version 4: `ok` for the exact shape of AC-11 and AC-12
-only (the sums of AC-5 and AC-8 and `open_gates` included),
+only (the sums of AC-5 and AC-8, bounded as the opening of this section
+says, and `open_gates` included),
 `unsupported-version` for versions 1 to 4, never throwing, stripping or
 repairing. The four earlier readers refuse version 5 as
 `unsupported-version`. `readSummaryV5(summarizeV5(x))` is `ok` for every
@@ -343,7 +379,15 @@ and from fixed words:
 1. `Repeat-order readiness: revision <label>`, the label being the section's
    `revision`, or `unknown` for an unavailable section;
 2. `units: <n> fabricated, <n> assembled, <n> received, <n> identified, <n> on the rig`,
-   a `null` or unavailable number written `unknown`;
+   the numbers being, in this order, `fabricated`, `assembled` and `received`
+   of the `units` section, `registered` of the section's `current`, and
+   `installed` of the `units` section *(agent's call: the boards counted by
+   the assembly and receipt observations come from the units section, as the
+   line's order says, and only the identified units from the acceptance
+   section; `installed` is `assigned.rig` whenever there is a `current`, by
+   AC-8)*. Each is written `unknown` on its own account: when it is `null`,
+   when its section is unavailable, and the fourth also when `current` is
+   `null`;
 3. seven lines, one for each check in the order of `UNIT_CHECKS`:
    `<check>: <n> passed, <n> failed, <n> deferred, <n> untested, <n> unavailable, <n> unknown`;
 4. `acceptance: ` followed by `accepted by the maintainer`, `rejected by the maintainer`,
@@ -354,8 +398,9 @@ and from fixed words:
    seven, joined by `, `;
 7. `result: every recorded gate is met` or `result: <n> of 9 gates open`;
 8. `This report orders nothing and qualifies nothing; a repeat order is the maintainer's decision.`
-With the section unavailable or `current` `null`, line 3's numbers are
-`unknown`, line 4 says `unknown`, and every gate is `open`. The last line is
+With the section unavailable or `current` `null`, line 2's fourth number
+and line 3's numbers are `unknown`, line 4 says `unknown`, and every gate is
+`open`; the other numbers of line 2 are still those of the `units` section. The last line is
 returned with every result. A test holds the lines of the all-met fixture,
 of the first case of AC-7 and of a missing register, to the letter.
 
@@ -364,8 +409,18 @@ nothing but the summary module and the register module of spec 427; the two
 command modules import nothing but the package's own modules, `node:fs`,
 `node:path` and `node:url`. A test reads the three new source files and
 holds those imports, and that none names `process.env`, `homedir`,
-`.local/share`, a process, a socket, a serial device or a function that
-writes, renames or removes a file. The only file read under the register
+`.local/share`, `child_process`, a function that starts a process (`exec`,
+`execSync`, `execFile`, `spawn`, `spawnSync` or `fork`, called), a network
+module or `createServer`, a serial device (`/dev/` or `serialport`) or a
+function that writes, renames or removes a file. *(agent's call)* The word
+`process` alone is not refused; the rule is the one the tests of spec 427
+AC-17 and spec 429 hold of their modules (in order-register.test.ts and
+supplier-reconciliation.test.ts under tools/hardware-check/test/), with the
+same patterns. Each of the two command modules names `process.argv`,
+`process.stdout`, `process.stderr` and `process.exitCode` inside its
+`if (import.meta.main)` block, as AC-15's entry-module rule asks, and holds
+no `process.` before that block; the acceptance module holds no `process.`
+at all. The only file read under the register
 directory by this spec's code is `register.yaml`, through `loadRegister`,
 besides what spec 429's functions read for the same summary. The pull
 request changes no file under tools/hil/, tools/scheduler/, agents/ or
@@ -533,6 +588,16 @@ starts after spec 429's (issue #1200) is merged, so that `summarizeV4`,
 - **Why a second unit on the rig is a conflict and not a move.** Taking the
   first unit off because another was assigned would be an inferred change of
   wiring. The maintainer writes where the first one went.
+- **Why a `current` whose counts do not sum is dropped and the section
+  kept.** Its `revision` and `other_attempts` are still sound, and an
+  unavailable section would say that the register could not be read, which
+  is not what happened. `entry-malformed` is the code spec 427 gives to what
+  is dropped whole, and it tells this case from a single replaced count.
+- **Why `units-installed-exceed-received` follows version 5's own
+  `installed`.** The conflict is spec 425's statement about two numbers of
+  the summary. Computed on a number the summary no longer shows, it could
+  be listed beside numbers that do not conflict, or missing beside numbers
+  that do.
 - **Why the report reads the summary alone.** What it prints can then hold
   nothing the summary's allowlist does not.
 - **Why a larger bound for version 5.** Version 4 may fill its 8192 bytes;
