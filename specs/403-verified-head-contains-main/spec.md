@@ -96,6 +96,8 @@ input (AC-6 to AC-9).
 
 ### What it costs, and why there is no bound on updates
 
+> Amended by [439-updated-chain-holds-next-merge](../439-updated-chain-holds-next-merge/spec.md) section 1: there is still no bound on updates, but an order among merges keeps one chain from being updated again and again.
+
 An affected pull request pays one more run of its checks and one scoped run
 of each required review. `main` moves only when a pull request merges, so
 each update of one chain's branch is another chain's merge: the chains
@@ -131,7 +133,7 @@ In these criteria P is the chain's pull request, H the head the claim binds
 AC-1. The names of functions are the implementer's; the names of events, log
 kinds, fields and placeholders are as given.
 
-- **AC-1. The merge step merges only a head that contains main's head.**
+- **AC-1. Amended by [439-updated-chain-holds-next-merge](../439-updated-chain-holds-next-merge/spec.md) AC-2: while another chain holds the next merge, or is ahead in the order when this head needs an update, the step sends no merge request and makes no update, and behind a hold it makes no fetch. The merge step merges only a head that contains main's head.**
   Given a chain in the merge stage whose pull request is open, not a draft
   (after spec 387's repair), with GitHub's head equal to H and `mergeable`
   not `false`, when the driver is about to send a merge request for it
@@ -147,7 +149,7 @@ kinds, fields and placeholders are as given.
   does today. This holds for the implementation, spec and design tracks, and
   for a merge step taken without an agent slot.
 
-- **AC-2. A head behind main is updated by a merge of main, pushed without
+- **AC-2. Amended by [439-updated-chain-holds-next-merge](../439-updated-chain-holds-next-merge/spec.md) AC-1: the update also takes the hold on the next merge, and the `main_update` event carries `at`. A head behind main is updated by a merge of main, pushed without
   force.** Given AC-1 finds that M is not contained in H, when the update
   runs, then the driver puts the worktree at H as spec 060 AC-8's operation
   does (a moved remote head is reported first as `head_moved`; commits no
@@ -316,7 +318,7 @@ kinds, fields and placeholders are as given.
   unchanged. A recorded end-to-end chain produces the event and is counted by
   the existing check that every kind is produced.
 
-- **AC-11. One merge at a time, and nothing weakened.** Given two chains of
+- **AC-11. Amended by [439-updated-chain-holds-next-merge](../439-updated-chain-holds-next-merge/spec.md) AC-4: the exclusion also covers the reading of the other claims for the order, and lasts until the hold an update took can be read. One merge at a time, and nothing weakened.** Given two chains of
   one scheduler process in the merge stage, when both take their merge step,
   then one's fetch, comparison and merge requests (AC-1) complete, or its
   update's push completes, before the other's fetch begins: the section from
