@@ -89,7 +89,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
 
 **The project**
 
-- AC-1. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-12: before the container runs, `build.sh` builds the widget modules on the host and, in `aot` mode, compiles them with `wamrc`. **One pinned ESP-IDF, in the official container.** The image file
+- AC-1. Amended by [437-firmware-build-owned-container](../437-firmware-build-owned-container/spec.md) AC-1: the build container has per-invocation CID-file identity and purpose/worktree labels. Amended by [128-firmware-wasm-runtime](../128-firmware-wasm-runtime/spec.md) AC-12: before the container runs, `build.sh` builds the widget modules on the host and, in `aot` mode, compiles them with `wamrc`. **One pinned ESP-IDF, in the official container.** The image file
   holds one line, `espressif/idf:v5.5.6@sha256:<64 hex>`: ESP-IDF v5.5.6
   (section 5, "ESP-IDF v5.5.6"), pinned by tag and by the digest Docker Hub
   gives that tag when the implementation is written. Given a checkout and

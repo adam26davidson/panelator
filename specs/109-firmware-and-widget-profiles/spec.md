@@ -118,7 +118,7 @@ reading, as the web-ui profile's does.
   line and the review criteria, as `tools/scheduler/src/runner/run.ts` joins
   them.
 
-- AC-2. **The instructions.** Given each `instructions.md`, when it is read,
+- AC-2. Amended by [437-firmware-build-owned-container](../437-firmware-build-owned-container/spec.md) AC-4: the firmware instructions additionally require checked invocation-specific cancellation and prohibit host-wide container mutations. **The instructions.** Given each `instructions.md`, when it is read,
   then it is this text, word for word (line breaks may differ).
 
   `agents/profiles/firmware/instructions.md`:
