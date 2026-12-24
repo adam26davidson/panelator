@@ -387,7 +387,9 @@ describe("sweep_volume", () => {
     git(w8, "add", "probe.dat");
     git(w8, "commit", "-q", "-m", "probe");
     age(w8, 600);
-    expect((await run(ctxOf(w), { path: w.tmp, age: "stale" })).status).toBe("applied");
+    const c = ctxOf(w);
+    expect((await run(c, { path: w.tmp, age: "stale" })).status).toBe("applied");
+    expect((await run(c, { path: w.paths.root, age: "stale" })).status).toBe("applied");
     const patches = readdirSync(w.paths.patchesSweep);
     expect(patches).toHaveLength(1);
     expect(readFileSync(join(w.paths.patchesSweep, patches[0])).includes(PROBE.subarray(0, PROBE.length - 1))).toBe(true);
