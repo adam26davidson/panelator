@@ -178,7 +178,7 @@ tests of `chain.test.ts`, `driver.test.ts`, `loop.test.ts` and `e2e.test.ts`.
   machine, then it passes every time, and the case alone still takes about 3
   s (the throttle is not removed: it is the client's behaviour against GitHub
   and the test exercises the real client).
-- AC-2. **The re-run re-runs the workflow run's failed jobs.** Given the
+- AC-2. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: the failed-jobs re-run also applies on the issue track before either a required-check fix or main-red block. **The re-run re-runs the workflow run's failed jobs.** Given the
   `checks` event of spec 060 AC-3 (a required check failed on a spec- or
   design-track PR, main not failed on it, `checkRerun` not equal to the head),
   then the machine's step is unchanged (`rerun_check` with the failed check
@@ -196,7 +196,7 @@ tests of `chain.test.ts`, `driver.test.ts`, `loop.test.ts` and `e2e.test.ts`.
   records the call, then the e2e worlds' `rerun_check` route is the
   `rerun-failed-jobs` path and the `check-runs/{id}/rerequest` route is no
   longer called by the chain (a test asserts the mock never sees it).
-- AC-3. **One re-run per head.** Given a `stage_ok` for `fix` on the spec or
+- AC-3. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: on the issue track the once-per-head rule applies per failed check and is retained after an unchanged fix. **One re-run per head.** Given a `stage_ok` for `fix` on the spec or
   design track whose head is unchanged, then `checkRerun` keeps its value; it
   is cleared only when the PR's head changes (a fix or rebase that pushes a
   new head, a spec or design run's new PR head), as spec 060 AC-3's last
@@ -218,7 +218,7 @@ tests of `chain.test.ts`, `driver.test.ts`, `loop.test.ts` and `e2e.test.ts`.
   excerpt and spec 060 AC-5's paragraph as today). `agents/stages/fix.md`'s
   description of the verdict gains one sentence saying the same. On the
   issue track nothing changes.
-- AC-5. Amended 2026-11-22 by the maintainer's direction on escalation bounds ([006-no-human-stops](../006-no-human-stops/spec.md) AC-1 as amended): a rescue now has several fix rounds, each a rescue run; "a rescue run" below means the rescue's own first run (`rescueFirstRun`), and a block on a later round returns that round's fixes only, leaving the rescue in effect. **The block returns what the failure spent.** Given spec 060 AC-6
+- AC-5. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-5: a matching main_green block on the issue track returns attributed fixes without ending a rescue whose first run already finished. Amended 2026-11-22 by the maintainer's direction on escalation bounds ([006-no-human-stops](../006-no-human-stops/spec.md) AC-1 as amended): a rescue now has several fix rounds, each a rescue run; "a rescue run" below means the rescue's own first run (`rescueFirstRun`), and a block on a later round returns that round's fixes only, leaving the rescue in effect. **The block returns what the failure spent.** Given spec 060 AC-6
   blocks (the verdict honoured), then the blocked state's `fixes` is 0, and,
   when the run that returned the verdict was a rescue run (`rescueRun` true
   before the step), the track's rescue counter (`specRescues` on the spec
