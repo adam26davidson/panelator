@@ -184,7 +184,8 @@ of the aspect. Its state is `held` (the item is in the maintainer's hands),
 a kind with no kept entry for the current attempt is `unknown`. None of the
 four is a pass: the projection changes no gate.
 
-AC-8. **Actions.** An action entry is a mapping; its `category`, `owner` and
+AC-8. Amended by [428-hardware-action-reminders](../428-hardware-action-reminders/spec.md) AC-2: the version 3 projection, `projectRegisterV3`, also reads an action's `due_on`, `attempt` and `reminder`, while `projectRegister` reads what this criterion says.
+**Actions.** An action entry is a mapping; its `category`, `owner` and
 `state` are handed on and every other key (`next`, `due_on`, `resolution`,
 `attempt` among them) is not read. The projection lists the actions of every
 attempt, first those whose `state` is not `resolved`, then the resolved ones,
@@ -256,7 +257,8 @@ A conflict changes no gate and no state. A test holds the replacement case: a
 record whose `final_assembly_report` is `passed`, taken from a cancelled
 attempt's report, and a replacing attempt without one lists the conflict.
 
-AC-13. **Reading version 2, and the version rule.** `readSummaryV2` is to
+AC-13. Amended by [428-hardware-action-reminders](../428-hardware-action-reminders/spec.md) AC-4: version 3 of the summary exists beside versions 1 and 2, made by `summarizeV3` and read by `readSummaryV3`, while `readSummaryV2` stays the reader of version 2 alone.
+**Reading version 2, and the version rule.** `readSummaryV2` is to
 version 2 what `readSummary` is to version 1 (spec 425 AC-15): `ok` only for
 the exact shape of AC-10 to AC-12, `unsupported-version` for an object with
 the right `schema` and another `version` (`1` included), `not-an-object` and
