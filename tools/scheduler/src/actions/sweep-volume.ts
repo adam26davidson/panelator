@@ -11,8 +11,9 @@ const AGES: string[] = ["stale", "urgent"];
 async function saveWork(c: ActionContext, l: Leftover): Promise<string | null> {
   if (!existsSync(join(l.path, ".git"))) return null;
   const base = await remoteBase(l.path);
-  const text = [await uncommittedPatch(l.path), await commitsPatch(l.path, base)].filter(Boolean).join("\n");
-  if (!text) return null;
+  const parts = [await uncommittedPatch(l.path), await commitsPatch(l.path, base)].filter((b) => b.length > 0);
+  if (!parts.length) return null;
+  const text = parts.length === 2 ? Buffer.concat([parts[0], Buffer.from("\n"), parts[1]]) : parts[0];
   await mkdir(c.paths.patchesSweep, { recursive: true });
   const file = join(c.paths.patchesSweep, `${l.name}-${c.now().toISOString().replace(/[:.]/g, "-")}.patch`);
   await writeFile(file, text);
