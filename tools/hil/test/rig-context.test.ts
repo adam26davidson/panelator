@@ -253,16 +253,16 @@ describe("AC-7 the cases", () => {
     const one = vi.fn(() => [CANARIES[6]!]);
     const single = holdsNone({ port: { env: {}, prefixes, list: one, exists: () => true } });
     expect(one).toHaveBeenCalled();
-    expect(single.r.summary.host_observation.serial).toBe("candidate");
+    expect(single.r.summary.host_observation).toMatchObject({ serial: "candidate" });
     const several = holdsNone({ port: { env: {}, prefixes: [""], list: () => names, exists: () => true } });
-    expect(several.r.summary.host_observation.serial).toBe("ambiguous");
+    expect(several.r.summary.host_observation).toMatchObject({ serial: "ambiguous" });
     // The port override: the canary is what observePort reads (port.env), and its findPort branch runs.
     for (const present of [true, false]) {
       const exists = vi.fn((_: string) => present);
       const port = { env, prefixes, list: () => names, exists };
       const forced = holdsNone({ env, port });
       expect(exists).toHaveBeenCalledWith(CANARIES[6]);
-      expect(forced.r.summary.host_observation.serial).toBe(present ? "candidate" : "unknown");
+      expect(forced.r.summary.host_observation).toMatchObject({ serial: present ? "candidate" : "unknown" });
     }
   });
 });
