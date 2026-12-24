@@ -208,7 +208,7 @@ reading the files where they say so.
   the diff is not documentation only; a documentation-only diff touches
   neither `firmware/` nor `.github/workflows/`, so it would not have built.
 
-- AC-3. **The decision.** Given the job `changes`, then it has
+- AC-3. Amended by [417-ci-prints-changed-paths-with-commands-stopped](../417-ci-prints-changed-paths-with-commands-stopped/spec.md) AC-1: the step prints the listed paths between a `::stop-commands::` line with a random token and the line that resumes commands. **The decision.** Given the job `changes`, then it has
   `outputs: { docs_only: "${{ steps.docs_only.outputs.docs_only }}" }` and
   two steps: `actions/checkout@v4` with no `with`, and a step named
   `Is the change documentation only?` with `id: docs_only`,
@@ -312,7 +312,7 @@ reading the files where they say so.
   contains "the whole suite runs on every other pull request and on every
   push to `main`".
 
-- AC-10. **The decision is tested.** Given `tools/hil/test/workflows.test.ts`,
+- AC-10. Amended by [417-ci-prints-changed-paths-with-commands-stopped](../417-ci-prints-changed-paths-with-commands-stopped/spec.md) AC-3: the test also reads the step's standard output, with paths that hold workflow-command text. **The decision is tested.** Given `tools/hil/test/workflows.test.ts`,
   when it runs the `run` of AC-3's step with `bash -c` in a temporary git
   repository whose `origin` (a `file://` URL to a second temporary
   repository, which allows fetching any commit) holds the base commit, with
