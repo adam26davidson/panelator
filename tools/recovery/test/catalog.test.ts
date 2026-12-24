@@ -25,6 +25,8 @@ describe("spec 431 AC-3, AC-4: the catalog format", () => {
     ["an extra key", (c) => { ds(c, "hil-last-good").extra = 1; }, /hil-last-good: key -: an unexpected key/],
     ["an exclude key on a protect entry", (c) => { ds(c, "hil-last-good").reason = "x"; }, /an unexpected key/],
     ["a mistyped key", (c) => { ds(c, "hil-last-good").depends_on = "x"; }, /key depends_on/],
+    ["a non-iterable depends_on", (c) => { ds(c, "hil-last-good").depends_on = 5; }, /key depends_on: must be a list/],
+    ["a mapping depends_on", (c) => { ds(c, "hil-last-good").depends_on = { a: "b" }; }, /key depends_on: must be a list/],
     ["an unknown enumeration value", (c) => { ds(c, "hil-last-good").growth = "huge"; }, /key growth: unknown value/],
     ["a duplicate id", (c) => { c.datasets.push(structuredClone(ds(c, "hil-last-good"))); }, /key id: duplicate/],
     ["an unknown depends_on", (c) => { ds(c, "git-working-tree").depends_on = ["nothing"]; }, /key depends_on: an unknown/],

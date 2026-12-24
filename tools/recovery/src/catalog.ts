@@ -124,17 +124,19 @@ export function loadCatalog(text: string): Loaded {
     }
   }
   // depends_on: known and acyclic
-  const byId = new Map(entries.filter((d) => typeof d.id === "string").map((d) => [d.id, d]));
-  for (const d of entries) {
-    if (!Array.isArray(d.depends_on)) continue;
-    for (const dep of d.depends_on) if (!byId.has(dep)) problems.push(`dataset ${d.id}: key depends_on: an unknown dataset`);
-  }
+  const byId = new Map(entries.filter((d) => typeof d.id === "string" && ID.test(d.id)).map((d) => [d.id, d]));
+  entries.forEach((d, i) => {
+    if (!Array.isArray(d.depends_on)) return;
+    const nm = typeof d.id === "string" && ID.test(d.id) ? d.id : `datasets[${i}]`;
+    for (const dep of d.depends_on) if (!byId.has(dep)) problems.push(`dataset ${nm}: key depends_on: an unknown dataset`);
+  });
   const state = new Map<string, number>();
   const visit = (id: string): boolean => {
     if (state.get(id) === 2) return false;
     if (state.get(id) === 1) return true;
     state.set(id, 1);
-    for (const dep of byId.get(id)?.depends_on ?? []) if (byId.has(dep) && visit(dep)) return true;
+    const deps = byId.get(id)?.depends_on;
+    for (const dep of Array.isArray(deps) ? deps : []) if (byId.has(dep) && visit(dep)) return true;
     state.set(id, 2);
     return false;
   };

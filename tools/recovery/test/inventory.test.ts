@@ -76,7 +76,7 @@ describe("spec 431 AC-7: refusals", () => {
   });
   it("refuses an invalid catalog, naming ids and keys only", () => {
     const f = join(tempDir(), "bad.yaml");
-    writeFileSync(f, mutated((c) => { c.datasets[0].growth = "CANARY-value"; c.datasets[1].id = "CANARY id"; }));
+    writeFileSync(f, mutated((c) => { c.datasets[0].growth = "CANARY-value"; c.datasets[1].id = "CANARY id"; c.datasets[1].depends_on = ["nothing"]; c.datasets[2].id = "CANARY cyc"; c.datasets[2].depends_on = ["CANARY cyc"]; }));
     const r = bad(["--root", `scheduler-state=${root()}`, "--catalog", f], "catalog-invalid");
     expect(r.err).toContain("key growth");
     expect(r.err).not.toContain("CANARY");
@@ -197,8 +197,8 @@ describe("spec 431 AC-14: gaps and the exit status", () => {
   it("holds every gap code and no other", () => {
     const base = tempDir();
     build(base, {
-      "a/prot/sub/f": "1", "a/uniq/f": "1", "a/lnk": { link: "uniq" }, "a/dn/f": "1", "a/mt/f": "1", "a/ur": "1", "a/stray": "1",
-      "c": "file", "d": { link: "a" }, "eps/f": "1", "z/1": "1", "z/2": "1", "z/3": "1", "z/4": "1", "z/5": "1", "z/6": "1", "z/7": "1", "z/8": "1", "z/9": "1", "z/10": "1", "z/11": "1", "z/12": "1", "z/13": "1",
+      "CANARY-a/prot/sub/f": "1", "CANARY-a/uniq/f": "1", "CANARY-a/lnk": { link: "CANARY-uniq" }, "CANARY-a/dn/f": "1", "CANARY-a/mt/f": "1", "CANARY-a/ur": "1", "CANARY-a/stray": "1",
+      "CANARY-c": "CANARY-file", "CANARY-d": { link: "CANARY-a" }, "CANARY-eps/f": "1", "CANARY-z/1": "1", "CANARY-z/2": "1", "CANARY-z/3": "1", "CANARY-z/4": "1", "CANARY-z/5": "1", "CANARY-z/6": "1", "CANARY-z/7": "1", "CANARY-z/8": "1", "CANARY-z/9": "1", "CANARY-z/10": "1", "CANARY-z/11": "1", "CANARY-z/12": "1", "CANARY-z/13": "1",
     });
     const cf = catalogFile([
       dataset("prot", [["alpha", "prot"]]), excluded("uniq", [["alpha", "uniq"]], { unique_work: "possible" }), excluded("lnk", [["alpha", "lnk"]]),
@@ -208,19 +208,20 @@ describe("spec 431 AC-14: gaps and the exit status", () => {
     ], ["alpha", "beta", "gamma", "delta", "eps", "zeta", "omega"]);
     const fs: FsPair = {
       lstat: (p) => {
-        if (p.endsWith("/a/ur")) throw err("EIO");
-        if (p.endsWith("/eps")) throw err("EACCES");
+        if (p.endsWith("/CANARY-a/ur")) throw err("EIO");
+        if (p.endsWith("/CANARY-eps")) throw err("EACCES");
         const s = realFs.lstat(p);
-        return p.endsWith("/a/mt") ? ({ ...s, dev: s.dev + 1, isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false } as StatLike) : s;
+        return p.endsWith("/CANARY-a/mt") ? ({ ...s, dev: s.dev + 1, isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false } as StatLike) : s;
       },
-      opendir: (p) => { if (p.endsWith("/a/dn")) throw err("EACCES"); return realFs.opendir(p); },
+      opendir: (p) => { if (p.endsWith("/CANARY-a/dn")) throw err("EACCES"); return realFs.opendir(p); },
     };
-    const res = run(["--root", `alpha=${base}/a`, "--root", `beta=${base}/nope`, "--root", `gamma=${base}/c`, "--root", `delta=${base}/d`, "--root", `eps=${base}/eps`, "--root", `zeta=${base}/z`,
+    const res = run(["--root", `alpha=${base}/CANARY-a`, "--root", `beta=${base}/CANARY-nope`, "--root", `gamma=${base}/CANARY-c`, "--root", `delta=${base}/CANARY-d`, "--root", `eps=${base}/CANARY-eps`, "--root", `zeta=${base}/CANARY-z`,
       "--catalog", cf, "--max-depth", "2", "--max-entries", "12"], { fs });
     expect(res.code).toBe(1);
     const d = json(res.out);
     expect([...new Set(d.gaps.map((g: any) => g.code))].sort()).toEqual([...GAP_CODES].sort());
     expect(d.healthy).toBe(false);
+    expect(res.out + res.err).not.toContain("CANARY");
     expect(d.roots.map((x: any) => x.status)).toEqual(["scanned", "missing", "not-a-directory", "link", "denied", "truncated"]);
     expect(d.gaps).toContainEqual({ code: "directory-denied", root: 0, dataset: "dn" });
     expect(d.gaps).toContainEqual({ code: "policy-undecided", root: null, dataset: "nowhere" });
@@ -276,6 +277,17 @@ describe("spec 431 AC-15: nothing private leaves", () => {
     expect(r.out + r.err).not.toContain("CANARY");
     const d = json(r.out);
     expect(d.roots[0].unclassified.entries).toBeGreaterThan(0);
+  });
+  it("reports secret datasets by presence alone and top-level datasets without bytes", () => {
+    const { root } = canaryTree();
+    const d = json(run(["--root", `alpha=${root}`, "--catalog", cf()], { fs: bad }).out);
+    const by = (id: string) => d.roots[0].datasets.find((x: any) => x.id === id);
+    for (const k of ["files", "directories", "links", "other", "bytes", "allocated_bytes", "newest_mtime", "oldest_mtime"]) expect(by("sec")[k], k).toBeNull();
+    expect(by("tl").bytes).toBeNull();
+    expect(by("tl").allocated_bytes).toBeNull();
+    expect(typeof by("tl").files).toBe("number");
+    expect(typeof by("tl").directories).toBe("number");
+    expect(typeof by("ex").bytes).toBe("number");
   });
   it("prints no canary in a healthy run", () => {
     const base = tempDir();
