@@ -94,7 +94,7 @@ head.
 its `failed` list names the HIL check. The *judged result* of a chain is the
 HIL check run whose id the chain's state holds in `hilJudged` (AC-1).
 
-- AC-1. **A failed HIL result is judged once.** Given a verify at which the
+- AC-1. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: on the issue track a judged invalid result is pending while its workflow re-run is requested or awaited. **A failed HIL result is judged once.** Given a verify at which the
   HIL check fails, then the state written with that verify's transition holds
   in `hilJudged` the id of the check run the board gate judged, whatever the
   transition leads to; an earlier value is replaced. `hilJudged` is an
@@ -109,7 +109,7 @@ HIL check run whose id the chain's state holds in `hilJudged` (AC-1).
   `bounds.rig_reruns`. Given the judged result's output is not a valid HIL
   result, then it counts as failed at every read, as spec 070 AC-2 says.
   Given the board is held, then the chain blocks as today.
-- AC-2. **Verify asks for one new run of a judged result.** A valid judged
+- AC-2. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: on the issue track a judged invalid result also needs a re-run resolved from its check details_url and deduplicated by rerun_at. **Verify asks for one new run of a judged result.** A valid judged
   result that is the latest completed HIL check run on the head, with the
   board not held, *needs a re-run* in the sense of spec 361 section 3. Given
   such a result whose `hil-read` entry has no `rerun_at`, then verify asks
@@ -121,7 +121,7 @@ HIL check run whose id the chain's state holds in `hilJudged` (AC-1).
   `rerun_at`, then nothing is asked and verify waits. So one accepted
   request is made for each judged result. The request does not count against
   `bounds.rig_reruns`, which counts the head's `rig` results.
-- AC-3. **The next result is judged as a first result.** Given a completed
+- AC-3. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-2 and AC-4: on the issue track the first counted failure waits for its pre-fix re-run and a later failure can block on main rather than start a fix. **The next result is judged as a first result.** Given a completed
   HIL check run on the head whose id is not `hilJudged`, then the board gate
   judges it as before this spec: `pass` counts as passed; a failure counts
   as failed, the fix stage runs as spec 070 AC-2 says, and `hilJudged`
