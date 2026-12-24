@@ -12,8 +12,12 @@ export interface NetFile {
   port: number;
 }
 
-export const netFilePath = (env: Record<string, string | undefined>): string =>
-  env.PANELATOR_HIL_NET || join(env.HOME || homedir(), ".config", "panelator-hil", "rig-net.json");
+export const netFilePath = (env: Record<string, string | undefined>): string => {
+  if (env.PANELATOR_HIL_NET) return env.PANELATOR_HIL_NET;
+  // The rig's real network file (spec 255 AC-9): no test may reach it.
+  if (process.env.VITEST) throw new Error("PANELATOR_HIL_NET is not set: under the test runner the harness refuses the home network file; set PANELATOR_HIL_NET to a file in a temporary directory");
+  return join(env.HOME || homedir(), ".config", "panelator-hil", "rig-net.json");
+};
 
 const KEYS = ["ssid", "psk", "host", "port"] as const;
 const bytes = (s: string): number => Buffer.byteLength(s, "utf8");

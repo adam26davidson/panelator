@@ -17,7 +17,8 @@ import { netFilePath, readNetFile, redactor, secretsOf, writeNvsImage, type NvsG
 import { nvsPartition } from "./partition-table.ts";
 import { findPort, type PortDeps } from "./port.ts";
 import type { RelayRig } from "./relay-stub.ts";
-import { restoreLastGood, type Hardware } from "./restore.ts";
+import { readBefore, restoreLastGood, type Hardware } from "./restore.ts";
+import { closeBefore, openBack, openNew, readCount, reported, writeCount } from "./soak-count.ts";
 import { consoleMarker, cutLog, emptyBoard, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, tailCut, type BoardFields, type HilResult, type Kind, type Outcome, type LinkSummary, type TestResult } from "./result.ts";
 import type { SerialSession } from "./serial.ts";
 import { suite, type HilTest } from "./suite/index.ts";
@@ -27,6 +28,14 @@ interface Partial_ {
   board: BoardFields;
   /** The link's summary of a run with a relay rig, set once the suite ended (spec 276 AC-6). */
   link?: LinkSummary;
+  /** The before read of a flashing run (spec 255 AC-3): what the result carries as `before`, and the line the close of the count reads. */
+  before?: NonNullable<HilResult["before"]>;
+  line?: Status | null;
+}
+
+/** The result with the run's before read, once the run had one (spec 255 AC-3). */
+function withBefore(result: HilResult, partial: Partial_): HilResult {
+  return partial.before && result.before === undefined ? { ...result, before: partial.before } : result;
 }
 
 /** The result with the run's link summary, when the suite got far enough to have one. */
@@ -209,10 +218,10 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
       deps.writeResult(result);
       return result;
     }
-    result = await body(input, deps, log, partial);
+    result = withBefore(await body(input, deps, log, partial), partial);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    result = withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial);
+    result = withBefore(withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial), partial);
   }
   result = published(result);
   try {
@@ -221,7 +230,7 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
     } catch (e) {
       // A result the schema refuses (or a file that cannot be written) becomes a harness failure.
       const message = e instanceof Error ? e.message : String(e);
-      result = published(withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial));
+      result = published(withBefore(withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial), partial));
       deps.writeResult(result);
     }
   } finally {
@@ -237,6 +246,11 @@ async function body(input: RunInput, deps: RunDeps, log: Log, partial: Partial_)
     return finish(input, log, "absent", partial.board, [], port.reason);
   }
   if (input.kind === "soak" || input.buildFailed) return soak(input, deps, log, partial, port.path);
+  // Before anything writes the board's flash: the count of the image on it is read, and reported as `before` (spec 255 AC-3).
+  const line = await readBefore(deps, port.path, input.sha);
+  const adjusted = reported(deps.cache, line);
+  partial.line = line;
+  partial.before = { firmware_sha: adjusted?.sha ?? null, resets: adjusted?.resets ?? null };
   if (!input.buildDir) throw new Error("a flashing run needs the build artifact (--build-dir)");
   return withLink(await flashing(input, deps, log, partial, port.path, input.buildDir), partial);
 }
@@ -262,7 +276,7 @@ async function soak(input: RunInput, deps: RunDeps, log: Log, partial: Partial_,
   }
   // No status line: name the image the harness last put on the board, so the entry counts in that release's soak (spec 421).
   const lastGood = readLastGood(deps.cache);
-  partial.board = boardFrom(status, lastGood?.commit ?? null);
+  partial.board = boardFrom(reported(deps.cache, status), lastGood?.commit ?? null);
   if (input.buildFailed) {
     const message = `the build job did not succeed: ${input.buildFailed.runUrl}`;
     return finish(input, log, "fail", partial.board, [{ name: "build", status: "fail", duration_ms: 0, message }], message);
@@ -299,6 +313,9 @@ async function flashing(
   const lastGood = readLastGood(deps.cache);
   const tests: TestResult[] = [];
   const network = await prepareNetwork(deps, buildDir);
+  // The count of the image on the board is closed as the write to its flash begins, and not before (spec 255 AC-3).
+  const closed = closeBefore(readCount(deps.cache), partial.line ?? null);
+  if (closed) writeCount(deps.cache, closed);
   let flashed;
   try {
     flashed = await deps.flasher.flash(port, buildDir, network?.image);
@@ -365,7 +382,7 @@ async function flashing(
         if (outcome.status === "fail" && outcome.noBanner) noBoot = outcome.message;
       }
       for (const l of live.lines()) banner = banner ?? parseBanner(l);
-      partial.board = boardFrom(lastStatus(live.lines()), banner?.sha ?? null);
+      partial.board = boardFrom(reported(deps.cache, lastStatus(live.lines())), banner?.sha ?? null);
     } finally {
       if (network && board) partial.link = linkOf(board, network.relay.host, deps.network?.hostKind);
       await session.close();
@@ -391,6 +408,7 @@ async function flashing(
   // is not the firmware as it ships, and the stored image is what later runs restore and soak.
   if (input.kind === "main" && passed && (input.checkName ?? "hil") === "hil") {
     storeLastGood(deps.cache, buildDir, input.sha);
+    writeCount(deps.cache, openNew(input.sha));
   } else if (lastGood) {
     const back = await flashBack(deps, port, lastGood, log);
     if (!back.ok) return bricked(`the last-good image ${lastGood.commit} was not running after the flash back: ${back.message}`, tests);
@@ -404,6 +422,9 @@ async function flashBack(deps: RunDeps, port: string, lastGood: NonNullable<Retu
   const own = new Log();
   const back = await restoreLastGood(deps, port, lastGood, own, true);
   if (back.ok) {
+    // The image is on the board again with its own count restarting at 0 (spec 255 AC-2); its status line reads after that.
+    writeCount(deps.cache, openBack(readCount(deps.cache), lastGood.commit));
+    back.status = reported(deps.cache, back.status);
     log.add(restoredLine(lastGood.commit));
   } else {
     log.add(restoreFailedLine(lastGood.commit));
