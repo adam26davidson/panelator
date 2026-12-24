@@ -3,7 +3,10 @@
 Status: written 2026-12-24 from the hardware-lifecycle design for issue #1200
 (its planned child `hardware-supplier-reconciliation`). Amends
 [spec 425](../425-hardware-evidence-summary/spec.md) AC-18, which carries its
-mark; spec 425 is built.
+mark; spec 425 is built. Builds on [spec 428](../428-hardware-action-reminders/spec.md)
+AC-4 (version 3 of the summary), which this spec leaves unchanged and does
+not mark: its build, issue #1198, comes first, and version 4 takes version 3 as
+its base.
 Class: tooling. Domain: automation.
 Parent: docs/designs/hardware-lifecycle.md
 Derives from: [hardware lifecycle](../../docs/designs/hardware-lifecycle.md)
@@ -26,8 +29,7 @@ out. Nothing compared the two with the package that was submitted. This spec
 adds that comparison as a read-only local tool.
 
 - **The revision's own requirements.** One public file per revision names the
-  package's manifest, its BOM, placement and fabrication files, the omissions
-  it permits, the relative rotation corrections it expects and the connector
+  package's manifest, its BOM, placement and fabrication files, the relative rotation corrections it expects and the connector
   and process confirmations it needs. Every count comes from the package's own
   files; the code holds no 52.
 - **Exports tied to an attempt.** The private register gains three lists:
@@ -41,7 +43,7 @@ adds that comparison as a read-only local tool.
   only on evidence of the right stage; anything missing, changed, substituted,
   omitted, incomplete or unreadable leaves it `open` with reasons from a fixed
   list. A preview or a reference image meets nothing.
-- **Version 3 of the shared summary.** Version 2 with one more section,
+- **Version 4 of the shared summary.** Version 3 (spec 428) with one more section,
   `reconciliation`: the nine states, their reasons, bounded counts and an age.
   No reference, part number, hash, angle, file name or supplier text leaves.
 - **No approval.** The tool reports whether a human disposition is recorded.
@@ -66,8 +68,8 @@ adds that comparison as a read-only local tool.
 - Calling the tool from the scheduler, a stage, an event, a notification or
   the console (`hardware-action-reminders`, `hardware-delivery-console`), and
   units, receipts and per-unit results (`hardware-unit-acceptance`).
-- Any change to versions 1 and 2 of the summary, to `summarize`,
-  `summarizeV2`, `readSummary`, `readSummaryV2`, `projectRegister`,
+- Any change to versions 1 to 3 of the summary, to `summarize`,
+  `summarizeV2`, `summarizeV3`, `readSummary`, `readSummaryV2`, `readSummaryV3`, `projectRegister`,
   `loadRegister` and the two commands of spec 427.
 - Real order data: every fixture is fictional and written by its test to a
   temporary directory.
@@ -88,7 +90,7 @@ AC-1. **The requirements and the package.** `parseRequirements(text)` accepts
 one YAML document that is a mapping with `schema`
 `panelator-assembly-requirements`, `version` `1`, `revision` (matching
 `^[A-Z][0-9]{1,2}$`), `manifest` (a relative path), `bom`, `placements` and
-`fabrication` (file names), `permitted_omissions` (an integer from 0 to 9999),
+`fabrication` (file names),
 `rotation_corrections` (a sequence, possibly empty, of `{ references, degrees }`)
 and `confirmations` (a sequence, possibly empty, of `{ id, reference, kind }`
 with `kind` `connector` and integers `contacts` and `anchors`, or `kind`
@@ -181,8 +183,9 @@ check.
 AC-7. **The final report: placements and parts.** `all_placements` and
 `matching_parts` are read only from the current attempt's
 `final_engineering_report` export. `all_placements` is `met` only when the
-number of required references that are absent or `Assembled` `no` is at most
-`permitted_omissions`, no row names another reference, and
+number of required references that are absent or `Assembled` `no` is zero (a
+part that is not to be assembled belongs out of the package's BOM, not in a
+count of omissions the file tolerates), no row names another reference, and
 `stated_assembled`, when given, equals the number of rows with `yes`;
 `matching_parts` only when every assembled required reference has the
 package's part. Reasons as in AC-6, with `export-incomplete` also for a
@@ -271,9 +274,9 @@ register is handed on as `{ ok: false, reason }`. `reconcile` reads no file
 and no clock, writes nothing and throws nothing; the same input gives a
 deeply equal result.
 
-AC-13. **Version 3 of the summary.** `summarizeV3` returns the keys of
-version 2 and `reconciliation`, with `version` `3`; for the same input every
-other section is deeply equal to that of `summarizeV2`, `conflicts` and
+AC-13. **Version 4 of the summary.** `summarizeV4` returns the keys of
+version 3 and `reconciliation`, with `version` `4`; for the same input every
+other section is deeply equal to that of `summarizeV3`, `conflicts` and
 `issues` apart. `reconciliation` is `no-producer` when its input is absent,
 unavailable with the reason of `{ ok: false, reason }`, `source-malformed`
 for a value that is not a mapping, and otherwise available with `revision` (a
@@ -283,7 +286,7 @@ else `open`; reasons from the list, at most three, in list order),
 `null`), `age_days` and `freshness`, aged from `observed_on` as spec 427
 AC-11 with `RECONCILIATION_FRESH_DAYS` (14), both sides of the boundary
 tested; the day is not carried, and a stale result keeps every state. Two
-conflicts join those of version 2: `reconciliation-open-for-passed-gate`,
+conflicts join those of version 3: `reconciliation-open-for-passed-gate`,
 when a gate of `prototype` is `passed` while its check is `open`
 (`selected_bom_match` with `selected_bom`; `final_assembly_report` with
 `all_placements` or `matching_parts`; `j4_four_contacts_and_two_anchors` with
@@ -291,10 +294,10 @@ when a gate of `prototype` is `passed` while its check is `open`
 `process_confirmations`; `manual_placement_approval` with
 `human_disposition`), and `reconciliation-revision-differs`, when both
 revisions are labels and differ. A conflict changes no gate and no check.
-`readSummaryV3` is to version 3 what `readSummaryV2` is to version 2: `ok`
-for the exact shape only, `unsupported-version` for versions 1 and 2, never
-repairing. `readSummary` and `readSummaryV2` refuse version 3, and
-`readSummaryV3(summarizeV3(x))` is `ok` for every fixture, also after a JSON
+`readSummaryV4` is to version 4 what `readSummaryV3` is to version 3: `ok`
+for the exact shape only, `unsupported-version` for versions 1 to 3, never
+repairing. `readSummary`, `readSummaryV2` and `readSummaryV3` refuse version 4, and
+`readSummaryV4(summarizeV4(x))` is `ok` for every fixture, also after a JSON
 round trip.
 
 AC-14. **Untrusted input and the bound.** Given fictional registers, exports
@@ -307,13 +310,13 @@ holds a canary and nothing is written to the console or the standard
 streams. A `file` that is absolute, holds `..`, names a symbolic link, passes
 through one, or names `register.yaml` itself is `export-unreadable` and its
 target is not read. Given a register of thousands of exports and tables of
-`MAX_TABLE_ROWS` rows, the serialised version 3 summary is at most
+`MAX_TABLE_ROWS` rows, the serialised version 4 summary is at most
 `MAX_SUMMARY_BYTES` (8192) bytes.
 
 AC-15. **The command.** `runReconciliationSummary(argv, io)` with
 `--register <dir>` and optionally `--requirements <file>` (default: the
 requirements file of AC-17 in the command's own repository) writes the
-version 3 summary of the repository's public record, that register's
+version 4 summary of the repository's public record, that register's
 projection and the result, as one line of JSON and a line feed, and returns
 0, also when the register, an export or the requirements cannot be read: the
 summary says so. Usage errors, a register directory inside the repository,
@@ -333,7 +336,7 @@ hardware/carrier/kicad/; no CI workflow runs the command.
 
 AC-17. **A2's requirements.** `hardware/carrier/assembly-requirements.yaml`
 gives revision `A2`, the manifest and the three files of the A2 package,
-`permitted_omissions` `0`, a connector confirmation for `J4` with four
+a connector confirmation for `J4` with four
 contacts and two anchors and a process confirmation for `J3` with 220 and 10,
 all as hardware/status.yaml and the package's assembly notes already state
 them, and an empty `rotation_corrections`. *(agent's call)* The notes record
@@ -353,8 +356,8 @@ nothing, that a relative rotation is a correction and not an angle, and that
 a cancelled attempt's entries are never used for its replacement; what
 leaves (states, reasons, counts, an age) and what never does; the command;
 and that the tool approves nothing and that only the maintainer changes a
-gate in the status record. Its summary section names version 3,
-`summarizeV3` and `readSummaryV3`. The `hardware-check/` entry of
+gate in the status record. Its summary section names version 4,
+`summarizeV4` and `readSummaryV4`. The `hardware-check/` entry of
 `tools/README.md` and the package's `description` name the reconciliation
 and its command.
 
@@ -364,8 +367,8 @@ and its command.
 register reader it builds on. The exports live in the private register
 directory and are named by the register, because spec 427 already ties every
 entry to an attempt and derives the current one; a second directory would
-need its own link to an attempt. Version 3 gets its own two functions, as
-version 2 did, so no earlier reader is handed a shape it was not written for.
+need its own link to an attempt. Version 4 gets its own two functions, as
+versions 2 and 3 did, so no earlier reader is handed a shape it was not written for.
 
 Files the implementation adds or changes:
 
@@ -380,7 +383,7 @@ Files the implementation adds or changes:
 - `tools/hardware-check/src/reconciliation-summary.ts` (new):
   `runReconciliationSummary`.
 - `tools/hardware-check/test/supplier-reconciliation.test.ts`,
-  `tools/hardware-check/test/evidence-summary-v3.test.ts` and
+  `tools/hardware-check/test/evidence-summary-v4.test.ts` and
   `tools/hardware-check/test/reconciliation-summary.test.ts` (new), with
   builders of fictional packages, registers and exports in
   `tools/hardware-check/test/fixtures/reconciliation.ts` (new).
@@ -390,7 +393,7 @@ Files the implementation adds or changes:
 
 ```ts
 // tools/hardware-check/src/evidence-summary.ts, added
-export const VERSION_3 = 3;
+export const VERSION_4 = 4;
 export const RECONCILIATION_FRESH_DAYS = 14;
 export const MAX_CHECK_REASONS = 3;
 export const RECONCILIATION_CHECKS = [
@@ -409,17 +412,17 @@ export const RECONCILIATION_REASONS = [
 ] as const;
 export const EXPORT_KINDS = ["submitted_file", "selected_bom", "placement_preview", "final_engineering_report"] as const;
 export const CONFIRMATION_SOURCES = ["final-engineering-report", "manufacturer-statement", "placement-preview", "reference-image", "part-listing"] as const;
-export const CONFLICTS_V3 = [...CONFLICTS_V2, "reconciliation-open-for-passed-gate", "reconciliation-revision-differs"] as const;
-export const ISSUE_SECTIONS_V3 = [...ISSUE_SECTIONS_V2, "reconciliation"] as const;
+export const CONFLICTS_V4 = [...CONFLICTS_V2, "reconciliation-open-for-passed-gate", "reconciliation-revision-differs"] as const;
+export const ISSUE_SECTIONS_V4 = [...ISSUE_SECTIONS_V2, "reconciliation"] as const;
 
 export type ReconciliationInput =
   | { ok: true; value: unknown }   // { revision, checks, counts, observed_on, issues }
   | { ok: false; reason: "source-missing" | "source-unreadable" | "source-malformed" };
 
-export interface SummaryInputV3 extends SummaryInputV2 { reconciliation?: ReconciliationInput }
-export function summarizeV3(input: SummaryInputV3): HardwareEvidenceSummaryV3;
-export function readSummaryV3(value: unknown):
-  | { ok: true; summary: HardwareEvidenceSummaryV3 }
+export interface SummaryInputV4 extends SummaryInputV2 { reconciliation?: ReconciliationInput }
+export function summarizeV4(input: SummaryInputV4): HardwareEvidenceSummaryV4;
+export function readSummaryV4(value: unknown):
+  | { ok: true; summary: HardwareEvidenceSummaryV4 }
   | { ok: false; reason: "not-an-object" | "unsupported-version" | "invalid" };
 
 // tools/hardware-check/src/order-register.ts, added
@@ -443,7 +446,7 @@ their parts and rotations) and `LoadedExports` (for each kept export of the
 current attempt, its entry and either its parsed table, its hash, or the
 reason it was not used) are exported types, written from AC-1 to AC-4.
 `loadExports` is the only function that opens a file under the register
-directory besides `loadRegister`. `HardwareEvidenceSummaryV3` and its
+directory besides `loadRegister`. `HardwareEvidenceSummaryV4` and its
 `Reconciliation` section are exported and written from AC-13. In a register,
 `cancelled` of `resolveCurrentAttempt` is true when the attempt's `disposition`
 state, by spec 427 AC-4, is `cancelled`.
@@ -456,7 +459,7 @@ list; every other check: `package-changed`, `no-current-attempt` and
 `orientations`: the reasons their criteria name; the two confirmation checks
 and `human_disposition`: those of AC-9 and AC-10.
 
-Bounds of version 3 beyond those of version 2: `version` is 3; `open_checks`
+Bounds of version 4 beyond those of version 3: `version` is 4; `open_checks`
 is at most 9; each count at most 9999; `conflicts` has at most 11 members and
 `issues` at most 56.
 
@@ -464,14 +467,17 @@ Sensitive paths: none. The implementation changes no file under a sensitive
 path and no CI workflow.
 
 Tests that pin what changes: the searches of the test files for spec 425 and
-its AC-18, for spec 427, for the names of the two changed source files, the
-tracking guide, the tools README and the files under hardware/carrier/ found
-none that needs a change. The tests of specs 425 and 427 pin that the summary
-module imports nothing, the exact import list of the register module (which
-gains no import), versions 1 and 2 and their readers, all of which hold after
-the change; the test of hardware/ (spec 119) pins the A2 manifest's hashes
-and named files, which the new requirements file beside the carrier's notes
-does not touch.
+its AC-18, for specs 427 and 428, for the names of the two changed source
+files, the tracking guide, the tools README and the files under hardware/carrier/
+found none that needs a change. The tests of specs 425, 427 and 428 pin that
+the summary module imports nothing, the exact import list of the register
+module (which gains no import), versions 1 to 3 and their readers, including
+`evidence-summary-v3.test.ts` of spec 428 with its eleven keys and seven-key
+action entries, all of which hold after the change because version 4 is added
+beside version 3 and touches neither; the test of hardware/ (spec 119) pins
+the A2 manifest's hashes and named files, which the new requirements file
+beside the carrier's notes does not touch. This build starts after spec 428's
+(issue #1198) is merged, so that `summarizeV3` and `readSummaryV3` exist.
 
 ## 5. Design notes (agent's calls)
 
@@ -499,7 +505,7 @@ does not touch.
 ## 6. Verification
 
 - AC-1 to AC-12 and AC-14 are held by `supplier-reconciliation.test.ts`,
-  AC-13 by `evidence-summary-v3.test.ts`, AC-15 by
+  AC-13 by `evidence-summary-v4.test.ts`, AC-15 by
   `reconciliation-summary.test.ts`, all under tools/hardware-check/test/ and
   run by `pnpm test` (CI's required `test` check). AC-16's import and absence
   test and AC-17's test of the A2 file are in
