@@ -64,6 +64,8 @@ Every tick fails the same way until someone repairs the file by hand.
 
 ### The fix
 
+> Amended by [435-unreadable-state-file-notifies-the-maintainer](../435-unreadable-state-file-notifies-the-maintainer/spec.md) AC-1: every unreadable agent state file is a notification to the maintainer, and infra health files no repair for it (points 5 and 6).
+
 *(agent's call)* The agent state stays strict where it is read to be changed
 and tolerant where it is only scanned:
 
@@ -198,7 +200,7 @@ and modification time are the same after the call as before it.
   the input carries the file in `unreadable_files`, and no
   `standing-error` is logged. The input still validates against
   `schemas/scheduler/infra-health-input.json`, which needs no change.
-- AC-6. **The prompt names the repair.** `agents/standing/infra-health.md`'s
+- AC-6. Amended by [435-unreadable-state-file-notifies-the-maintainer](../435-unreadable-state-file-notifies-the-maintainer/spec.md) AC-5: the prompt names an agent's state file as no finding and no longer holds its repair, which the scheduler's notification carries. **The prompt names the repair.** `agents/standing/infra-health.md`'s
   `unreadable_files` limit gains the repair for `agents/<name>.json`: the
   scheduler skips that agent (not launched, its events dropped) until the
   file reads again; the file is never removed while the agent is registered,
@@ -210,7 +212,7 @@ and modification time are the same after the call as before it.
   `pending_events` empty, `failures` 0 and `last_run` null. The registry
   still loads the definition (spec 041) and the prompt's other limits are
   unchanged.
-- AC-7. **Infra health's own file is a notification.** Given the state of
+- AC-7. Amended by [435-unreadable-state-file-notifies-the-maintainer](../435-unreadable-state-file-notifies-the-maintainer/spec.md) AC-1: every agent's unreadable state file is a notification under its own label, and a failed one is sent again. **Infra health's own file is a notification.** Given the state of
   AC-2 where the unreadable file is that of the agent whose `input` is
   `infra-health-input`, when three ticks run, then the notifier received
   exactly one notification `{ issue: 0, gate: "infra", label: "agent-state",
