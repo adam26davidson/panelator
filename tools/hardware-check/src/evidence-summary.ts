@@ -14,7 +14,8 @@
 // `summarizeV2` makes it and `readSummaryV2` accepts version 2 only. Version 3
 // (spec 428) gives each action its due state, attempt relation and reminder
 // mode. Version 4 (spec 429) is version 3 plus the `reconciliation` section:
-// `summarizeV4` makes it and `readSummaryV4` accepts version 4 only.
+// `summarizeV4` makes it and `readSummaryV4` accepts version 4 only. Version 5 (spec 430) is version 4 plus the `acceptance`
+// section: `summarizeV5` makes it and `readSummaryV5` accepts version 5 only.
 
 export const SCHEMA = "panelator-hardware-evidence";
 export const VERSION = 1;
@@ -90,6 +91,36 @@ export const RECONCILIATION_COUNTS = ["required", "selected", "assembled", "omit
 export const CONFLICTS_V4 = [...CONFLICTS_V2, "reconciliation-open-for-passed-gate", "reconciliation-revision-differs"] as const;
 export const ISSUE_SECTIONS_V4 = [...ISSUE_SECTIONS_V2, "reconciliation"] as const;
 
+export const VERSION_5 = 5;
+export const MAX_SUMMARY_BYTES_V5 = 12288;
+export const UNIT_EVIDENCE_FRESH_DAYS = 30;
+export const UNIT_KINDS = ["assembled", "bare"] as const;
+export const UNIT_EVENTS = ["result", "rework", "assignment"] as const;
+export const UNIT_CHECKS = ["inspection", "fit", "polarity", "power_up", "electrical", "firmware", "optical"] as const;
+export const RESULT_STATES = ["passed", "failed", "deferred"] as const;
+export const UNIT_CHECK_STATES = ["passed", "failed", "deferred", "untested", "unavailable", "unknown"] as const;
+export const RESULT_SOURCES = ["maintainer", "hil"] as const;
+export const POWER = ["none", "usb", "external"] as const;
+export const PERIPHERALS = ["devkit", "panel"] as const;
+export const PLACES = ["rig", "bench", "storage", "retired"] as const;
+export const ASSIGNED_KEYS = ["rig", "bench", "storage", "retired", "unassigned", "unknown"] as const;
+export const ACCEPTANCE_DECISIONS = ["accepted", "rejected"] as const;
+export const QUALIFICATIONS = ["accepted", "rejected", "not-recorded", "unknown"] as const;
+export const READINESS_GATES = [
+  "receipt_counted", "units_identified", "assembled_unit_passes_every_check",
+  "human_acceptance_recorded", "acceptance_covers_evidence", "unit_records_consistent",
+  "earlier_gates_passed", "supplier_checks_met", "no_open_action",
+] as const;
+export const READINESS_STATES = ["met", "open"] as const;
+export const CONFLICTS_V5 = [
+  ...CONFLICTS_V4,
+  "acceptance-units-exceed-counts", "acceptance-units-without-receipt",
+  "acceptance-rig-assigned-to-several", "acceptance-rig-differs-from-reported-wiring",
+  "acceptance-recorded-without-passing-unit", "acceptance-older-than-unit-evidence",
+  "acceptance-gate-passed-without-unit-result",
+] as const;
+export const ISSUE_SECTIONS_V5 = [...ISSUE_SECTIONS_V4, "acceptance"] as const;
+
 type Of<T extends readonly string[]> = T[number];
 export type UnavailableReason = Of<typeof UNAVAILABLE_REASONS>;
 export type Freshness = Of<typeof FRESHNESS>;
@@ -122,6 +153,12 @@ export type ReconciliationInput =
   | { ok: false; reason: "source-missing" | "source-unreadable" | "source-malformed" };
 
 export interface SummaryInputV4 extends SummaryInputV2 { reconciliation?: ReconciliationInput }
+
+export type AcceptanceInput =
+  | { ok: true; value: unknown }
+  | { ok: false; reason: "source-missing" | "source-unreadable" | "source-malformed" };
+
+export interface SummaryInputV5 extends SummaryInputV4 { acceptance?: AcceptanceInput }
 
 export interface SummaryInputV2 {
   now: Date;
@@ -262,6 +299,49 @@ export interface HardwareEvidenceSummaryV4 {
   issues: IssueV4[];
 }
 
+export type ConflictV5 = Of<typeof CONFLICTS_V5>;
+export type IssueSectionV5 = Of<typeof ISSUE_SECTIONS_V5>;
+export interface IssueV5 { section: IssueSectionV5; code: IssueCode; count: number }
+export interface AcceptanceCurrent {
+  registered: number;
+  assembled: number;
+  bare: number;
+  assigned: Record<Of<typeof ASSIGNED_KEYS>, number>;
+  rig_panel: Tri;
+  reworked: number;
+  checks: Record<Of<typeof UNIT_CHECKS>, Record<Of<typeof UNIT_CHECK_STATES>, number>>;
+  passing_units: number;
+  supports: { fit_and_polarity: boolean; electrical_validation: boolean; optical_validation: boolean };
+  qualification: Of<typeof QUALIFICATIONS>;
+  accepted_passing: number;
+  evidence_after_acceptance: boolean;
+  age_days: number | null;
+  freshness: Freshness;
+}
+export interface Acceptance {
+  status: "available";
+  revision: string;
+  other_attempts: number;
+  current: AcceptanceCurrent | null;
+  readiness: Record<Of<typeof READINESS_GATES>, Of<typeof READINESS_STATES>>;
+  open_gates: number;
+}
+export interface HardwareEvidenceSummaryV5 {
+  schema: typeof SCHEMA;
+  version: 5;
+  generated_at: string;
+  reported_wiring: ReportedWiring | Unavailable;
+  host_observation: HostObservation | Unavailable;
+  prototype: Prototype | Unavailable;
+  actions: ActionsV3 | Unavailable;
+  units: Units | Unavailable;
+  order: Order | Unavailable;
+  reconciliation: Reconciliation | Unavailable;
+  acceptance: Acceptance | Unavailable;
+  conflicts: ConflictV5[];
+  issues: IssueV5[];
+}
+
 export interface HardwareEvidenceSummaryV3 {
   schema: typeof SCHEMA;
   version: 3;
@@ -325,30 +405,30 @@ function intIn(v: unknown, max: number): v is number {
 
 class Issues {
   private m = new Map<string, number>();
-  add(section: IssueSectionV4, code: IssueCode, n = 1): void {
+  add(section: IssueSectionV5, code: IssueCode, n = 1): void {
     if (n <= 0) return;
-    const k = `${ISSUE_SECTIONS_V4.indexOf(section)}:${ISSUE_CODES.indexOf(code)}`;
+    const k = `${ISSUE_SECTIONS_V5.indexOf(section)}:${ISSUE_CODES.indexOf(code)}`;
     this.m.set(k, (this.m.get(k) ?? 0) + n);
   }
-  list(): IssueV4[] {
+  list(): IssueV5[] {
     return [...this.m.entries()]
       .map(([k, n]) => {
         const [s, c] = k.split(":").map(Number) as [number, number];
         return { s, c, n };
       })
       .sort((a, b) => a.s - b.s || a.c - b.c)
-      .map(({ s, c, n }) => ({ section: ISSUE_SECTIONS_V4[s]!, code: ISSUE_CODES[c]!, count: Math.min(n, 999) }));
+      .map(({ s, c, n }) => ({ section: ISSUE_SECTIONS_V5[s]!, code: ISSUE_CODES[c]!, count: Math.min(n, 999) }));
   }
 }
 
-function unknownKeys(o: Obj, allowed: readonly string[], section: IssueSectionV4, issues: Issues, skipped: readonly string[] = []): void {
+function unknownKeys(o: Obj, allowed: readonly string[], section: IssueSectionV5, issues: Issues, skipped: readonly string[] = []): void {
   let n = 0;
   for (const k of Object.keys(o)) if (!allowed.includes(k) && !skipped.includes(k)) n++;
   issues.add(section, "unknown-key", n);
 }
 const unavailable = (reason: UnavailableReason): Unavailable => ({ status: "unavailable", reason });
 
-function dayField(o: Obj, key: string, now: number, window: number, section: IssueSectionV4, issues: Issues) {
+function dayField(o: Obj, key: string, now: number, window: number, section: IssueSectionV5, issues: Issues) {
   let text: string | null = null;
   let age: number | null = null;
   if (!has(o, key)) issues.add(section, "field-missing");
@@ -367,7 +447,7 @@ function dayField(o: Obj, key: string, now: number, window: number, section: Iss
   return { text, age, freshness };
 }
 
-function tri(o: Obj, key: string, section: IssueSectionV4, issues: Issues, nullOk: boolean): Tri {
+function tri(o: Obj, key: string, section: IssueSectionV5, issues: Issues, nullOk: boolean): Tri {
   if (!has(o, key)) {
     issues.add(section, "field-missing");
     return "unknown";
@@ -378,7 +458,7 @@ function tri(o: Obj, key: string, section: IssueSectionV4, issues: Issues, nullO
   issues.add(section, "unrecognized-value");
   return "unknown";
 }
-function listField<T extends readonly string[]>(o: Obj, key: string, list: T, fallback: T[number], section: IssueSectionV4, issues: Issues): T[number] {
+function listField<T extends readonly string[]>(o: Obj, key: string, list: T, fallback: T[number], section: IssueSectionV5, issues: Issues): T[number] {
   if (!has(o, key)) {
     issues.add(section, "field-missing");
     return fallback;
@@ -392,7 +472,7 @@ function listField<T extends readonly string[]>(o: Obj, key: string, list: T, fa
 
 const RIG_KEYS = ["reported_on", "source", "devkit", "connection", "carrier_attached", "panel_attached"] as const;
 
-function reportedWiring(rig: Obj, now: number, issues: Issues, conflicts: Set<ConflictV4>): ReportedWiring {
+function reportedWiring(rig: Obj, now: number, issues: Issues, conflicts: Set<ConflictV5>): ReportedWiring {
   const S = "reported_wiring" as const;
   unknownKeys(rig, RIG_KEYS, S, issues);
   const day = dayField(rig, "reported_on", now, WIRING_REPORT_FRESH_DAYS, S, issues);
@@ -411,7 +491,7 @@ function reportedWiring(rig: Obj, now: number, issues: Issues, conflicts: Set<Co
   };
 }
 
-function hostObservation(list: unknown[], now: number, issues: Issues, conflicts: Set<ConflictV4>): HostObservation {
+function hostObservation(list: unknown[], now: number, issues: Issues, conflicts: Set<ConflictV5>): HostObservation {
   const S = "host_observation";
   let rejected = 0;
   let other = 0;
@@ -478,7 +558,7 @@ const EVIDENCE_WORDS = new Map<string, GateState>([
   ["preliminary-only", "preliminary"], ["untested", "untested"], ["deferred", "deferred"], ["unavailable", "unavailable"],
 ]);
 
-function prototype(p: Obj, now: number, issues: Issues, conflicts: Set<ConflictV4>): Prototype {
+function prototype(p: Obj, now: number, issues: Issues, conflicts: Set<ConflictV5>): Prototype {
   const S = "prototype";
   unknownKeys(p, PROTOTYPE_KEYS, S, issues, SKIPPED_PROTOTYPE_KEYS);
   const day = dayField(p, "checked_on", now, PROTOTYPE_CHECK_FRESH_DAYS, S, issues);
@@ -557,7 +637,7 @@ function actions(list: unknown[], issues: Issues): Actions {
 }
 
 const UNIT_KEYS = ["fabricated", "assembled", "received", "installed"] as const;
-function units(u: Obj, issues: Issues, conflicts: Set<ConflictV4>): Units {
+function units(u: Obj, issues: Issues, conflicts: Set<ConflictV5>): Units {
   const S = "units";
   unknownKeys(u, UNIT_KEYS, S, issues);
   const out: Units = { status: "available", fabricated: null, assembled: null, received: null, installed: null };
@@ -582,7 +662,7 @@ interface Shared {
   proto: Prototype | Unavailable;
 }
 
-function shared(input: { now: Date; record?: RecordInput; host_observations?: unknown }, issues: Issues, conflicts: Set<ConflictV4>): Shared {
+function shared(input: { now: Date; record?: RecordInput; host_observations?: unknown }, issues: Issues, conflicts: Set<ConflictV5>): Shared {
   const nowDate = input?.now;
   if (!(nowDate instanceof Date) || Number.isNaN(nowDate.getTime())) throw new RangeError("now must be a valid Date");
   const now = nowDate.getTime();
@@ -615,7 +695,7 @@ function shared(input: { now: Date; record?: RecordInput; host_observations?: un
 
 export function summarize(input: SummaryInput): HardwareEvidenceSummary {
   const issues = new Issues();
-  const conflicts = new Set<ConflictV4>();
+  const conflicts = new Set<ConflictV5>();
   const { nowDate, wiring, host, proto } = shared(input, issues, conflicts);
   const act = input.actions === undefined ? unavailable("no-producer")
     : Array.isArray(input.actions) ? actions(input.actions, issues) : unavailable("source-malformed");
@@ -685,12 +765,22 @@ function order(o: Obj, now: number, issues: Issues): Order {
   return { status: "available", revision, attempts, replaced, current };
 }
 
+interface Ctx {
+  now: number;
+  issues: Issues;
+  conflicts: Set<ConflictV5>;
+  proto: Prototype | Unavailable;
+  wiring: ReportedWiring | Unavailable;
+  units: Units | Unavailable;
+  actions: unknown;
+}
+
 function summarizeRegister<A>(
-  input: SummaryInputV2, version: 2 | 3 | 4, build: (list: unknown[], issues: Issues) => A,
-  extend?: (ctx: { now: number; issues: Issues; conflicts: Set<ConflictV4>; proto: Prototype | Unavailable }) => Record<string, unknown>,
+  input: SummaryInputV2, version: 2 | 3 | 4 | 5, build: (list: unknown[], issues: Issues) => A,
+  extend?: (ctx: Ctx) => Record<string, unknown>,
 ) {
   const issues = new Issues();
-  const conflicts = new Set<ConflictV4>();
+  const conflicts = new Set<ConflictV5>();
   const { nowDate, now, wiring, host, proto } = shared(input, issues, conflicts);
 
   let act: A | Unavailable;
@@ -717,11 +807,11 @@ function summarizeRegister<A>(
     }
   }
 
-  const more = extend ? extend({ now, issues, conflicts, proto }) : {};
+  const more = extend ? extend({ now, issues, conflicts, proto, wiring, units: un, actions: act }) : {};
   return {
     schema: SCHEMA, version, generated_at: nowDate.toISOString(),
     reported_wiring: wiring, host_observation: host, prototype: proto, actions: act, units: un, order: ord, ...more,
-    conflicts: CONFLICTS_V4.filter((c) => conflicts.has(c)), issues: issues.list(),
+    conflicts: CONFLICTS_V5.filter((c) => conflicts.has(c)), issues: issues.list(),
   };
 }
 
@@ -827,25 +917,175 @@ function reconciliation(r: Obj, now: number, issues: Issues): Reconciliation {
   };
 }
 
+function reconciliationPart(rec: ReconciliationInput | undefined, ctx: Ctx): Reconciliation | Unavailable {
+  const { now, issues, conflicts, proto } = ctx;
+  let out: Reconciliation | Unavailable;
+  if (rec === undefined) out = unavailable("no-producer");
+  else if (isMap(rec) && rec.ok === false && inList(["source-missing", "source-unreadable", "source-malformed"] as const, rec.reason)) out = unavailable(rec.reason);
+  else if (!isMap(rec) || rec.ok !== true || !isMap(rec.value)) out = unavailable("source-malformed");
+  else out = reconciliation(rec.value, now, issues);
+  if (out.status === "available") {
+    if (proto.status === "available") {
+      const rcs = out.checks;
+      if (GATE_CHECKS.some(([g, ks]) => proto.gates[g] === "passed" && ks.some((k) => rcs[k].state !== "met"))) {
+        conflicts.add("reconciliation-open-for-passed-gate");
+      }
+      if (out.revision !== "unknown" && proto.revision !== "unknown" && out.revision !== proto.revision) conflicts.add("reconciliation-revision-differs");
+    }
+  }
+  return out;
+}
+
 export function summarizeV4(input: SummaryInputV4): HardwareEvidenceSummaryV4 {
-  return summarizeRegister(input, 4, actionsV3, ({ now, issues, conflicts, proto }) => {
-    const rec = input.reconciliation;
-    let out: Reconciliation | Unavailable;
-    if (rec === undefined) out = unavailable("no-producer");
-    else if (isMap(rec) && rec.ok === false && inList(["source-missing", "source-unreadable", "source-malformed"] as const, rec.reason)) out = unavailable(rec.reason);
-    else if (!isMap(rec) || rec.ok !== true || !isMap(rec.value)) out = unavailable("source-malformed");
-    else out = reconciliation(rec.value, now, issues);
-    if (out.status === "available") {
-      if (proto.status === "available") {
-        const rcs = out.checks;
-        if (GATE_CHECKS.some(([g, ks]) => proto.gates[g] === "passed" && ks.some((k) => rcs[k].state !== "met"))) {
-          conflicts.add("reconciliation-open-for-passed-gate");
-        }
-        if (out.revision !== "unknown" && proto.revision !== "unknown" && out.revision !== proto.revision) conflicts.add("reconciliation-revision-differs");
+  return summarizeRegister(input, 4, actionsV3, (ctx) => ({ reconciliation: reconciliationPart(input.reconciliation, ctx) })) as HardwareEvidenceSummaryV4;
+}
+
+// ---- version 5 --------------------------------------------------------
+
+/** A sum of counts that are each bounded at 999: exact below 999, at least 999 for a total of 999. */
+function sumHolds(parts: number[], total: number): boolean {
+  const sum = parts.reduce((a, b) => a + b, 0);
+  return total >= 999 ? sum >= 999 : sum === total;
+}
+
+type AcceptanceBase = Omit<Acceptance, "readiness" | "open_gates">;
+
+function acceptanceCurrent(c: Obj, now: number, issues: Issues): AcceptanceCurrent | null {
+  const S = "acceptance" as const;
+  const val = (o: Obj, k: string): unknown => (has(o, k) ? o[k] : undefined);
+  const cnt = (v: unknown): number => {
+    if (intIn(v, 999)) return v;
+    issues.add(S, "unrecognized-value");
+    return 0;
+  };
+  const registered = cnt(val(c, "registered"));
+  const assembled = cnt(val(c, "assembled"));
+  const bare = cnt(val(c, "bare"));
+  const am = isMap(val(c, "assigned")) ? (c.assigned as Obj) : {};
+  const assigned = Object.fromEntries(ASSIGNED_KEYS.map((k) => [k, cnt(val(am, k))])) as AcceptanceCurrent["assigned"];
+  const rp = val(c, "rig_panel");
+  let rigPanel: Tri = "unknown";
+  if (rp === true || rp === false) rigPanel = rp;
+  else if (rp !== "unknown") issues.add(S, "unrecognized-value");
+  const reworked = cnt(val(c, "reworked"));
+  const cm = isMap(val(c, "checks")) ? (c.checks as Obj) : {};
+  const checks = Object.fromEntries(UNIT_CHECKS.map((k) => {
+    const one = isMap(val(cm, k)) ? (cm[k] as Obj) : {};
+    return [k, Object.fromEntries(UNIT_CHECK_STATES.map((st) => [st, cnt(val(one, st))]))];
+  })) as AcceptanceCurrent["checks"];
+  const passing = cnt(val(c, "passing_units"));
+  const sp = isMap(val(c, "supports")) ? (c.supports as Obj) : {};
+  const supports = {
+    fit_and_polarity: sp.fit_and_polarity === true, electrical_validation: sp.electrical_validation === true, optical_validation: sp.optical_validation === true,
+  };
+  let qualification: Of<typeof QUALIFICATIONS> = "unknown";
+  if (inList(QUALIFICATIONS, val(c, "qualification"))) qualification = c.qualification as Of<typeof QUALIFICATIONS>;
+  else issues.add(S, "unrecognized-value");
+  const acceptedPassing = cnt(val(c, "accepted_passing"));
+  const evidenceAfter = c.evidence_after_acceptance === true;
+  let age: number | null = null;
+  let freshness: Freshness = "unknown";
+  if (!(has(c, "observed_on") && c.observed_on === null)) {
+    const d = dayField(c, "observed_on", now, UNIT_EVIDENCE_FRESH_DAYS, S, issues);
+    age = d.age;
+    freshness = d.freshness;
+  }
+  const broken = !sumHolds(ASSIGNED_KEYS.map((k) => assigned[k]), registered) ||
+    UNIT_CHECKS.some((k) => !sumHolds(UNIT_CHECK_STATES.map((st) => checks[k][st]), assembled));
+  if (broken) {
+    issues.add(S, "entry-malformed");
+    return null;
+  }
+  return {
+    registered, assembled, bare, assigned, rig_panel: rigPanel, reworked, checks, passing_units: passing, supports, qualification,
+    accepted_passing: acceptedPassing, evidence_after_acceptance: evidenceAfter, age_days: age, freshness,
+  };
+}
+
+function acceptanceBase(inp: AcceptanceInput | undefined, now: number, issues: Issues): AcceptanceBase | Unavailable {
+  if (inp === undefined) return unavailable("no-producer");
+  if (isMap(inp) && inp.ok === false && inList(["source-missing", "source-unreadable", "source-malformed"] as const, inp.reason)) return unavailable(inp.reason);
+  if (!isMap(inp) || inp.ok !== true || !isMap(inp.value)) return unavailable("source-malformed");
+  const a = inp.value;
+  const S = "acceptance" as const;
+  let revision = "unknown";
+  if (typeof a.revision === "string" && REVISION.test(a.revision)) revision = a.revision;
+  let other = 0;
+  if (has(a, "other_attempts") && intIn(a.other_attempts, 999)) other = a.other_attempts;
+  else issues.add(S, "unrecognized-value");
+  const current = has(a, "current") && isMap(a.current) ? acceptanceCurrent(a.current, now, issues) : null;
+  if (Array.isArray(a.issues)) {
+    for (const i of a.issues) {
+      if (isMap(i) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) {
+        issues.add(S, i.code, i.count);
       }
     }
-    return { reconciliation: out };
-  }) as HardwareEvidenceSummaryV4;
+  }
+  return { status: "available", revision, other_attempts: other, current };
+}
+
+const over = (a: number | null, b: number | null) => a !== null && b !== null && a > b;
+
+export function summarizeV5(input: SummaryInputV5): HardwareEvidenceSummaryV5 {
+  return summarizeRegister(input, 5, actionsV3, (ctx) => {
+    const { now, issues, conflicts, proto, wiring, actions: act } = ctx;
+    let un = ctx.units;
+    const recon = reconciliationPart(input.reconciliation, ctx);
+    const base = acceptanceBase(input.acceptance, now, issues);
+    const cur = base.status === "available" ? base.current : null;
+    const listed = new Set<ConflictV5>();
+    if (cur !== null) {
+      if (un.status === "available") {
+        un = { ...un, installed: cur.assigned.rig };
+        if (over(cur.registered, un.received) || over(cur.registered, un.fabricated) || over(cur.assembled, un.assembled)) listed.add("acceptance-units-exceed-counts");
+        if (cur.registered >= 1 && un.received === null) listed.add("acceptance-units-without-receipt");
+      }
+      if (cur.assigned.rig > 1) listed.add("acceptance-rig-assigned-to-several");
+      if (wiring.status === "available") {
+        const rig = cur.assigned.rig;
+        if ((wiring.carrier_attached === true && rig === 0) || (wiring.carrier_attached === false && rig >= 1) ||
+          (rig === 1 && typeof cur.rig_panel === "boolean" && typeof wiring.panel_attached === "boolean" && cur.rig_panel !== wiring.panel_attached)) {
+          listed.add("acceptance-rig-differs-from-reported-wiring");
+        }
+      }
+      if (cur.qualification === "accepted" && cur.accepted_passing === 0) listed.add("acceptance-recorded-without-passing-unit");
+      if (cur.evidence_after_acceptance) listed.add("acceptance-older-than-unit-evidence");
+    }
+    if (base.status === "available" && proto.status === "available") {
+      const s = cur?.supports;
+      if ((proto.gates.fit_and_polarity === "passed" && !s?.fit_and_polarity) ||
+        (proto.gates.electrical_validation === "passed" && !s?.electrical_validation) ||
+        (proto.gates.optical_validation === "passed" && !s?.optical_validation)) listed.add("acceptance-gate-passed-without-unit-result");
+    }
+    if (un.status === "available") {
+      conflicts.delete("units-installed-exceed-received");
+      if (over(un.installed, un.received)) conflicts.add("units-installed-exceed-received");
+    }
+    for (const c of listed) conflicts.add(c);
+
+    const a = act as ActionsV3 | Unavailable;
+    const known = (x: { status: string }) => x.status === "available";
+    const met: Record<Of<typeof READINESS_GATES>, boolean> = {
+      receipt_counted: un.status === "available" && un.received !== null && un.received >= 1,
+      units_identified: un.status === "available" && cur !== null && cur.registered >= 1 &&
+        !listed.has("acceptance-units-exceed-counts") && !listed.has("acceptance-units-without-receipt"),
+      assembled_unit_passes_every_check: cur !== null && cur.passing_units >= 1,
+      human_acceptance_recorded: cur !== null && cur.qualification === "accepted",
+      acceptance_covers_evidence: cur !== null && cur.qualification === "accepted" &&
+        !listed.has("acceptance-recorded-without-passing-unit") && !listed.has("acceptance-older-than-unit-evidence"),
+      unit_records_consistent: known(un) && known(wiring) && known(proto) && listed.size === 0,
+      earlier_gates_passed: proto.status === "available" && proto.gates_not_passed === 0,
+      supplier_checks_met: recon.status === "available" && recon.open_checks === 0,
+      no_open_action: a.status === "available" && !a.truncated && !a.entries.some((e) => e.state === "open"),
+    };
+    let acceptance: Acceptance | Unavailable;
+    if (base.status === "unavailable") acceptance = base;
+    else {
+      const readiness = Object.fromEntries(READINESS_GATES.map((g) => [g, cur !== null && met[g] ? "met" : "open"])) as Acceptance["readiness"];
+      acceptance = { ...base, readiness, open_gates: READINESS_GATES.filter((g) => readiness[g] !== "met").length };
+    }
+    return { units: un, reconciliation: recon, acceptance };
+  }) as HardwareEvidenceSummaryV5;
 }
 
 // ---- readSummary ------------------------------------------------------
@@ -1020,6 +1260,60 @@ export function readSummaryV4(value: unknown):
       value.issues.every((i: unknown) => isMap(i) && exact(i, ["section", "code", "count"]) && inList(ISSUE_SECTIONS_V4, i.section) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) &&
       increasing(value.issues.map((i: Obj) => ISSUE_SECTIONS_V4.indexOf(i.section as IssueSectionV4) * ISSUE_CODES.length + ISSUE_CODES.indexOf(i.code as IssueCode)));
     return ok ? { ok: true, summary: value as unknown as HardwareEvidenceSummaryV4 } : { ok: false, reason: "invalid" };
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+}
+
+const checkAcceptance = (o: Obj): boolean => {
+  if (!exact(o, ["status", "revision", "other_attempts", "current", "readiness", "open_gates"])) return false;
+  if (!(o.revision === "unknown" || (typeof o.revision === "string" && REVISION.test(o.revision)))) return false;
+  if (!intIn(o.other_attempts, 999)) return false;
+  const r = o.readiness;
+  if (!isMap(r) || !exact(r, READINESS_GATES) || !READINESS_GATES.every((g) => inList(READINESS_STATES, r[g]))) return false;
+  const open = READINESS_GATES.filter((g) => r[g] !== "met").length;
+  if (o.open_gates !== open) return false;
+  const c = o.current;
+  if (c === null) return open === READINESS_GATES.length;
+  if (!isMap(c) || !exact(c, [
+    "registered", "assembled", "bare", "assigned", "rig_panel", "reworked", "checks", "passing_units", "supports",
+    "qualification", "accepted_passing", "evidence_after_acceptance", "age_days", "freshness",
+  ])) return false;
+  if (!(["registered", "assembled", "bare", "reworked", "passing_units", "accepted_passing"] as const).every((k) => intIn(c[k], 999))) return false;
+  const as = c.assigned;
+  if (!isMap(as) || !exact(as, ASSIGNED_KEYS) || !ASSIGNED_KEYS.every((k) => intIn(as[k], 999))) return false;
+  if (!sumHolds(ASSIGNED_KEYS.map((k) => as[k] as number), c.registered as number)) return false;
+  const ch = c.checks;
+  if (!isMap(ch) || !exact(ch, UNIT_CHECKS)) return false;
+  for (const k of UNIT_CHECKS) {
+    const e = ch[k];
+    if (!isMap(e) || !exact(e, UNIT_CHECK_STATES) || !UNIT_CHECK_STATES.every((st) => intIn(e[st], 999))) return false;
+    if (!sumHolds(UNIT_CHECK_STATES.map((st) => e[st] as number), c.assembled as number)) return false;
+  }
+  const sp = c.supports;
+  if (!isMap(sp) || !exact(sp, ["fit_and_polarity", "electrical_validation", "optical_validation"]) || !Object.values(sp).every((v) => typeof v === "boolean")) return false;
+  return isTri(c.rig_panel) && inList(QUALIFICATIONS, c.qualification) && typeof c.evidence_after_acceptance === "boolean" &&
+    isAge(c.age_days) && inList(FRESHNESS, c.freshness);
+};
+
+export function readSummaryV5(value: unknown):
+  | { ok: true; summary: HardwareEvidenceSummaryV5 }
+  | { ok: false; reason: "not-an-object" | "unsupported-version" | "invalid" } {
+  try {
+    if (!isMap(value)) return { ok: false, reason: "not-an-object" };
+    if (value.schema === SCHEMA && value.version !== VERSION_5) return { ok: false, reason: "unsupported-version" };
+    const ok =
+      exact(value, ["schema", "version", "generated_at", "reported_wiring", "host_observation", "prototype", "actions", "units", "order", "reconciliation", "acceptance", "conflicts", "issues"]) &&
+      value.schema === SCHEMA && value.version === VERSION_5 && isInstant(value.generated_at) &&
+      (["reported_wiring", "host_observation", "prototype", "units"] as const).every((k) => section(value[k], checkers[k]!)) &&
+      section(value.actions, checkActionsV3) && section(value.order, checkOrder) && section(value.reconciliation, checkReconciliation) &&
+      section(value.acceptance, checkAcceptance) &&
+      Array.isArray(value.conflicts) && value.conflicts.length <= CONFLICTS_V5.length &&
+      increasing(value.conflicts.map((c: unknown) => (typeof c === "string" ? CONFLICTS_V5.indexOf(c as ConflictV5) : -1))) &&
+      Array.isArray(value.issues) && value.issues.length <= ISSUE_SECTIONS_V5.length * ISSUE_CODES.length &&
+      value.issues.every((i: unknown) => isMap(i) && exact(i, ["section", "code", "count"]) && inList(ISSUE_SECTIONS_V5, i.section) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) &&
+      increasing(value.issues.map((i: Obj) => ISSUE_SECTIONS_V5.indexOf(i.section as IssueSectionV5) * ISSUE_CODES.length + ISSUE_CODES.indexOf(i.code as IssueCode)));
+    return ok ? { ok: true, summary: value as unknown as HardwareEvidenceSummaryV5 } : { ok: false, reason: "invalid" };
   } catch {
     return { ok: false, reason: "invalid" };
   }
