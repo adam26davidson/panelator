@@ -97,8 +97,8 @@ export function ownHoldInForce(c: OrderClaim, now: Date, downtime: DowntimeMs = 
   return running < MERGE_HOLD_MAX_MIN * 60_000;
 }
 /** Spec 439 (d): the claim that holds the next merge: the earliest `since`, then the lowest issue. */
-export function mergeHolder(claims: OrderClaim[], now: Date, downtime: DowntimeMs = () => 0): OrderClaim | null {
-  let best: OrderClaim | null = null;
+export function mergeHolder<C extends OrderClaim>(claims: C[], now: Date, downtime: DowntimeMs = () => 0): C | null {
+  let best: C | null = null;
   for (const c of claims) {
     if (!ownHoldInForce(c, now, downtime)) continue;
     if (!best) { best = c; continue; }
@@ -108,10 +108,10 @@ export function mergeHolder(claims: OrderClaim[], now: Date, downtime: DowntimeM
   return best;
 }
 /** Spec 439 AC-3: the first claim ahead of `x`, in the merge stage, with an earlier `mergeQueued`; one in a transient outage is not ahead. */
-export function firstAhead(claims: OrderClaim[], x: OrderClaim, now: Date): OrderClaim | null {
+export function firstAhead<C extends OrderClaim>(claims: C[], x: OrderClaim, now: Date): C | null {
   const xq = x.state.mergeQueued;
   if (!xq || !x.state.pr || xq.pr !== x.state.pr.number) return null;
-  let best: OrderClaim | null = null;
+  let best: C | null = null;
   for (const c of claims) {
     if (c.issue === x.issue || c.state.stage !== "merge" || !c.state.pr) continue;
     if (c.outage && new Date(c.outage.retry_at) > now) continue;
