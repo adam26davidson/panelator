@@ -285,6 +285,46 @@ describe("a soak run (AC-15)", () => {
   });
 });
 
+describe("a read with no status line names the last-good image (spec 421 AC-1)", () => {
+  const named = { status: "ok", firmware_sha: MAIN_SHA, uptime_s: null, resets: null, free_heap: null, free_psram: null };
+  it("case 1: a soak run with a last-good image names its commit", async () => {
+    const r = rig([["noise"]], { lastGood: MAIN_SHA });
+    const res = await runHil(input({ kind: "soak", buildDir: null }), r.deps);
+    expect(res.outcome).toBe("fail");
+    expect(res.board).toEqual(named);
+    expect(res.tests).toEqual([{
+      name: "status-line", status: "fail", duration_ms: expect.any(Number),
+      message: `no status line within 20 s; board.firmware_sha names the last-good image ${MAIN_SHA}, the image the harness last put on the board`,
+    }]);
+    expect(r.flasher.calls).toEqual([]);
+    expect(schemaErrors(res)).toBeNull();
+  });
+  it("case 2: without a last-good image firmware_sha stays null", async () => {
+    const r = rig([["noise"]]);
+    const res = await runHil(input({ kind: "soak", buildDir: null }), r.deps);
+    expect(res.board).toEqual({ ...named, firmware_sha: null });
+    expect(res.tests).toMatchObject([{ name: "status-line", status: "fail", message: "no status line within 20 s" }]);
+  });
+  it("case 3: a status line decides firmware_sha whatever the last-good image is", async () => {
+    expect(SHA).not.toBe(MAIN_SHA);
+    const r = rig([[status(SHA, 700)]], { lastGood: MAIN_SHA });
+    const res = await runHil(input({ kind: "soak", buildDir: null }), r.deps);
+    expect(res.outcome).toBe("pass");
+    expect(res.board.firmware_sha).toBe(SHA);
+  });
+  it("case 4: a run whose build failed names the last-good image too", async () => {
+    const runUrl = "https://github.com/o/r/actions/runs/9";
+    const r = rig([["noise"]], { lastGood: MAIN_SHA });
+    const res = await runHil(input({ kind: "pr", buildDir: null, buildFailed: { runUrl } }), r.deps);
+    expect(res.outcome).toBe("fail");
+    expect(res.board).toEqual(named);
+    expect(res.tests).toHaveLength(1);
+    expect(res.tests[0]).toMatchObject({ name: "build", status: "fail" });
+    expect(res.tests[0]!.message).toContain(runUrl);
+    expect(r.flasher.calls).toEqual([]);
+  });
+});
+
 describe("the other results", () => {
   it("a failed build reads the board like a soak run and posts one failed test naming the run", async () => {
     const r = rig([[status(MAIN_SHA)]]);
