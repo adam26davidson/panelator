@@ -13,7 +13,7 @@ import type { Claim } from "../src/state/claims.ts";
 import { readLedger } from "../src/state/ledger.ts";
 import { commitIn, ghRoutes, head, plan, setup, at } from "./helpers/driver-harness.ts";
 import { HIL_WORKFLOW, hilRoutes } from "./helpers/firmware.ts";
-import { hilRun } from "./helpers/hil.ts";
+import { hilResult, hilRun } from "./helpers/hil.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { spec } from "./helpers/driver-harness.ts";
 
@@ -91,6 +91,19 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
     w.runs.push(hilRun(11, "pass"));
     expect((await once(w, waiting)).state.stage).toBe("review");
     expect(events(w.paths).filter((e) => e.kind === "hil.result")).toHaveLength(1);
+    expect(events(w.paths).some((e) => e.kind === "ci.check" && e.payload.check === "hil")).toBe(true);
+    expect((await readBoard(w.paths)).status).toBe("ok");
+  }, 60_000);
+
+  it("passes a HIL result that carries an unknown property (spec 423 AC-3)", async () => {
+    const w = await world(firmware);
+    const waiting = await once(w);
+    w.runs.push({ ...hilRun(11, "pass"), output_text: JSON.stringify({ ...hilResult("pass"), extra: 1 }) });
+    expect((await once(w, waiting)).state.stage).toBe("review");
+    const hr = events(w.paths).filter((e) => e.kind === "hil.result");
+    expect(hr).toHaveLength(1);
+    expect(hr[0].payload.unread).toEqual(["/extra"]);
+    expect(hr[0].payload).not.toHaveProperty("extra");
     expect(events(w.paths).some((e) => e.kind === "ci.check" && e.payload.check === "hil")).toBe(true);
     expect((await readBoard(w.paths)).status).toBe("ok");
   }, 60_000);

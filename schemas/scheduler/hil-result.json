@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "hil-result.json",
   "title": "HIL result",
-  "description": "The output.text of the hil check run (spec 070 section 8, spec 106 AC-10): one object per run.",
+  "description": "The output.text of the hil check run (spec 070 section 8, spec 106 AC-10): one object per run. The scheduler's read drops a property this schema does not name (spec 423); tools/README.md, \"Growing the HIL result\", has the rule for adding to the result.",
   "type": "object",
   "additionalProperties": false,
   "required": ["outcome", "kind", "sha", "run_id", "board", "tests", "log"],
