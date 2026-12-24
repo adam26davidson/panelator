@@ -10,6 +10,10 @@ async function git(cwd: string, ...args: string[]): Promise<{ stdout: string; st
   return exec("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
+async function gitBytes(cwd: string, ...args: string[]): Promise<Buffer> {
+  return (await exec("git", args, { cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 })).stdout;
+}
+
 /** Split NUL-terminated git output (`-z`) into records. */
 function nulRecords(out: string): string[] {
   return out.split("\0").filter(Boolean);
@@ -270,16 +274,16 @@ export async function diffFilesAgainstBase(worktree: string, base = "origin/main
   return [...new Set([...committed, ...dirty])].sort();
 }
 
-/** Spec 005: the commits reachable from `head` and not from `base`, as a `git am`-able mailbox; empty when there are none. */
-export async function commitsPatch(worktree: string, base: string, head = "HEAD"): Promise<string> {
-  return (await git(worktree, "format-patch", "--stdout", `${base}..${head}`)).stdout;
+/** Spec 005: the commits reachable from `head` and not from `base`, as a `git am`-able mailbox, as the bytes git wrote; empty when there are none. */
+export async function commitsPatch(worktree: string, base: string, head = "HEAD"): Promise<Buffer> {
+  return gitBytes(worktree, "format-patch", "--stdout", `${base}..${head}`);
 }
 
-export async function uncommittedPatch(worktree: string): Promise<string> {
+export async function uncommittedPatch(worktree: string): Promise<Buffer> {
   const untracked = nulRecords((await git(worktree, "ls-files", "-z", "--others", "--exclude-standard")).stdout);
   if (untracked.length) await git(worktree, "add", "--intent-to-add", "--", ...untracked);
   try {
-    return (await git(worktree, "-c", "core.quotePath=false", "diff", "--binary", "HEAD")).stdout;
+    return await gitBytes(worktree, "-c", "core.quotePath=false", "diff", "--binary", "HEAD");
   } finally {
     if (untracked.length) await git(worktree, "reset", "-q", "--", ...untracked);
   }

@@ -1074,6 +1074,49 @@ describe("each reflection ranks its own items with its own label and cap (spec 2
       const out = await metaRun(w, two());
       expect(labelled(w, "ranked:meta")).toEqual([7, ...out.filed]);
       expect(w.removeLabelCalls.map((c) => c.issue)).toEqual([5, 6]);
+      const [A, B] = out.filed as [number, number];
+      expect(w.issues.get(out.planIssue)!.body).toContain(`Places passed on: #5 to #${A}, #6 to #${B}`);
+      const file = JSON.parse(readFileSync(join(w.paths.reflections, "meta-reflection", "meta-reflection-1.json"), "utf8"));
+      expect(file.released).toEqual([{ issue: 5, for: A }, { issue: 6, for: B }]);
+      expect(file.applied).toEqual(["set_parameter {}: applied"]);
+      expect(w.directCalls()).toBe(1);
+      expect(entries(w).at(-1)).toMatchObject({ released: [], kept: [A], labelled: [B] });
+    });
+
+    it("(b) a retry after the first addLabels failed keeps the earlier pair first", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      w.failAt.addLabels = 1;
+      await expect(metaRun(w, two())).rejects.toThrow("label boom");
+      w.advance();
+      const out = await metaRun(w, two());
+      const [A, B] = out.filed as [number, number];
+      expect(labelled(w, "ranked:meta")).toEqual([7, A, B]);
+      expect(w.removeLabelCalls.map((c) => c.issue)).toEqual([5, 6]);
+      expect(w.issues.get(out.planIssue)!.body).toContain(`Places passed on: #5 to #${A}, #6 to #${B}`);
+      expect(entries(w).at(-1)).toMatchObject({ released: [{ issue: 6, for: B }] });
+    });
+
+    it("(c) a retry after setIssueBody failed still lists the pairs", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      const original = w.gh.setIssueBody;
+      let fail = true;
+      (w.gh as { setIssueBody: unknown }).setIssueBody = async (n: number, b: string) => { if (fail) { fail = false; throw new Error("body boom"); } return original(n, b); };
+      await expect(metaRun(w, two())).rejects.toThrow("body boom");
+      w.advance();
+      const out = await metaRun(w, two());
+      const [A, B] = out.filed as [number, number];
+      expect(w.issues.get(out.planIssue)!.body).toContain(`Places passed on: #5 to #${A}, #6 to #${B}`);
+      expect(w.removeLabelCalls.length).toBe(2);
+      expect(entries(w).at(-1)).toMatchObject({ kept: [A, B], released: [] });
+    });
+
+    it("(d) a second run of a completed apply keeps the line", async () => {
+      const w = await applyWorld({ ranking: META }, three([10, 9, 8]));
+      await metaRun(w, two());
+      w.advance();
+      const out = await metaRun(w, two());
+      const [A, B] = out.filed as [number, number];
+      expect(w.issues.get(out.planIssue)!.body).toContain(`Places passed on: #5 to #${A}, #6 to #${B}`);
     });
 
     it("(f) a failing removeLabel fails the apply, and the retry completes it", async () => {

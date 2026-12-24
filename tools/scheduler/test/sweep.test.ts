@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PROBE } from "./helpers/probe-file.ts";
 import { PREFIX } from "./helpers/test-tmpdir.ts";
 import { git, repoPair } from "./helpers/repo-pair.ts";
 import { ensureStateDirs, statePaths, type StatePaths } from "../src/state/paths.ts";
@@ -377,6 +378,21 @@ describe("sweep_volume", () => {
     expect((await run(c, { path: w.tmp, age: "now" })).reason).toContain("stale or urgent");
     expect((await run(c, { path: w.tmp, age: "stale", extra: 1 })).status).toBe("refused");
     expect((await run(c, { path: w.tmp })).status).toBe("refused");
+  });
+
+  it("saves the swept worktree's commits with the bytes git wrote (spec 415 AC-7)", async () => {
+    const w = await world();
+    const w8 = w.worktree(8, true);
+    writeFileSync(join(w8, "probe.dat"), PROBE);
+    git(w8, "add", "probe.dat");
+    git(w8, "commit", "-q", "-m", "probe");
+    age(w8, 600);
+    const c = ctxOf(w);
+    expect((await run(c, { path: w.tmp, age: "stale" })).status).toBe("applied");
+    expect((await run(c, { path: w.paths.root, age: "stale" })).status).toBe("applied");
+    const patches = readdirSync(w.paths.patchesSweep);
+    expect(patches).toHaveLength(1);
+    expect(readFileSync(join(w.paths.patchesSweep, patches[0])).includes(PROBE.subarray(0, PROBE.length - 1))).toBe(true);
   });
 
   it("removes only the stale root and the unclaimed worktree, and saves the worktree's commits (AC-4)", async () => {
