@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
@@ -41,6 +41,7 @@ import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./c
 import { parseChildEntries, parseSpec } from "../spec/parse.ts";
 import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
+import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
 import { beginHold, listClaims, owedInvocation, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
@@ -147,6 +148,8 @@ export interface DriverDeps {
   fetchOrigin: () => Promise<void>;
   /** Spec 059 test seam: reads free space for the pre-flight check; production leaves it unset (statfs). */
   freeSpace?: (path: string) => Promise<FreeSpace>;
+  /** Spec 426 AC-9, AC-10: the dated rig paragraph for an issue's run; the real reader (the rig-context command of repoDir) when absent. Never a gate. */
+  rigEvidence?: (issue: number) => Promise<string>;
   /** Spec 362: admits a stage that builds only when its volume has room for it; absent means no such check. */
   buildSpace?: BuildSpace;
   /** Spec 100: the host monitor; absent means no downtime is known. */
@@ -1760,6 +1763,31 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     stoppersFor: (i) => prio.stoppersFor(i),
     markReady: (i) => prio.markReady(i), markNotReady: (i) => prio.markNotReady(i), settleNotStarted: (i) => prio.settleNotStarted(i),
   } : undefined;
+  // Spec 426 AC-10, AC-12: the rig paragraph is read once for this step's prompt, after everything that decides whether and how the
+  // stage runs; a quota fallback or a fresh run after a lost session reuses it. Nothing but the prompt reads the field.
+  let rigRead: Promise<void> | undefined;
+  const supplyRigEvidence = (): Promise<void> => {
+    rigRead ??= (async () => {
+      try {
+        const changedFiles = stage === "review" && prFiles ? prFiles.split("\n").flatMap((l) => l.split("\t").slice(1)).filter(Boolean) : [];
+        const relevant = rigRelevant({
+          profile: profile?.name ?? null,
+          texts: [issue.title, issue.body, specText, input.question, input.answer, input.decide_input, input.fix_input, input.findings],
+          changedFiles, firmwarePaths: deps.cfg.firmware?.paths ?? [],
+        });
+        if (!relevant) return;
+        const reader = deps.rigEvidence ?? ((n: number) => rigEvidence({
+          start: (cmd, args, opts) => spawn(cmd, args, { cwd: opts.cwd, env: opts.env, stdio: ["ignore", "pipe", "ignore"] }),
+          node: process.execPath, repoDir: deps.repoDir, historyPath: deps.paths.rigObservations,
+          declared: deps.cfg.hardware?.rig_host === true, issue: n, log: deps.log,
+        }));
+        input.rig_evidence = await reader(claim.issue);
+      } catch {
+        input.rig_evidence = RIG_UNAVAILABLE;
+      }
+    })();
+    return rigRead;
+  };
   /** `fresh`: a run that never resumes the asking session, although the claim still carries it (spec 124 AC-3). */
   const exec = async (model?: string, harness?: Harness, tag?: string, fresh = false, cont?: FreshContinuation): Promise<StageOutcome> => {
     // Spec 370 AC-2: every invocation of the stage passes the coordinator before a run id or a directory exists.
@@ -1798,6 +1826,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     claim.run_id = runId;
     await writeClaim(deps.paths, claim);
     try {
+      await supplyRigEvidence();
       const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: checkTree ?? claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
           resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined };

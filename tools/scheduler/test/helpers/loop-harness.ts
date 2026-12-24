@@ -1,3 +1,4 @@
+import { fakeRigReader } from "./rig.ts";
 import { unavailableOpenAIReader } from '../../src/quota/openai-reader.ts';
 import { openIndex } from "../../src/events/index.ts";
 import { readFileSync } from "node:fs";
@@ -70,6 +71,7 @@ export async function setup(rs: Route[], slots = 1, drive?: Drive, specFile = sp
     // the "chain" here is a stub: it records the issue and returns, saving nothing, so the test controls time.
     // A saved claim it stands in for is at an agent stage: a verify or merge claim takes a real step (spec 346).
     adapterFor: () => { throw new Error("not used"); }, systemdScope: false, now: () => now, log: () => {},
+    rigEvidence: fakeRigReader(),
     fetchOrigin: async () => { git(pair.repo, "fetch", "-q", "origin"); },
     unitActive: async () => false, stopUnit: async () => {},
     botLogin: "panelator-pipeline[bot]", serviceLog: new ServiceLog(paths.serviceLog), inhibitor: new SleepInhibitor({ enabled: false }),
