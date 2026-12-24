@@ -177,7 +177,8 @@ describe("one record per episode (spec 178 AC-3)", () => {
     tear(file, "");
     await t.tick();
     expect(records()).toEqual([first, first, { ...first, error: `${file}: empty file` }]);
-    expect(t.notifications).toEqual([]);
+    const label = "state-file:agents/findings-filer.json";
+    expect(t.notifications.map((n) => n.label)).toEqual([label, label, label]);
   }, 60_000);
 });
 
@@ -188,19 +189,83 @@ describe("infra health's own file is a notification (spec 178 AC-7)", () => {
     tear(file);
     for (let i = 0; i < 3; i++) await t.tick();
     expect(t.launched).not.toContain("infra-health");
-    expect(t.notifications).toEqual([{ issue: 0, gate: "infra", label: "agent-state", text: expect.any(String) }]);
+    expect(t.notifications).toEqual([{ issue: 0, gate: "infra", label: "state-file:agents/infra-health.json", text: expect.any(String) }]);
     const { text } = t.notifications[0]!;
-    for (const part of [file, `${file}: 64 leading NUL bytes`, "not launched", "by hand", "`paused`", "`paused_by`", "pause_agent", "resume_agent", "`next_run`", "`pending_events`", "`failures` 0", "`last_run` null", "Do not remove"]) expect(text).toContain(part);
+    for (const part of [file, `${file}: 64 leading NUL bytes`, "not launched", "events", "by hand", "`paused`", "`paused_by`", "pause_agent", "resume_agent", "`next_run`", "`pending_events`", "`failures` 0", "`last_run` null", "Do not remove"]) expect(text).toContain(part);
   }, 60_000);
 
-  it("logs a failed notification, does not fail the tick and does not retry it", async () => {
+  it("retries a failed notification once on a later tick", async () => {
+    const t = await tickWorld(["infra-health", "action-audit"]);
+    tear(t.file("infra-health"));
+    let attempts = 0;
+    t.deps.notifier = { notify: async () => { if (attempts++ === 0) throw new Error("channel down"); } };
+    for (let i = 0; i < 3; i++) expect((await t.tick()).errors).toEqual([]);
+    expect(attempts).toBe(2);
+    expect(t.records("error").map((r) => r.error)).toEqual(["notify state file: channel down"]);
+    expect(t.records("state-file-unreadable")).toHaveLength(1);
+    expect(t.launched).toContain("action-audit");
+  }, 60_000);
+
+  it("tries every tick when every call rejects, logging the failure once", async () => {
     const t = await tickWorld(["infra-health", "action-audit"]);
     tear(t.file("infra-health"));
     let attempts = 0;
     t.deps.notifier = { notify: async () => { attempts++; throw new Error("channel down"); } };
     for (let i = 0; i < 3; i++) expect((await t.tick()).errors).toEqual([]);
-    expect(attempts).toBe(1);
-    expect(t.records("error").map((r) => r.error)).toEqual(["notify agent state: channel down"]);
-    expect(t.launched).toContain("action-audit");
+    expect(attempts).toBe(3);
+    expect(t.records("error")).toHaveLength(1);
+  }, 60_000);
+});
+
+describe("every unreadable agent file is a notification (spec 435 AC-1, AC-3)", () => {
+  it("notifies once for a file of an agent that is not infra health", async () => {
+    const t = await tickWorld();
+    tear(t.file("findings-filer"));
+    for (let i = 0; i < 3; i++) await t.tick();
+    expect(t.notifications).toHaveLength(1);
+    expect(t.notifications[0]!.label).toBe("state-file:agents/findings-filer.json");
+  }, 60_000);
+
+  it("notifies once per file with different labels", async () => {
+    const t = await tickWorld();
+    tear(t.file("findings-filer"));
+    tear(t.file("action-audit"));
+    await t.tick();
+    expect(new Set(t.notifications.map((n) => n.label)).size).toBe(2);
+    expect(t.notifications).toHaveLength(2);
+  }, 60_000);
+
+  it("notifies for an unregistered name", async () => {
+    const t = await tickWorld();
+    tear(t.file("ghost"));
+    await t.tick();
+    expect(t.notifications).toHaveLength(1);
+    expect(t.notifications[0]!.label).toBe("state-file:agents/ghost.json");
+    expect(t.notifications[0]!.text).toContain("No registered agent");
+  }, 60_000);
+
+  it("clears the label on repair and notifies again for the next episode", async () => {
+    const t = await tickWorld();
+    const calls: string[] = [];
+    t.deps.notifier = { notify: async (n) => { calls.push(`notify ${n.label}`); }, clear: async (n) => { calls.push(`clear ${n.label}`); } };
+    const label = "state-file:agents/findings-filer.json";
+    tear(t.file("findings-filer"));
+    await t.tick();
+    await writeAgentState(t.paths, "findings-filer", state());
+    await t.tick();
+    tear(t.file("findings-filer"));
+    await t.tick();
+    expect(calls).toEqual([`notify ${label}`, `clear ${label}`, `notify ${label}`]);
+    expect(t.records("state-file-unreadable")).toHaveLength(2);
+  }, 60_000);
+
+  it("writes a rejecting clear as an error record", async () => {
+    const t = await tickWorld();
+    t.deps.notifier = { notify: async () => {}, clear: async () => { throw new Error("no clear"); } };
+    tear(t.file("findings-filer"));
+    await t.tick();
+    await writeAgentState(t.paths, "findings-filer", state());
+    expect((await t.tick()).errors).toEqual([]);
+    expect(t.records("error").map((r) => r.error)).toEqual(["clear state file: no clear"]);
   }, 60_000);
 });

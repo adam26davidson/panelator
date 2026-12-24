@@ -74,7 +74,7 @@ it("builds over torn lines, reads the day's reports of other readers, and collec
 
 it("the checked-in infra health agent loads with its limits", () => {
   const def = loadRegistry("agents/standing", EVENT_NAMES, registryActionsCheck("agents/actions.yaml"))["infra-health"];
-  for (const word of ["skipped_lines", "jsonl-skipped-lines", "infra health input", "unreadable_files", "unreadable state file <file>", "state-file-unreadable", "`aws/ledger.json` is never removed", "`agents/<name>.json`", "never removed while the agent is registered"]) expect(def.prompt).toContain(word);
+  for (const word of ["skipped_lines", "jsonl-skipped-lines", "infra health input", "unreadable_files", "unreadable state file <file>", "state-file-unreadable", "`agents/<name>.json`"]) expect(def.prompt).toContain(word);
   expect(def).toMatchObject({ tier: "standard", worktree: "none", input: "infra-health-input", actions: ["rerun_workflow", "run_agent", "pause_agent", "sweep_volume", "aws_scale"], credentials: ["aws-sso"], trigger: { schedule: "6h", events: ["infra_alarm", "ci_failure_main"] } });
 });
 
@@ -125,14 +125,14 @@ it("pins the prompt's repair of an unreadable disk report beside the unchanged r
   const text = readFileSync("agents/standing/infra-health.md", "utf8").replace(/\s+/g, " ");
   for (const sentence of [
     "The scheduler treats an unreadable `disk-sweep.json` as missing: it keeps sweeping and alarming and replaces the file on a successful write, so removing it by hand is not the normal repair for corrupt content; if the file is still unreadable in a later run, investigate a continuing read or write failure.",
-    "Each entry of `unreadable_files` is a finding, one per file per run",
-    "`aws/cost.json` is removed by hand",
-    "`aws/ledger.json` is never removed",
-    "it is restored by hand from the account's resources",
-    "the file is never removed while the agent is registered",
+    "An entry of `unreadable_files` for `aws/cost.json`, `aws/ledger.json` or an agent's state file, `agents/<name>.json`, is no finding and asks you for no repair.",
+    "the scheduler's own tick has sent the maintainer the repair (a notification of the `infra` gate, once per episode)",
+    "Name each such file and its error in the summary, with what waits on it: the scheduler's AWS step and every reservation request fail on `aws/cost.json` or `aws/ledger.json`; the agent of an agent's state file is skipped (not launched, its events dropped).",
+    "Any other entry of `unreadable_files` is a finding, one per file per run",
     "A `state-file-unreadable` record in the service log for a file absent from this build's `unreadable_files` is a file already repaired and is no finding.",
   ]) expect(text).toContain(sentence);
   expect(text).not.toContain("`disk-sweep.json` and `aws/cost.json` are removed by hand");
+  for (const gone of ["Each entry of `unreadable_files` is a finding", "`aws/cost.json` is removed by hand", "`aws/ledger.json` is never removed", "it is restored by hand", "never removed while the agent is registered"]) expect(text).not.toContain(gone);
 });
 
 it("shows the replaced disk report and no unreadable entry after a sweep, keeping the earlier record (spec 328 AC-5)", async () => {
