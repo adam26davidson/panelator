@@ -314,14 +314,23 @@ target is not read. Given a register of thousands of exports and tables of
 `MAX_SUMMARY_BYTES` (8192) bytes.
 
 AC-15. **The command.** `runReconciliationSummary(argv, io)` with
-`--register <dir>` and optionally `--requirements <file>` (default: the
-requirements file of AC-17 in the command's own repository) writes the
-version 4 summary of the repository's public record, that register's
+`--register <dir>`, `--zone <zone>` and `--hour <hour>` (as spec 428 AC-9
+takes them, with no default) and optionally `--requirements <file>` (default:
+the requirements file of AC-17 in the command's own repository) writes the
+version 4 summary of the repository's public record, the register's version 3
 projection and the result, as one line of JSON and a line feed, and returns
 0, also when the register, an export or the requirements cannot be read: the
-summary says so. Usage errors, a register directory inside the repository,
-other failures, messages and the entry-module rule are those of spec 427
-AC-15, held by the same kind of test with a canary as each path.
+summary says so. The projection is spec 428's `projectRegisterV3(register,
+record, io.now(), rule)`, with the `DueRule` made of the zone and hour as
+spec 428 AC-1 reads them, so that an action's `due` and `attempt` are those
+spec 428 AC-4 gives and are never `unreadable` or `unknown` for want of a
+rule. A zone or hour that spec 428 AC-1 refuses, a missing flag, an unknown
+flag and a missing value are usage errors (2). Other usage errors, a
+register directory inside the repository, other failures, messages and the
+entry-module rule are those of spec 427 AC-15, held by the same kind of test
+with a canary as each path. A test gives a register with an open action whose
+`due_on` is tomorrow and holds that the summary's `actions` entry carries the
+due state `summarizeV3` gives it, with no `unrecognized-value` issue.
 
 AC-16. **No access beyond what is named.** The reconciliation module imports
 nothing but the package's own modules, `yaml`, `node:fs`, `node:path` and
