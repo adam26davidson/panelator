@@ -154,6 +154,69 @@ describe("HIL results (spec 070 AC-2, AC-9)", () => {
   });
 });
 
+describe("the read of a HIL result drops what the schema does not name (spec 423)", () => {
+  const base = (): Record<string, any> => JSON.parse(JSON.stringify(hilResult("pass")));
+  const withTests = (): Record<string, any> => ({ ...base(), tests: [{ name: "a", status: "pass", duration_ms: 1 }, { name: "b", status: "pass", duration_ms: 2 }] });
+  const read = (o: unknown) => parseHil(JSON.stringify(o));
+
+  it("drops an unknown property, at each depth, and lists it", () => {
+    const b = base();
+    expect(read({ ...b, extra: 1 })).toEqual({ ok: true, result: b, unread: ["/extra"] });
+    expect(read({ ...b, board: { ...b.board, free_stack: 3 } })).toEqual({ ok: true, result: b, unread: ["/board/free_stack"] });
+    const t = withTests();
+    expect(read({ ...t, tests: t.tests.map((x: object) => ({ ...x, attempts: 2 })) })).toEqual({ ok: true, result: t, unread: ["/tests/attempts"] });
+    expect(read({ ...b, x: { y: 1 } })).toEqual({ ok: true, result: b, unread: ["/x"] });
+    const all = { ...t, extra: 1, x: { y: 1 }, board: { ...t.board, free_stack: 3 }, tests: t.tests.map((x: object) => ({ ...x, attempts: 2 })) };
+    expect(read(all)).toEqual({ ok: true, result: t, unread: ["/board/free_stack", "/extra", "/tests/attempts", "/x"] });
+    const bl = { ...b, before: { firmware_sha: null, resets: 0, q: 1 }, link: { samples: 1, bytes_sent: 1, bytes_retrans: 0, rtt_ms_max: null, host: "wifi", rssi: null, z: 1 } };
+    expect(read(bl)).toMatchObject({ ok: true, unread: ["/before/q", "/link/z"] });
+    expect(read({ ...b, toString: 1, constructor: 2 })).toEqual({ ok: true, result: b, unread: ["/constructor", "/toString"] });
+    expect(read(b)).toEqual({ ok: true, result: b, unread: [] });
+  });
+
+  it("still refuses what the schema names", () => {
+    const b = base();
+    for (const text of ["nonsense", "[]", "1", "null"]) expect(parseHil(text).ok, text).toBe(false);
+    const { sha: _s, ...noSha } = b;
+    const bad: unknown[] = [noSha, { ...b, run_id: "x" }, { ...b, run_id: -1 }, { ...b, sha: "abc" }, { ...b, log: "x".repeat(32769) }, { ...b, outcome: "weird" },
+      { ...b, tests: [{ name: "a", status: "fail", duration_ms: 1, cause: "rig" }] }, { ...b, board: "x", extra: 1 }, { ...b, tests: { a: 1 }, extra: 1 }];
+    for (const o of bad) expect(read(o).ok, JSON.stringify(o).slice(0, 80)).toBe(false);
+    const r = read({ ...b, outcome: "weird", extra: 1 });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).not.toContain("additional properties");
+  });
+
+  it("records the dropped names in the hil.result event, and nothing when none", async () => {
+    const p = await world();
+    const b = base();
+    const dirty = { ...hilRun(21, "pass"), output_text: JSON.stringify({ ...b, extra: 1, board: { ...b.board, free_stack: 3 } }) };
+    await takeResult(p, at, dirty, { sha: "a".repeat(40), pr: 5 });
+    await takeResult(p, at, hilRun(22, "pass"), { sha: "a".repeat(40), pr: 5 });
+    const evs = readdirSync(p.events).flatMap((f) => readFileSync(`${p.events}/${f}`, "utf8").trim().split("\n").map((l) => JSON.parse(l))).filter((e) => e.kind === "hil.result");
+    expect(evs).toHaveLength(2);
+    const { log: _l, ...clean } = b;
+    expect(evs[0].payload).toEqual({ ...clean, unread: ["/board/free_stack", "/extra"] });
+    expect(evs[1].payload).toEqual(clean);
+    const reads = await readHilReads(p);
+    const { check_run_id: _a, ...r0 } = reads[0]!;
+    const { check_run_id: _b, ...r1 } = reads[1]!;
+    expect(r0).toEqual(r1);
+  });
+
+  it("keeps the schema and the validator closed", () => {
+    expect(validate("hil-result", { ...hilResult("pass"), extra: 1 }).ok).toBe(false);
+    const found: object[] = [];
+    const walk = (n: any): void => {
+      if (!n || typeof n !== "object") return;
+      if (n.properties) { found.push(n); expect(n.additionalProperties).toBe(false); }
+      for (const v of Object.values(n.properties ?? {})) walk(v);
+      walk(n.items);
+    };
+    walk(JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "..", "schemas", "scheduler", "hil-result.json"), "utf8")));
+    expect(found).toHaveLength(5);
+  });
+});
+
 describe("the accepted re-run in a hil-read entry (spec 361 AC-1)", () => {
   const ref = { sha: "a".repeat(40), pr: 5 };
 
