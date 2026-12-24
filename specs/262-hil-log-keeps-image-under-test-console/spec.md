@@ -103,7 +103,7 @@ This spec makes the stored log the image under test's:
   (`input.sha`). The line is written once per run: the reopens of a board
   reset (spec 224 AC-19) and of a network write (spec 235 AC-19) write none.
   A run whose flash failed writes none.
-- AC-3. **The cut keeps the head of that console and the tail.** `cutLog(text,
+- AC-3. Amended by [438-button-wipe-stack](../438-button-wipe-stack/spec.md) AC-5: case 3 also keeps, after the head, the text of a panic that starts in the part the cut drops. **The cut keeps the head of that console and the tail.** `cutLog(text,
   limit = LOG_LIMIT)` returns:
   1. `text` unchanged when it is at most `limit` bytes of UTF-8;
   2. otherwise, when no line of `text` starts with `--- hil: console of `

@@ -14,6 +14,39 @@ firmware/scripts/build.sh
 
 The generated sdkconfig (`firmware/sdkconfig` in `interp`, `firmware/build/sdkconfig.aot` in `aot`) is a disposable output. `build.sh` removes it and regenerates it on every build, in both modes, from the current `sdkconfig.defaults` (in `aot` also `sdkconfig.defaults.aot`), the Kconfig definitions and this run's overrides (the `PANELATOR_*` variables this file describes), so a local build configures as a fresh checkout does. Do not edit it: an edit, `menuconfig`'s included, is lost at the next build. Compiler and dependency caches are kept.
 
+### Cancel only your own build container
+
+Immediately before Docker starts, `build.sh` prints the absolute path of that
+invocation's private CID file under `firmware/build/container-runs/` to stderr.
+Retain that exact handle for the invocation you started, not the newest file or
+all files in the worktree. It is usable only after Docker has written the full
+container ID; host-side widget, fixture and AOT preparation happens before this
+and is not cancelled by the helper. The helper also needs Python 3.
+
+To stop that invocation's container, use this checkout's helper with the quoted
+absolute CID-file path (from another working directory use the absolute path to
+the helper too):
+
+```sh
+firmware/scripts/stop-build.sh "<absolute-cid-file-path>"
+```
+
+The helper accepts only a local run's CID file and inspects that one full ID,
+checking its firmware-build purpose and physical-checkout ownership labels,
+before `docker stop` with a 10-second grace period. A missing or not-yet-written
+CID file, an already exited container, a failed ownership check or any other
+failure is no reason to widen the target: leave it alone and report the blocker.
+Completed `--rm` builds can leave stale handles; they do not authorize any other
+target. Stopping is cancellation, **not a passing build check**.
+
+The Docker host is shared: never use host-wide `docker kill`, `docker stop`,
+`docker rm` or Docker prune operations, or feed an unscoped `docker ps` listing
+into a destructive command. Mutate only explicit containers you started whose
+ownership you have established; firmware build cancellation uses the checked
+helper, never a worktree-wide selection. Do not stop another chain's build,
+database, compose project or HIL/board-tool container. There is no host-wide
+fallback when ownership or cancellation fails.
+
 ## Board and panel configuration
 
 `components/board/include/board.h` selects the one board definition through the Kconfig choice `PANELATOR_BOARD`. `boards/devkit_carrier_a1.h` holds all fourteen HUB75 pins and the console UART pins of the ESP32-S3-N16R8 in carriers A1 and A2 (the board ID remains `devkit_carrier_a1`). Before panel initialization the shared profile waits 500 ms for A2's U5 to release the translators. This does not detect later brownouts. **For A2 USB flashing: switch the panel supply off, unplug J4, use only one USB port, then remove USB before reconnecting J4.** See the [power rules](../hardware/carrier/electrical-review.md). Its HUB75 pins are checked against `hardware/README.md`. GPIO48 (B) also drives the devkit RGB LED: do not use that LED. GPIO45 (A) is a strapping pin: configure no pull and drive it only after boot.

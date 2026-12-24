@@ -4,8 +4,8 @@
 # because a linked worktree's git directory lies outside the mount; where the host cannot tell, CMake asks git.
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-root="$(cd "$here/.." && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+root="$(cd "$here/.." && pwd -P)"
 image="$(tr -d '[:space:]' <"$here/idf-image.txt")"
 
 mode="${PANELATOR_WASM_MODE:-interp}"
@@ -128,7 +128,20 @@ elif [ -e "$root/.git" ] && head="$(git -C "$root" rev-parse --verify HEAD 2>/de
   git -C "$root" diff --quiet HEAD -- 2>/dev/null || env_args+=(-e PANELATOR_COMMIT_DIRTY=1)
 fi
 
+# Each invocation retains its own handle, even after this shell becomes Docker.
+# Refuse redirected build/tree ancestors: the handle must stay in this checkout.
+runs="$root/firmware/build/container-runs"
+mkdir -p "$runs"
+if [ "$(cd "$runs" && pwd -P)" != "$runs" ]; then
+  echo "build.sh: container-runs must be physically inside this checkout: $runs" >&2
+  exit 1
+fi
+run_dir="$(mktemp -d "$runs/run.XXXXXXXXXX")"
+cid_file="$run_dir/container.cid"
+
 # Reconfigure every time so a different PANELATOR_COMMIT always reaches the image.
 # The component manager writes under /opt/esp, which only root owns: give it a scratch directory.
-exec docker run --rm --user "$(id -u):$(id -g)" --tmpfs /opt/esp/root_managed_components:rw,mode=1777 "${env_args[@]}" -v "$root:/work" -w /work/firmware "$image" \
+echo "build.sh: this invocation's CID file: $cid_file (usable only after Docker has written the ID)" >&2
+exec docker run --rm --user "$(id -u):$(id -g)" \
+  --cidfile "$cid_file" --label panelator.firmware-build=1 --label "panelator.worktree=$root" --tmpfs /opt/esp/root_managed_components:rw,mode=1777 "${env_args[@]}" -v "$root:/work" -w /work/firmware "$image" \
   idf.py reconfigure build
