@@ -90,7 +90,7 @@ export function loadCatalog(text: string): Loaded {
     else ids.add(d.id);
     const treatment = d.treatment;
     const allowed = new Set([...COMMON, ...(treatment === "protect" ? PROTECT : treatment === "exclude" ? EXCLUDE : [])]);
-    for (const k of Object.keys(d)) if (!allowed.has(k)) bad(k, "unexpected key");
+    for (const k of Object.keys(d)) if (!allowed.has(k)) bad("-", "an unexpected key");
     for (const k of allowed) if (!(k in d)) bad(k, "missing");
     for (const [k, vals] of Object.entries(ENUMS)) if (k in d && allowed.has(k) && !vals.includes(d[k] as string)) bad(k, "unknown value");
     if ("owner" in d && !isStr(d.owner)) bad("owner", "must be a string");

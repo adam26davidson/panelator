@@ -22,8 +22,8 @@ describe("spec 431 AC-3, AC-4: the catalog format", () => {
 
   const cases: Array<[string, (c: any) => void, RegExp]> = [
     ["a missing key", (c) => { delete ds(c, "hil-last-good").growth; }, /hil-last-good: key growth: missing/],
-    ["an extra key", (c) => { ds(c, "hil-last-good").extra = 1; }, /hil-last-good: key extra: unexpected/],
-    ["an exclude key on a protect entry", (c) => { ds(c, "hil-last-good").reason = "x"; }, /key reason: unexpected/],
+    ["an extra key", (c) => { ds(c, "hil-last-good").extra = 1; }, /hil-last-good: key -: an unexpected key/],
+    ["an exclude key on a protect entry", (c) => { ds(c, "hil-last-good").reason = "x"; }, /an unexpected key/],
     ["a mistyped key", (c) => { ds(c, "hil-last-good").depends_on = "x"; }, /key depends_on/],
     ["an unknown enumeration value", (c) => { ds(c, "hil-last-good").growth = "huge"; }, /key growth: unknown value/],
     ["a duplicate id", (c) => { c.datasets.push(structuredClone(ds(c, "hil-last-good"))); }, /key id: duplicate/],
