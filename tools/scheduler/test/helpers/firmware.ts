@@ -4,7 +4,7 @@ import { pageLink, type Route } from "./mock-github.ts";
 /** The fixture workflow whose presence on a head is what AC-3 looks for. */
 export const HIL_WORKFLOW = ".github/workflows/hil.yml";
 
-const body = (r: HilCheckRun) => ({ id: r.id, name: "hil", status: r.status, conclusion: r.conclusion, completed_at: r.completed_at, html_url: r.html_url, output: { text: r.output_text } });
+const body = (r: HilCheckRun) => ({ id: r.id, name: "hil", status: r.status, conclusion: r.conclusion, completed_at: r.completed_at, html_url: r.html_url, details_url: r.details_url ?? null, started_at: r.started_at ?? null, output: { text: r.output_text } });
 
 /** The HIL check runs of a commit (read by name) and the workflow re-run; `runs` is read at each call. Put these before the generic check-runs route. */
 export function hilRoutes(runs: (sha: string) => HilCheckRun[], workflowRuns: () => WorkflowRun[] = () => []): Route[] {
