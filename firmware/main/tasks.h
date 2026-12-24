@@ -47,6 +47,7 @@ static const task_spec_t k_tasks[TASK_COUNT] = {
     [TASK_RELAY] = {.name = "relay", .core = NET_CORE, .priority = 3, .stack_bytes = 12288},
     /* The portal's DNS server and the reset button's reader (spec 235 AC-16, AC-13): both on the networking core. */
     [TASK_DNS] = {.name = "dns", .core = NET_CORE, .priority = 2, .stack_bytes = 4096},
+    /* The factory reset's wipe runs on this stack: it keeps its line buffers small (spec 438), and the stack stays 4096. */
     [TASK_BUTTON] = {.name = "button", .core = NET_CORE, .priority = 2, .stack_bytes = 4096},
 #if CONFIG_PANELATOR_FRAME_DUMP
     /* The frame dump's console reader, in a test image only (spec 246 AC-3). Its stack is in PSRAM: with it in internal
