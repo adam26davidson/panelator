@@ -263,7 +263,8 @@ Given inputs built to be large (ten thousand observations, a thousand
 actions, a thousand unknown keys in each mapping, strings of a megabyte), the
 serialised summary is at most `MAX_SUMMARY_BYTES` (8192) bytes of UTF-8.
 
-AC-15. **Reading a summary, and the version rule.** Given any value, when
+AC-15. Amended by [427-hardware-order-register](../427-hardware-order-register/spec.md) AC-13: version 2 of the summary exists beside version 1, made by `summarizeV2` and read by `readSummaryV2`, while `readSummary` stays the reader of version 1 alone.
+**Reading a summary, and the version rule.** Given any value, when
 `readSummary` is called, then it returns `{ ok: true, summary }` only when the
 value has exactly the shape of AC-1 to AC-13 for version 1 (the exact key sets,
 list members, formats, bounds and list lengths, with no extra key at any
@@ -300,7 +301,8 @@ accepts the summary. That test asserts no value of the record, so a dated
 update by the maintainer does not break it; a new word in the record does,
 and its failure message says to extend the list and the version (AC-15).
 
-AC-18. **No access and no effect.** The two source files import nothing but
+AC-18. Amended by [427-hardware-order-register](../427-hardware-order-register/spec.md) AC-17: the package gains a reader and two commands that read a register directory their caller names, outside the repository.
+**No access and no effect.** The two source files import nothing but
 each other, `yaml` and `node:fs`; `node:fs` is imported only by the module
 that holds `loadPublicRecord`, which reads that one file and writes nothing.
 Nothing in the package starts a process, opens a device or a socket, reads an
