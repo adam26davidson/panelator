@@ -566,6 +566,33 @@ async fn unread_uplink_close(registered: bool) {
 }
 
 #[tokio::test]
+async fn closing_peer_interrupts_pending_writer_store_work() {
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+    let store = Arc::new(TestStore {
+        zone_gate: Some(Arc::new(Semaphore::new(0))),
+        ..TestStore::default()
+    });
+    let (relay, addr) = start(store.clone(), closing_config(Duration::from_secs(10))).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    let _ = code_of(&mut ws).await;
+    assert!(relay.notify_timezone(&client.public));
+    timeout(Duration::from_secs(3), store.zone_entered.notified())
+        .await
+        .unwrap();
+    ws.send(Message::Close(Some(CloseFrame {
+        code: CloseCode::Normal,
+        reason: "".into(),
+    })))
+    .await
+    .unwrap();
+    assert_eq!(closing_frame(&mut ws).await, Some(1000));
+    clean_end(&mut ws).await;
+    assert!(!relay.is_connected(&client.public));
+    slot_recovered(addr).await;
+}
+
+#[tokio::test]
 async fn closing_local_drains_unread_uplink_before_hello() {
     unread_uplink_close(false).await;
 }
@@ -601,7 +628,7 @@ async fn closing_oversize_holds_socket_when_reading_cannot_continue() {
     let began = tokio::time::Instant::now();
     // Keep writing alongside reading: an oversized frame need not fit the kernel buffer.
     let write = async {
-        let _ = sink.send(Message::Binary(vec![0; 131072].into())).await;
+        let _ = sink.send(Message::Binary(vec![0; 131_072].into())).await;
     };
     let read = async {
         let frame = timeout(Duration::from_secs(2), stream.next())

@@ -246,7 +246,8 @@ impl Push {
 enum Ctl {
     Ping,
     Send(Bytes),
-    Close(u16),
+    /// Return the sink after all preceding control frames, without writing the close yet.
+    Finish,
 }
 
 struct Entry {
@@ -711,7 +712,7 @@ async fn wait_for_close(socket: &mut WebSocket, mut readable: bool, wait: Durati
 }
 
 /// Both unsplit and reunited sockets finish here. The caller starts the grace at the decision,
-/// not after handing over the writer (or sending a preceding factory_reset).
+/// not after handing over the writer (or sending a preceding `factory_reset`).
 async fn finish_close(mut socket: WebSocket, end: End, cfg: RelayConfig, deadline: Instant) {
     match end {
         End::Peer => {
@@ -870,6 +871,13 @@ struct Writer {
     /// hourly `time` carries it, so every place that reads the zone, between two chunks of an
     /// asset included, writes it here (spec 233 AC-10).
     zone: Zone,
+    /// Reached the ordered close boundary, rather than returning after a failed write.
+    at_close_boundary: bool,
+}
+
+struct WriterExit {
+    sink: SplitSink<WebSocket, Message>,
+    at_close_boundary: bool,
 }
 
 /// How a delivery of an applied screen ended.
@@ -1175,8 +1183,8 @@ impl Writer {
                         return Some(Step::Gone);
                     }
                 }
-                Ok(Ctl::Close(code)) => {
-                    let _ = self.sink.send(close_message(code)).await;
+                Ok(Ctl::Finish) => {
+                    self.at_close_boundary = true;
                     return Some(Step::Gone);
                 }
                 Err(mpsc::error::TryRecvError::Disconnected) => return Some(Step::Gone),
@@ -1225,7 +1233,26 @@ impl Writer {
         self.sink.send(Message::Binary(frame)).await.is_ok()
     }
 
-    async fn run(mut self, first: Bytes, initial: Option<Applied>) {
+    async fn run(
+        mut self,
+        first: Bytes,
+        initial: Option<Applied>,
+        interrupt: Arc<Notify>,
+    ) -> WriterExit {
+        tokio::select! {
+            biased;
+            // A peer close must interrupt even pending store/asset work. Reuniting drops any
+            // pending SplitSink application frame; the library's queued close reply is retained.
+            () = interrupt.notified() => {}
+            () = self.run_inner(first, initial) => {}
+        }
+        WriterExit {
+            sink: self.sink,
+            at_close_boundary: self.at_close_boundary,
+        }
+    }
+
+    async fn run_inner(&mut self, first: Bytes, initial: Option<Applied>) {
         if self.sink.send(Message::Binary(first)).await.is_err() {
             return;
         }
@@ -1264,8 +1291,8 @@ impl Writer {
                     Some(Ctl::Send(frame)) => {
                         if self.sink.send(Message::Binary(frame)).await.is_err() { return }
                     }
-                    Some(Ctl::Close(code)) => {
-                        let _ = self.sink.send(close_message(code)).await;
+                    Some(Ctl::Finish) => {
+                        self.at_close_boundary = true;
                         return;
                     }
                     None => return,
@@ -1515,7 +1542,8 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         hello.panel.width,
         hello.panel.height
     );
-    let (sink, stream) = socket.split();
+    let (sink, mut stream) = socket.split();
+    let interrupt = Arc::new(Notify::new());
     let writer = tokio::spawn(
         Writer {
             relay: relay.clone(),
@@ -1530,17 +1558,18 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             store_failed: store_failed.clone(),
             assets: assets.clone(),
             zone,
+            at_close_boundary: false,
         }
-        .run(first_frame, initial),
+        .run(first_frame, initial, interrupt.clone()),
     );
-    let code = read_loop(
+    let end = read_loop(
         &relay,
         &Sender {
             key: &key,
             id,
             board: &board,
         },
-        stream,
+        &mut stream,
         &ctl_tx,
         &Signals {
             replaced: &replaced,
@@ -1551,6 +1580,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         &mut stop,
     )
     .await;
+    let deadline = Instant::now() + cfg.close_grace;
     {
         let mut boards = relay.boards();
         if boards.connected.get(&key).is_some_and(|e| e.id == id)
@@ -1560,7 +1590,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             boards.codes.remove(&code);
         }
     }
-    finish(writer, ctl_tx, code, cfg.close_grace).await;
+    finish(writer, stream, ctl_tx, &interrupt, end, cfg, deadline).await;
     tracing::info!(board = %board, "board disconnected");
 }
 
@@ -1576,18 +1606,39 @@ async fn send_reset(relay: &Relay, key: &BoardKey, mut socket: WebSocket, cfg: R
 }
 
 async fn finish(
-    mut writer: JoinHandle<()>,
+    mut writer: JoinHandle<WriterExit>,
+    stream: SplitStream<WebSocket>,
     ctl_tx: mpsc::Sender<Ctl>,
-    code: Option<u16>,
-    grace: Duration,
+    interrupt: &Notify,
+    end: End,
+    cfg: RelayConfig,
+    deadline: Instant,
 ) {
-    if let Some(code) = code {
-        // The writer may be stuck on a peer that stopped reading; the grace bounds the wait.
-        let _ = timeout(grace, ctl_tx.send(Ctl::Close(code))).await;
+    match end {
+        End::Local { .. } => {
+            // One grace span covers queuing, the ordered writer handoff and the close write.
+            let _ = timeout_at(deadline, ctl_tx.send(Ctl::Finish)).await;
+        }
+        End::Peer | End::Lost => interrupt.notify_one(),
     }
     drop(ctl_tx);
-    if timeout(grace, &mut writer).await.is_err() {
-        writer.abort();
+    let exit = match timeout_at(deadline, &mut writer).await {
+        Ok(Ok(exit)) => exit,
+        Ok(Err(_)) => return,
+        Err(_) => {
+            writer.abort();
+            // Do not detach a task still holding the sink and hence a connection slot.
+            let _ = writer.await;
+            return;
+        }
+    };
+    if matches!(end, End::Local { .. }) && !exit.at_close_boundary {
+        return;
+    }
+    if let Ok(socket) = exit.sink.reunite(stream) {
+        // Also flush on Peer after a writer failed: a write refused because Close was read
+        // must not lose the library's queued reply.
+        finish_close(socket, end, cfg, deadline).await;
     }
 }
 
@@ -1634,15 +1685,15 @@ struct Sender<'a> {
     board: &'a str,
 }
 
-/// Reads until the connection ends; returns the close status to send, if any.
+/// Reads until application handling ends, retaining the read half for the closing handshake.
 async fn read_loop(
     relay: &Relay,
     from: &Sender<'_>,
-    mut stream: SplitStream<WebSocket>,
+    stream: &mut SplitStream<WebSocket>,
     ctl: &mpsc::Sender<Ctl>,
     signals: &Signals<'_>,
     stop: &mut watch::Receiver<bool>,
-) -> Option<u16> {
+) -> End {
     let cfg = relay.inner.cfg;
     let mut ping = interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
     let mut idle = Instant::now() + cfg.idle_timeout;
@@ -1651,9 +1702,10 @@ async fn read_loop(
             msg = stream.next() => {
                 idle = Instant::now() + cfg.idle_timeout;
                 match msg {
-                    None | Some(Ok(Message::Close(_))) => return None,
-                    Some(Err(e)) => return read_error_status(&e),
-                    Some(Ok(Message::Text(_))) => return Some(1003),
+                    None => return End::Lost,
+                    Some(Ok(Message::Close(_))) => return End::Peer,
+                    Some(Err(e)) => return End::read_error(&e),
+                    Some(Ok(Message::Text(_))) => return End::local(1003),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Binary(b))) => {
                         // A second hello or auth, or any failure but an unknown type, ends the
@@ -1673,17 +1725,17 @@ async fn read_loop(
                                     "ignored a frame of the unknown type {kind:?}"
                                 );
                             }
-                            _ => return Some(1007),
+                            _ => return End::local(1007),
                         }
                     }
                 }
             }
             _ = ping.tick() => { let _ = ctl.try_send(Ctl::Ping); }
-            () = sleep_until(idle) => return Some(1000),
-            () = signals.replaced.notified() => return Some(CLOSE_REPLACED),
-            () = signals.released.notified() => return Some(1000),
-            () = signals.store_failed.notified() => return Some(1011),
-            _ = stop.wait_for(|s| *s) => return Some(1001),
+            () = sleep_until(idle) => return End::local(1000),
+            () = signals.replaced.notified() => return End::local(CLOSE_REPLACED),
+            () = signals.released.notified() => return End::local(1000),
+            () = signals.store_failed.notified() => return End::local(1011),
+            _ = stop.wait_for(|s| *s) => return End::local(1001),
         }
     }
 }
