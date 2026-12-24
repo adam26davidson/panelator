@@ -1,6 +1,10 @@
 # 439. A chain the scheduler updated from main holds the next merge
 
 Status: written 2026-12-24 for issue #1774 (plan #1773). Marks
+[001-scheduler-core](../001-scheduler-core/spec.md) AC-15 and
+[023-waiting-claim-is-not-stalled](../023-waiting-claim-is-not-stalled/spec.md)
+AC-5 (a wait at `merge` under this spec does not count toward
+`liveness_hours`, AC-7). Marks
 [403-verified-head-contains-main](../403-verified-head-contains-main/spec.md)
 section 1's paragraph on cost, AC-1, AC-2 and AC-11 (an update takes a hold,
 other chains wait, and the exclusion covers the order check),
@@ -155,8 +159,9 @@ At most one claim holds at a time, by (d).
   not a draft, with GitHub's head equal to H and `mergeable` not `false`,
   when X's merge step runs and another claim holds the next merge, then the
   step makes no fetch for spec 403 AC-1, no comparison, no update and no
-  merge request, launches no agent, and gives the machine no event: X stays
-  in `merge` with its state unchanged, takes no running slot (spec 346), and
+  merge request, launches no agent, and gives the machine no event except
+  the recording of `mergeQueued` that AC-3 asks for: X stays in `merge` with
+  its state unchanged but for that field, takes no running slot (spec 346), and
   gets a step on each later tick. The log has `{ kind: "merge-order", issue,
   pr, head, result: "hold-wait", behind, behind_pr, behind_head }`, naming
   the holder's issue, pull request and head, once for each holder head a
@@ -170,7 +175,9 @@ At most one claim holds at a time, by (d).
 - **AC-3. With no hold, a merge that needs no update goes at once, and the
   chain approved first updates next.** The chain state carries `mergeQueued`,
   `{ pr, at }`: the time of the chain's first merge step for P. It is set
-  when a merge step runs and the state has none for P, is kept through every
+  when any merge step for P runs, one that waits under AC-2 as much as any
+  other, and the state has none for P (a chain that reaches `merge` during a
+  hold is so ordered by its first step, not by its place in listing order), is kept through every
   later update, fix and review of P, and is replaced when the chain works on
   another pull request. Given X's merge step as in AC-2, when no other claim
   holds the next merge, then the step makes spec 403 AC-1's fetch and
@@ -314,11 +321,15 @@ repository pairs and on the pure machine:
   a conflict leave no hold (AC-1).
 - Two chains in the merge stage, `main` ahead of both. The one approved first
   updates and holds. The other's step then sends no merge request, makes no
-  fetch and no push, gives no event, leaves its claim's state as it was and
+  fetch and no push, gives no event, leaves its claim's state as it was but for `mergeQueued`, and
   logs `hold-wait` once over several steps. After the holder's checks and
   reviews it merges without a second update; the other chain then updates
   once, holds and merges. The event store ends with one `merge.main_update`
   for each pull request (AC-1, AC-2, AC-9).
+- Chains A and B reach `merge` in that order while X holds, B listed before
+  A, so each has a `mergeQueued` from its waiting step. When X merges and
+  both need an update, A updates and holds and B waits with `queue-wait`,
+  whatever the listing order (AC-2, AC-3).
 - The same with a waiting pull request that is documentation only and whose
   head spec 403 AC-3 would merge without an update: it waits while the hold
   is in force and merges on its first step after the holder merged, with
