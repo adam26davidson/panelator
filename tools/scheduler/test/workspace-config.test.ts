@@ -340,6 +340,17 @@ describe("a documentation-only diff runs the documentation checks (spec 167)", (
     expect(agents).toContain("run `pnpm test` from the repo root before claiming any task done");
   });
 
+  it("names in AGENTS.md the tests that test:docs runs (spec 418 AC-2)", () => {
+    const script = scripts["test:docs"] ?? "";
+    expect(script.startsWith(PREFIX), script).toBe(true);
+    const names = script
+      .slice(PREFIX.length)
+      .split(" ")
+      .map((file) => (file.split("/").pop() ?? file).replace(/\.test\.ts$/, ""));
+    const joined = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? "");
+    expect(read("AGENTS.md").replace(/\s+/g, " ")).toContain(`it runs the ${joined} tests, which read those files.`);
+  });
+
   it("points the fix and implement prompts to the rule", () => {
     for (const path of ["agents/stages/fix.md", "agents/stages/implement.md"]) {
       expect(read(path), path).toContain(
