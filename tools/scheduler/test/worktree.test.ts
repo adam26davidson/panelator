@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { linkProfileSkills } from "../src/runner/skills.ts";
 import { checkoutBranch, commitsPatch, deleteLocalBranch, onlyRebased, diffFilesAgainstBase, discardUncommitted, ensureWorktree, keptOn, rebaseOntoMain, removeWorktree, resetToBase, resolveChildrenAppends, syncToRemote, uncommittedPatch } from "../src/runner/worktree.ts";
 import { git, repoPair } from "./helpers/repo-pair.ts";
+import { PROBE } from "./helpers/probe-file.ts";
 
 describe("worktrees (AC-16)", () => {
   it("creates a worktree on branch issue-N and reuses it", async () => {
@@ -51,7 +52,7 @@ describe("worktrees (AC-16)", () => {
     writeFileSync(join(w.path, "e.txt"), "e\n");
     expect((await diffFilesAgainstBase(w.path)).sort()).toEqual(["d.txt", "e.txt"]);
     const patch = await uncommittedPatch(w.path);
-    expect(patch).toContain("e.txt");
+    expect(patch.includes("e.txt")).toBe(true);
     expect(git(w.path, "status", "--porcelain").trim()).toBe("?? e.txt");
   });
   it("builds a patch that git apply accepts with a binary file among the changes", async () => {
@@ -95,8 +96,8 @@ describe("worktrees (AC-16)", () => {
     expect(await diffFilesAgainstBase(w.path)).toEqual(['café.txt', 'q"uote.txt', "sp ace.txt"].sort());
     const before = git(w.path, "status", "--porcelain", "-z");
     const patch = await uncommittedPatch(w.path);
-    expect(patch).toContain("café.txt");
-    expect(patch).toContain("sp ace.txt");
+    expect(patch.includes("café.txt")).toBe(true);
+    expect(patch.includes("sp ace.txt")).toBe(true);
     expect(git(w.path, "status", "--porcelain", "-z")).toBe(before);
   });
   it("rethrows a non-conflict rebase failure and leaves the tree untouched", async () => {
@@ -222,17 +223,17 @@ describe("resetToBase (C1)", () => {
 });
 
 describe("commitsPatch (spec 005)", () => {
-  it("returns a patch of the commits past the base that git am applies onto it, and an empty string when there are none", async () => {
+  it("returns a patch of the commits past the base that git am applies onto it, and an empty Buffer when there are none", async () => {
     const { repo, worktrees, root } = repoPair();
     const w = await ensureWorktree(repo, worktrees, 7);
-    expect(await commitsPatch(w.path, "origin/main")).toBe("");
+    expect((await commitsPatch(w.path, "origin/main")).length).toBe(0);
     writeFileSync(join(w.path, "k.txt"), "kept\n");
     git(w.path, "add", "k.txt");
     git(w.path, "commit", "-q", "-m", "keep me");
     const patch = await commitsPatch(w.path, "origin/main");
-    expect(patch.startsWith("From ")).toBe(true);
-    expect(patch).toContain("keep me");
-    expect(patch).toContain("k.txt");
+    expect(patch.subarray(0, 5).toString()).toBe("From ");
+    expect(patch.includes("keep me")).toBe(true);
+    expect(patch.includes("k.txt")).toBe(true);
     const file = join(root, "k.patch");
     writeFileSync(file, patch);
     git(repo, "am", file);
@@ -250,9 +251,46 @@ describe("commitsPatch (spec 005)", () => {
     git(w.path, "add", "two.txt");
     git(w.path, "commit", "-q", "-m", "second");
     const patch = await commitsPatch(w.path, "origin/main", first);
-    expect(patch).toContain("one.txt");
-    expect(patch).not.toContain("two.txt");
-    expect(await commitsPatch(w.path, first, first)).toBe("");
+    expect(patch.includes("one.txt")).toBe(true);
+    expect(patch.includes("two.txt")).toBe(false);
+    expect((await commitsPatch(w.path, first, first)).length).toBe(0);
+  });
+});
+
+describe("patch bytes (spec 415)", () => {
+  it("commitsPatch returns git's bytes, which git am restores (AC-1)", async () => {
+    const { repo, worktrees, root } = repoPair();
+    const w = await ensureWorktree(repo, worktrees, 7);
+    writeFileSync(join(w.path, "probe.dat"), PROBE);
+    git(w.path, "add", "probe.dat");
+    git(w.path, "commit", "-q", "-m", "probe");
+    const patch = await commitsPatch(w.path, "origin/main");
+    expect(Buffer.isBuffer(patch)).toBe(true);
+    expect(patch.includes("GIT binary patch")).toBe(false);
+    const file = join(root, "p.patch");
+    writeFileSync(file, patch);
+    git(repo, "am", file);
+    expect(readFileSync(join(repo, "probe.dat")).equals(PROBE)).toBe(true);
+  });
+  it("uncommittedPatch returns git's bytes, which git apply restores (AC-2)", async () => {
+    const { repo, worktrees, root } = repoPair();
+    writeFileSync(join(repo, "tracked.dat"), PROBE);
+    git(repo, "add", "tracked.dat");
+    git(repo, "commit", "-q", "-m", "tracked");
+    git(repo, "push", "-q", "origin", "main");
+    const w1 = await ensureWorktree(repo, worktrees, 7);
+    const w2 = await ensureWorktree(repo, worktrees, 8);
+    const changed = Buffer.from(PROBE);
+    changed[6] = 0xfd;
+    writeFileSync(join(w1.path, "tracked.dat"), changed);
+    writeFileSync(join(w1.path, "new.dat"), PROBE);
+    const patch = await uncommittedPatch(w1.path);
+    expect(Buffer.isBuffer(patch)).toBe(true);
+    const file = join(root, "u.patch");
+    writeFileSync(file, patch);
+    git(w2.path, "apply", file);
+    expect(readFileSync(join(w2.path, "tracked.dat")).equals(changed)).toBe(true);
+    expect(readFileSync(join(w2.path, "new.dat")).equals(PROBE)).toBe(true);
   });
 });
 

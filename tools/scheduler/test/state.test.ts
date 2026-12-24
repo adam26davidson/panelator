@@ -257,6 +257,17 @@ describe("savePatch", () => {
     expect(readFileSync(c!, "utf8")).toBe("diff c\n");
     expect(await savePatch(p, 7, "  \n", now)).toBeNull();
   });
+  it("writes bytes unchanged and saves nothing for whitespace-only bytes (spec 415 AC-3)", async () => {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "patches-")));
+    await ensureStateDirs(p);
+    const now = new Date("2026-10-16T12:00:00Z");
+    const probe = Buffer.from([0xa1, 0x63, 0xff, 0xfe, 0x80, 0x0a]);
+    const f = await savePatch(p, 7, probe, now, "commits");
+    expect(basename(f!)).toBe("7-20261016T120000-commits.patch");
+    expect(readFileSync(f!).equals(probe)).toBe(true);
+    expect(await savePatch(p, 7, new Uint8Array(0), now)).toBeNull();
+    expect(await savePatch(p, 7, Buffer.from(" \t\r\n"), now)).toBeNull();
+  });
   it("keeps the alert outbox and the sent map (spec 102)", async () => {
     const p = fresh();
     await ensureStateDirs(p);

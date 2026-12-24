@@ -1,3 +1,4 @@
+import { PROBE } from './helpers/probe-file.ts';
 import { TelegramClient } from '../src/telegram/client.ts';
 import { telegramChannel } from '../src/telegram/channel.ts';
 import { fakeTelegram } from './helpers/fake-telegram.ts';
@@ -43,6 +44,13 @@ describe('Telegram pause and conversation protection',()=>{
   const paused={...claim.state,stage:'paused' as const,question:q,askingStage:'plan' as const,resumeSession:{harness:'fake' as const,model:'m',session_id:'s',worktree:claim.worktree}};
   claim.state=transition(paused,{type:'answered',answer:'second',questionId:1}).state;
   const r=await step(deps,claim);expect(r.claim.state.conversation?.retried).toBe(true);expect(r.claim.state.rescues).toBe(0);expect(readFileSync(join(claim.worktree,'a.txt'),'utf8')).toBe('kept\n');expect(readFileSync(join(claim.worktree,'untracked.txt'),'utf8')).toBe('kept untracked\n');
+ },30000);
+  it('restores an untracked file of non-UTF-8 bytes that a conversation turn found there (spec 415 AC-6)',async()=>{
+  const {deps,claim}=await setup(()=>({plan:[(run:StageRun)=>{writeFileSync(join(run.worktree,'a.txt'),'forbidden\n');return {conversation:'settled',decision:'second'};}]}));
+  writeFileSync(join(claim.worktree,'a.txt'),'kept\n');writeFileSync(join(claim.worktree,'probe.dat'),PROBE);
+  const paused={...claim.state,stage:'paused' as const,question:q,askingStage:'plan' as const,resumeSession:{harness:'fake' as const,model:'m',session_id:'s',worktree:claim.worktree}};
+  claim.state=transition(paused,{type:'answered',answer:'second',questionId:1}).state;
+  const r=await step(deps,claim);expect(r.claim.state.conversation?.retried).toBe(true);expect(readFileSync(join(claim.worktree,'a.txt'),'utf8')).toBe('kept\n');expect(readFileSync(join(claim.worktree,'probe.dat')).equals(PROBE)).toBe(true);
  },30000);
 });
 describe("driver: final review cycle 2", () => {
@@ -3172,6 +3180,30 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
     expect(saved).toHaveLength(1);
     expect(readFileSync(join(t.paths.patches, saved[0]), "utf8")).toContain("other.txt");
     expect(logs).toContainEqual(expect.objectContaining({ kind: "held-work-restored", source: "local", head: held, patch: join(t.paths.patches, saved[0]) }));
+  }, 60_000);
+
+  it("saves the held-diverged patch with the bytes git wrote (spec 415 AC-5)", async () => {
+    let held = "";
+    let origin = "";
+    let root = "";
+    const t = await setup(() => ({ implement: [] }), (sha) => ghRoutes(sha), (p, wt) => {
+      origin = p.origin;
+      root = p.root;
+      held = commitIn(wt, { "work.txt": "w\n" });
+      git(wt, "reset", "-q", "--hard", "origin/main");
+      writeFileSync(join(wt, "probe.dat"), PROBE);
+      git(wt, "add", "probe.dat");
+      git(wt, "commit", "-q", "-m", "probe");
+    });
+    const c = at(t.claim, { stage: "implement", plan: plan as never, heldWork: [{ branch: "issue-7", head: held }] });
+    await writeClaim(t.paths, c);
+    await step(t.deps, c);
+    const saved = readdirSync(t.paths.patches).filter((f) => f.includes("held-diverged"));
+    expect(saved).toHaveLength(1);
+    const clone = join(root, "diverged-clone");
+    git(root, "clone", "-q", origin, clone);
+    git(clone, "am", join(t.paths.patches, saved[0]));
+    expect(readFileSync(join(clone, "probe.dat")).equals(PROBE)).toBe(true);
   }, 60_000);
 
   it("with a PR bound, keeps an unpushed held commit on the remote head and does not rebase it away (AC-2)", async () => {
