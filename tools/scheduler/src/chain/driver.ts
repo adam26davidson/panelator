@@ -92,7 +92,7 @@ export async function applyRequestAnswer(deps: Pick<DriverDeps, "cfg" | "paths" 
     const party = String(request.party);
     const channel = String(request.channel);
     await approveParty(deps.paths, { party, channel, approved_at: deps.now().toISOString(), question_comment_id: rec.question_comment_id, issue: rec.issue });
-    return { answer: approvedAnswer(party, channel, deps.cfg.repo), outcome: "approved" };
+    return { answer: withReply(approvedAnswer(party, channel, deps.cfg.repo), answer), outcome: "approved" };
   }
   if (act.action === "run_check") {
     const name = String(request.name);
