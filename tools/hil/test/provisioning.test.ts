@@ -190,6 +190,13 @@ describe("the six provisioning tests (spec 235 AC-20)", () => {
     expect((await run(edit(/portal state=up/, null, 1))).outcomes["reset-button"]).toMatchObject(failing("no portal state=up line after the long hold"));
   });
 
+  it("reset-button holds the wipe's stack margin (spec 438 AC-4)", async () => {
+    const withStack = (to: string | null) => edit(/reset source=button/, to === null ? "panelator reset source=button nvs=ok storage=ok" : `panelator reset source=button nvs=ok storage=ok stack_min=${to}`);
+    for (const ok of ["1536", "1024"]) expect((await run(withStack(ok))).outcomes["reset-button"]!.status).toBe("pass");
+    expect((await run(withStack("1023"))).outcomes["reset-button"]).toMatchObject(failing("the wipe left stack_min=1023 bytes of the button task's stack, under 1024"));
+    expect((await run(withStack(null))).outcomes["reset-button"]).toMatchObject(failing("the wipe left stack_min=none bytes of the button task's stack, under 1024"));
+  });
+
   it("reset-button fails when the run cannot hold BOOT", async () => {
     expect((await run(boot(), { noHold: true })).outcomes["reset-button"]).toMatchObject(failing("cannot hold the BOOT button"));
   });
@@ -267,7 +274,10 @@ describe("the provisioning lines (spec 235 AC-14)", () => {
     expect(parseButton("panelator button state=held")).toEqual({ state: "held" });
     expect(parseButton("panelator button state=released held_ms=3010")).toEqual({ state: "released", held_ms: 3010 });
     expect(parseButton("panelator button state=released")).toBeNull();
-    expect(parseReset("panelator reset source=button nvs=ok storage=none")).toEqual({ source: "button", nvs: "ok", storage: "none" });
+    expect(parseReset("panelator reset source=button nvs=ok storage=none")).toEqual({ source: "button", nvs: "ok", storage: "none", stack_min: null });
+    expect(parseReset("panelator reset source=relay nvs=ok storage=ok stack_min=1536")).toEqual({ source: "relay", nvs: "ok", storage: "ok", stack_min: 1536 });
+    expect(parseReset("panelator reset source=relay nvs=ok storage=ok stack_min=x")).toBeNull();
+    expect(parseReset("panelator reset source=relay nvs=ok storage=ok stack_min=12x")).toBeNull();
     expect(parseReset("panelator reset source=other nvs=ok storage=ok")).toBeNull();
   });
 

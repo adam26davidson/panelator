@@ -188,7 +188,7 @@ describe("provision-claim-push (spec 309 AC-6)", () => {
 
   it("keeps the lines of the hold and the boot in a passing result, which the console's cut cannot take", async () => {
     const { message } = await scenario();
-    expect(message).toMatch(/^step hold: panelator button state=held.* \| panelator reset source=button nvs=ok storage=ok$/m);
+    expect(message).toMatch(/^step hold: panelator button state=held.* \| panelator reset source=button nvs=ok storage=ok stack_min=1536$/m);
     expect(message).toMatch(/^step boot: .*panelator boot .*identity state=created.*portal state=up/m);
   });
 
