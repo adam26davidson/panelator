@@ -114,11 +114,7 @@ retiring a manual timer; never silently disable a maintainer's reminder.
 ## Children
 
 - `specs/425-hardware-evidence-summary/spec.md` (issue #1195; sections 1, 2 and 4: the typed, versioned, allowlisted summary of reported wiring, host observations, prototype gates, action categories and unit counts, its per-source freshness rules and the reader of the public Phase 1 record)
-- planned: hardware-rig-context
-  title: Supply dated rig evidence to pipeline stages without opening the serial port
-  brief: Section 2. Reuse the read-only HIL probe on the trusted rig host. Carry only the bounded summary into relevant stages, including shell-less planning, review and question checking. Distinguish the host from cloud runners. Test the USB-only QR regression, disconnected and multiple candidates, stale evidence, and later explicit wiring changes. Do not reset, flash, inspect frames or change HIL verdicts.
-  after: specs/425-hardware-evidence-summary/spec.md
-  class: class:tooling
+- `specs/426-hardware-rig-context/spec.md` (issue #1196; section 2: a trusted reader on the scheduler's host reuses the read-only HIL probe, labels the host as rig host or cloud runner, keeps a short observation history and renders the bounded summary into one paragraph that every relevant stage's prompt carries, the shell-less plan, review and question check included; it resets, flashes and gates nothing)
 - planned: hardware-order-register
   title: Read private prototype history locally and publish only sanitized engineering state
   brief: Sections 3 and 4. Specify a backward-compatible private register and a trusted read-only projection into the shared summary. Model replacement attempts, package identity, independent fabrication and assembly states, actions, receipts and unavailable evidence. Document a private backup and restore drill. Test synthetic histories, missing access and canary redaction, including errors. No real order data, credentials, cloud sync or supplier access.
@@ -132,7 +128,7 @@ retiring a manual timer; never silently disable a maintainer's reminder.
 - planned: hardware-delivery-console
   title: Show hardware evidence, pending actions and acceptance history in the delivery console
   brief: Sections 1–5. Use the existing authenticated delivery console and its design and visual review stages. Show reported wiring beside timestamped rig observations, HIL limits, prototype stage, separate job states, action owner, due status, gates and bounded history. Render missing producers without false success. Exercise USB-only, offline, conflicting and replacement cases, snapshot size limits and privacy with fixtures. No procurement controls.
-  after: hardware-rig-context, hardware-action-reminders
+  after: specs/426-hardware-rig-context/spec.md, hardware-action-reminders
   class: class:tooling
 - planned: hardware-supplier-reconciliation
   title: Compare offline supplier exports with the exact submitted package and final assembly requirements
