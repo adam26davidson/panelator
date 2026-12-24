@@ -9,7 +9,9 @@
 // VERSION RULE: any change to the contract (a key, a list member, a bound, a
 // format, a freshness constant) increments `VERSION` in the same pull request,
 // and a reader accepts only the versions it was written for. `readSummary`
-// accepts version 1 only.
+// accepts version 1 only. Version 2 (spec 427) is version 1 plus the `order`
+// section, with `actions` and `units` filled from the private register:
+// `summarizeV2` makes it and `readSummaryV2` accepts version 2 only.
 
 export const SCHEMA = "panelator-hardware-evidence";
 export const VERSION = 1;
@@ -44,6 +46,19 @@ export const CONFLICTS = [
 export const ISSUE_SECTIONS = ["record", "reported_wiring", "host_observation", "prototype", "actions", "units"] as const;
 export const ISSUE_CODES = ["field-missing", "unrecognized-value", "unknown-key", "time-malformed", "time-in-future", "entry-malformed", "truncated"] as const;
 
+export const VERSION_2 = 2;
+export const ORDER_OBSERVATION_FRESH_DAYS = 14;
+export const ASPECTS = ["disposition", "batch-label", "fabrication", "assembly", "shipment"] as const;
+export const DISPOSITIONS = ["submitted", "on-hold", "under-investigation", "cancelled", "completed", "unknown"] as const;
+export const BATCH_LABELS = ["awaiting-review", "in-production", "shipped", "delivered", "cancelled", "unknown"] as const;
+export const JOB_STATES = ["not-ordered", "not-started", "data-preparation", "review", "in-production", "completed", "on-hold", "cancelled", "unknown"] as const;
+export const SHIPMENT_STATES = ["not-shipped", "in-transit", "delivered", "returned", "unknown"] as const;
+export const EVIDENCE_KINDS = ["local_package", "submission_receipt", "selected_bom", "placement_preview", "final_engineering_report"] as const;
+export const EVIDENCE_STATES = ["held", "pending", "unavailable", "unknown"] as const;
+export const PACKAGE_MATCHES = ["matches-record", "differs-from-record", "unknown"] as const;
+export const CONFLICTS_V2 = [...CONFLICTS, "order-package-differs-from-record", "order-gate-passed-without-evidence"] as const;
+export const ISSUE_SECTIONS_V2 = [...ISSUE_SECTIONS, "order"] as const;
+
 type Of<T extends readonly string[]> = T[number];
 export type UnavailableReason = Of<typeof UNAVAILABLE_REASONS>;
 export type Freshness = Of<typeof FRESHNESS>;
@@ -52,6 +67,8 @@ export type IssueSection = Of<typeof ISSUE_SECTIONS>;
 export type IssueCode = Of<typeof ISSUE_CODES>;
 export type GateState = Of<typeof GATE_STATES>;
 export type Tri = boolean | "unknown";
+export type ConflictV2 = Of<typeof CONFLICTS_V2>;
+export type IssueSectionV2 = Of<typeof ISSUE_SECTIONS_V2>;
 
 export type RecordInput =
   | { ok: true; value: unknown }
@@ -63,6 +80,17 @@ export interface SummaryInput {
   host_observations?: unknown;
   actions?: unknown;
   units?: unknown;
+}
+
+export type RegisterInput =
+  | { ok: true; value: unknown }
+  | { ok: false; reason: "source-missing" | "source-unreadable" | "source-malformed" };
+
+export interface SummaryInputV2 {
+  now: Date;
+  record?: RecordInput;
+  host_observations?: unknown;
+  register?: RegisterInput;
 }
 
 export interface Unavailable { status: "unavailable"; reason: UnavailableReason }
@@ -112,6 +140,27 @@ export interface Units {
   installed: number | null;
 }
 export interface Issue { section: IssueSection; code: IssueCode; count: number }
+export interface IssueV2 { section: IssueSectionV2; code: IssueCode; count: number }
+
+export interface CurrentAttempt {
+  disposition: Of<typeof DISPOSITIONS>;
+  batch_label: Of<typeof BATCH_LABELS>;
+  fabrication: Of<typeof JOB_STATES>;
+  assembly: Of<typeof JOB_STATES>;
+  shipment: Of<typeof SHIPMENT_STATES>;
+  replaces_earlier: boolean;
+  package: Of<typeof PACKAGE_MATCHES>;
+  evidence: Record<Of<typeof EVIDENCE_KINDS>, Of<typeof EVIDENCE_STATES>>;
+  age_days: number | null;
+  freshness: Freshness;
+}
+export interface Order {
+  status: "available";
+  revision: string;
+  attempts: number;
+  replaced: number;
+  current: CurrentAttempt | null;
+}
 
 export interface HardwareEvidenceSummary {
   schema: typeof SCHEMA;
@@ -124,6 +173,20 @@ export interface HardwareEvidenceSummary {
   units: Units | Unavailable;
   conflicts: Conflict[];
   issues: Issue[];
+}
+
+export interface HardwareEvidenceSummaryV2 {
+  schema: typeof SCHEMA;
+  version: 2;
+  generated_at: string;
+  reported_wiring: ReportedWiring | Unavailable;
+  host_observation: HostObservation | Unavailable;
+  prototype: Prototype | Unavailable;
+  actions: Actions | Unavailable;
+  units: Units | Unavailable;
+  order: Order | Unavailable;
+  conflicts: ConflictV2[];
+  issues: IssueV2[];
 }
 
 // ---- helpers ----------------------------------------------------------
@@ -175,30 +238,30 @@ function intIn(v: unknown, max: number): v is number {
 
 class Issues {
   private m = new Map<string, number>();
-  add(section: IssueSection, code: IssueCode, n = 1): void {
+  add(section: IssueSectionV2, code: IssueCode, n = 1): void {
     if (n <= 0) return;
-    const k = `${ISSUE_SECTIONS.indexOf(section)}:${ISSUE_CODES.indexOf(code)}`;
+    const k = `${ISSUE_SECTIONS_V2.indexOf(section)}:${ISSUE_CODES.indexOf(code)}`;
     this.m.set(k, (this.m.get(k) ?? 0) + n);
   }
-  list(): Issue[] {
+  list(): IssueV2[] {
     return [...this.m.entries()]
       .map(([k, n]) => {
         const [s, c] = k.split(":").map(Number) as [number, number];
         return { s, c, n };
       })
       .sort((a, b) => a.s - b.s || a.c - b.c)
-      .map(({ s, c, n }) => ({ section: ISSUE_SECTIONS[s]!, code: ISSUE_CODES[c]!, count: Math.min(n, 999) }));
+      .map(({ s, c, n }) => ({ section: ISSUE_SECTIONS_V2[s]!, code: ISSUE_CODES[c]!, count: Math.min(n, 999) }));
   }
 }
 
-function unknownKeys(o: Obj, allowed: readonly string[], section: IssueSection, issues: Issues, skipped: readonly string[] = []): void {
+function unknownKeys(o: Obj, allowed: readonly string[], section: IssueSectionV2, issues: Issues, skipped: readonly string[] = []): void {
   let n = 0;
   for (const k of Object.keys(o)) if (!allowed.includes(k) && !skipped.includes(k)) n++;
   issues.add(section, "unknown-key", n);
 }
 const unavailable = (reason: UnavailableReason): Unavailable => ({ status: "unavailable", reason });
 
-function dayField(o: Obj, key: string, now: number, window: number, section: IssueSection, issues: Issues) {
+function dayField(o: Obj, key: string, now: number, window: number, section: IssueSectionV2, issues: Issues) {
   let text: string | null = null;
   let age: number | null = null;
   if (!has(o, key)) issues.add(section, "field-missing");
@@ -217,7 +280,7 @@ function dayField(o: Obj, key: string, now: number, window: number, section: Iss
   return { text, age, freshness };
 }
 
-function tri(o: Obj, key: string, section: IssueSection, issues: Issues, nullOk: boolean): Tri {
+function tri(o: Obj, key: string, section: IssueSectionV2, issues: Issues, nullOk: boolean): Tri {
   if (!has(o, key)) {
     issues.add(section, "field-missing");
     return "unknown";
@@ -228,7 +291,7 @@ function tri(o: Obj, key: string, section: IssueSection, issues: Issues, nullOk:
   issues.add(section, "unrecognized-value");
   return "unknown";
 }
-function listField<T extends readonly string[]>(o: Obj, key: string, list: T, fallback: T[number], section: IssueSection, issues: Issues): T[number] {
+function listField<T extends readonly string[]>(o: Obj, key: string, list: T, fallback: T[number], section: IssueSectionV2, issues: Issues): T[number] {
   if (!has(o, key)) {
     issues.add(section, "field-missing");
     return fallback;
@@ -242,8 +305,8 @@ function listField<T extends readonly string[]>(o: Obj, key: string, list: T, fa
 
 const RIG_KEYS = ["reported_on", "source", "devkit", "connection", "carrier_attached", "panel_attached"] as const;
 
-function reportedWiring(rig: Obj, now: number, issues: Issues, conflicts: Set<Conflict>): ReportedWiring {
-  const S = "reported_wiring";
+function reportedWiring(rig: Obj, now: number, issues: Issues, conflicts: Set<ConflictV2>): ReportedWiring {
+  const S = "reported_wiring" as const;
   unknownKeys(rig, RIG_KEYS, S, issues);
   const day = dayField(rig, "reported_on", now, WIRING_REPORT_FRESH_DAYS, S, issues);
   const source = listField(rig, "source", ["maintainer", "unknown"] as const, "unknown", S, issues);
@@ -261,7 +324,7 @@ function reportedWiring(rig: Obj, now: number, issues: Issues, conflicts: Set<Co
   };
 }
 
-function hostObservation(list: unknown[], now: number, issues: Issues, conflicts: Set<Conflict>): HostObservation {
+function hostObservation(list: unknown[], now: number, issues: Issues, conflicts: Set<ConflictV2>): HostObservation {
   const S = "host_observation";
   let rejected = 0;
   let other = 0;
@@ -328,7 +391,7 @@ const EVIDENCE_WORDS = new Map<string, GateState>([
   ["preliminary-only", "preliminary"], ["untested", "untested"], ["deferred", "deferred"], ["unavailable", "unavailable"],
 ]);
 
-function prototype(p: Obj, now: number, issues: Issues, conflicts: Set<Conflict>): Prototype {
+function prototype(p: Obj, now: number, issues: Issues, conflicts: Set<ConflictV2>): Prototype {
   const S = "prototype";
   unknownKeys(p, PROTOTYPE_KEYS, S, issues, SKIPPED_PROTOTYPE_KEYS);
   const day = dayField(p, "checked_on", now, PROTOTYPE_CHECK_FRESH_DAYS, S, issues);
@@ -407,7 +470,7 @@ function actions(list: unknown[], issues: Issues): Actions {
 }
 
 const UNIT_KEYS = ["fabricated", "assembled", "received", "installed"] as const;
-function units(u: Obj, issues: Issues, conflicts: Set<Conflict>): Units {
+function units(u: Obj, issues: Issues, conflicts: Set<ConflictV2>): Units {
   const S = "units";
   unknownKeys(u, UNIT_KEYS, S, issues);
   const out: Units = { status: "available", fabricated: null, assembled: null, received: null, installed: null };
@@ -424,12 +487,18 @@ function units(u: Obj, issues: Issues, conflicts: Set<Conflict>): Units {
 
 // ---- summarize --------------------------------------------------------
 
-export function summarize(input: SummaryInput): HardwareEvidenceSummary {
+interface Shared {
+  nowDate: Date;
+  now: number;
+  wiring: ReportedWiring | Unavailable;
+  host: HostObservation | Unavailable;
+  proto: Prototype | Unavailable;
+}
+
+function shared(input: { now: Date; record?: RecordInput; host_observations?: unknown }, issues: Issues, conflicts: Set<ConflictV2>): Shared {
   const nowDate = input?.now;
   if (!(nowDate instanceof Date) || Number.isNaN(nowDate.getTime())) throw new RangeError("now must be a valid Date");
   const now = nowDate.getTime();
-  const issues = new Issues();
-  const conflicts = new Set<Conflict>();
 
   let wiring: ReportedWiring | Unavailable;
   let proto: Prototype | Unavailable;
@@ -449,20 +518,119 @@ export function summarize(input: SummaryInput): HardwareEvidenceSummary {
 
   const host = input.host_observations === undefined ? unavailable("no-producer")
     : Array.isArray(input.host_observations) ? hostObservation(input.host_observations, now, issues, conflicts) : unavailable("source-malformed");
-  const act = input.actions === undefined ? unavailable("no-producer")
-    : Array.isArray(input.actions) ? actions(input.actions, issues) : unavailable("source-malformed");
-  const un = input.units === undefined ? unavailable("no-producer")
-    : isMap(input.units) ? units(input.units, issues, conflicts) : unavailable("source-malformed");
 
   if (wiring.status === "available" && host.status === "available" && wiring.freshness === "current" && host.freshness === "current") {
     if (wiring.connection === "usb-only" && host.serial === "absent") conflicts.add("reported-usb-observed-absent");
     if (wiring.connection === "disconnected" && host.serial === "candidate") conflicts.add("reported-disconnected-observed-candidate");
   }
+  return { nowDate, now, wiring, host, proto };
+}
+
+export function summarize(input: SummaryInput): HardwareEvidenceSummary {
+  const issues = new Issues();
+  const conflicts = new Set<ConflictV2>();
+  const { nowDate, wiring, host, proto } = shared(input, issues, conflicts);
+  const act = input.actions === undefined ? unavailable("no-producer")
+    : Array.isArray(input.actions) ? actions(input.actions, issues) : unavailable("source-malformed");
+  const un = input.units === undefined ? unavailable("no-producer")
+    : isMap(input.units) ? units(input.units, issues, conflicts) : unavailable("source-malformed");
 
   return {
     schema: SCHEMA, version: 1, generated_at: nowDate.toISOString(),
     reported_wiring: wiring, host_observation: host, prototype: proto, actions: act, units: un,
-    conflicts: CONFLICTS.filter((c) => conflicts.has(c)), issues: issues.list(),
+    conflicts: CONFLICTS.filter((c) => conflicts.has(c)), issues: issues.list() as Issue[],
+  };
+}
+
+// ---- version 2 --------------------------------------------------------
+
+const GATE_EVIDENCE = [
+  ["local_design_checks", "local_package"], ["selected_bom_match", "selected_bom"],
+  ["placement_preview", "placement_preview"], ["final_assembly_report", "final_engineering_report"],
+] as const;
+
+function order(o: Obj, now: number, issues: Issues): Order {
+  const S = "order";
+  let revision = "unknown";
+  if (typeof o.revision === "string" && REVISION.test(o.revision)) revision = o.revision;
+  const count = (k: "attempts" | "replaced"): number => {
+    if (has(o, k) && intIn(o[k], 99)) return o[k] as number;
+    issues.add(S, "unrecognized-value");
+    return 0;
+  };
+  const attempts = count("attempts");
+  const replaced = count("replaced");
+  let current: CurrentAttempt | null = null;
+  if (has(o, "current") && isMap(o.current)) {
+    const c = o.current;
+    const ev = has(c, "evidence") && isMap(c.evidence) ? c.evidence : null;
+    if (ev === null) issues.add(S, has(c, "evidence") ? "unrecognized-value" : "field-missing");
+    const evidence = Object.fromEntries(
+      EVIDENCE_KINDS.map((k) => [k, ev === null ? "unknown" : listField(ev, k, EVIDENCE_STATES, "unknown", S, issues)]),
+    ) as CurrentAttempt["evidence"];
+    let age: number | null = null;
+    let freshness: Freshness = "unknown";
+    if (!(has(c, "observed_on") && c.observed_on === null)) {
+      const d = dayField(c, "observed_on", now, ORDER_OBSERVATION_FRESH_DAYS, S, issues);
+      age = d.age;
+      freshness = d.freshness;
+    }
+    current = {
+      disposition: listField(c, "disposition", DISPOSITIONS, "unknown", S, issues),
+      batch_label: listField(c, "batch_label", BATCH_LABELS, "unknown", S, issues),
+      fabrication: listField(c, "fabrication", JOB_STATES, "unknown", S, issues),
+      assembly: listField(c, "assembly", JOB_STATES, "unknown", S, issues),
+      shipment: listField(c, "shipment", SHIPMENT_STATES, "unknown", S, issues),
+      replaces_earlier: c.replaces_earlier === true,
+      package: listField(c, "package", PACKAGE_MATCHES, "unknown", S, issues),
+      evidence,
+      age_days: age,
+      freshness,
+    };
+  }
+  if (Array.isArray(o.issues)) {
+    for (const i of o.issues) {
+      if (isMap(i) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) {
+        issues.add(S, i.code, i.count);
+      }
+    }
+  }
+  return { status: "available", revision, attempts, replaced, current };
+}
+
+export function summarizeV2(input: SummaryInputV2): HardwareEvidenceSummaryV2 {
+  const issues = new Issues();
+  const conflicts = new Set<ConflictV2>();
+  const { nowDate, now, wiring, host, proto } = shared(input, issues, conflicts);
+
+  let act: Actions | Unavailable;
+  let un: Units | Unavailable;
+  let ord: Order | Unavailable;
+  const reg = input.register;
+  if (reg === undefined) {
+    act = un = ord = unavailable("no-producer");
+  } else if (isMap(reg) && reg.ok === false && inList(["source-missing", "source-unreadable", "source-malformed"] as const, reg.reason)) {
+    act = un = ord = unavailable(reg.reason);
+  } else if (!isMap(reg) || reg.ok !== true || !isMap(reg.value)) {
+    act = un = ord = unavailable("source-malformed");
+  } else {
+    const v = reg.value;
+    act = !has(v, "actions") ? unavailable("source-missing") : Array.isArray(v.actions) ? actions(v.actions, issues) : unavailable("source-malformed");
+    un = !has(v, "units") ? unavailable("source-missing") : isMap(v.units) ? units(v.units, issues, conflicts) : unavailable("source-malformed");
+    ord = !has(v, "order") ? unavailable("source-missing") : isMap(v.order) ? order(v.order, now, issues) : unavailable("source-malformed");
+  }
+
+  if (ord.status === "available" && ord.current !== null) {
+    if (ord.current.package === "differs-from-record") conflicts.add("order-package-differs-from-record");
+    if (proto.status === "available" && GATE_EVIDENCE.some(([g, k]) => proto.gates[g] === "passed" && ord.current!.evidence[k] !== "held")) {
+      conflicts.add("order-gate-passed-without-evidence");
+    }
+  }
+
+  return {
+    schema: SCHEMA, version: 2, generated_at: nowDate.toISOString(),
+    reported_wiring: wiring, host_observation: host, prototype: proto, actions: act, units: un, order: ord,
+    conflicts: CONFLICTS_V2.filter((c) => conflicts.has(c)), issues: issues.list(),
   };
 }
 
@@ -534,6 +702,42 @@ export function readSummary(value: unknown):
       value.issues.every((i: unknown) => isMap(i) && exact(i, ["section", "code", "count"]) && inList(ISSUE_SECTIONS, i.section) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) &&
       increasing(value.issues.map((i: Obj) => ISSUE_SECTIONS.indexOf(i.section as IssueSection) * ISSUE_CODES.length + ISSUE_CODES.indexOf(i.code as IssueCode)));
     return ok ? { ok: true, summary: value as unknown as HardwareEvidenceSummary } : { ok: false, reason: "invalid" };
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+}
+
+const checkOrder = (o: Obj): boolean => {
+  if (!exact(o, ["status", "revision", "attempts", "replaced", "current"])) return false;
+  if (!(o.revision === "unknown" || (typeof o.revision === "string" && REVISION.test(o.revision)))) return false;
+  if (!intIn(o.attempts, 99) || !intIn(o.replaced, 99)) return false;
+  const c = o.current;
+  if (c === null) return true;
+  if (!isMap(c) || !exact(c, ["disposition", "batch_label", "fabrication", "assembly", "shipment", "replaces_earlier", "package", "evidence", "age_days", "freshness"])) return false;
+  const ev = c.evidence;
+  return inList(DISPOSITIONS, c.disposition) && inList(BATCH_LABELS, c.batch_label) && inList(JOB_STATES, c.fabrication) &&
+    inList(JOB_STATES, c.assembly) && inList(SHIPMENT_STATES, c.shipment) && typeof c.replaces_earlier === "boolean" &&
+    inList(PACKAGE_MATCHES, c.package) && isMap(ev) && exact(ev, EVIDENCE_KINDS) && EVIDENCE_KINDS.every((k) => inList(EVIDENCE_STATES, ev[k])) &&
+    isAge(c.age_days) && inList(FRESHNESS, c.freshness);
+};
+
+export function readSummaryV2(value: unknown):
+  | { ok: true; summary: HardwareEvidenceSummaryV2 }
+  | { ok: false; reason: "not-an-object" | "unsupported-version" | "invalid" } {
+  try {
+    if (!isMap(value)) return { ok: false, reason: "not-an-object" };
+    if (value.schema === SCHEMA && value.version !== VERSION_2) return { ok: false, reason: "unsupported-version" };
+    const ok =
+      exact(value, ["schema", "version", "generated_at", "reported_wiring", "host_observation", "prototype", "actions", "units", "order", "conflicts", "issues"]) &&
+      value.schema === SCHEMA && value.version === VERSION_2 && isInstant(value.generated_at) &&
+      (["reported_wiring", "host_observation", "prototype", "actions", "units"] as const).every((k) => section(value[k], checkers[k]!)) &&
+      section(value.order, checkOrder) &&
+      Array.isArray(value.conflicts) && value.conflicts.length <= CONFLICTS_V2.length &&
+      increasing(value.conflicts.map((c: unknown) => (typeof c === "string" ? CONFLICTS_V2.indexOf(c as ConflictV2) : -1))) &&
+      Array.isArray(value.issues) && value.issues.length <= ISSUE_SECTIONS_V2.length * ISSUE_CODES.length &&
+      value.issues.every((i: unknown) => isMap(i) && exact(i, ["section", "code", "count"]) && inList(ISSUE_SECTIONS_V2, i.section) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) &&
+      increasing(value.issues.map((i: Obj) => ISSUE_SECTIONS_V2.indexOf(i.section as IssueSectionV2) * ISSUE_CODES.length + ISSUE_CODES.indexOf(i.code as IssueCode)));
+    return ok ? { ok: true, summary: value as unknown as HardwareEvidenceSummaryV2 } : { ok: false, reason: "invalid" };
   } catch {
     return { ok: false, reason: "invalid" };
   }
