@@ -83,6 +83,17 @@ describe("the check run (AC-10)", () => {
     expect(t.reqs.at(-1)!.body.output.text).toBe(file);
   });
 
+  it("posts details_url naming the producing run when the three variables are set (spec 424 AC-4), and omits it when any is unset", async () => {
+    const set = setup([bootLines(SHA)], { GITHUB_SERVER_URL: "https://github.com" });
+    await main(["start", ...set.flags], set.deps);
+    expect(set.reqs[0]!.body.details_url).toBe("https://github.com/o/r/actions/runs/77");
+    for (const unset of ["GITHUB_SERVER_URL", "GITHUB_RUN_ID"]) {
+      const t = setup([bootLines(SHA)], { GITHUB_SERVER_URL: "https://github.com", [unset]: "" });
+      await main(["start", ...t.flags], t.deps);
+      expect(t.reqs[0]!.body).not.toHaveProperty("details_url");
+    }
+  });
+
   it("creates it in_progress, then completes it success with exactly the result JSON on a pass", async () => {
     const t = setup([bootLines(SHA)]);
     expect(await main(["start", ...t.flags], t.deps)).toBe(0);

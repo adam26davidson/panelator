@@ -92,9 +92,15 @@ function markCompleted(path: string, id: number, name: string, sha: string): voi
 
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+/** Spec 424 AC-4: the producing workflow run's URL, or undefined when any of the three variables is unset. */
+function runUrl(env: CliDeps["env"]): string | undefined {
+  const { GITHUB_SERVER_URL: server, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run } = env;
+  return server && repo && run ? `${server}/${repo}/actions/runs/${run}` : undefined;
+}
+
 async function checkId(deps: CliDeps, statePath: string, name: string, sha: string): Promise<number> {
   if (existsSync(statePath)) return readState(statePath).id;
-  const id = await createCheck(api(deps), name, sha);
+  const id = await createCheck(api(deps), name, sha, runUrl(deps.env));
   writeFileSync(statePath, JSON.stringify({ id, name, sha }));
   return id;
 }
@@ -211,7 +217,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
   };
 
   if (command === "start") {
-    const id = await createCheck(api(deps), values["check-name"], sha);
+    const id = await createCheck(api(deps), values["check-name"], sha, runUrl(deps.env));
     writeFileSync(values.state, JSON.stringify({ id, name: values["check-name"], sha }));
     deps.out(`check run ${id} started on ${sha}`);
     return 0;

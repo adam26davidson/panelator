@@ -46,8 +46,9 @@ async function call(api: CheckApi, method: string, path: string, body: unknown):
   return (await res.json()) as { id: number };
 }
 
-export async function createCheck(api: CheckApi, name: string, sha: string): Promise<number> {
-  const made = await call(api, "POST", "/check-runs", { name, head_sha: sha, status: "in_progress" });
+/** `detailsUrl`: the producing workflow run's URL (spec 424 AC-4); left out when unknown. */
+export async function createCheck(api: CheckApi, name: string, sha: string, detailsUrl?: string): Promise<number> {
+  const made = await call(api, "POST", "/check-runs", { name, head_sha: sha, status: "in_progress", ...(detailsUrl ? { details_url: detailsUrl } : {}) });
   return made.id;
 }
 
