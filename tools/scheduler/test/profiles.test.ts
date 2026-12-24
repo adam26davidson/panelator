@@ -76,6 +76,44 @@ describe("profiles", () => {
     const end = p.instructions.indexOf(" Build every screen", start);
     expect(flat(p.instructions.slice(start, end))).toBe(flat(instructions));
   });
+  it("holds a web design to the token set its implementation is held to (spec 412 AC-1, AC-2)", () => {
+    const flat = (text: string | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
+    const criterion = `5. One set of tokens is used throughout. In the design of a \`web-ui\`
+      spec, nothing is drawn outside it. The set is what \`tokens.html\`
+      declares and names, with that of the design it revises when it
+      revises one (or the base \`tools/design-stage/src/tokens.css\` when
+      neither added any). Every colour, fixed size, radius and
+      media-query condition in the stories, the kits and the stylesheets
+      they load under \`design/\` passes the test the implementation is
+      later held to, criterion 5 of
+      \`agents/profiles/web-ui/review-criteria.md\`: read that criterion
+      and apply its rules for colours, fixed sizes and radii, structural
+      values, SVG geometry and media-query conditions to the design's
+      sources. The declaration of a token under its recorded name and
+      value is not a use, and \`tokens.html\`'s own page styling is not
+      judged. A file of a landed design that the stories import is not
+      judged here; a copy of one in this \`design/\` is. A value the
+      implementation could not copy without failing that criterion is a
+      defect: the finding names the file, the line and the value.`;
+    const before = "Use one token set throughout; the base tokens are `tools/design-stage/src/tokens.css`.";
+    const added = `In the design of a \`web-ui\` spec, draw nothing outside that set:
+      every colour, fixed size and radius a story, a kit or a stylesheet
+      uses has a named token in \`tokens.html\` (or in the design you revise,
+      or the base tokens), and the sources pass criterion 5 of
+      \`agents/profiles/web-ui/review-criteria.md\`, which the implementation
+      that copies your markup is held to. Colours are token references; a
+      fixed size or radius is a reference or a literal equal in value and
+      unit to a named measurement token; a media-query threshold equals a
+      named breakpoint token.`;
+    const p = resolveProfile(agentsDir, "design");
+    const criteria = p.reviewCriteria ?? "";
+    expect(criteria.indexOf("\n5. ")).toBeGreaterThan(-1);
+    expect(criteria.indexOf("\n6. ")).toBeGreaterThan(-1);
+    expect(flat(criteria.slice(criteria.indexOf("\n5. "), criteria.indexOf("\n6. ")))).toBe(flat(criterion));
+    expect(flat(p.instructions)).toContain(flat(`${before} ${added}`));
+    const webUi = resolveProfile(agentsDir, "web-ui");
+    expect(webUi.reviewCriteria ?? "").toMatch(/^5\. /m);
+  });
   it("resolves firmware with the firmware review criteria (spec 109 AC-3)", () => {
     const p = resolveProfile(agentsDir, "firmware");
     expect(p.tools).toEqual(resolveProfile(agentsDir, "backend").tools);

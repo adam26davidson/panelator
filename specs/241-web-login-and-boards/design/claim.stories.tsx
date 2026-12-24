@@ -23,7 +23,7 @@ function PanelWithCode() {
         aria-hidden="true"
         className="flex aspect-[2/1] w-full max-w-[320px] items-center justify-center rounded-sm border-(length:--line) border-border-strong bg-panel-off"
       >
-        <span className="font-mono text-xl font-bold tracking-wide text-[#ffffff]">7KQ2-M9XD</span>
+        <span className="font-mono text-xl font-bold tracking-wide text-focus">7KQ2-M9XD</span>
       </div>
       <figcaption className="text-sm text-muted">A panel showing its code. Yours shows its own.</figcaption>
     </figure>

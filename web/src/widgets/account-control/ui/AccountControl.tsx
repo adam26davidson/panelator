@@ -88,7 +88,7 @@ export function AccountControlView({ view }: { view: AccountView }) {
     <div
       ref={panel}
       id="account-menu"
-      className="absolute inset-x-[0px] top-band z-10 flex flex-col border-b-(length:--line) border-border bg-surface px-4 pb-3 shadow-[0_12px_24px_#000000a0] tablet:hidden"
+      className="absolute inset-x-[0px] top-band z-10 flex flex-col border-b-(length:--line) border-border bg-surface px-4 pb-3 shadow-[0_12px_24px_var(--color-drop)] tablet:hidden"
     >
       <p className="pt-3 pb-1 text-sm text-muted">Signed in as</p>
       <Link

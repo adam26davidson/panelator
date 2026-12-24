@@ -14,6 +14,8 @@
     --color-select: #ffd166; --color-placement: #e9edf2; --color-hatch: #606a7a; --color-warn: #f5c26b;
     /* colour: added by spec 241 */
     --color-backdrop: #000000b8;
+    /* colour: added by spec 412, for a value the design already drew */
+    --color-drop: #000000a0;
     /* type, spacing, sizes, radii, lines, breakpoints: the app's set, unchanged */
     --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -25,6 +27,9 @@
     --size-wide: 1376px; --size-side: 280px; --size-control: 120px; --size-inspector: 384px;
     /* sizes: added by spec 241 */
     --size-form: 440px; --size-dialog: 520px;
+    /* sizes: added by spec 412, for values the design already drew */
+    --size-claim: 1040px; --size-code-panel: 320px; --size-fact-term: 176px; --size-mark-drop: 3px;
+    --size-placeholder-xs: 88px; --size-placeholder-sm: 96px; --size-placeholder-md: 112px; --size-placeholder-lg: 128px;
     --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
     --line: 1px; --line-focus: 2px;
     --bp-tablet: 720px; --bp-desktop: 1200px;
@@ -54,7 +59,8 @@
 <code>web/src/app/styles.css</code>, every name and value unchanged. This design adds three tokens, marked
 <span class="new">new</span>; the implementation adds them to <code>web/src/app/styles.css</code> with the same names
 and values (<code>--size-form</code> and <code>--size-dialog</code> as the utilities <code>max-w-form</code> and
-<code>max-w-dialog</code>). The stories load them from <code>design.css</code>.</p>
+<code>max-w-dialog</code>). The stories load them from <code>design.css</code>. Spec 412 added nine more names for values the design already
+drew (<code>--color-drop</code> and eight sizes); no value changed.</p>
 
 <h2>Colour</h2>
 <table>
@@ -74,6 +80,7 @@ and values (<code>--size-form</code> and <code>--size-dialog</code> as the utili
   <tr><td><code>--color-focus</code></td><td><code>#ffffff</code></td><td><span class="sw" style="background:#ffffff"></span></td><td>the focus ring; the dialog's field, focused on opening, shows it as its 2px edge</td></tr>
   <tr><td><code>--color-panel-off</code></td><td><code>#000000</code></td><td><span class="sw" style="background:#000000"></span></td><td>the drawing of a panel showing its code (white text on it, as spec 235 AC-11 draws it)</td></tr>
   <tr><td><code>--color-backdrop</code> <span class="new">new</span></td><td><code>#000000b8</code> (black at 72%)</td><td><div class="demo-backdrop" style="width:var(--space-8);height:var(--space-6);display:inline-block;vertical-align:middle"></div></td><td>the type-to-confirm dialog's <code>::backdrop</code>: the page behind is inert and dimmed so the dialog is the only thing to read</td></tr>
+  <tr><td><code>--color-drop</code></td><td><code>#000000a0</code> (black at 63%)</td><td><span class="sw" style="background:#000000a0"></span></td><td>the drop shadow of the mobile account menu</td></tr>
 </table>
 <div class="demo-backdrop" aria-hidden="true"></div>
 
@@ -112,6 +119,14 @@ backdrop dims is inert and not meant to be read.</p>
   <tr><td><code>--size-wide</code></td><td>1376px</td><td>the boards page</td></tr>
   <tr><td><code>--size-form</code> <span class="new">new</span></td><td>440px</td><td>login and login-email's column; claim's form column from 1200px (the how-to takes the rest of a 1040px column)</td></tr>
   <tr><td><code>--size-dialog</code> <span class="new">new</span></td><td>520px</td><td>the dialog from 720px, centred; below 720px the dialog fills the width at the top</td></tr>
+  <tr><td><code>--size-claim</code></td><td>1040px</td><td>the claim page's column, before its side padding</td></tr>
+  <tr><td><code>--size-code-panel</code></td><td>320px</td><td>the most the drawing of a panel showing its code is wide</td></tr>
+  <tr><td><code>--size-fact-term</code></td><td>176px</td><td>the term column of a fact list from 720px</td></tr>
+  <tr><td><code>--size-placeholder-xs</code></td><td>88px</td><td>a loading placeholder of the boards list</td></tr>
+  <tr><td><code>--size-placeholder-sm</code></td><td>96px</td><td>a loading placeholder of the boards list</td></tr>
+  <tr><td><code>--size-placeholder-md</code></td><td>112px</td><td>a loading placeholder of the boards list</td></tr>
+  <tr><td><code>--size-placeholder-lg</code></td><td>128px</td><td>a loading placeholder of the boards list</td></tr>
+  <tr><td><code>--size-mark-drop</code></td><td>3px</td><td>the top margin that sets a field error's 16px mark on its text's first line</td></tr>
   <tr><td><code>--space-3</code> … <code>--space-16</code></td><td>12px … 64px</td><td>the app's gaps and paddings, unchanged</td></tr>
   <tr><td><code>--radius-sm</code> / <code>--radius-md</code></td><td>6px / 12px</td><td>controls and fields / boxes and the dialog</td></tr>
   <tr><td><code>--line</code> / <code>--line-focus</code></td><td>1px / 2px</td><td>edges / a refused field's edge, the focus ring, the current band link's underline</td></tr>

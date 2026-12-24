@@ -9,6 +9,15 @@ package; the design package's renderer is the only way a PNG is made.
   tokens used: colours, type scale, spacing, radii, breakpoints). Every state the spec's UI design
   section names is a story variant of its screen. `flow.md` holds the flow between screens and the
   interaction notes. Use one token set throughout; the base tokens are `tools/design-stage/src/tokens.css`.
+  In the design of a `web-ui` spec, draw nothing outside that set:
+  every colour, fixed size and radius a story, a kit or a stylesheet
+  uses has a named token in `tokens.html` (or in the design you revise,
+  or the base tokens), and the sources pass criterion 5 of
+  `agents/profiles/web-ui/review-criteria.md`, which the implementation
+  that copies your markup is held to. Colours are token references; a
+  fixed size or radius is a reference or a literal equal in value and
+  unit to a named measurement token; a media-query threshold equals a
+  named breakpoint token.
 - Revising a design already on `main` (the spec's UI design section names it; ADR 0037): read
   that design first, import its kit and use its tokens. When the change is to something the kit
   itself draws, copy the kit file into your `design/` and change the copy. `tokens.html` lists

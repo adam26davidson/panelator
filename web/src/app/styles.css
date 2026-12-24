@@ -33,6 +33,8 @@
   --color-warn: #f5c26b;
   /* spec 241: the type-to-confirm dialog's backdrop, black at 72% */
   --color-backdrop: #000000b8;
+  /* spec 412: the drop shadow of the mobile account menu, black at 63% */
+  --color-drop: #000000a0;
 
   /* type */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -95,6 +97,15 @@
   --size-entry-links: 208px;
   /* spec 382: the most a source's list of log lines is tall before it scrolls, eleven lines of 14px text and its padding */
   --size-log: 264px;
+  /* spec 412: sizes the design of spec 241 already drew, named: the claim column, the code panel, the fact list's term column, the boards list's loading placeholders and a field error's mark offset */
+  --size-claim: 1040px;
+  --size-code-panel: 320px;
+  --size-fact-term: 176px;
+  --size-placeholder-xs: 88px;
+  --size-placeholder-sm: 96px;
+  --size-placeholder-md: 112px;
+  --size-placeholder-lg: 128px;
+  --size-mark-drop: 3px;
 
   --line: 1px;
   --line-focus: 2px;
