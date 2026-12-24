@@ -6,17 +6,19 @@ import { parseArgs } from "node:util";
 import { CheckError, completeCheck, createCheck, type CheckApi } from "./check.ts";
 import { Log } from "./board.ts";
 import { hostKind, realHostProbe, ssProbe, type HostKind, type LinkProbe } from "./link.ts";
-import { forRun, loadConfig } from "./config.ts";
+import { forRun, loadConfig, type BoardConfig } from "./config.ts";
 import { dockerHardware } from "./docker.ts";
 import { realEndToEnd, type Artifacts, type EndToEnd } from "./e2e.ts";
 import { cacheDir, readLastGood } from "./last-good.ts";
-import { realClock, type Clock } from "./lock.ts";
+import { acquireLock, LockTimeout, realClock, type Clock } from "./lock.ts";
+import type { Status } from "./lines.ts";
 import { findPort } from "./port.ts";
 import { netFilePath, readNetFile, writeNvsImage, type NvsGenerator } from "./net-config.ts";
 import { nvsPartition } from "./partition-table.ts";
 import type { Run } from "./portal.ts";
 import { processRelayRig, type RelayRig } from "./relay-stub.ts";
-import { restoreLastGood, type Hardware } from "./restore.ts";
+import { readBefore, restoreLastGood, type Hardware } from "./restore.ts";
+import { closeBefore, closeNetConfig, countPath, openBack, readCount, reported, writeCount } from "./soak-count.ts";
 import { fitResult, harnessFailure, schemaErrors, type HilResult } from "./result.ts";
 import { deriveKind, runHil } from "./run.ts";
 
@@ -111,6 +113,7 @@ async function netConfig(
   deps: CliDeps,
   values: { url?: string; ca?: string; "build-dir"?: string },
   ports: Parameters<typeof findPort>[0],
+  config: BoardConfig,
 ): Promise<number> {
   const from = deps.env.INIT_CWD || process.cwd();
   if (!values.url || !values.ca || !deps.nvs) {
@@ -122,13 +125,32 @@ async function netConfig(
     deps.out(`net-config failed: no port: ${port.reason}`);
     return 1;
   }
+  // The write erases the board's count and keeps its image: with a carried count, the board is read first (spec 255 AC-3).
+  const cache = cacheDir(deps.env);
+  let release: (() => void) | undefined;
+  let line: Status | null = null;
   const dir = mkdtempSync(join(tmpdir(), "hil-net-"));
   try {
+    if (existsSync(countPath(cache))) {
+      try {
+        release = await acquireLock(`${cache}/board.lock`, { clock: deps.clock, timeoutMs: config.timeouts_s.lock * 1000, isAlive: deps.isAlive });
+      } catch (e) {
+        if (!(e instanceof LockTimeout)) throw e;
+        deps.out(`net-config failed: ${e.message}`);
+        return 1;
+      }
+      line = await readBefore({ ...deps.hardware, clock: deps.clock, config }, port.path, "");
+      reported(cache, line); // only the `seen` of the count moves; the close below reads the board's own line
+    }
     const file = readNetFile(netFilePath(deps.env));
     const build = values["build-dir"] ? resolve(from, values["build-dir"]) : resolve(import.meta.dirname, "../../../firmware/build");
     const nvs = nvsPartition(readFileSync(join(build, "partition_table", "partition-table.bin")));
     const ca = readFileSync(resolve(from, values.ca), "utf8");
     const image = await writeNvsImage(deps.nvs, dir, { ssid: file.ssid, pass: file.psk, url: values.url, ca }, nvs.size);
+    if (release) {
+      const closed = closeNetConfig(readCount(cache), line);
+      if (closed) writeCount(cache, closed);
+    }
     const written = await deps.hardware.flasher.writeImage(port.path, { offset: nvs.offset, file: image });
     deps.out(written.ok ? "net-config: written" : "net-config failed: the flash failed");
     return written.ok ? 0 : 1;
@@ -136,6 +158,7 @@ async function netConfig(
     deps.out(`net-config failed: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
   } finally {
+    release?.();
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -283,7 +306,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
 
-  if (command === "net-config") return netConfig(deps, values, ports);
+  if (command === "net-config") return netConfig(deps, values, ports, config);
 
   if (command === "restore") {
     const lastGood = readLastGood(cacheDir(env));
@@ -296,13 +319,34 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
       deps.out(`restore failed: no port: ${port.reason}`);
       return 1;
     }
-    const r = await restoreLastGood({ ...deps.hardware, clock: deps.clock, config }, port.path, lastGood, new Log(), false);
-    if (!r.ok) {
-      deps.out(`restore failed: ${r.why === "flash-failed" ? "the flash failed" : "no boot banner"}: ${r.message}`);
+    // The board lock of a run, and the read before the flash (spec 255 AC-3).
+    const cache = cacheDir(env);
+    let release: () => void;
+    try {
+      release = await acquireLock(`${cache}/board.lock`, { clock: deps.clock, timeoutMs: config.timeouts_s.lock * 1000, isAlive: deps.isAlive });
+    } catch (e) {
+      if (!(e instanceof LockTimeout)) throw e;
+      deps.out(`restore failed: ${e.message}`);
       return 1;
     }
-    deps.out(`restored: ${r.banner.sha}`);
-    return 0;
+    try {
+      const hw = { ...deps.hardware, clock: deps.clock, config };
+      const line = await readBefore(hw, port.path, lastGood.commit);
+      reported(cache, line); // only the `seen` of the count moves; the close below reads the board's own line
+      const r = await restoreLastGood(hw, port.path, lastGood, new Log(), false, () => {
+        const closed = closeBefore(readCount(cache), line);
+        if (closed) writeCount(cache, closed);
+      });
+      if (!r.ok) {
+        deps.out(`restore failed: ${r.why === "flash-failed" ? "the flash failed" : "no boot banner"}: ${r.message}`);
+        return 1;
+      }
+      writeCount(cache, openBack(readCount(cache), lastGood.commit));
+      deps.out(`restored: ${r.banner.sha}`);
+      return 0;
+    } finally {
+      release();
+    }
   }
 
   deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--backend B --test-host B --modules D] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N]");

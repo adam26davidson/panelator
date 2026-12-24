@@ -235,12 +235,20 @@ export class FakeSerial implements Serial {
   opens: { port: string; options: SerialOptions }[] = [];
   private clock: FakeClock;
   private scripts: string[][];
-  constructor(clock: FakeClock, scripts: string[][]) {
+  /** What opens without a reset read (a soak read, the before read of spec 255 AC-3); an open with no entry left reads nothing. */
+  private passive: string[][];
+  /** The shared ordered list of the fake hardware's opens, chip queries and flashes. */
+  order: string[];
+  constructor(clock: FakeClock, scripts: string[][], passive: string[][] = [], order: string[] = []) {
     this.clock = clock;
     this.scripts = scripts;
+    this.passive = passive;
+    this.order = order;
   }
   async open(port: string, options: SerialOptions): Promise<SerialSession> {
     this.opens.push({ port, options });
+    this.order.push(options.reset ? "open:reset" : "open:passive");
+    if (!options.reset && !options.again) return this.session(this.passive.shift() ?? []);
     if (options.again) return this.session(this.rebooted.shift() ?? []);
     const whole = [...(this.scripts.shift() ?? [])];
     // A "reboot" line ends this read: what follows is what the board prints after a reset a test asks for, up to the next.
@@ -312,11 +320,14 @@ const splitAtReboot = (lines: string[]): string[][] => {
 
 export class FakeFlasher implements Flasher {
   calls: string[] = [];
+  /** The shared ordered list of the fake hardware's opens, chip queries, flashes and image writes. */
+  order: string[] = [];
   chip: boolean[] = [];
   flashes: boolean[] = [];
   throwOnFlash = false;
   async chipQuery(): Promise<ToolResult> {
     this.calls.push("chip");
+    this.order.push("chip");
     return { ok: this.chip.shift() ?? true, output: "chip query" };
   }
   extras: (ExtraImage | undefined)[] = [];
@@ -324,12 +335,14 @@ export class FakeFlasher implements Flasher {
   /** What each written image file held at the write; null for a file that was not there. */
   writtenBytes: (string | null)[] = [];
   async writeImage(_port: string, image: ExtraImage): Promise<ToolResult> {
+    this.order.push("write");
     this.written.push(image);
     this.writtenBytes.push(existsSync(image.file) ? readFileSync(image.file, "utf8") : null);
     return { ok: this.flashes.shift() ?? true, output: "write output" };
   }
   async flash(_port: string, dir: string, extra?: ExtraImage): Promise<ToolResult> {
     this.calls.push(`flash:${dir}`);
+    this.order.push("flash");
     this.extras.push(extra);
     if (this.throwOnFlash) throw new Error("docker exploded");
     return { ok: this.flashes.shift() ?? true, output: "flash output" };
@@ -503,13 +516,13 @@ export interface Rig {
   nvs: FakeNvs;
 }
 
-export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: string } = {}): Rig {
+export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: string; passive?: string[][]; cache?: string } = {}): Rig {
   const clock = new FakeClock();
   const flasher = new FakeFlasher();
-  const serial = new FakeSerial(clock, scripts);
+  const serial = new FakeSerial(clock, scripts, opts.passive ?? [], flasher.order);
   serial.frame = portalFrame();
   serial.assetDumps = 2;
-  const cache = mkdtempSync(join(tmpdir(), "hil-cache-"));
+  const cache = opts.cache ?? mkdtempSync(join(tmpdir(), "hil-cache-"));
   if (opts.lastGood) storeLastGood(cache, makeBuild(), opts.lastGood);
   const written: HilResult[] = [];
   const relay = new FakeRelay();

@@ -390,7 +390,11 @@ The last-good image is in `$PANELATOR_HIL_CACHE/last-good/` (default `~/.cache/p
 pnpm -F @panelator/hil run restore
 ```
 
-It finds the board, flashes the image, waits for the banner, prints the banner's commit and exits 0; otherwise it prints one line saying what failed and exits 1. The same function is the harness's own restore.
+It finds the board, takes the board lock (`<cache>/board.lock`) as a run does, reads the board's status line (up to 20 s), flashes the image, waits for the banner, prints the banner's commit and exits 0; otherwise it prints one line saying what failed (or that the lock was not free within its timeout, with nothing flashed) and exits 1. The same function is the harness's own restore.
+
+### The soak reset count across flashes (spec 255)
+
+Every flash writes over the board's `nvs` partition, where the firmware keeps its reset count, so the harness keeps the count of the last-good image off the board, in `<cache>/soak-count.json` (`$PANELATOR_HIL_CACHE`, default `~/.cache/panelator-hil`). A flashing run reads the board's status line before it flashes (up to 20 s, no reset), reports it in the result as `before: { firmware_sha, resets }`, and closes the count of the image on the board with what that line showed (-1 when no line arrived or it was of another commit). A passing `main` run of the `hil` check opens a new count at 0 for the image it stores, and every flash-back of the last-good image opens it again. A result's `resets` is then the unexpected resets since the image became the last-good image, across the flash-backs, and is -1 when not known. The restore command reads first as a run does, and `net-config` (which also erases the count) takes the lock and reads first when `soak-count.json` exists. Deleting `soak-count.json` by hand is safe: the count restarts at the next flash-back, and the scheduler keeps the largest count it has already read.
 
 ## What the runner and the board need
 
