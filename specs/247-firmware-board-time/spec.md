@@ -412,7 +412,7 @@ tests and for the device, calling no ESP-IDF function.
   Unit tests with the harness's fakes cover each test's pass, each failure
   message and each skip.
 
-- AC-13. **Documents.** `firmware/README.md`: the paragraph on the live
+- AC-13. Amended by [416-tools-readme-hil-time-tests](../416-tools-readme-hil-time-tests/spec.md) AC-1: `tools/README.md` also gains a section on the three tests of AC-12, `expected.time`, the `time` timeout and the stub options the harness passes. **Documents.** `firmware/README.md`: the paragraph on the live
   scene says the live scene reads the board's clock like every scene; the
   note "Validity dates are not checked ..." is replaced by AC-9's rule and
   why the first connection of a boot cannot check them; and it gains the
