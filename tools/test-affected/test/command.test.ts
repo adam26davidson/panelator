@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { vitestRun } from "../src/command.ts";
 import type { Selection } from "../src/select.ts";
 
-const sel = (over: Partial<Selection>): Selection => ({ mode: "affected", reasons: [], files: [], projects: [], checks: [], ...over });
+const sel = (over: Partial<Selection>): Selection => ({ mode: "affected", reasons: [], files: [], projects: [], checks: [], named: [], ...over });
 
 describe("vitestRun (spec 278 AC-9)", () => {
   it("affected: the projects, then the files", () => {
