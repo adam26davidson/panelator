@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentsDir } from "../src/config.ts";
 import { Episodes, stateFileLabel, stateFileNotification } from "../src/service/state-file-notice.ts";
@@ -113,5 +113,21 @@ describe("the tick reads the AWS files (spec 435 AC-2, AC-3)", () => {
     await t.s.tick();
     await t.s.tick();
     expect(calls).toEqual(["notify state-file:aws/ledger.json", "clear state-file:aws/ledger.json"]);
+  }, 60_000);
+  it("ending an agent file's episode leaves the ledger's episode alone", async () => {
+    const t = await awsSetup();
+    t.allowErrors(/^aws: /);
+    const calls: string[] = [];
+    t.deps.notifier = { notify: async (n) => { calls.push(`notify ${n.label}`); }, clear: async (n) => { calls.push(`clear ${n.label}`); } };
+    const agentFile = join(t.paths.agents, "findings-filer.json");
+    mkdirSync(t.paths.agents, { recursive: true });
+    writeFileSync(agentFile, NULS);
+    writeFileSync(t.paths.awsLedger, NULS);
+    await t.s.tick();
+    rmSync(agentFile);
+    await t.s.tick();
+    await t.s.tick();
+    expect(calls).toEqual(["notify state-file:agents/findings-filer.json", "notify state-file:aws/ledger.json", "clear state-file:agents/findings-filer.json"]);
+    expect(t.records("state-file-unreadable").filter((r) => r.file === t.paths.awsLedger)).toHaveLength(1);
   }, 60_000);
 });
