@@ -25,7 +25,7 @@ and discards nothing).
 
 ## 3. Acceptance criteria
 
-AC-1. Given a worktree whose `HEAD` has commits that `<base>` does not,
+AC-1. Amended by [415-saved-patches-keep-git-bytes](../415-saved-patches-keep-git-bytes/spec.md) AC-1: it returns that output's bytes as a `Buffer`, not decoded, and a `Buffer` of length 0 when there are no such commits. Given a worktree whose `HEAD` has commits that `<base>` does not,
 when `commitsPatch(worktree, base, head = "HEAD")` is called, then it
 returns the output of `git format-patch --stdout <base>..<head>`; given no
 such commits, it returns an empty string.
