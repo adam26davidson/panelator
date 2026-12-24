@@ -35,6 +35,11 @@ firmware:                    # spec 070 AC-1: the board gate and stable promotio
   hil_check: hil
   hil_workflow: hil.yml
   release_tag_prefix: firmware-v
+# Spec 426 AC-13: the scheduler's host is the HIL rig host (the HIL job runs on its self-hosted runner and the board is
+# recovered "on the laptop"). The key lets stages receive its read-only serial observation as dated rig evidence.
+# A scheduler moved to another host removes the key in the pull request that moves it.
+hardware:
+  rig_host: true
 required_checks: [test]
 # Spec 220 AC-5: checks on main's head whose failure emits ci_failure_main and which no PR needs.
 watched_checks: [yanked]
