@@ -111,7 +111,7 @@ After this spec:
   `contacts/parties.json` gives the maintainer and the App only and does not
   fail the run. `renderPrompt` refuses a template without the value as it
   refuses any unknown placeholder today, so a stage input always carries it.
-- AC-4. Amended by [350-approval-answer-mentions-nobody](../350-approval-answer-mentions-nobody/spec.md) AC-1: the answer reads "you may mention", with no at-sign before the verb. **An approved mention can be acted on.** Amends spec 099 AC-5. Given
+- AC-4. Amended by [419-first-contact-approval-keeps-the-reply](../419-first-contact-approval-keeps-the-reply/spec.md) AC-1: an approval with words after its first word keeps the whole reply after this answer. Amended by [350-approval-answer-mentions-nobody](../350-approval-answer-mentions-nobody/spec.md) AC-1: the answer reads "you may mention", with no at-sign before the verb. **An approved mention can be acted on.** Amends spec 099 AC-5. Given
   an approval (button or text, as spec 099 AC-5 reads it) of a
   `first_contact` request whose `channel` is `github-mention` and whose
   `party` is `github:<name>`, when the scheduler acts on it, then the party is
