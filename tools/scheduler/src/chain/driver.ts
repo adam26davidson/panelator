@@ -3428,12 +3428,13 @@ async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim;
       event = ev;
     } else if (stage === "verify") event = await verifyEvent(deps, claim);
     else if (stage === "merge") {
-      const queued = claim.state.mergeQueued;
       const ev = await mergeEventExclusive(deps, claim);
       if (ev === null) {
-        // Spec 439 AC-2: a waiting step changes nothing but the recording of `mergeQueued`.
-        if (claim.state.mergeQueued !== queued) await writeClaim(deps.paths, claim);
-        return { claim, status: "waiting" };
+        // Spec 439 AC-2: a waiting step changes nothing in the state but the recording of `mergeQueued`. AC-7: the wait is
+        // activity of the scheduler's own order, not idleness, so each waiting step marks the claim active (as spec 023's wait does by not expiring).
+        const waited = { ...claim, last_activity_at: deps.now().toISOString() };
+        await writeClaim(deps.paths, waited);
+        return { claim: waited, status: "waiting" };
       }
       event = ev;
     }
