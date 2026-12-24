@@ -7,6 +7,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { E2E_FILES } from "../../scheduler/test/helpers/e2e-files.ts";
 import { vitestRun } from "./command.ts";
+import { namedPaths } from "./names.ts";
 import { selectTests, type PackageInfo, type Selection } from "./select.ts";
 
 const DOCS_PREFIX = "vitest run --project tests ";
@@ -70,12 +71,12 @@ function findSelection(): { root: string; base: string; changedPaths: string[]; 
   const docsFiles = docsScript.slice(DOCS_PREFIX.length).split(" ").filter((f) => f !== "" && present(f));
   const packages = readPackages(root);
   const schedulerTestFiles = listTestFiles(root, "tools/scheduler/test");
-  const agentsTestFiles = packages
-    .flatMap((p) => p.testFiles)
-    .filter((f) => /agents\/[A-Za-z0-9_.-]/.test(readFileSync(join(root, f), "utf8")));
+  const texts = packages.flatMap((p) => p.testFiles).map((file) => ({ file, text: readFileSync(join(root, file), "utf8") }));
+  const agentsTestFiles = texts.filter((t) => /agents\/[A-Za-z0-9_.-]/.test(t.text)).map((t) => t.file);
+  const named = texts.map((t) => ({ file: t.file, paths: namedPaths(t.file, t.text) }));
   const e2eNames = [...E2E_FILES];
   const changed = changedPaths.map((path) => ({ path, exists: present(path) }));
-  const input = { changed, docsFiles, related: [] as string[] | Error, e2eNames, packages, schedulerTestFiles, agentsTestFiles };
+  const input = { changed, docsFiles, related: [] as string[] | Error, e2eNames, packages, schedulerTestFiles, agentsTestFiles, namedPaths: named };
   if (selectTests(input).reasons.some((r) => r.rule === "related")) {
     try {
       const r = spawnSync(sh("pnpm", ["exec", "vitest", "list", "--filesOnly", "--json", "--project", "tests", "--changed", base]), {
@@ -100,6 +101,7 @@ function findSelection(): { root: string; base: string; changedPaths: string[]; 
 function describeSelection(base: string | undefined, sel: Selection): string[] {
   const out = [`test:affected: base ${base ?? "unknown"}`];
   for (const r of sel.reasons) out.push(`  ${r.rule.padEnd(8)} ${r.path}`);
+  for (const n of sel.named) out.push(`  ${"named".padEnd(8)} ${n.path} by ${n.file}`);
   if (sel.fallback !== undefined) out.push(`reason for the whole suite: ${sel.fallback}`);
   out.push(`mode: ${sel.mode}`);
   if (sel.mode === "full") out.push("test files: the whole suite");
@@ -139,6 +141,7 @@ function main(argv: string[]): number {
       files: [],
       projects: [],
       checks: [],
+      named: [],
       fallback: err instanceof Error ? err.message : String(err),
     };
     root = undefined;
