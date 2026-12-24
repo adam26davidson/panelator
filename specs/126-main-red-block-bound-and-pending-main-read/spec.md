@@ -214,7 +214,7 @@ the summary's failed runs, and *green* otherwise (the three cases
   AC-1's. Given the issue track, then the fix runs as today and neither
   `main` nor `blocks` is read. The existing chain tests of spec 060 AC-2
   and spec 101 AC-5 pass unchanged.
-- AC-3. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-6: for a main_green condition that carries tests the read is of main's latest HIL run, at most once per BLOCK_RECHECK_S. **The read of main's checks for a `main_green` record is paced by
+- AC-3. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-6: for a main_green condition carrying tests the paced read checks main's current SHA and latest applicable HIL result. **The read of main's checks for a `main_green` record is paced by
   the last read.** Given a `blocked/<issue>.json` record with a
   `main_green` condition, when a tick tests it against main's head, then
   the loop calls `gh.checks` (and `recordChecks`) for the record only when

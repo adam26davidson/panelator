@@ -199,7 +199,7 @@ event's `log`, as in spec 060 AC-2. *Blocks* is `state.blocked?.blocks ?? 0`.
   Given a green or pending summary, or the HIL check's failure, then the
   event has no `main`, as today. On the spec and design tracks no label is
   read and the event is as before.
-- AC-2. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-5: the block also lowers fixes and returns the rescue by what was spent on the same check's failure. **Main red on the same check blocks an implementation PR.** Given a
+- AC-2. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-2 and AC-5: the block follows the check's one pre-fix re-run and returns attributed fixes while preserving an established rescue. **Main red on the same check blocks an implementation PR.** Given a
   `checks` event with `status: "failed"`, `log` naming `<name>` and
   `main.failed` containing `<name>`, on the issue track, with blocks below
   `MAX_BLOCKS`, when the machine processes it, then no fix runs and no
@@ -212,7 +212,7 @@ event's `log`, as in spec 060 AC-2. *Blocks* is `state.blocked?.blocks ?? 0`.
   higher. What follows is spec 060's, unchanged for this track: the record
   and the freed slot (AC-4), the test of the condition (AC-7), the resume
   with `rebase_push` and `verify` (AC-8), and the counters (AC-9).
-- AC-3. **At the block bound the fix runs.** Given the event of AC-2 with
+- AC-3. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: the fix at the block bound still follows the check's one pre-fix re-run on this head. **At the block bound the fix runs.** Given the event of AC-2 with
   blocks at or above `MAX_BLOCKS`, then the stage is not `blocked`,
   `blocks` is unchanged, and the actions hold no `finding`, `comment` or
   `block`. The fix runs as for any failed check on this track (`fixInput`
@@ -222,7 +222,7 @@ event's `log`, as in spec 060 AC-2. *Blocks* is `state.blocked?.blocks ?? 0`.
   the fix runs`, the line spec 126 AC-1 gives. So every path still ends:
   the fix bound, the rescues, the re-plan, the spec revision and the
   abandonment follow as today.
-- AC-4. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: a counted HIL failure on the issue track gets one re-run per head before the fix; a failed required check still gets none. **Main green on the check: the fix, as today.** Given a failed
+- AC-4. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: every failed required check and counted HIL failure on the issue track gets one re-run per check per head before a fix or main-red block. **Main green on the check: the fix, as today.** Given a failed
   `checks` event on the issue track with no `main`, or with `<name>` not in
   `main.failed` and neither clause of AC-6 applying, then the step is the
   one `main` takes today: the fix runs at once with `fixInput` `A required
