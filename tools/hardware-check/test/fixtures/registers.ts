@@ -1,5 +1,5 @@
 // Fictional registers for spec 427. Nothing here is a real order, supplier or person.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify } from "yaml";
@@ -60,6 +60,22 @@ export function writeRegisterDir(value: unknown, extraFiles: Record<string, stri
 export function emptyDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "panelator-test-hwcheck-"));
   made.push(dir);
+  return dir;
+}
+/** A filename-safe form of a canary, for a directory name. */
+export const safeCanary = (c: string): string => c.replace(/[^A-Za-z0-9._-]/g, "_");
+/**
+ * A register directory whose own name (and its parent's) holds canaries.
+ * `how` is a register value, a string of YAML, "unreadable" (register.yaml is a directory) or "missing".
+ */
+export function canaryNamedDir(how: unknown): string {
+  const parent = mkdtempSync(join(tmpdir(), `panelator-test-hwcheck-${safeCanary(REGISTER_CANARIES[0]!)}-`));
+  made.push(parent);
+  const dir = join(parent, `reg-${safeCanary(REGISTER_CANARIES[1]!)}-${safeCanary(REGISTER_CANARIES[4]!)}`);
+  mkdirSync(dir);
+  if (how === "unreadable") mkdirSync(join(dir, "register.yaml"));
+  else if (how === "missing") rmSync(dir, { recursive: true });
+  else writeFileSync(join(dir, "register.yaml"), typeof how === "string" ? how : stringify(how));
   return dir;
 }
 export function removeMade(): void {

@@ -5,7 +5,7 @@ import {
 } from "../src/evidence-summary.ts";
 import { loadRegister, MAX_REGISTER_BYTES, projectRegister, projectRegisterV3, reminderDay, type DueRule } from "../src/order-register.ts";
 import { NOW } from "./fixtures/records.ts";
-import { emptyDir, recordFor, removeMade, REGISTER_CANARIES as CAN, writeRegisterDir } from "./fixtures/registers.ts";
+import { canaryNamedDir, emptyDir, recordFor, removeMade, safeCanary, REGISTER_CANARIES as CAN, writeRegisterDir } from "./fixtures/registers.ts";
 import { canaryRegister, replacedRegister, withActions } from "./fixtures/reminders.ts";
 
 afterEach(() => {
@@ -224,11 +224,17 @@ describe("AC-8 sensitive input", () => {
     const sources: RegisterInput[] = [
       { ok: true, value: canaryRegister() }, loadRegister(writeRegisterDir("a: [unclosed\n  - CANARY")), loadRegister(writeRegisterDir({ schema: "other", version: 1 })),
       loadRegister(writeRegisterDir({ schema: "panelator-hardware-register", version: 2 })), loadRegister(emptyDir()), loadRegister(`${emptyDir()}/nope`),
+      loadRegister(canaryNamedDir(canaryRegister())), loadRegister(canaryNamedDir("unreadable")), loadRegister(canaryNamedDir("missing")),
+      loadRegister(canaryNamedDir({ schema: "other", version: 1 })), loadRegister(canaryNamedDir("a: [unclosed")),
     ];
     for (const src of sources) {
       const s = summarizeV3({ now: NOW, record: recordFor(), register: projectRegisterV3(src, recordFor(), NOW, RULE) });
       const text = JSON.stringify(s);
-      for (const c of CAN) expect(text).not.toContain(c);
+      for (const c of CAN) {
+        expect(text).not.toContain(c);
+        expect(text).not.toContain(safeCanary(c));
+      }
+      expect(text).not.toContain("panelator-test-hwcheck");
       expect(text).not.toMatch(/due_on|resolution|next/);
       expect(readSummaryV3(JSON.parse(text)).ok).toBe(true);
     }

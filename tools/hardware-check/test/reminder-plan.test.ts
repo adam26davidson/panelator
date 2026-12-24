@@ -6,7 +6,7 @@ import {
 } from "../src/reminder-plan.ts";
 import { NOW } from "./fixtures/records.ts";
 import { loadRegister, MAX_REGISTER_BYTES } from "../src/order-register.ts";
-import { recordFor, removeMade, REGISTER_CANARIES as CAN, writeRegisterDir } from "./fixtures/registers.ts";
+import { canaryNamedDir, recordFor, removeMade, safeCanary, REGISTER_CANARIES as CAN, writeRegisterDir } from "./fixtures/registers.ts";
 import { canaryRegister, replacedRegister, withActions } from "./fixtures/reminders.ts";
 
 afterEach(removeMade);
@@ -135,11 +135,18 @@ describe("AC-7 the texts", () => {
 
 describe("AC-8 the plan holds nothing of the register", () => {
   it("serialises no canary, no other date and no key", () => {
-    const loaded = [{ ok: true, value: canaryRegister() }, loadRegister(writeRegisterDir("a: [unclosed")), loadRegister(`${writeRegisterDir({})}/nope`)] as const;
+    const loaded = [{ ok: true, value: canaryRegister() }, loadRegister(writeRegisterDir("a: [unclosed")), loadRegister(`${writeRegisterDir({})}/nope`),
+      loadRegister(canaryNamedDir(canaryRegister())), loadRegister(canaryNamedDir("unreadable")), loadRegister(canaryNamedDir("missing")),
+      loadRegister(canaryNamedDir({ schema: "other", version: 1 })), loadRegister(canaryNamedDir({ schema: "panelator-hardware-register", version: 2 })),
+      loadRegister(canaryNamedDir("a: [unclosed"))] as const;
     for (const reg of loaded) {
       const s = summarizeV3({ now: NOW, record: recordFor(), register: projectRegisterV3(reg, recordFor(), NOW, RULE) });
       const text = JSON.stringify(planReminders(s, DAY));
-      for (const c of CAN) expect(text).not.toContain(c);
+      for (const c of CAN) {
+        expect(text).not.toContain(c);
+        expect(text).not.toContain(safeCanary(c));
+      }
+      expect(text).not.toContain("panelator-test-hwcheck");
       expect(text.match(/\d{4}-\d{2}-\d{2}/g) ?? []).toEqual(text.includes(DAY) ? [DAY] : []);
       expect(text).not.toMatch(/resolution|"next"|extra\d|"id"/);
       expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_PLAN_BYTES);

@@ -6,7 +6,7 @@ import { FAILURE_MESSAGE, runActionReminders, USAGE_MESSAGE } from "../src/actio
 import { ACTIONS_LEAD } from "../src/reminder-plan.ts";
 import { INSIDE_MESSAGE, repositoryRoot, type CommandIo } from "../src/register-summary.ts";
 import { NOW } from "./fixtures/records.ts";
-import { emptyDir, removeMade, REGISTER_CANARIES as CAN, writeRegisterDir } from "./fixtures/registers.ts";
+import { canaryNamedDir, emptyDir, removeMade, safeCanary, REGISTER_CANARIES as CAN, writeRegisterDir } from "./fixtures/registers.ts";
 import { canaryRegister, withActions } from "./fixtures/reminders.ts";
 
 afterEach(removeMade);
@@ -94,16 +94,30 @@ describe("AC-9 the command", () => {
 
 describe("AC-8 the command's streams", () => {
   it("holds no canary, no other date and no key of the register", () => {
-    const dirs = [writeRegisterDir(canaryRegister()), writeRegisterDir("a: [unclosed"), emptyDir(), `${emptyDir()}/nope`];
+    const named = [
+      canaryNamedDir(canaryRegister()), canaryNamedDir("a: [unclosed"), canaryNamedDir("unreadable"), canaryNamedDir("missing"),
+      canaryNamedDir({ schema: "other", version: 1 }), canaryNamedDir({ schema: "panelator-hardware-register", version: 9 }),
+    ];
+    const dirs = [writeRegisterDir(canaryRegister()), writeRegisterDir("a: [unclosed"), emptyDir(), `${emptyDir()}/nope`, ...named];
     for (const d of dirs) {
       const r = run(flags(d));
       const text = r.out + r.err;
-      for (const c of CAN) expect(text).not.toContain(c);
+      for (const c of CAN) {
+        expect(text).not.toContain(c);
+        expect(text).not.toContain(safeCanary(c));
+      }
+      expect(text).not.toContain(d);
+      expect(text).not.toContain("panelator-test-hwcheck");
       expect(text.match(/\d{4}-\d{2}-\d{2}/g) ?? []).toEqual([DAY]);
       expect(text).not.toMatch(/"next"|resolution|extra\d/);
     }
-    const hostile = run(flags(writeRegisterDir(canaryRegister())).map((x, i) => (i === 1 ? x : x)));
-    expect(JSON.parse(hostile.out).status).toBe("ok");
+    expect(JSON.parse(run(flags(named[0]!)).out).status).toBe("ok");
+  });
+  it("echoes nothing of a bad directory argument either", () => {
+    const d = canaryNamedDir("missing");
+    const r = run(["--register", d, "--zone", "Nowhere/Fictional", "--hour", "9"]);
+    expect(r.code).toBe(2);
+    expect(r.out + r.err).not.toContain(safeCanary(CAN[0]!));
   });
   it("holds the lead in every actions text it makes", () => {
     for (const reg of [withActions([act({ due_on: "2026-12-01" })]), canaryRegister()]) {
