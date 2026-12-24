@@ -126,7 +126,45 @@ const STATE_LISTS: Record<string, readonly string[]> = {
 };
 const EVIDENCE_WORDS = noUnknown(EVIDENCE_STATES);
 
+export interface DueRule { zone: string; hour: number }
+
+/** The reminder day of spec 428 AC-1: the wall-clock date in the zone, or the day before until the rule's hour. */
+export function reminderDay(now: Date, rule: DueRule): string {
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new RangeError("now must be a valid Date");
+  if (rule === null || typeof rule !== "object" || typeof rule.zone !== "string" || !Number.isInteger(rule.hour) || rule.hour < 0 || rule.hour > 23) {
+    throw new RangeError("invalid due rule");
+  }
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: rule.zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit",
+    }).formatToParts(now);
+  } catch {
+    throw new RangeError("invalid due rule");
+  }
+  const n = (t: string): number => Number(parts.find((x) => x.type === t)?.value);
+  const y = n("year");
+  const mo = n("month");
+  const d = n("day");
+  const h = n("hour") % 24;
+  if (![y, mo, d, h].every(Number.isInteger)) throw new RangeError("invalid due rule");
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, mo - 1, h >= rule.hour ? d : d - 1);
+  const yy = String(dt.getUTCFullYear()).padStart(4, "0");
+  return `${yy}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
 export function projectRegister(register: RegisterInput, record: RecordInput | undefined, now: Date): RegisterInput {
+  return project(register, record, now, undefined);
+}
+
+export function projectRegisterV3(register: RegisterInput, record: RecordInput | undefined, now: Date, rule: DueRule): RegisterInput {
+  return project(register, record, now, rule);
+}
+
+const DUE_ORDER = ["unreadable", "overdue", "today", "none", "scheduled"] as const;
+
+function project(register: RegisterInput, record: RecordInput | undefined, now: Date, rule: DueRule | undefined): RegisterInput {
   try {
     if (!isMap(register)) return MALFORMED;
     if (register.ok === false) {
@@ -263,19 +301,62 @@ export function projectRegister(register: RegisterInput, record: RecordInput | u
     }
 
     // actions
-    const open: { category: string | null; owner: string | null; state: string | null }[] = [];
-    const resolved: typeof open = [];
+    const open: Obj[] = [];
+    const resolved: Obj[] = [];
+    const reminderToday = rule === undefined ? 0 : (() => {
+      const m = DAY_RE.exec(reminderDay(now, rule))!;
+      return calendarDay(+m[1]!, +m[2]!, +m[3]!)!;
+    })();
     for (const e of list("actions")) {
       if (!isMap(e)) {
         issue("entry-malformed");
         continue;
       }
       const state = pick(ACTION_STATES, get(e, "state"));
-      (state === "resolved" ? resolved : open).push({
+      const base: Obj = {
         category: pick(ACTION_CATEGORIES, get(e, "category")),
         owner: pick(ACTION_OWNERS, get(e, "owner")),
         state,
-      });
+      };
+      if (rule !== undefined) {
+        let due = "none";
+        let overdueDays: number | null = null;
+        if (state !== "resolved") {
+          const raw = get(e, "due_on");
+          if (raw !== undefined && raw !== null) {
+            const m = typeof raw === "string" ? DAY_RE.exec(raw) : null;
+            const n = m ? calendarDay(+m[1]!, +m[2]!, +m[3]!) : null;
+            if (n === null) {
+              due = "unreadable";
+              issue("time-malformed");
+            } else if (n > reminderToday) due = "scheduled";
+            else if (n === reminderToday) due = "today";
+            else {
+              due = "overdue";
+              overdueDays = Math.min(reminderToday - n, 99);
+            }
+          }
+        }
+        const rawAttempt = get(e, "attempt");
+        let attemptRel = "none";
+        if (rawAttempt !== undefined) {
+          if (typeof rawAttempt === "string" && attempts.has(rawAttempt)) attemptRel = rawAttempt === currentId ? "current" : "earlier";
+          else {
+            attemptRel = "unknown";
+            issue("unrecognized-value");
+          }
+        }
+        const rawReminder = get(e, "reminder");
+        let reminder = "automatic";
+        if (rawReminder === "manual") reminder = "manual";
+        else if (rawReminder !== undefined && rawReminder !== "automatic") issue("unrecognized-value");
+        Object.assign(base, { due, overdue_days: overdueDays, attempt: attemptRel, reminder });
+      }
+      (state === "resolved" ? resolved : open).push(base);
+    }
+    if (rule !== undefined) {
+      const rank = (x: Obj) => DUE_ORDER.indexOf(x.due as (typeof DUE_ORDER)[number]);
+      open.sort((x, y) => rank(x) - rank(y) || (x.due === "overdue" ? (y.overdue_days as number) - (x.overdue_days as number) : 0));
     }
 
     // the current attempt

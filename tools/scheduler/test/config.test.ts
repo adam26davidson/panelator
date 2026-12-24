@@ -1,5 +1,5 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -77,6 +77,36 @@ describe("loadConfig", () => {
       writeFileSync(p, base + block + "\n");
       expect(() => loadConfig(p), block).toThrow(/aws/);
     }
+  });
+  it("reads the hardware_reminders block with defaults and rejects bad ones (spec 428 AC-15)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cfg-"));
+    const p = join(dir, "s.yaml");
+    const base = "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\n";
+    writeFileSync(p, base);
+    expect(loadConfig(p).hardware_reminders).toBeUndefined();
+    expect("hardware_reminders" in loadConfig(p)).toBe(false);
+    writeFileSync(p, base + "hardware_reminders: {register_dir: /srv/reg}\n");
+    expect(loadConfig(p).hardware_reminders).toEqual({ register_dir: "/srv/reg", zone: "UTC", hour: 9 });
+    writeFileSync(p, base + "hardware_reminders: {register_dir: ~/reg, zone: Europe/Berlin, hour: 0}\n");
+    expect(loadConfig(p).hardware_reminders).toEqual({ register_dir: join(homedir(), "reg"), zone: "Europe/Berlin", hour: 0 });
+    for (const block of [
+      "hardware_reminders: []", "hardware_reminders: x", "hardware_reminders: {}", "hardware_reminders: {register_dir: ''}", "hardware_reminders: {register_dir: 5}",
+      "hardware_reminders: {register_dir: /a, extra: 1}", "hardware_reminders: {register_dir: /a, zone: Nowhere/Secret}", "hardware_reminders: {register_dir: /a, zone: 5}",
+      "hardware_reminders: {register_dir: /a, hour: 24}", "hardware_reminders: {register_dir: /a, hour: -1}", "hardware_reminders: {register_dir: /a, hour: 9.5}", "hardware_reminders: {register_dir: /a, hour: '9'}",
+    ]) {
+      writeFileSync(p, base + block + "\n");
+      let msg = "";
+      try {
+        loadConfig(p);
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      expect(msg, block).toMatch(/hardware_reminders/);
+      expect(msg, block).not.toMatch(/Secret|\/a\b|24|9\.5/);
+    }
+  });
+  it("holds the committed hardware_reminders block (spec 428 AC-15)", () => {
+    expect(loadConfig(defaultConfigPath).hardware_reminders).toEqual({ register_dir: join(homedir(), ".local/share/panelator-hardware"), zone: "UTC", hour: 9 });
   });
   it("reads the console block with defaults and rejects bad ones (spec 051 AC-1)", () => {
     const dir = mkdtempSync(join(tmpdir(), "cfg-"));
