@@ -280,6 +280,8 @@ in the pull request's description.
 
 ## 6. Design notes *(agent's calls)*
 
+> Amended by [432-spike-load-rate-faults-by-the-link](../432-spike-load-rate-faults-by-the-link/spec.md) AC-1: a rate fault of `spike-load`'s window, in a link-degraded span, is a third kind of failure that can be the link's.
+
 - **Why the host's TCP figures.** A reading that tells a slow path from a
   slow board must not pass through the code under test. The stub's and the
   board's counters both pass through the relay session. The kernel's

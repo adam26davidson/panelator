@@ -197,7 +197,7 @@ cost)
 
 **The rule** (product spec 12.1: stable 60 Hz, relay traffic running)
 
-- AC-8. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-19: the five screen tests run after it. **HIL test `spike-load`,** last in the suite, after
+- AC-8. Amended by [432-spike-load-rate-faults-by-the-link](../432-spike-load-rate-faults-by-the-link/spec.md) AC-1: a window whose only failed conditions are the rises of `rx` and `tx`, over a link-degraded span, fails with `cause: "link"`, and a window with such a fault gains one line on the link. Amended by [224-firmware-screen-config](../224-firmware-screen-config/spec.md) AC-19: the five screen tests run after it. **HIL test `spike-load`,** last in the suite, after
   `relay-reconnect`. It starts from the first status line that says
   `net=up` after `relay-reconnect` ends and takes the first window from
   there, with the rig's traffic flowing throughout. It is skipped with a
