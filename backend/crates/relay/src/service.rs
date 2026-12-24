@@ -1600,9 +1600,16 @@ async fn send_reset(relay: &Relay, key: &BoardKey, mut socket: WebSocket, cfg: R
     let deadline = Instant::now() + cfg.close_grace;
     let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
     let _ = timeout_at(deadline, socket.send(Message::Binary(frame))).await;
-    if let Ok(Err(e)) = timeout_at(deadline, relay.inner.store.reset_sent(key)).await {
-        tracing::warn!("recording a reset failed: {e}");
-    }
+    // The record runs beside the close exchange and is never cancelled by the
+    // close grace (spec 232 AC-5, AC-13); a spawned task keeps it off the
+    // close's critical path.
+    let relay = relay.clone();
+    let key = key.clone();
+    tokio::spawn(async move {
+        if let Err(e) = relay.inner.store.reset_sent(&key).await {
+            tracing::warn!("recording a reset failed: {e}");
+        }
+    });
     finish_close(socket, End::local(1000), cfg, deadline).await;
 }
 
