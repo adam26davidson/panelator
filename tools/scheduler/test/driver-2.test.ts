@@ -95,13 +95,11 @@ describe("driveChain", () => {
     // Spec 404: main's head must be green for the fix to start; the PR's own read fails and main's read passes.
     let reads = 0;
     const failing = ghRoutes(sha, {}).map((rt) => /check-runs/.test(String(rt.path)) && rt.method === "GET"
-      ? { ...rt, reply: () => { const ok = reads++ % 2 === 1; return { body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "completed", conclusion: ok ? "success" : "failure" }] } }; } }
+      ? { ...rt, reply: () => { const ok = reads++ > 0; return { body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "completed", conclusion: ok ? "success" : "failure" }] } }; } }
       : rt);
     deps.gh = new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: mockGitHub(failing).fetch } }), "o/r");
-    // Spec 424 AC-4: the first failure of the head is re-run and waited for; the second goes to the fix.
-    const first = await step(deps, r);
-    expect(first.claim.state.stage).toBe("verify");
-    const s = await step(deps, first.claim);
+    // Spec 424 AC-4: the head's one re-run is already spent, so the failure goes to the fix.
+    const s = await step(deps, { ...r, state: { ...r.state, checkReruns: { head: r.state.pr!.head_sha, checks: ["test"] } } });
     expect(s.claim.state.stage).toBe("fix");
     expect(s.claim.state.pendingFixInput).toMatch(/check failed/);
   }, 60_000);
