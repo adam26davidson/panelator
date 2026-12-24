@@ -784,6 +784,11 @@
           "tests": true,
           "link": true,
           "reason": true,
+          "unread": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1
+          },
           "log": false
         },
         "required": [
