@@ -260,14 +260,16 @@ async function soak(input: RunInput, deps: RunDeps, log: Log, partial: Partial_,
   } finally {
     await session.close();
   }
-  partial.board = boardFrom(status, null);
+  // No status line: name the image the harness last put on the board, so the entry counts in that release's soak (spec 421).
+  const lastGood = readLastGood(deps.cache);
+  partial.board = boardFrom(status, lastGood?.commit ?? null);
   if (input.buildFailed) {
     const message = `the build job did not succeed: ${input.buildFailed.runUrl}`;
     return finish(input, log, "fail", partial.board, [{ name: "build", status: "fail", duration_ms: 0, message }], message);
   }
   const test: TestResult = status
     ? { name: "status-line", status: "pass", duration_ms: ms }
-    : { name: "status-line", status: "fail", duration_ms: ms, message: `no status line within ${deps.config.timeouts_s.soak} s` };
+    : { name: "status-line", status: "fail", duration_ms: ms, message: `no status line within ${deps.config.timeouts_s.soak} s${lastGood ? `; board.firmware_sha names the last-good image ${lastGood.commit}, the image the harness last put on the board` : ""}` };
   return finish(input, log, status ? "pass" : "fail", partial.board, [test]);
 }
 
