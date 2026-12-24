@@ -25,7 +25,10 @@ export async function flashAndAwaitBanner(
   image: { dir: string; commit: string },
   log: Log,
   readStatus: boolean,
+  /** Called immediately before the write to the board's flash begins (spec 255 AC-3). */
+  beforeFlash?: () => void,
 ): Promise<RestoreResult> {
+  beforeFlash?.();
   const flashed = await hw.flasher.flash(port, image.dir);
   log.add(flashed.output);
   if (!flashed.ok) return { ok: false, why: "flash-failed", message: `flashing ${image.commit} failed` };
@@ -46,8 +49,8 @@ export async function flashAndAwaitBanner(
   }
 }
 
-export async function restoreLastGood(hw: Hardware, port: string, lastGood: LastGood, log: Log, readStatus: boolean): Promise<RestoreResult> {
-  return flashAndAwaitBanner(hw, port, lastGood, log, readStatus);
+export async function restoreLastGood(hw: Hardware, port: string, lastGood: LastGood, log: Log, readStatus: boolean, beforeFlash?: () => void): Promise<RestoreResult> {
+  return flashAndAwaitBanner(hw, port, lastGood, log, readStatus, beforeFlash);
 }
 
 /**

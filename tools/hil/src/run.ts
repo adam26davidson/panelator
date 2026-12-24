@@ -18,7 +18,7 @@ import { nvsPartition } from "./partition-table.ts";
 import { findPort, type PortDeps } from "./port.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import { readBefore, restoreLastGood, type Hardware } from "./restore.ts";
-import { closeBefore, openBack, openNew, readCount, report, writeCount } from "./soak-count.ts";
+import { closeBefore, openBack, openNew, readCount, reported, writeCount } from "./soak-count.ts";
 import { consoleMarker, cutLog, emptyBoard, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, tailCut, type BoardFields, type HilResult, type Kind, type Outcome, type LinkSummary, type TestResult } from "./result.ts";
 import type { SerialSession } from "./serial.ts";
 import { suite, type HilTest } from "./suite/index.ts";
@@ -36,14 +36,6 @@ interface Partial_ {
 /** The result with the run's before read, once the run had one (spec 255 AC-3). */
 function withBefore(result: HilResult, partial: Partial_): HilResult {
   return partial.before && result.before === undefined ? { ...result, before: partial.before } : result;
-}
-
-/** The status line with `resets` as the carried count reports it (spec 255 AC-1); the file is updated when its `seen` or `carried` moves. */
-function reported(cache: string, status: Status | null): Status | null {
-  if (!status) return null;
-  const r = report(readCount(cache), status);
-  if (r.next) writeCount(cache, r.next);
-  return r.resets === status.resets ? status : { ...status, resets: r.resets };
 }
 
 /** The result with the run's link summary, when the suite got far enough to have one. */

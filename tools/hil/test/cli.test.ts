@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { main, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, okRequests, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
+import { readCount, writeCount, type Count } from "../src/soak-count.ts";
 
 // The cli has no seam for the portal-join requests: the real ones would open sockets to 192.168.4.1.
 vi.mock("../src/portal.ts", async (orig) => ({ ...(await orig<typeof import("../src/portal.ts")>()), portalRequests: (await import("./fakes.ts")).okRequests }));
@@ -304,5 +305,106 @@ describe("restore (AC-13)", () => {
     expect(await main(["restore"], silent.deps)).toBe(1);
     expect(silent.out).toHaveLength(1);
     expect(silent.out[0]).toMatch(/no boot banner/);
+  });
+});
+
+describe("the count and the lock of restore and net-config (spec 255 AC-3)", () => {
+  const L = MAIN_SHA;
+  const line = (sha: string, resets: number) => `${status(sha, 700)}`.replace("resets=0", `resets=${resets}`);
+  const cacheOf = (t: { dir: string }) => join(t.dir, "cache");
+  const counted = (t: { dir: string }): Count | null => {
+    const c = readCount(cacheOf(t));
+    return c.state === "ok" ? c.count : null;
+  };
+  const hold = (t: { dir: string; clock: FakeClock }) => {
+    mkdirSync(cacheOf(t), { recursive: true });
+    writeFileSync(join(cacheOf(t), "board.lock"), JSON.stringify({ pid: 4242, at: t.clock.now() }));
+  };
+
+  it("restore takes the lock, reads the board, then flashes, and releases the lock", async () => {
+    const t = setup([[banner(L)]], {}, [[line(L, 2)]]);
+    storeLastGood(cacheOf(t), makeBuild(), L);
+    writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    const real = t.flasher.flash.bind(t.flasher);
+    let lockedAtFlash = false;
+    t.flasher.flash = async (...a: Parameters<typeof real>) => {
+      lockedAtFlash = existsSync(join(cacheOf(t), "board.lock"));
+      return real(...a);
+    };
+    expect(await main(["restore"], t.deps)).toBe(0);
+    expect(t.flasher.order).toEqual(["open:passive", "flash", "open:reset"]);
+    expect(lockedAtFlash).toBe(true);
+    expect(existsSync(join(cacheOf(t), "board.lock"))).toBe(false);
+    expect(t.out).toEqual([`restored: ${L}`]);
+    expect(counted(t)).toEqual({ sha: L, carried: 3, seen: 0, open: true });
+  });
+
+  it("restore closes the count with -1 when no line arrives, and creates the count when none exists", async () => {
+    const t = setup([[banner(L)]]);
+    storeLastGood(cacheOf(t), makeBuild(), L);
+    writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    expect(await main(["restore"], t.deps)).toBe(0);
+    expect(counted(t)).toEqual({ sha: L, carried: -1, seen: 0, open: true });
+    const fresh = setup([[banner(L)]]);
+    storeLastGood(cacheOf(fresh), makeBuild(), L);
+    expect(await main(["restore"], fresh.deps)).toBe(0);
+    expect(counted(fresh)).toEqual({ sha: L, carried: 0, seen: 0, open: true });
+  });
+
+  it("restore leaves the count closed when the flash fails", async () => {
+    const t = setup([], {}, [[line(L, 2)]]);
+    storeLastGood(cacheOf(t), makeBuild(), L);
+    writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    t.flasher.flashes = [false];
+    expect(await main(["restore"], t.deps)).toBe(1);
+    expect(counted(t)).toEqual({ sha: L, carried: 3, seen: 2, open: false });
+  });
+
+  it("restore exits 1 with one line, flashing nothing, when the lock is not free", async () => {
+    const t = setup([[banner(L)]]);
+    storeLastGood(cacheOf(t), makeBuild(), L);
+    hold(t);
+    expect(await main(["restore"], t.deps)).toBe(1);
+    expect(t.out).toHaveLength(1);
+    expect(t.out[0]).toMatch(/board lock/);
+    expect(t.flasher.order).toEqual([]);
+    expect(existsSync(join(cacheOf(t), "board.lock"))).toBe(true);
+  });
+
+  const netArgs = (build: string, ca: string) => ["net-config", "--", "--url", "wss://dev:1/x", "--ca", ca, "--build-dir", build];
+  const ca = () => netFile("-----BEGIN X-----\nca\n-----END X-----\n");
+
+  it("net-config with a carried count reads first, keeping the count open for the same image", async () => {
+    const t = setup([], {}, [[line(L, 2)]]);
+    writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(0);
+    expect(t.flasher.order).toEqual(["open:passive", "write"]);
+    expect(counted(t)).toEqual({ sha: L, carried: 3, seen: 0, open: true });
+    expect(existsSync(join(cacheOf(t), "board.lock"))).toBe(false);
+  });
+
+  it("net-config closes the count with -1 when no line arrives", async () => {
+    const t = setup([]);
+    writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(0);
+    expect(counted(t)).toEqual({ sha: L, carried: -1, seen: 0, open: false });
+  });
+
+  it("net-config with the lock held exits 1 with one line and writes nothing", async () => {
+    const t = setup([]);
+    writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    hold(t);
+    expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(1);
+    expect(t.out).toHaveLength(1);
+    expect(t.flasher.order).toEqual([]);
+    expect(counted(t)).toEqual({ sha: L, carried: 1, seen: 0, open: true });
+  });
+
+  it("net-config without a carried count takes no lock and opens no serial session", async () => {
+    const t = setup([]);
+    hold(t);
+    expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(0);
+    expect(t.flasher.order).toEqual(["write"]);
+    expect(t.serial.opens).toEqual([]);
   });
 });

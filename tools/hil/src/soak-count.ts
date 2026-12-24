@@ -104,3 +104,14 @@ export function closeNetConfig(loaded: Loaded, line: Line | null): Count | null 
   if (line && line.sha === c.sha) return { ...c, carried: report(loaded, line).resets, seen: 0, open: true };
   return { ...c, carried: -1, seen: 0, open: false };
 }
+
+/**
+ * The status line with `resets` as the carried count reports it (AC-1); the file is updated when its `seen` or `carried`
+ * moves. The caller holds the board lock.
+ */
+export function reported<T extends Line>(cache: string, status: T | null): T | null {
+  if (!status) return null;
+  const r = report(readCount(cache), status);
+  if (r.next) writeCount(cache, r.next);
+  return r.resets === status.resets ? status : { ...status, resets: r.resets };
+}
