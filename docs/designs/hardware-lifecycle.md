@@ -128,8 +128,4 @@ retiring a manual timer; never silently disable a maintainer's reminder.
   brief: Section 4. Map documented JLCPCB APIs and export formats to the reconciliation inputs, including availability, permissions, limits, unsupported fields and how a maintainer can supply evidence manually. Validate the mapping with offline fixtures. Record any proposed live connector or supervised fallback as separate work requiring approval. Do not log in, request credentials, scrape accounts or contact suppliers.
   after: specs/429-hardware-supplier-reconciliation/spec.md
   class: class:tooling
-- planned: hardware-unit-acceptance
-  title: Track received boards, rig assignment and prototype qualification by unit
-  brief: Sections 2–4. Extend the private register for units, revision and batch linkage, attached peripherals, firmware and test evidence. Project only sanitized counts and gates. Test partial receipt, two assembled within five total, rework, retests, changing a rig assignment and a USB-only pass that cannot establish optical acceptance. Provide an operator checklist and repeat-order readiness report, not automated hardware operations, qualification or purchasing.
-  after: specs/427-hardware-order-register/spec.md
-  class: class:tooling
+- `specs/430-hardware-unit-acceptance/spec.md` (issue #1202; sections 2–4: three more lists of the private register for the units that arrived, their dated results, rework and assignments and the maintainer's recorded acceptance; a result stands only when its source, power and peripherals can establish its check, so a pass on USB alone is no optical result; version 5 of the summary, built on spec 429's version 4, with counts, nine readiness gates and the installed count; an operator checklist and a fixed-word repeat-order readiness report that order and qualify nothing)
