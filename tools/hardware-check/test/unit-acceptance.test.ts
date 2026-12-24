@@ -478,3 +478,45 @@ describe("AC-17 no access beyond what is named", () => {
   });
 });
 void COMMIT;
+
+describe("AC-18 the guide and the checklist", () => {
+  const root = resolve(here, "../../..");
+  const guide = readFileSync(resolve(root, "hardware/tracking.md"), "utf8");
+  const sectionOf = (title: string): string => {
+    const at = guide.indexOf(`\n## ${title}\n`);
+    expect(at).toBeGreaterThanOrEqual(0);
+    const rest = guide.slice(at + 1);
+    const next = rest.indexOf("\n## ", 4);
+    return next < 0 ? rest : rest.slice(0, next);
+  };
+  it("the checklist numbers a step for each check in order, with the four sentences", () => {
+    const text = sectionOf("Unit acceptance checklist");
+    const steps = text.split("\n").filter((l) => /^\d+\. /.test(l));
+    expect(steps.map((l) => Number(/^(\d+)\./.exec(l)![1]))).toEqual(steps.map((_, i) => i + 1));
+    const checks = ["inspection", "fit", "polarity", "power_up", "electrical", "firmware", "optical"];
+    const at = checks.map((c) => steps.findIndex((l) => l.includes(`\`${c}\``)));
+    for (const c of checks) expect(steps.filter((l) => l.includes(`\`${c}\``)), c).toHaveLength(1);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(at[0]).toBe(2);
+    expect(steps[0]).toMatch(/^1\. Count the boards that arrived/);
+    expect(steps[1]).toMatch(/`units` entry/);
+    expect(steps[at[6]! + 1]).toMatch(/`rework`/);
+    expect(steps.at(-1)).toMatch(/readiness report/);
+    for (const sentence of [
+      "Never connect USB and external J4 power at the same time.",
+      "A pass on USB alone is not an optical result.",
+      "Stop at the first failed step and record it.",
+      "The tools read the register; they flash, reset, order and accept nothing.",
+    ]) expect(text.split("\n").some((l) => l.includes(sentence)), sentence).toBe(true);
+  });
+  it("the guide names version 5, its two functions, the commands and the three lists", () => {
+    expect(sectionOf("Hardware evidence summary")).toMatch(/summarizeV5.*readSummaryV5/s);
+    const text = sectionOf("Unit acceptance");
+    for (const w of ["units:", "unit_log:", "acceptances:", "acceptance-summary.ts", "readiness-report.ts", "| `optical` | `maintainer` | `external` |"]) expect(text).toContain(w);
+  });
+  it("the tools README and the package description name the reader and its commands", () => {
+    const readme = readFileSync(resolve(root, "tools/README.md"), "utf8");
+    const pkg = JSON.parse(readFileSync(resolve(here, "../package.json"), "utf8")) as { description: string };
+    for (const t of [readme, pkg.description]) for (const w of ["unit-acceptance", "acceptance-summary", "readiness-report"]) expect(t).toContain(w);
+  });
+});
