@@ -71,7 +71,10 @@ export function derive(release: FirmwareRelease, reads: HilRead[]): Pick<Firmwar
     if (e.before_sha === release.sha) counts.push(e.before_resets ?? null);
   }
   const resets = counts.some((c) => c === null || c < 0) ? null : counts.length === 0 ? 0 : Math.max(...(counts as number[]));
-  return { hil, soak: { started_at: main.completed_at, results: after.length, last_at: last?.completed_at ?? null, resets, clean: after.every((e) => e.outcome === "pass") } };
+  // Spec 420 AC-1: an outcome is read only when the run judged the release's image: a soak run (it flashed nothing)
+  // or a run whose own `sha` is the release's. A pr or main run on another commit is in the soak because it flashed the image back.
+  const clean = after.every((e) => (e.kind !== "soak" && e.sha !== release.sha) || e.outcome === "pass");
+  return { hil, soak: { started_at: main.completed_at, results: after.length, last_at: last?.completed_at ?? null, resets, clean } };
 }
 
 /** AC-8, AC-9: at most once every 600 seconds, records new releases, reads the HIL results and derives each beta release. */
