@@ -5,6 +5,34 @@ spec puts that work in the same issue (`tools/hil/`, `.github/workflows/hil.yml`
 Product spec section 3 and the firmware's own specs (from spec 106 on) are
 the contract.
 
+The Docker host is shared with other stages and the HIL harness. Retain the
+exact absolute CID-file path printed by the invocation you started, under
+that checkout's `firmware/build/container-runs/`; it is usable only after
+Docker has written the ID. To cancel that build's container, from any working
+directory run this checkout's helper (use its absolute script path if elsewhere):
+
+```sh
+firmware/scripts/stop-build.sh "<absolute-cid-file-path>"
+```
+
+The helper checks the full ID and both purpose and physical-checkout ownership
+labels; firmware build cancellation uses only the checked helper, never a
+worktree-wide selection. A missing or not-yet-written CID file, an already
+exited container or a failed ownership check is no reason to widen the target.
+If ownership cannot be established or cancellation fails, leave it alone and
+report the blocker rather than widen the target or use a host-wide fallback.
+Cancellation is not a passing build check. This stops only the Docker container,
+not the host-side widget, fixture or AOT preparation processes.
+
+Container mutations may target only explicit containers the stage itself
+started and whose ownership it has established. Never run host-wide
+`docker kill`, `docker stop` or `docker rm`, or Docker prune operations
+(including `docker container prune` and `docker system prune`). Never feed an
+unscoped `docker ps` listing into a destructive command. Never stop another
+chain's build, database, compose project or HIL/board-tool container. If in
+doubt, leave it alone and report the blocker; do not guess a target from the
+image, worktree label, age or newest handle.
+
 Build only through `firmware/scripts/build.sh`, which runs `idf.py` inside
 the one container image pinned in `firmware/idf-image.txt`; do not install
 or call any other ESP-IDF, and change the pin only when the spec says so.

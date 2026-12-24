@@ -125,6 +125,23 @@ describe("profiles", () => {
       expect(p.instructions).toContain(s);
     }
   });
+  it("requires invocation-owned firmware cancellation without shared-host fallback (spec 437 AC-4, AC-5)", () => {
+    const text = resolveProfile(agentsDir, "firmware").instructions.replace(/\s+/g, " ");
+    for (const phrase of [
+      'firmware/scripts/stop-build.sh "<absolute-cid-file-path>"',
+      "Retain the exact absolute CID-file path printed by the invocation you started",
+      "usable only after Docker has written the ID",
+      "firmware build cancellation uses only the checked helper",
+      "Container mutations may target only explicit containers the stage itself started and whose ownership it has established",
+      "Never run host-wide `docker kill`, `docker stop` or `docker rm`",
+      "Docker prune operations (including `docker container prune` and `docker system prune`)",
+      "Never feed an unscoped `docker ps` listing into a destructive command",
+      "another chain's build, database, compose project or HIL/board-tool container",
+      "missing or not-yet-written CID file, an already exited container or a failed ownership check",
+      "leave it alone and report the blocker rather than widen the target or use a host-wide fallback",
+      "Cancellation is not a passing build check",
+    ]) expect(text).toContain(phrase);
+  });
   it("resolves widget with the widget review criteria (spec 109 AC-3)", () => {
     const p = resolveProfile(agentsDir, "widget");
     expect(p.tools).toEqual(resolveProfile(agentsDir, "backend").tools);
