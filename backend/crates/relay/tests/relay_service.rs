@@ -147,6 +147,8 @@ fn auth_frame(key: &[u8], signature: &[u8]) -> Vec<u8> {
 struct TestStore {
     hellos: Mutex<Vec<(BoardKey, Hello)>>,
     applied: Mutex<Option<panelator_relay::Applied>>,
+    applied_reads: AtomicU64,
+    zone_reads: AtomicU64,
     /// The name every board of this store has; unclaimed when `None`.
     name: Mutex<Option<String>>,
     released: Mutex<HashSet<BoardKey>>,
@@ -238,6 +240,7 @@ impl BoardStore for TestStore {
 
     fn zone<'a>(&'a self, _key: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
         Box::pin(async move {
+            self.zone_reads.fetch_add(1, Ordering::SeqCst);
             if let Some(gate) = &self.zone_gate {
                 self.zone_entered.notify_one();
                 gate.acquire().await.unwrap().forget();
@@ -261,6 +264,7 @@ impl BoardStore for TestStore {
         _key: &'a BoardKey,
     ) -> BoxFuture<'a, Result<Option<panelator_relay::Applied>, StoreError>> {
         Box::pin(async move {
+            self.applied_reads.fetch_add(1, Ordering::SeqCst);
             if let Some(gate) = &self.gate {
                 gate.acquire().await.unwrap().forget();
             }
@@ -1100,6 +1104,114 @@ async fn one_time_waits_and_a_newer_replaces_it() {
         frames.last(),
         Some(&BackendMessage::Time(time_message(1, &kolkata())))
     );
+}
+
+fn expected_push(config: &ScreenConfig) -> BackendMessage {
+    BackendMessage::ConfigPush(panelator_wire::ConfigPush {
+        screen: panelator_wire::BoardScreen::from_screen_config(config).unwrap(),
+    })
+}
+
+#[tokio::test]
+async fn an_apply_between_hello_and_registration_pushes_the_current_config() {
+    let gate = Arc::new(Semaphore::new(0));
+    let store = Arc::new(TestStore {
+        hello_gate: Some(gate.clone()),
+        ..TestStore::default()
+    });
+    store.claim("Kitchen");
+    store.set(Some(config_at(1)));
+    let (relay, addr) = start(store.clone(), fast()).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    timeout(Duration::from_secs(5), store.hello_entered.notified())
+        .await
+        .unwrap();
+    // The hello captured x=1. Announce x=2 before registration, not after a timed guess.
+    store.set(Some(config_at(2)));
+    assert!(!relay.notify_applied(&client.public));
+    gate.add_permits(1);
+    assert_eq!(
+        decode_backend_message(&binary(&mut ws).await).unwrap(),
+        BackendMessage::Claimed(panelator_wire::Claimed {
+            name: "Kitchen".into()
+        })
+    );
+    assert_eq!(
+        decode_backend_message(&binary(&mut ws).await).unwrap(),
+        expected_push(&config_at(1)),
+        "the hello's initial config still precedes initial time"
+    );
+    assert_eq!(time_of(&mut ws).await.timezone, "Europe/Berlin");
+    assert_eq!(
+        decode_backend_message(&binary(&mut ws).await).unwrap(),
+        expected_push(&config_at(2)),
+        "the final push rereads the current applied config"
+    );
+    assert_eq!(store.hello_count(), 1);
+    assert_eq!(store.applied_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(store.zone_reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn unrelated_announcements_do_not_change_a_gated_hello() {
+    for claimed in [false, true] {
+        let gate = Arc::new(Semaphore::new(0));
+        let store = Arc::new(TestStore {
+            hello_gate: Some(gate.clone()),
+            ..TestStore::default()
+        });
+        if claimed {
+            store.claim("Kitchen");
+            store.set(Some(config_at(1)));
+        }
+        let (relay, addr) = start(store.clone(), fast()).await;
+        let client = Client::generate();
+        let mut ws = handshake(addr, &client).await;
+        timeout(Duration::from_secs(5), store.hello_entered.notified())
+            .await
+            .unwrap();
+        let other = Client::generate();
+        assert_ne!(other.public, client.public);
+        assert!(!relay.notify_applied(&other.public));
+        assert!(!relay.notify_timezone(&other.public));
+        assert!(!relay.release(&other.public));
+        // If a spurious reread occurs, both its count and its returned frame will expose it.
+        store.set(Some(config_at(2)));
+        store.set_zone(kolkata());
+        gate.add_permits(1);
+        let first = decode_backend_message(&binary(&mut ws).await).unwrap();
+        if claimed {
+            assert_eq!(
+                first,
+                BackendMessage::Claimed(panelator_wire::Claimed {
+                    name: "Kitchen".into()
+                })
+            );
+            assert_eq!(
+                decode_backend_message(&binary(&mut ws).await).unwrap(),
+                expected_push(&config_at(1))
+            );
+        } else {
+            let BackendMessage::ClaimCode(code) = first else {
+                panic!("expected a claim code, got {first:?}");
+            };
+            assert_eq!(relay.board_with_code(&code.code), Some(client.public));
+        }
+        assert_eq!(time_of(&mut ws).await.timezone, "Europe/Berlin");
+        // The gate establishes notification ordering. This bounded quiet window checks absence
+        // of subsequent frames, not ordering via a sleep; all periodic frames are much later.
+        assert_eq!(next(&mut ws, Duration::from_millis(300)).await, None);
+        assert_eq!(store.hello_count(), 1, "no retry");
+        assert_eq!(
+            store.applied_reads.load(Ordering::SeqCst),
+            0,
+            "no extra push"
+        );
+        assert_eq!(store.zone_reads.load(Ordering::SeqCst), 0, "no extra time");
+        assert!(relay.is_connected(&client.public));
+        assert!(store.resets.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

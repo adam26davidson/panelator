@@ -268,16 +268,71 @@ pub(crate) struct Boards {
     connected: HashMap<BoardKey, Entry>,
     /// The codes valid now, kept in memory only (spec 232 AC-7).
     codes: HashMap<String, BoardKey>,
-    /// How many applies were announced per key, to catch one that lands between a hello's read
-    /// of the store and the connection's registration.
-    applies: HashMap<BoardKey, u64>,
-    /// How many releases were made per key, even for a key with no connection, to catch one that
-    /// lands between a hello's read of the store and the connection's registration.
-    releases: HashMap<BoardKey, u64>,
-    /// The same for timezone changes (spec 233 AC-10 d).
-    timezones: HashMap<BoardKey, u64>,
+    /// Race bookkeeping only for pending authenticated hellos. One shared record per key,
+    /// bounded by the connection slots, not by the number of keys ever announced.
+    handshakes: HashMap<BoardKey, PendingHandshakes>,
     /// What each board's widgets reported, and who follows it (spec 348); in memory only.
     pub(crate) reports: HashMap<BoardKey, Record>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Generations {
+    applies: u64,
+    releases: u64,
+    timezones: u64,
+}
+
+#[derive(Default)]
+struct PendingHandshakes {
+    generations: Generations,
+    owners: usize,
+}
+
+/// Owns the generations from before a store hello until its registration decision. Each owner
+/// has an independent baseline; cancellation releases only its own share of the record.
+struct PendingHello<'a> {
+    relay: &'a Relay,
+    key: BoardKey,
+    seen: Generations,
+    active: bool,
+}
+
+impl<'a> PendingHello<'a> {
+    fn begin(relay: &'a Relay, key: BoardKey) -> Self {
+        let mut boards = relay.boards();
+        let pending = boards.handshakes.entry(key).or_default();
+        pending.owners += 1;
+        Self {
+            relay,
+            key,
+            seen: pending.generations,
+            active: true,
+        }
+    }
+
+    /// Ends ownership under the registration lock, without Drop trying to acquire it again.
+    /// The caller compares the returned generations and installs connection signals under this
+    /// same lock, so a notification always has either a pending owner or the connected entry.
+    fn finish(&mut self, boards: &mut Boards) -> Generations {
+        assert!(self.active, "a hello lifetime ends exactly once");
+        let pending = boards.handshakes.get_mut(&self.key).expect("owned hello");
+        let generations = pending.generations;
+        pending.owners -= 1;
+        if pending.owners == 0 {
+            boards.handshakes.remove(&self.key);
+        }
+        self.active = false;
+        generations
+    }
+}
+
+impl Drop for PendingHello<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let relay = self.relay;
+            self.finish(&mut relay.boards());
+        }
+    }
 }
 
 struct Inner {
@@ -371,7 +426,9 @@ impl Relay {
     #[must_use]
     pub fn notify_applied(&self, key: &BoardKey) -> bool {
         let mut boards = self.boards();
-        *boards.applies.entry(*key).or_default() += 1;
+        if let Some(pending) = boards.handshakes.get_mut(key) {
+            pending.generations.applies += 1;
+        }
         if let Some(record) = boards.reports.get_mut(key) {
             record.clear_errors(None);
         }
@@ -390,7 +447,9 @@ impl Relay {
     #[must_use]
     pub fn notify_timezone(&self, key: &BoardKey) -> bool {
         let mut boards = self.boards();
-        *boards.timezones.entry(*key).or_default() += 1;
+        if let Some(pending) = boards.handshakes.get_mut(key) {
+            pending.generations.timezones += 1;
+        }
         match boards.connected.get(key) {
             Some(entry) => {
                 entry.time.request();
@@ -435,7 +494,9 @@ impl Relay {
     pub fn release(&self, key: &BoardKey) -> bool {
         let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
         let mut boards = self.boards();
-        *boards.releases.entry(*key).or_default() += 1;
+        if let Some(pending) = boards.handshakes.get_mut(key) {
+            pending.generations.releases += 1;
+        }
         if let Some(record) = boards.reports.remove(key) {
             record.end_followers();
         }
@@ -1177,6 +1238,112 @@ impl Writer {
 /// The most of an asset the relay holds for a connection (spec 349 AC-17).
 const ASSET_WINDOW_BYTES: u32 = 262_144;
 
+/// The authenticated hello's decision, with all connected signals already installed. No pending
+/// generation ownership escapes this phase, including on reset, store failure or cancellation.
+struct Registration {
+    board: String,
+    name: Option<String>,
+    id: u64,
+    initial: Option<Applied>,
+    zone: Zone,
+    push: Arc<Push>,
+    time: Arc<Push>,
+    replaced: Arc<Notify>,
+    released: Arc<Notify>,
+    ctl_tx: mpsc::Sender<Ctl>,
+    ctl_rx: mpsc::Receiver<Ctl>,
+    first_frame: Bytes,
+}
+
+impl Relay {
+    /// `None` means reset. Called only after authentication, with a connection slot held.
+    async fn authenticated_hello(
+        &self,
+        key: &BoardKey,
+        hello: &Hello,
+    ) -> Result<Option<Registration>, StoreError> {
+        let mut pending = PendingHello::begin(self, *key);
+        let welcome = self.inner.store.hello(key, hello).await?;
+        let (board, name, initial, zone) = match welcome {
+            Welcome::Released => return Ok(None),
+            Welcome::Board {
+                id,
+                name,
+                applied,
+                zone,
+            } => (id, name, applied, zone),
+        };
+        let id = self.fresh_id();
+        let push = Arc::new(Push::default());
+        let time = Arc::new(Push::default());
+        let replaced = Arc::new(Notify::new());
+        let released = Arc::new(Notify::new());
+        let (ctl_tx, ctl_rx) = mpsc::channel(16);
+        let first_frame = {
+            // This guard is declared after `pending`, and so is dropped first on unwinding.
+            // finish disarms pending under this lock; Drop only locks on an early exit above.
+            let mut boards = self.boards();
+            let current = pending.finish(&mut boards);
+            if current.releases != pending.seen.releases {
+                return Ok(None);
+            }
+            let code = name.is_none().then(|| self.fresh_code(&boards));
+            let frame = match (&name, &code) {
+                (Some(name), _) => encode(&BackendMessage::Claimed(Claimed { name: name.clone() })),
+                (None, Some(code)) => {
+                    encode(&BackendMessage::ClaimCode(ClaimCode { code: code.clone() }))
+                }
+                (None, None) => unreachable!("an unclaimed board gets a code"),
+            };
+            if let Some(code) = &code {
+                boards.codes.insert(code.clone(), *key);
+            }
+            let earlier = boards.connected.insert(
+                *key,
+                Entry {
+                    id,
+                    push: push.clone(),
+                    time: time.clone(),
+                    replaced: replaced.clone(),
+                    released: released.clone(),
+                    ctl: ctl_tx.clone(),
+                    code,
+                    claimed: name.is_some(),
+                    released_board: false,
+                    current: None,
+                },
+            );
+            if let Some(earlier) = earlier {
+                if let Some(code) = earlier.code {
+                    boards.codes.remove(&code);
+                }
+                earlier.replaced.notify_one();
+            }
+            if current.applies != pending.seen.applies {
+                push.request();
+            }
+            if current.timezones != pending.seen.timezones {
+                time.request();
+            }
+            Bytes::from(frame)
+        };
+        Ok(Some(Registration {
+            board,
+            name,
+            id,
+            initial,
+            zone,
+            push,
+            time,
+            replaced,
+            released,
+            ctl_tx,
+            ctl_rx,
+            first_frame,
+        }))
+    }
+}
+
 #[allow(clippy::too_many_lines)] // the connection's steps, in order
 async fn run(relay: Relay, mut socket: WebSocket) {
     let cfg = relay.inner.cfg;
@@ -1219,31 +1386,27 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     let Some(key) = verify_auth(&auth, &nonce) else {
         return close_now(socket, CLOSE_BAD_SIGNATURE, cfg.close_grace).await;
     };
-    let (seen, seen_releases, seen_tz) = {
-        let boards = relay.boards();
-        (
-            boards.applies.get(&key).copied().unwrap_or(0),
-            boards.releases.get(&key).copied().unwrap_or(0),
-            boards.timezones.get(&key).copied().unwrap_or(0),
-        )
-    };
-    let welcome = match relay.inner.store.hello(&key, &hello).await {
-        Ok(welcome) => welcome,
+    let Registration {
+        board,
+        name,
+        id,
+        initial,
+        zone,
+        push,
+        time,
+        replaced,
+        released,
+        ctl_tx,
+        ctl_rx,
+        first_frame,
+    } = match relay.authenticated_hello(&key, &hello).await {
+        Ok(Some(registration)) => registration,
+        Ok(None) => return send_reset(&relay, &key, socket, cfg.close_grace).await,
         Err(e) => {
             tracing::warn!("recording a hello failed: {e}");
             return close_now(socket, 1011, cfg.close_grace).await;
         }
     };
-    let (board, name, initial, zone) = match welcome {
-        Welcome::Released => return send_reset(&relay, &key, socket, cfg.close_grace).await,
-        Welcome::Board {
-            id,
-            name,
-            applied,
-            zone,
-        } => (id, name, applied, zone),
-    };
-    let id = relay.fresh_id();
     let assets = (name.is_some() && hello.assets.is_some()).then(|| {
         let mut state = AssetState::default();
         for held in hello.assets.iter().flatten() {
@@ -1251,61 +1414,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         }
         Arc::new(Mutex::new(state))
     });
-    let push = Arc::new(Push::default());
-    let time = Arc::new(Push::default());
-    let replaced = Arc::new(Notify::new());
-    let released = Arc::new(Notify::new());
     let store_failed = Arc::new(Notify::new());
-    let (ctl_tx, ctl_rx) = mpsc::channel(16);
-    let registered = {
-        let mut boards = relay.boards();
-        if boards.releases.get(&key).copied().unwrap_or(0) == seen_releases {
-            let code = name.is_none().then(|| relay.fresh_code(&boards));
-            let frame = match (&name, &code) {
-                (Some(name), _) => encode(&BackendMessage::Claimed(Claimed { name: name.clone() })),
-                (None, Some(code)) => {
-                    encode(&BackendMessage::ClaimCode(ClaimCode { code: code.clone() }))
-                }
-                (None, None) => unreachable!("an unclaimed board gets a code"),
-            };
-            if let Some(code) = &code {
-                boards.codes.insert(code.clone(), key);
-            }
-            let earlier = boards.connected.insert(
-                key,
-                Entry {
-                    id,
-                    push: push.clone(),
-                    time: time.clone(),
-                    replaced: replaced.clone(),
-                    released: released.clone(),
-                    ctl: ctl_tx.clone(),
-                    code,
-                    claimed: name.is_some(),
-                    released_board: false,
-                    current: None,
-                },
-            );
-            if let Some(earlier) = earlier {
-                if let Some(code) = earlier.code {
-                    boards.codes.remove(&code);
-                }
-                earlier.replaced.notify_one();
-            }
-            if boards.applies.get(&key).copied().unwrap_or(0) != seen {
-                push.request();
-            }
-            if boards.timezones.get(&key).copied().unwrap_or(0) != seen_tz {
-                time.request();
-            }
-            Some(Bytes::from(frame))
-        } else {
-            None
-        }
-    };
-    let Some(first_frame) = registered else {
-        return send_reset(&relay, &key, socket, cfg.close_grace).await;
-    };
     tracing::info!(
         board = %board,
         firmware = %hello.firmware_version,
@@ -1481,6 +1590,315 @@ async fn read_loop(
             () = signals.released.notified() => return Some(1000),
             () = signals.store_failed.notified() => return Some(1011),
             _ = stop.wait_for(|s| *s) => return Some(1001),
+        }
+    }
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::task::Poll;
+    use tokio::sync::oneshot;
+
+    type HelloReply = Result<Welcome, StoreError>;
+
+    #[derive(Default)]
+    struct GatedStore {
+        replies: Mutex<VecDeque<oneshot::Receiver<HelloReply>>>,
+    }
+
+    impl GatedStore {
+        fn gate(&self) -> oneshot::Sender<HelloReply> {
+            let (tx, rx) = oneshot::channel();
+            self.replies.lock().unwrap().push_back(rx);
+            tx
+        }
+    }
+
+    impl BoardStore for GatedStore {
+        fn hello<'a>(&'a self, _: &'a BoardKey, _: &'a Hello) -> BoxFuture<'a, HelloReply> {
+            let rx = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("a hello gate");
+            Box::pin(async move { rx.await.expect("the test replies") })
+        }
+        fn reset_sent<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<(), StoreError>> {
+            unreachable!("reset writes happen after the scoped phase")
+        }
+        fn zone<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
+            unreachable!()
+        }
+        fn applied<'a>(
+            &'a self,
+            _: &'a BoardKey,
+        ) -> BoxFuture<'a, Result<Option<Applied>, StoreError>> {
+            unreachable!()
+        }
+        fn read_frames<'a>(
+            &'a self,
+            _: &'a BoardKey,
+            _: &'a str,
+            _: u64,
+            _: u64,
+        ) -> BoxFuture<'a, Result<Bytes, StoreError>> {
+            unreachable!()
+        }
+    }
+
+    fn key(n: u64) -> BoardKey {
+        // Distinct beyond 256 keys, exercising all bytes rather than a truncated counter.
+        let mut key = [0; 65];
+        key[0] = 4;
+        for (i, chunk) in key[1..].as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            chunk.copy_from_slice(&n.wrapping_add(i as u64).to_le_bytes());
+        }
+        key
+    }
+
+    fn hello() -> Hello {
+        Hello {
+            assets: None,
+            firmware_version: "test".into(),
+            panel: Panel {
+                width: 64,
+                height: 32,
+            },
+        }
+    }
+
+    fn welcome() -> Welcome {
+        Welcome::Board {
+            id: "board".into(),
+            name: Some("Kitchen".into()),
+            applied: None,
+            zone: Zone {
+                timezone: "UTC".into(),
+                rule: "UTC0".into(),
+            },
+        }
+    }
+
+    fn announce(relay: &Relay, key: &BoardKey) {
+        let _ = relay.notify_applied(key);
+        let _ = relay.notify_timezone(key);
+        let _ = relay.release(key);
+    }
+
+    #[test]
+    fn offline_announcements_retain_no_keys_or_capacity() {
+        let relay = Relay::new(Arc::new(GatedStore::default()), RelayConfig::default());
+        for n in 0..4096 {
+            let key = key(n);
+            assert!(!relay.notify_applied(&key));
+            assert!(!relay.notify_timezone(&key));
+            assert!(!relay.release(&key));
+        }
+        let boards = relay.boards();
+        assert!(boards.handshakes.is_empty());
+        assert_eq!(boards.handshakes.capacity(), 0);
+    }
+
+    #[test]
+    fn scoped_records_follow_simultaneous_keys_not_key_history() {
+        let relay = Relay::new(Arc::new(GatedStore::default()), RelayConfig::default());
+        for n in 0..4096 {
+            let key = key(n);
+            let owner = PendingHello::begin(&relay, key);
+            announce(&relay, &key);
+            {
+                let boards = relay.boards();
+                assert_eq!(boards.handshakes.len(), 1);
+                assert_eq!(boards.handshakes[&key].owners, 1);
+                assert_eq!(
+                    boards.handshakes[&key].generations,
+                    Generations {
+                        applies: 1,
+                        releases: 1,
+                        timezones: 1
+                    }
+                );
+                assert!(
+                    boards.handshakes.capacity() <= 7,
+                    "only one simultaneous key"
+                );
+            }
+            drop(owner);
+            assert!(relay.boards().handshakes.is_empty());
+        }
+        let active: Vec<_> = (5000..5003)
+            .map(|n| PendingHello::begin(&relay, key(n)))
+            .collect();
+        let capacity = {
+            let extra = PendingHello::begin(&relay, key(6000));
+            let capacity = relay.boards().handshakes.capacity();
+            drop(extra);
+            capacity
+        };
+        for n in 10000..14096 {
+            let k = key(n);
+            announce(&relay, &k); // Unrelated idle notifications must not allocate.
+            let owner = PendingHello::begin(&relay, k);
+            let second = PendingHello::begin(&relay, k);
+            announce(&relay, &k);
+            assert_eq!(relay.boards().handshakes[&k].owners, 2);
+            drop(owner);
+            assert_eq!(relay.boards().handshakes[&k].owners, 1);
+            drop(second);
+            let boards = relay.boards();
+            assert_eq!(boards.handshakes.len(), 3);
+            assert!(
+                boards
+                    .handshakes
+                    .keys()
+                    .all(|k| (5000..5003).any(|n| *k == key(n)))
+            );
+            assert_eq!(boards.handshakes.capacity(), capacity);
+        }
+        drop(active);
+        assert!(relay.boards().handshakes.is_empty());
+        let fresh = PendingHello::begin(&relay, key(0));
+        assert_eq!(fresh.seen, Generations::default());
+        drop(fresh);
+        assert!(relay.boards().handshakes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn actual_handshake_phase_cleans_up_every_exit() {
+        for exit in ["registered", "error", "released", "race", "cancel"] {
+            let store = Arc::new(GatedStore::default());
+            let relay = Relay::new(store.clone(), RelayConfig::default());
+            let k = key(1);
+            let hello = hello();
+            let reply = store.gate();
+            let mut phase = Box::pin(relay.authenticated_hello(&k, &hello));
+            assert!(matches!(futures_util::poll!(&mut phase), Poll::Pending));
+            assert_eq!(relay.boards().handshakes[&k].owners, 1, "{exit}");
+            if exit == "cancel" {
+                drop(phase);
+            } else {
+                if exit == "race" {
+                    assert!(!relay.release(&k));
+                }
+                reply
+                    .send(match exit {
+                        "error" => Err(StoreError("failed hello".into())),
+                        "released" => Ok(Welcome::Released),
+                        _ => Ok(welcome()),
+                    })
+                    .unwrap();
+                let result = phase.await;
+                match exit {
+                    "registered" => assert!(result.unwrap().is_some()),
+                    "error" => assert!(result.is_err()),
+                    _ => assert!(result.unwrap().is_none()),
+                }
+            }
+            assert!(relay.boards().handshakes.is_empty(), "{exit}");
+            assert_eq!(relay.is_connected(&k), exit == "registered");
+            // Reusing the key starts independently, even after a release or cancellation.
+            let reply = store.gate();
+            reply.send(Ok(welcome())).unwrap();
+            let registration = relay
+                .authenticated_hello(&k, &hello)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!registration.push.wanted.load(Ordering::SeqCst));
+            assert!(!registration.time.wanted.load(Ordering::SeqCst));
+            assert!(relay.boards().handshakes.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn overlapping_hellos_keep_independent_snapshots_in_either_completion_order() {
+        for older_first in [true, false] {
+            for cancel_first in [true, false] {
+                let store = Arc::new(GatedStore::default());
+                let relay = Relay::new(store.clone(), RelayConfig::default());
+                let k = key(1);
+                let hello = hello();
+                let old_reply = store.gate();
+                let mut old = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut old), Poll::Pending));
+                assert!(!relay.notify_applied(&k));
+                assert!(!relay.notify_timezone(&k));
+                let new_reply = store.gate();
+                let mut new = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut new), Poll::Pending));
+                assert_eq!(relay.boards().handshakes[&k].owners, 2);
+                let (first, last, first_reply, last_reply) = if older_first {
+                    (old, new, old_reply, new_reply)
+                } else {
+                    (new, old, new_reply, old_reply)
+                };
+                if cancel_first {
+                    drop(first);
+                } else {
+                    first_reply.send(Ok(welcome())).unwrap();
+                    let registered = first.await.unwrap().unwrap();
+                    assert_eq!(registered.push.wanted.load(Ordering::SeqCst), older_first);
+                    assert_eq!(registered.time.wanted.load(Ordering::SeqCst), older_first);
+                }
+                {
+                    let boards = relay.boards();
+                    let pending = &boards.handshakes[&k];
+                    assert_eq!(pending.owners, 1);
+                    assert_eq!(pending.generations.applies, 1);
+                    assert_eq!(pending.generations.timezones, 1);
+                }
+                last_reply.send(Ok(welcome())).unwrap();
+                let registered = last.await.unwrap().unwrap();
+                assert_eq!(registered.push.wanted.load(Ordering::SeqCst), !older_first);
+                assert_eq!(registered.time.wanted.load(Ordering::SeqCst), !older_first);
+                assert!(relay.boards().handshakes.is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn overlapping_release_survives_either_owners_cleanup() {
+        for older_first in [true, false] {
+            for cancel_first in [true, false] {
+                let store = Arc::new(GatedStore::default());
+                let relay = Relay::new(store.clone(), RelayConfig::default());
+                let k = key(1);
+                let hello = hello();
+                let old_reply = store.gate();
+                let mut old = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut old), Poll::Pending));
+                assert!(!relay.release(&k));
+                let new_reply = store.gate();
+                let mut new = Box::pin(relay.authenticated_hello(&k, &hello));
+                assert!(matches!(futures_util::poll!(&mut new), Poll::Pending));
+                assert_eq!(relay.boards().handshakes[&k].owners, 2);
+                let (first, last, first_reply, last_reply) = if older_first {
+                    (old, new, old_reply, new_reply)
+                } else {
+                    (new, old, new_reply, old_reply)
+                };
+                if cancel_first {
+                    drop(first);
+                } else {
+                    first_reply.send(Ok(welcome())).unwrap();
+                    assert_eq!(first.await.unwrap().is_none(), older_first);
+                }
+                {
+                    let boards = relay.boards();
+                    assert_eq!(boards.handshakes[&k].owners, 1);
+                    assert_eq!(boards.handshakes[&k].generations.releases, 1);
+                }
+                last_reply.send(Ok(welcome())).unwrap();
+                assert_eq!(
+                    last.await.unwrap().is_none(),
+                    !older_first,
+                    "only a baseline from before the release resets"
+                );
+                assert!(relay.boards().handshakes.is_empty());
+            }
         }
     }
 }
