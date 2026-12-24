@@ -1604,7 +1604,7 @@ async fn send_reset(relay: &Relay, key: &BoardKey, mut socket: WebSocket, cfg: R
     // close grace (spec 232 AC-5, AC-13); a spawned task keeps it off the
     // close's critical path.
     let relay = relay.clone();
-    let key = key.clone();
+    let key = *key;
     tokio::spawn(async move {
         if let Err(e) = relay.inner.store.reset_sent(&key).await {
             tracing::warn!("recording a reset failed: {e}");
