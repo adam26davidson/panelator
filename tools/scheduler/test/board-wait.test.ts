@@ -254,8 +254,17 @@ describe("the evidence run (spec 406 AC-7)", () => {
     git(w.claim.worktree, "reset", "--hard", w.C);
     const after = await w.once(queued);
     expect(w.adapter.ran).toEqual([]);
-    expect(after.state).toMatchObject({ stage: "verify", pr: { head_sha: advanced }, boardEvidenceRun: false, boardWait: null, pendingFixInput: null, fixes: 0 });
+    expect(after.state).toMatchObject({ stage: "verify", pr: { head_sha: advanced }, boardEvidenceRun: false, pendingFixInput: null, fixes: 0 });
     expect(after.state.history.join("\n")).toContain("board runs dropped: the head moved");
+    // AC-9: the ended wait on C is kept, so the stages that follow are still told whether the measured inputs changed.
+    expect(after.state.boardWait).toEqual(queued.state.boardWait);
+    git(w.claim.worktree, "reset", "--hard", advanced);
+    expect(await boardEvidenceParagraph(w.deps, after)).toMatch(/hil-aot concluded success on .*Files matching firmware\.paths differ[^]*- firmware\/main\/x\.c/);
+    // The kept wait is ended: green checks on the new head start no second evidence run, and the review follows.
+    const next = await w.once(after);
+    expect(w.adapter.ran.map((r: { stage?: string }) => r.stage ?? r)).not.toContain("fix");
+    expect(next.state.boardEvidenceRun).toBe(false);
+    expect(next.state.boardWait!.head).toBe(w.C);
   }, 120_000);
 
   it("counts one fix when a conclusion is not success, none when all are", async () => {

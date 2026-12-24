@@ -997,9 +997,10 @@ function headMoved(state: ChainState, head_sha: string): Step {
   const openWait = state.boardWait && !boardEnded(state.boardWait) ? state.boardWait : null;
   // A queued evidence fix has not recorded its completed wait yet. If the branch advances, abandon that fix too:
   // its input promises to start on C, and must not survive into verification or a later fix on the new head.
+  // The ended wait itself stays: it is the chain's last board wait, and AC-9 compares its head with the tree a later stage reads.
   const staleEvidence = state.boardEvidenceRun === true && state.boardWait?.head !== head_sha;
   const stale = (state.boardRequest && state.boardRequest.head !== head_sha) || (openWait && openWait.head !== head_sha) || staleEvidence;
-  if (stale) state = { ...note(state, `board runs dropped: the head moved to ${head_sha.slice(0, 12)}`), boardRequest: null, boardWait: openWait || staleEvidence ? null : state.boardWait, ...(staleEvidence ? { boardEvidenceRun: false, pendingFixInput: null } : {}) };
+  if (stale) state = { ...note(state, `board runs dropped: the head moved to ${head_sha.slice(0, 12)}`), boardRequest: null, boardWait: openWait ? null : state.boardWait, ...(staleEvidence ? { boardEvidenceRun: false, pendingFixInput: null } : {}) };
   return { state: { ...state, stage: "verify", checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
 }
 
