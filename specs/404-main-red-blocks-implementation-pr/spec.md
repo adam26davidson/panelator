@@ -177,7 +177,7 @@ event's `log`, as in spec 060 AC-2. *Blocks* is `state.blocked?.blocks ?? 0`.
 (section 4); `pending`, `stale`, `mainRetest`, `retest_main`,
 `MAIN_WAIT_MAX_S` are spec 398's.
 
-- AC-1. **The driver reads main's checks for an implementation PR, unless
+- AC-1. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-1: the event of a counted HIL failure on the issue track carries the PR's failed tests and main's latest HIL result. **The driver reads main's checks for an implementation PR, unless
   its issue carries the label.** Given verify on an issue-track PR finds a
   required check failed (the summary of the required checks is `failed`;
   not the HIL check's failure of spec 070), when `verifyEvent` builds the
@@ -199,7 +199,7 @@ event's `log`, as in spec 060 AC-2. *Blocks* is `state.blocked?.blocks ?? 0`.
   Given a green or pending summary, or the HIL check's failure, then the
   event has no `main`, as today. On the spec and design tracks no label is
   read and the event is as before.
-- AC-2. **Main red on the same check blocks an implementation PR.** Given a
+- AC-2. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-5: the block also lowers fixes and returns the rescue by what was spent on the same check's failure. **Main red on the same check blocks an implementation PR.** Given a
   `checks` event with `status: "failed"`, `log` naming `<name>` and
   `main.failed` containing `<name>`, on the issue track, with blocks below
   `MAX_BLOCKS`, when the machine processes it, then no fix runs and no
@@ -222,7 +222,7 @@ event's `log`, as in spec 060 AC-2. *Blocks* is `state.blocked?.blocks ?? 0`.
   the fix runs`, the line spec 126 AC-1 gives. So every path still ends:
   the fix bound, the rescues, the re-plan, the spec revision and the
   abandonment follow as today.
-- AC-4. **Main green on the check: the fix, as today.** Given a failed
+- AC-4. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: a counted HIL failure on the issue track gets one re-run per head before the fix; a failed required check still gets none. **Main green on the check: the fix, as today.** Given a failed
   `checks` event on the issue track with no `main`, or with `<name>` not in
   `main.failed` and neither clause of AC-6 applying, then the step is the
   one `main` takes today: the fix runs at once with `fixInput` `A required
