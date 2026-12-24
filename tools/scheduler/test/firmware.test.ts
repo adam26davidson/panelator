@@ -324,6 +324,55 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
   });
 });
 
+describe("a soak is unclean only for a run that judged its own image (spec 420 AC-1)", () => {
+  const R = "r".repeat(40);
+  const P = "p".repeat(40);
+  const B = "b".repeat(40);
+  const hour = (h: number) => new Date(Date.parse("2026-12-01T00:00:00Z") + h * 3600_000).toISOString();
+  const entry = (id: number, kind: HilRead["kind"], sha: string, h: number, extra: Partial<HilRead> = {}): HilRead => ({
+    check_run_id: id, sha, kind, conclusion: "success", completed_at: hour(h), outcome: "pass", firmware_sha: R, resets: 0, ...extra,
+  });
+  const release = (): FirmwareRelease => ({ tag: "v1", sha: R, published_at: hour(0), channel: "beta", hil: null, soak: null, promoted_at: null, promoted_by: null, demoted_at: null, criteria: null });
+  const hil = entry(1, "main", R, 0);
+  const soaks = (over: Record<number, Partial<HilRead>> = {}) => [6, 12, 18].map((h) => entry(10 + h, "soak", P, h, over[h] ?? {}));
+  const derived = (reads: HilRead[]) => {
+    const d = derive(release(), reads);
+    const c = criteria({ release: { ...release(), ...d }, releases: [], soakMs: 12 * 3600_000, board: "ok", boardLeftOk: false, descends: () => false });
+    return { soak: d.soak, c };
+  };
+  const failing = (kind: HilRead["kind"], sha: string, outcome: HilRead["outcome"]) => entry(2, kind, sha, 7, { outcome, conclusion: "failure" });
+
+  it("case 1: a failing pr run on another commit leaves the soak clean", () => {
+    const { soak, c } = derived([hil, failing("pr", P, "fail"), ...soaks()]);
+    expect(soak).toEqual({ started_at: hour(0), results: 4, last_at: hour(18), resets: 0, clean: true });
+    expect(Object.values(c).every(Boolean)).toBe(true);
+    const alone = derived([hil, failing("pr", P, "fail")]);
+    expect(alone.soak?.results).toBe(1);
+    expect(alone.soak?.clean).toBe(true);
+  });
+  it("case 2: a rig pr run, or a failing main run on another commit, leaves it clean", () => {
+    expect(derived([hil, failing("pr", P, "rig"), ...soaks()]).soak?.clean).toBe(true);
+    expect(derived([hil, failing("main", B, "fail"), ...soaks()]).soak?.clean).toBe(true);
+  });
+  it("case 3: a failing or rig soak entry makes it unclean", () => {
+    for (const outcome of ["fail", "rig"] as const) {
+      const r = derived([hil, ...soaks({ 12: { outcome, conclusion: "failure" } })]);
+      expect(r.soak?.clean).toBe(false);
+      expect(r.c.soak_clean).toBe(false);
+    }
+  });
+  it("case 4: a failing run of the release's own commit makes it unclean", () => {
+    expect(derived([hil, failing("main", R, "fail"), ...soaks()]).soak?.clean).toBe(false);
+    expect(derived([hil, failing("pr", R, "fail"), ...soaks()]).soak?.clean).toBe(false);
+  });
+  it("case 5: the board fields of an entry that does not judge the image still count", () => {
+    const r = derived([hil, { ...failing("pr", P, "fail"), resets: 1 }, ...soaks()]);
+    expect(r.soak?.clean).toBe(true);
+    expect(r.soak?.resets).toBe(1);
+    expect(r.c.soak_clean).toBe(false);
+  });
+});
+
 describe("firmwareHold counts only trusted PRs on a branch of this repository (spec 297 AC-2)", () => {
   const authors = ["app[bot]", "maint"];
   const pr = (number: number, ref: string, login: string | null, head: number | null) => ({
