@@ -59,6 +59,11 @@ export const PACKAGE_MATCHES = ["matches-record", "differs-from-record", "unknow
 export const CONFLICTS_V2 = [...CONFLICTS, "order-package-differs-from-record", "order-gate-passed-without-evidence"] as const;
 export const ISSUE_SECTIONS_V2 = [...ISSUE_SECTIONS, "order"] as const;
 
+export const VERSION_3 = 3;
+export const DUE_STATES = ["none", "scheduled", "today", "overdue", "unreadable"] as const;
+export const ACTION_ATTEMPTS = ["none", "current", "earlier", "unknown"] as const;
+export const REMINDER_MODES = ["automatic", "manual"] as const;
+
 type Of<T extends readonly string[]> = T[number];
 export type UnavailableReason = Of<typeof UNAVAILABLE_REASONS>;
 export type Freshness = Of<typeof FRESHNESS>;
@@ -132,6 +137,14 @@ export interface Actions {
   entries: { category: Of<typeof ACTION_CATEGORIES>; owner: Of<typeof ACTION_OWNERS>; state: Of<typeof ACTION_STATES> }[];
   truncated: boolean;
 }
+export interface ActionsV3 {
+  status: "available";
+  entries: {
+    category: Of<typeof ACTION_CATEGORIES>; owner: Of<typeof ACTION_OWNERS>; state: Of<typeof ACTION_STATES>;
+    due: Of<typeof DUE_STATES>; overdue_days: number | null; attempt: Of<typeof ACTION_ATTEMPTS>; reminder: Of<typeof REMINDER_MODES>;
+  }[];
+  truncated: boolean;
+}
 export interface Units {
   status: "available";
   fabricated: number | null;
@@ -183,6 +196,20 @@ export interface HardwareEvidenceSummaryV2 {
   host_observation: HostObservation | Unavailable;
   prototype: Prototype | Unavailable;
   actions: Actions | Unavailable;
+  units: Units | Unavailable;
+  order: Order | Unavailable;
+  conflicts: ConflictV2[];
+  issues: IssueV2[];
+}
+
+export interface HardwareEvidenceSummaryV3 {
+  schema: typeof SCHEMA;
+  version: 3;
+  generated_at: string;
+  reported_wiring: ReportedWiring | Unavailable;
+  host_observation: HostObservation | Unavailable;
+  prototype: Prototype | Unavailable;
+  actions: ActionsV3 | Unavailable;
   units: Units | Unavailable;
   order: Order | Unavailable;
   conflicts: ConflictV2[];
@@ -598,12 +625,12 @@ function order(o: Obj, now: number, issues: Issues): Order {
   return { status: "available", revision, attempts, replaced, current };
 }
 
-export function summarizeV2(input: SummaryInputV2): HardwareEvidenceSummaryV2 {
+function summarizeRegister<A>(input: SummaryInputV2, version: 2 | 3, build: (list: unknown[], issues: Issues) => A) {
   const issues = new Issues();
   const conflicts = new Set<ConflictV2>();
   const { nowDate, now, wiring, host, proto } = shared(input, issues, conflicts);
 
-  let act: Actions | Unavailable;
+  let act: A | Unavailable;
   let un: Units | Unavailable;
   let ord: Order | Unavailable;
   const reg = input.register;
@@ -615,7 +642,7 @@ export function summarizeV2(input: SummaryInputV2): HardwareEvidenceSummaryV2 {
     act = un = ord = unavailable("source-malformed");
   } else {
     const v = reg.value;
-    act = !has(v, "actions") ? unavailable("source-missing") : Array.isArray(v.actions) ? actions(v.actions, issues) : unavailable("source-malformed");
+    act = !has(v, "actions") ? unavailable("source-missing") : Array.isArray(v.actions) ? build(v.actions, issues) : unavailable("source-malformed");
     un = !has(v, "units") ? unavailable("source-missing") : isMap(v.units) ? units(v.units, issues, conflicts) : unavailable("source-malformed");
     ord = !has(v, "order") ? unavailable("source-missing") : isMap(v.order) ? order(v.order, now, issues) : unavailable("source-malformed");
   }
@@ -628,10 +655,61 @@ export function summarizeV2(input: SummaryInputV2): HardwareEvidenceSummaryV2 {
   }
 
   return {
-    schema: SCHEMA, version: 2, generated_at: nowDate.toISOString(),
+    schema: SCHEMA, version, generated_at: nowDate.toISOString(),
     reported_wiring: wiring, host_observation: host, prototype: proto, actions: act, units: un, order: ord,
     conflicts: CONFLICTS_V2.filter((c) => conflicts.has(c)), issues: issues.list(),
   };
+}
+
+export function summarizeV2(input: SummaryInputV2): HardwareEvidenceSummaryV2 {
+  return summarizeRegister(input, 2, actions) as HardwareEvidenceSummaryV2;
+}
+
+// ---- version 3 --------------------------------------------------------
+
+const ACTION_KEYS_V3 = ["category", "owner", "state", "due", "overdue_days", "attempt", "reminder"] as const;
+function actionsV3(list: unknown[], issues: Issues): ActionsV3 {
+  const S = "actions";
+  const entries: ActionsV3["entries"] = [];
+  let dropped = 0;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    if (!isMap(e)) {
+      issues.add(S, "entry-malformed");
+      continue;
+    }
+    if (entries.length >= MAX_ACTIONS) {
+      dropped++;
+      continue;
+    }
+    unknownKeys(e, ACTION_KEYS_V3, S, issues);
+    const pick = <T extends readonly string[]>(k: string, l: T, fb: T[number]): T[number] => {
+      if (has(e, k) && inList(l, e[k])) return e[k];
+      issues.add(S, "unrecognized-value");
+      return fb;
+    };
+    const due = pick("due", DUE_STATES, "unreadable");
+    let days: number | null = null;
+    if (has(e, "overdue_days") && e.overdue_days !== null) {
+      if (due === "overdue" && typeof e.overdue_days === "number" && Number.isInteger(e.overdue_days) && e.overdue_days >= 1 && e.overdue_days <= 99) days = e.overdue_days;
+      else issues.add(S, "unrecognized-value");
+    }
+    entries.push({
+      category: pick("category", ACTION_CATEGORIES, "other"),
+      owner: pick("owner", ACTION_OWNERS, "unknown"),
+      state: pick("state", ACTION_STATES, "open"),
+      due,
+      overdue_days: days,
+      attempt: pick("attempt", ACTION_ATTEMPTS, "unknown"),
+      reminder: pick("reminder", REMINDER_MODES, "automatic"),
+    });
+  }
+  issues.add(S, "truncated", dropped);
+  return { status: "available", entries, truncated: dropped > 0 };
+}
+
+export function summarizeV3(input: SummaryInputV2): HardwareEvidenceSummaryV3 {
+  return summarizeRegister(input, 3, actionsV3) as HardwareEvidenceSummaryV3;
 }
 
 // ---- readSummary ------------------------------------------------------
@@ -738,6 +816,35 @@ export function readSummaryV2(value: unknown):
       value.issues.every((i: unknown) => isMap(i) && exact(i, ["section", "code", "count"]) && inList(ISSUE_SECTIONS_V2, i.section) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) &&
       increasing(value.issues.map((i: Obj) => ISSUE_SECTIONS_V2.indexOf(i.section as IssueSectionV2) * ISSUE_CODES.length + ISSUE_CODES.indexOf(i.code as IssueCode)));
     return ok ? { ok: true, summary: value as unknown as HardwareEvidenceSummaryV2 } : { ok: false, reason: "invalid" };
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+}
+
+const checkActionsV3 = (o: Obj): boolean =>
+  exact(o, ["status", "entries", "truncated"]) && typeof o.truncated === "boolean" && Array.isArray(o.entries) && o.entries.length <= MAX_ACTIONS &&
+  o.entries.every((e: unknown) =>
+    isMap(e) && exact(e, ACTION_KEYS_V3) && inList(ACTION_CATEGORIES, e.category) && inList(ACTION_OWNERS, e.owner) && inList(ACTION_STATES, e.state) &&
+    inList(DUE_STATES, e.due) && inList(ACTION_ATTEMPTS, e.attempt) && inList(REMINDER_MODES, e.reminder) &&
+    (e.due === "overdue" ? e.overdue_days === null || (typeof e.overdue_days === "number" && Number.isInteger(e.overdue_days) && e.overdue_days >= 1 && e.overdue_days <= 99) : e.overdue_days === null));
+
+export function readSummaryV3(value: unknown):
+  | { ok: true; summary: HardwareEvidenceSummaryV3 }
+  | { ok: false; reason: "not-an-object" | "unsupported-version" | "invalid" } {
+  try {
+    if (!isMap(value)) return { ok: false, reason: "not-an-object" };
+    if (value.schema === SCHEMA && value.version !== VERSION_3) return { ok: false, reason: "unsupported-version" };
+    const ok =
+      exact(value, ["schema", "version", "generated_at", "reported_wiring", "host_observation", "prototype", "actions", "units", "order", "conflicts", "issues"]) &&
+      value.schema === SCHEMA && value.version === VERSION_3 && isInstant(value.generated_at) &&
+      (["reported_wiring", "host_observation", "prototype", "units"] as const).every((k) => section(value[k], checkers[k]!)) &&
+      section(value.actions, checkActionsV3) && section(value.order, checkOrder) &&
+      Array.isArray(value.conflicts) && value.conflicts.length <= CONFLICTS_V2.length &&
+      increasing(value.conflicts.map((c: unknown) => (typeof c === "string" ? CONFLICTS_V2.indexOf(c as ConflictV2) : -1))) &&
+      Array.isArray(value.issues) && value.issues.length <= ISSUE_SECTIONS_V2.length * ISSUE_CODES.length &&
+      value.issues.every((i: unknown) => isMap(i) && exact(i, ["section", "code", "count"]) && inList(ISSUE_SECTIONS_V2, i.section) && inList(ISSUE_CODES, i.code) && typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 999) &&
+      increasing(value.issues.map((i: Obj) => ISSUE_SECTIONS_V2.indexOf(i.section as IssueSectionV2) * ISSUE_CODES.length + ISSUE_CODES.indexOf(i.code as IssueCode)));
+    return ok ? { ok: true, summary: value as unknown as HardwareEvidenceSummaryV3 } : { ok: false, reason: "invalid" };
   } catch {
     return { ok: false, reason: "invalid" };
   }

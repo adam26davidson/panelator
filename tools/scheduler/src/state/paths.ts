@@ -11,6 +11,8 @@ export interface StatePaths {
   firmwareListed: string;
   /** Spec 072 AC-4: when the plain-credential-file reminder last went out, and for which files. */
   plainFilesReminder: string;
+  /** Spec 428 AC-11: the hardware reminders' state (marks, the day last sent, the run of failed reads). */
+  hardwareReminders: string;
   /** Spec 100: the host monitor's state (pause, last tick seen, downtime log). */
   host: string;
   telegramOffset: string;
@@ -97,6 +99,7 @@ export function statePaths(root: string): StatePaths {
     host: join(root, 'host.json'),
     telegramOffset:join(root,'telegram','offset.json'),
     plainFilesReminder: join(root, "plain-files-reminder.json"),
+    hardwareReminders: join(root, "hardware", "reminders.json"),
     telegramPending:join(root,'telegram','pending.json'),
     parameters: join(root, 'parameters.json'),
     parametersHistory: join(root, 'parameters', 'history.jsonl'),

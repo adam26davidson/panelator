@@ -48,6 +48,7 @@ import { throttleSkipReports } from "../state/jsonl.ts";
 import { savePatch } from "../state/patches.ts";
 import { pruneUsage } from "../state/runs.ts";
 import { checkPlainFiles } from "../credentials/plain-files.ts";
+import { hardwareReminders, REMINDER_INTERVAL_MS, type ChildStarter } from "../hardware/reminders.ts";
 import { expiryEvents } from "../credentials/check.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
 import type { CredentialStore } from "../credentials/store.ts";
@@ -82,6 +83,8 @@ export interface SchedulerDeps extends DriverDeps {
   serviceLog: ServiceLog;
   /** Spec 072: the store, the two configured plain-file paths and the credentials this process read from the store. */
   plainFiles?: { store: CredentialStore; paths: Partial<Record<"github-app-key" | "telegram-bot", string>>; fromStore: ReadonlySet<string> };
+  /** Spec 428 AC-15: the child starter, the path of `node` and the environment of the hardware reminders' reader; absent (or no `hardware_reminders` block) means no step. */
+  hardwareReminders?: { start: ChildStarter; node: string; env: Record<string, string> };
   /** Spec 099 AC-3: the index reader of the hourly `credential_expiry` step. */
   credentials?: { store: CredentialStore; catalogue: Record<string, CredentialEntry>; warnDays: number };
   inhibitor: SleepInhibitor;
@@ -207,6 +210,7 @@ export class Scheduler {
   #priority = new PipelinePriority();
   #sweepMemory = newSweepMemory();
   #plainFilesCheckedAt: number | null = null;
+  #hardwareRemindersAt: number | null = null;
   #expiryCheckedAt: number | null = null;
   /** Spec 178 AC-3: the unreadable agent state files already reported, by path, with the error reported. */
   #unreadableAgents = new Map<string, string>();
@@ -1198,6 +1202,15 @@ export class Scheduler {
         this.#plainFilesCheckedAt = d.now().getTime();
         await checkPlainFiles({ ...d.plainFiles, first, statePath: d.paths.plainFilesReminder, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec) })
           .catch((e) => d.serviceLog.write({ kind: "plain-files-check-failed", error: (e as Error).message }));
+      }
+
+      // Spec 428 AC-10: the hardware reminders, on the first tick and then at most every ten minutes; the step never throws.
+      if (d.cfg.hardware_reminders && d.hardwareReminders && (this.#hardwareRemindersAt === null || d.now().getTime() - this.#hardwareRemindersAt >= REMINDER_INTERVAL_MS)) {
+        this.#hardwareRemindersAt = d.now().getTime();
+        await hardwareReminders({
+          start: d.hardwareReminders.start, node: d.hardwareReminders.node, env: d.hardwareReminders.env, repoDir: d.repoDir, block: d.cfg.hardware_reminders,
+          statePath: d.paths.hardwareReminders, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec),
+        }).catch((e) => d.serviceLog.write({ kind: "hardware-reminders-failed", reason: "step-error", error: (e as Error).message }));
       }
 
       // Spec 099 AC-3: the credential_expiry producer, at most hourly; reads the index only.

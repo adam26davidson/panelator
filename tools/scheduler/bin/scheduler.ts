@@ -8,6 +8,7 @@ import {TelegramClient} from '../src/telegram/client.ts';
 import {appendFindings,onFindingsQueued} from '../src/state/findings.ts';
 import {TelegramPoller} from '../src/telegram/poller.ts';
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildOutcome, ChildStarter } from "../src/hardware/reminders.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { adapterFor } from "../src/adapters/index.ts";
@@ -428,6 +429,40 @@ if(cfg.console&&cfg.aws&&consoleCheck){
     credentialsPath:cfg.console.credentials_path??expandHome('~/.config/panelator/console.json'),parameters,deployConsole,build:makeBuild(),check:consoleCheck,
     now:()=>new Date(),wait:ms=>new Promise(r=>setTimeout(r,ms)),log:rec=>serviceLog.write(rec),appendFindings,freeSpace:statfsFreeSpace});
 }
+// Spec 428 AC-10: the reminders' reader runs as a child with no shell, the environment it is handed, a time limit and a read limit.
+const startReminderChild: ChildStarter = (req) =>
+  new Promise((resolve) => {
+    let done = false;
+    const finish = (r: ChildOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(r);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(req.command, req.args, { cwd: req.cwd, env: req.env, shell: false, stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      resolve({ outcome: "spawn-failed" });
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ outcome: "timeout" });
+    }, req.timeoutMs);
+    child.stdout!.on("data", (c: Buffer) => {
+      bytes += c.length;
+      if (bytes > req.maxBytes) {
+        child.kill("SIGKILL");
+        finish({ outcome: "output-refused" });
+      } else chunks.push(c);
+    });
+    child.on("error", () => finish({ outcome: "spawn-failed" }));
+    child.on("close", (code) => finish(code === 0 ? { outcome: "ok", stdout: Buffer.concat(chunks).toString("utf8") } : { outcome: "exit-nonzero" }));
+  });
+
 const scheduler: Scheduler = new Scheduler({
   buildSpace, cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
@@ -436,7 +471,7 @@ const scheduler: Scheduler = new Scheduler({
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
   refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
-  aws: awsContext, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
+  aws: awsContext, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
   host, probeHost: hostProbe, probeHarness: harnessProbe,
   quotaProbe: () => startQuotaProbe({ paths, adapter: adapterFor("claude"), parameters, log: (rec) => serviceLog.write(rec), now: () => new Date() }),
