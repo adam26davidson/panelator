@@ -163,6 +163,64 @@ A cancelled attempt's entries are never used for its replacement (`export-missin
 
 **Command.** `node tools/hardware-check/src/reconciliation-summary.ts --register <dir> --zone <zone> --hour <hour> [--requirements <file>]` prints the version 4 summary as one line of JSON and exits 0, also when the register, an export or the requirements cannot be read (the summary says so). Exit 2 for a usage error or a register directory inside this repository; exit 1 for any other failure. Messages carry no path. The zone and the hour are those of the reminder command. No CI workflow, stage or scheduler runs it.
 
+## Supplier sources and what stays manual (spec 434)
+
+**The finding, read on 2026-12-24: no input of the reconciliation can be read by a program today.** Each claim below is what a public JLCPCB page said when it was requested once, anonymously, without a browser, a login or a form. None was checked against an account, an order or the supplier. The map is `hardware/supplier-capabilities.yaml`; its parser is `parseCapabilities` in `tools/hardware-check/src/supplier-capabilities.ts`. The map has no level that claims automatic support, so it cannot say more than was read.
+
+**The seven sources.**
+- [API Platform](https://api.jlcpcb.com/): names a PCB API (quotations, ordering, order status tracking), a stencil API, a 3D printing API and a components API, for enterprise users and distributors; steps are to apply, create an app and develop. Names no assembly API.
+- [API access application](https://jlcpcb.com/help/article/jlcpcb-online-api-available-now) (page dated 2026-11-10): four APIs (PCB, SMT stencil, 3D printing, parts). Not every application is approved; each is reviewed on the applicant's orders, company and business. It names no assembly API, permission scope, read-only key or rate limit.
+- [API Docs](https://api.jlcpcb.com/docs/start): **not readable**. The response was a page frame without documentation text, so no endpoint, field, authentication scheme, permission or limit is known.
+- [BOM file article](https://jlcpcb.com/help/article/bill-of-materials-for-pcb-assembly) (2026-09-09): the upload format `Comment`, `Designator`, `Footprint`, as `.csv`, `.xls` or `.xlsx`; designators are capitalised for production. Its sample file was **not opened**.
+- [Pick and place article](https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly) (2026-09-09): the upload format `Designator`, `Mid X`, `Mid Y`, `Layer`, `Rotation`. Its sample file was **not opened**.
+- [Order tracking article](https://jlcpcb.com/help/article/51-How-to-Track-My-Order) (2026-11-16): a signed-in account shows file review and order status, order details, production progress and shipment tracking. It names no export file and lists no status word.
+- [PCB Assembly FAQs](https://jlcpcb.com/help/article/pcb-assembly-faqs): describes the placement list and says nothing of a downloadable engineering report, a placement review, a rotation correction or a production-file confirmation.
+
+**The twelve inputs.** Levels: `not-applicable` (nothing for a program to read), `none-documented` (no page documents a way), `named-unspecified` (an overview names that kind of data; that is a name, not support).
+
+| Input | Level | Gaps | Manual step |
+|---|---|---|---|
+| `submitted_file:bom` | `not-applicable` | `no-read-back` | `hash-own-file` |
+| `submitted_file:placements` | `not-applicable` | `no-read-back` | `hash-own-file` |
+| `submitted_file:fabrication` | `not-applicable` | `no-read-back` | `hash-own-file` |
+| `selected_bom` | `none-documented` | `no-assembly-interface`, `no-export-format`, `column-absent` | `transcribe-table` |
+| `placement_preview` | `none-documented` | `no-assembly-interface`, `no-export-format` | `save-unopened` |
+| `final_engineering_report` | `none-documented` | `no-assembly-interface`, `no-export-format`, `column-absent`, `rotation-basis-undocumented` | `transcribe-table` |
+| `confirmation:connector` | `none-documented` | `no-assembly-interface`, `no-export-format` | `record-confirmation` |
+| `confirmation:process` | `none-documented` | `no-assembly-interface`, `no-export-format` | `record-confirmation` |
+| `disposition` | `not-applicable` | none | `record-disposition` |
+| `observation:fabrication` | `named-unspecified` | `status-words-undocumented`, `reference-not-read`, `access-not-granted` | `record-observation` |
+| `observation:assembly` | `none-documented` | `no-assembly-interface`, `no-export-format`, `status-words-undocumented` | `record-observation` |
+| `observation:shipment` | `named-unspecified` | `status-words-undocumented`, `reference-not-read`, `access-not-granted` | `record-observation` |
+
+The three `observation:` inputs are the register's own (spec 427), not the comparison's. The gaps mean:
+- `no-read-back`: nothing documented returns the files the supplier holds, so the hash is of your own file.
+- `no-assembly-interface`: no documented API is named for assembly orders.
+- `no-export-format`: the evidence is a page of a signed-in account; no file format is documented for it.
+- `column-absent`: the nearest documented format lacks a column the export table needs.
+- `rotation-basis-undocumented`: no page read says whether a rotation the supplier shows is an absolute angle or a correction.
+- `status-words-undocumented`: no page read lists the supplier's status words, so none maps to the register's states.
+- `reference-not-read`: the endpoint reference was not readable.
+- `access-not-granted`: use needs an application the supplier approves.
+
+**The six manual steps** (what you do):
+- `hash-own-file`: hash each file as you upload it, at upload time, and record it as a `submitted_file` export.
+- `transcribe-table`: write the supplier's page into the export table by hand, with `Assembled` for every reference and, for a report, the `Rotation basis` the supplier's page states; leave the cell empty when it states none (the orientation check then stays open with `rotation-basis-unknown`, so a copied rotation is never read as agreement).
+- `save-unopened`: save a preview and register it, knowing it meets nothing.
+- `record-confirmation`, `record-disposition`, `record-observation`: make the register entry; the form of a confirmation and a disposition is in "Supplier reconciliation (spec 429)" above, and the form of an observation in "The private order register".
+
+**What a file in the supplier's format does.** A file in an upload format, an `.xls` or an `.xlsx`, reads as incomplete. The reconciliation compares no position and no board side, so a change of `Mid X`, `Mid Y` or `Layer` is not detected. References are kept upper-case, because the supplier capitalises designators and the reconciliation compares a reference exactly.
+
+**The application.** `hardware/carrier/README.md` recorded on 2026-09-19 that an API application was under review. Nothing later is recorded; only the maintainer knows its present state.
+
+**Two proposals, neither approved nor built.**
+- `order-status-reader` (a live connector): would read the PCB API's order status with a read-only credential. It needs the supplier to grant access, the endpoint reference to be read, the maintainer's approval, a credential request, a security review and its own spec.
+- `saved-page-reader` (a supervised fallback): would parse pages the maintainer, signed in themself, saves into the register directory; no agent signs in. It needs the maintainer's approval, a security review and its own spec.
+
+The maintainer starts either by filing an issue. A proposal is not permission.
+
+**Keeping the map true.** The map is re-read by a new spec when JLCPCB's documentation changes. No tool reads a supplier page.
+
 ## Unit acceptance
 
 Spec 427 counts the boards of a receipt; spec 430 lets the maintainer write down which board is which, where it is, what each test showed and whether a person accepted the revision. Three more lists in `register.yaml` (the `version` stays `1`), read only, never appended to or reformatted by a tool. Every entry names a unit or an attempt by an id the maintainer chose; the ids never leave the register. Invented examples:

@@ -1,0 +1,151 @@
+# What public JLCPCB pages said, on the day read, about which inputs of the
+# supplier reconciliation (spec 429) a program could read. Fixed by spec 434;
+# a later change to a claim needs a new spec. Nothing here comes from an
+# account or an order, and no tool reads a supplier page.
+schema: panelator-supplier-capabilities
+version: 1
+supplier: jlcpcb
+read_on: "2026-12-24"
+
+sources:
+  - id: api-platform
+    kind: api-overview
+    needs: approved-application
+    read: read
+    label: JLCPCB API Platform overview
+    url: https://api.jlcpcb.com/
+    updated: null
+  - id: api-access-article
+    kind: api-overview
+    needs: approved-application
+    read: read
+    label: JLCPCB Online API Access Application
+    url: https://jlcpcb.com/help/article/jlcpcb-online-api-available-now
+    updated: "2026-11-10"
+  - id: api-reference
+    kind: api-reference
+    needs: approved-application
+    read: not-readable
+    label: API Docs (endpoint reference)
+    url: https://api.jlcpcb.com/docs/start
+    updated: null
+  - id: bom-article
+    kind: upload-format
+    needs: nothing
+    read: read
+    label: Bill of Materials (BOM) File for PCB Assembly
+    url: https://jlcpcb.com/help/article/bill-of-materials-for-pcb-assembly
+    updated: "2026-09-09"
+  - id: placement-article
+    kind: upload-format
+    needs: nothing
+    read: read
+    label: Pick and Place File for PCB Assembly
+    url: https://jlcpcb.com/help/article/pick-place-file-for-pcb-assembly
+    updated: "2026-09-09"
+  - id: tracking-article
+    kind: help-article
+    needs: signed-in-account
+    read: read
+    label: How to Track My Order
+    url: https://jlcpcb.com/help/article/51-How-to-Track-My-Order
+    updated: "2026-11-16"
+  - id: assembly-faq
+    kind: help-article
+    needs: nothing
+    read: read
+    label: PCB Assembly FAQs
+    url: https://jlcpcb.com/help/article/pcb-assembly-faqs
+    updated: null
+
+formats:
+  - id: bom-upload
+    source: bom-article
+    file_types: [csv, xls, xlsx]
+    columns:
+      - { name: Comment, maps_to: null }
+      - { name: Designator, maps_to: Designator }
+      - { name: Footprint, maps_to: null }
+  - id: placement-upload
+    source: placement-article
+    file_types: [csv, xls, xlsx]
+    columns:
+      - { name: Designator, maps_to: Designator }
+      - { name: Mid X, maps_to: null }
+      - { name: Mid Y, maps_to: null }
+      - { name: Layer, maps_to: null }
+      - { name: Rotation, maps_to: Rotation }
+
+inputs:
+  - input: "submitted_file:bom"
+    automation: not-applicable
+    sources: [bom-article]
+    gaps: [no-read-back]
+    manual: hash-own-file
+  - input: "submitted_file:placements"
+    automation: not-applicable
+    sources: [placement-article]
+    gaps: [no-read-back]
+    manual: hash-own-file
+  - input: "submitted_file:fabrication"
+    automation: not-applicable
+    sources: []
+    gaps: [no-read-back]
+    manual: hash-own-file
+  - input: selected_bom
+    automation: none-documented
+    sources: [bom-article, assembly-faq]
+    gaps: [no-assembly-interface, no-export-format, column-absent]
+    manual: transcribe-table
+  - input: placement_preview
+    automation: none-documented
+    sources: [assembly-faq]
+    gaps: [no-assembly-interface, no-export-format]
+    manual: save-unopened
+  - input: final_engineering_report
+    automation: none-documented
+    sources: [placement-article, assembly-faq]
+    gaps: [no-assembly-interface, no-export-format, column-absent, rotation-basis-undocumented]
+    manual: transcribe-table
+  - input: "confirmation:connector"
+    automation: none-documented
+    sources: [assembly-faq]
+    gaps: [no-assembly-interface, no-export-format]
+    manual: record-confirmation
+  - input: "confirmation:process"
+    automation: none-documented
+    sources: [assembly-faq]
+    gaps: [no-assembly-interface, no-export-format]
+    manual: record-confirmation
+  - input: disposition
+    automation: not-applicable
+    sources: []
+    gaps: []
+    manual: record-disposition
+  - input: "observation:fabrication"
+    automation: named-unspecified
+    sources: [api-platform, api-access-article, api-reference, tracking-article]
+    gaps: [status-words-undocumented, reference-not-read, access-not-granted]
+    manual: record-observation
+  - input: "observation:assembly"
+    automation: none-documented
+    sources: [tracking-article]
+    gaps: [no-assembly-interface, no-export-format, status-words-undocumented]
+    manual: record-observation
+  - input: "observation:shipment"
+    automation: named-unspecified
+    sources: [api-platform, api-reference, tracking-article]
+    gaps: [status-words-undocumented, reference-not-read, access-not-granted]
+    manual: record-observation
+
+proposals:
+  - id: order-status-reader
+    kind: live-connector
+    inputs: ["observation:fabrication", "observation:shipment"]
+    needs: [supplier-grants-access, reference-read, maintainer-approval, credential-request, security-review, own-spec]
+    state: proposed
+  - id: saved-page-reader
+    kind: supervised-fallback
+    inputs: [selected_bom, final_engineering_report, "observation:assembly"]
+    needs: [maintainer-approval, security-review, own-spec]
+    state: proposed
