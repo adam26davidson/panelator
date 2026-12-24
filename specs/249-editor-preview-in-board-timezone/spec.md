@@ -234,6 +234,13 @@ Changed:
   screen editor; the stories of section 7.
 - The editor's existing unit tests whose mocked `fetch` must answer the zone
   read (among them spec 230 AC-19's), each keeping its assertions.
+- `web/src/features/config-form/ui/ConfigForm.tsx`: the clock's Timezone
+  help loses the sentence `In this preview, board time is your browser's
+  timezone.` (spec 230 AC-13's help text, false once the preview uses the
+  board's zone, AC-1); the help is the manifest's description alone, as the
+  design's `flow.md` ("The Timezone field" and its component mapping) asks.
+- `web/src/features/config-form/ui/ConfigEditor.test.tsx`: the test of the
+  clock's generated form asserts that the sentence is absent.
 - `web/e2e/editor.spec.ts`: the zone read mocked (AC-7).
 - `web/src/app/stories.test.tsx`: any new story file.
 - `web/knip.json`, `web/steiger.config.ts` only if needed.
