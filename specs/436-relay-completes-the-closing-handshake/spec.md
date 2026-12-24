@@ -263,8 +263,12 @@ The spec PR also writes the marks on spec 217 AC-9 and AC-11.
   connection has ended, so the other upgrade is accepted, before the client
   answers), the test of a frame over the limit fails (the connection ends
   before the close wait has passed), and the second AC-4 case fails
-  (`shutdown` returns before the close wait has passed). The AC-2 test of no
-  answer and the AC-3 test pass before and after: they hold bounds the
+  (`shutdown` returns before the close wait has passed). The AC-3 test also
+  fails before the change: the older connection ends after sending 4001,
+  rather than staying held while the replacement gets its first frame.
+  The replacement's latency bound alone passes before and after, but does
+  not check that the older connection remains in its close wait. The AC-2
+  test of no answer passes before and after: it holds an upper bound the
   change must keep. No criterion rests on this report; the tests in CI hold
   the behaviour.
 - Reading, by the review: the README's section "The relay service" has
