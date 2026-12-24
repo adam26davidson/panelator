@@ -20,6 +20,8 @@ export interface SelectInput {
   schedulerTestFiles: string[];
   /** Test files under tools/ whose source names a path under agents/. */
   agentsTestFiles: string[];
+  /** The paths each test file under a package of tools/ names (spec 433); a file with no entry names nothing. */
+  namedPaths: { file: string; paths: string[] }[];
 }
 
 export interface Selection {
@@ -30,6 +32,8 @@ export interface Selection {
   projects: string[];
   checks: { pkg: string; script: string }[];
   fallback?: string;
+  /** Spec 433: the test files the naming rule added, as pairs of a changed related path and a test file that names it. */
+  named: { path: string; file: string }[];
 }
 
 const DOCS_DIRS = ["specs/", "docs/designs/", "docs/decisions/"];
@@ -58,6 +62,7 @@ export function selectTests(input: SelectInput): Selection {
   let docs = false;
   let wholeSuite = false;
   let relatedNeeded = false;
+  const relatedPaths: string[] = [];
 
   for (const { path, exists } of input.changed) {
     const pkg = packageOf(path);
@@ -78,6 +83,7 @@ export function selectTests(input: SelectInput): Selection {
     } else if (rule === "shared" || rule === "other") wholeSuite = true;
     else if (rule === "related" && pkg) {
       relatedNeeded = true;
+      relatedPaths.push(path);
       touched.set(pkg.dir, pkg);
     } else if (rule === "package" && pkg) {
       touched.set(pkg.dir, pkg);
@@ -103,19 +109,30 @@ export function selectTests(input: SelectInput): Selection {
       for (const f of input.related) {
         if (packageOf(f) || f === WEB_CHECKS) files.add(f);
       }
+      for (const path of relatedPaths) {
+        for (const e of input.namedPaths) if (e.paths.includes(path)) files.add(e.file);
+      }
     }
   }
 
   if (fallback !== undefined || wholeSuite) {
-    return { mode: "full", reasons, files: [], projects: [], checks, ...(fallback !== undefined ? { fallback } : {}) };
+    return { mode: "full", reasons, files: [], projects: [], checks, named: [], ...(fallback !== undefined ? { fallback } : {}) };
   }
   if (docs && reasons.every((r) => r.rule === "docs")) {
-    return { mode: "docs", reasons, files: [...input.docsFiles], projects: [], checks: [] };
+    return { mode: "docs", reasons, files: [...input.docsFiles], projects: [], checks: [], named: [] };
   }
 
   const changedPaths = new Set(input.changed.map((c) => c.path));
   const chains = new Set(input.e2eNames.map((n) => `tools/scheduler/test/${n}.test.ts`));
   const selected = [...files].filter((f) => f !== EVENT_KINDS && !(chains.has(f) && !changedPaths.has(f))).sort();
   const projects = selected.includes(WEB_CHECKS) ? ["tests", "web"] : ["tests"];
-  return { mode: "affected", reasons, files: selected, projects, checks };
+  const vitestList = new Set(input.related instanceof Error ? [] : input.related);
+  const named: Selection["named"] = [];
+  for (const path of [...new Set(relatedPaths)].sort()) {
+    for (const f of selected) {
+      if (vitestList.has(f)) continue;
+      if (input.namedPaths.some((e) => e.file === f && e.paths.includes(path))) named.push({ path, file: f });
+    }
+  }
+  return { mode: "affected", reasons, files: selected, projects, checks, named };
 }

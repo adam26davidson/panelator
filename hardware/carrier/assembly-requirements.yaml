@@ -1,0 +1,24 @@
+# What the A2 package must show before a supplier's assembly is compared with it
+# (spec 429). Read only by tools/hardware-check/src/supplier-reconciliation.ts.
+# No rotation correction is approved: the maintainer writes approved ones into
+# `rotation_corrections`, and a correction in a supplier report keeps the
+# orientation check open until then.
+schema: panelator-assembly-requirements
+version: 1
+revision: A2
+manifest: kicad/carrier/manufacturing/manifest.json
+bom: carrier-A2-bom.csv
+placements: carrier-A2-cpl-DRAFT.csv
+fabrication: carrier-A2-gerbers.zip
+rotation_corrections: []
+confirmations:
+  - id: j4-four-contacts-and-two-anchors
+    reference: J4
+    kind: connector
+    contacts: 4
+    anchors: 2
+  - id: j3-max-220c-10s-process
+    reference: J3
+    kind: process
+    max_celsius: 220
+    max_seconds: 10
