@@ -7,6 +7,7 @@ import {
   acceptPlan, hardwareReminders, MAX_PLAN_BYTES, REMINDER_INTERVAL_MS, REMINDER_TIMEOUT_MS, UNAVAILABLE_TEXTS,
   type ChildOutcome, type ChildRequest,
 } from "../src/hardware/reminders.ts";
+import { issue, routes, settled, setup } from "./helpers/loop-harness.ts";
 import { rateLimited } from "../src/notify/rate-limit.ts";
 import type { ClearSelector, Notification, Notifier } from "../src/notify/types.ts";
 
@@ -422,5 +423,65 @@ describe("AC-16 the step reaches the outside only through its dependencies", () 
     const specs = [...src.matchAll(/^import[^;]*?from\s+"([^"]+)"/gms)].map((m) => m[1]);
     expect(specs.sort()).toEqual(["../notify/types.ts", "node:fs/promises", "node:path"]);
     expect(src.replace(/^\s*\/\/.*$/gm, "")).not.toMatch(/process\.env|child_process|node:net|node:http|fetch\(/);
+  });
+});
+
+describe("AC-10 and AC-15 the step in the tick", () => {
+  const okOutput = `${JSON.stringify(plan("2026-10-12", { "follow-up/maintainer/none": 1 }))}\n`;
+  const tickOnce = async (t: Awaited<ReturnType<typeof setup>>) => {
+    const info = await t.s.tick();
+    await settled(t.s);
+    return info;
+  };
+  const hardware = (t: Awaited<ReturnType<typeof setup>>) => t.notifications.filter((n) => n.gate === "hardware");
+
+  it("builds no step, starts no child and writes no state without a starter, though the configuration holds the block", async () => {
+    const t = await setup(routes([issue(1)]));
+    expect(t.deps.cfg.hardware_reminders).toBeDefined();
+    expect(t.deps.hardwareReminders).toBeUndefined();
+    for (let i = 0; i < 7; i++) {
+      await tickOnce(t);
+      t.setNow(new Date(t.deps.now().getTime() + 10 * 60_000));
+    }
+    expect(hardware(t)).toEqual([]);
+    expect(existsSync(t.paths.hardwareReminders)).toBe(false);
+  });
+  it("starts the child once on the first tick and again only after ten minutes", async () => {
+    const t = await setup(routes([issue(1)]));
+    const requests: ChildRequest[] = [];
+    t.deps.hardwareReminders = {
+      start: async (req) => {
+        requests.push(req);
+        return { outcome: "ok", stdout: okOutput };
+      },
+      node: "/usr/bin/node", env: { PATH: "/bin", HOME: "/home/fictional" },
+    };
+    await tickOnce(t);
+    await tickOnce(t);
+    expect(requests).toHaveLength(1);
+    const block = t.deps.cfg.hardware_reminders!;
+    expect(requests[0]).toMatchObject({
+      command: "/usr/bin/node", cwd: t.deps.repoDir, env: { PATH: "/bin", HOME: "/home/fictional" },
+      args: [join(t.deps.repoDir, "tools/hardware-check/src/action-reminders.ts"), "--register", block.register_dir, "--zone", block.zone, "--hour", String(block.hour)],
+    });
+    expect(hardware(t).map((n) => n.label)).toEqual(["reminders-on", "actions"]);
+    t.setNow(new Date(t.deps.now().getTime() + 9 * 60_000));
+    await tickOnce(t);
+    expect(requests).toHaveLength(1);
+    t.setNow(new Date(t.deps.now().getTime() + 60_000));
+    await tickOnce(t);
+    expect(requests).toHaveLength(2);
+    expect(hardware(t)).toHaveLength(2);
+  });
+  it("leaves the tick's result as it was when the starter throws or rejects", async () => {
+    const base = await setup(routes([issue(1)]));
+    const baseline = await tickOnce(base);
+    for (const start of [() => { throw new Error("sync"); }, async () => { throw new Error("async"); }]) {
+      const t = await setup(routes([issue(1)]));
+      t.deps.hardwareReminders = { start, node: "/usr/bin/node", env: {} };
+      const info = await tickOnce(t);
+      expect(info.errors).toEqual(baseline.errors);
+      expect(hardware(t)).toEqual([]);
+    }
   });
 });
