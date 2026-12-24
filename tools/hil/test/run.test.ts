@@ -7,7 +7,9 @@ import { readLastGood } from "../src/last-good.ts";
 import type { LinkProbe } from "../src/link.ts";
 import { deriveKind, runHil, type RunInput } from "../src/run.ts";
 import { readCount, writeCount, type Count } from "../src/soak-count.ts";
-import { banner, bootLines, makeBuild, MAIN_SHA, netStatus, rig, SHA, status } from "./fakes.ts";
+import { summaryOf } from "../src/check.ts";
+import { suite } from "../src/suite/index.ts";
+import { banner, bootLines, makeBuild, MAIN_SHA, netStatus, networkLines, rig, SHA, spikeSample, status, switchedProbe } from "./fakes.ts";
 
 const input = (over: Partial<RunInput> = {}): RunInput => ({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild(), ...over });
 const BOARD = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0";
@@ -497,6 +499,21 @@ describe("the link of a run, and outcome rig (spec 276 AC-2, AC-6, AC-7)", () =>
     lone.deps.tests = [{ name: "relay-traffic", run: async () => caused }];
     await runHil(input({ kind: "main" }), lone.deps);
     expect(readLastGood(lone.cache)).toBeNull();
+  });
+
+  it("is rig when spike-load alone fails with cause link (spec 432 AC-3)", async () => {
+    const spike = Array.from({ length: 25 }, (_, k) => spikeSample(SHA, 55 + 5 * k, 55 + 5 * k >= 100 ? { tx: 100 } : {})).flat();
+    const lines = [...bootLines(SHA).slice(0, -networkLines(SHA).length), ...networkLines(SHA, { spike })];
+    const r = rig([lines]);
+    const p = switchedProbe();
+    r.deps.network!.probe = p.probe(r.clock);
+    r.deps.tests = suite.map((t) => (t.name === "spike-load" ? { name: t.name, run: async (b) => { p.degrade(r.clock); return t.run(b); } } : t));
+    const res = await runHil(input(), r.deps);
+    expect(res.outcome).toBe("rig");
+    expect(res.tests.filter((t) => t.status === "fail").map((t) => [t.name, t.cause])).toEqual([["spike-load", "link"]]);
+    expect(summaryOf(res)).toContain("spike-load: fail [link] (");
+    expect(res.tests.find((t) => t.name === "screen-hello")).toMatchObject({ status: "skip", message: expect.stringContaining("spike-load did not pass") });
+    expect(schemaErrors(res)).toBeNull();
   });
 
   it("is fail when one failed test has a cause and another has none", async () => {
