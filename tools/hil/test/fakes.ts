@@ -678,3 +678,18 @@ export const timeBoard = (sha: string, o: { setMs?: number; pastMs?: number; hos
     ],
   };
 };
+
+/** A fake link probe that is clean until `degrade()` is called, then retransmits a tenth of what it sends (spec 432). */
+export function switchedProbe(): { probe: (clock: { t: number }) => import("../src/link.ts").LinkProbe; degrade: (clock: { t: number }) => void } {
+  const base = new FakeClock().t;
+  let since: number | null = null;
+  return {
+    probe: (clock) => async () => {
+      const ms = clock.t - base;
+      return { rtt_ms: 5, bytes_sent: ms, bytes_retrans: since === null ? 0 : Math.round((clock.t - since) * 0.1) };
+    },
+    degrade: (clock) => {
+      since = clock.t;
+    },
+  };
+}
