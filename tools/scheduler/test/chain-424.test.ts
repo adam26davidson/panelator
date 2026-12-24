@@ -167,6 +167,22 @@ describe("spec 424 AC-5: the block returns the fixes the failure spent and keeps
     expect(transition(base, other).state.checkFixes).toBeNull();
     expect(transition(base, testFail()).state.checkFixes).toEqual({ check: "test", tests: null, fixes: 1 });
   });
+  it("a head where the attributed HIL check passed while a required check fails clears it, so a later HIL block returns nothing", () => {
+    const base = verifying({ fixes: 2, checkFixes: { check: "hil", tests: ["relay-traffic"], fixes: 2 } });
+    // HIL still running (not in passed): the attribution is kept.
+    expect(transition(base, { ...testFail(), passed: [] }).state.checkFixes).toEqual({ check: "hil", tests: ["relay-traffic"], fixes: 2 });
+    // HIL completed and passed on this head, `test` failed: cleared.
+    const waited = transition(base, { ...testFail(), passed: ["hil"] }).state;
+    expect(waited.checkFixes).toBeNull();
+    // `test` fails again and main's `test` is red: the block on `test` returns nothing of the HIL fixes.
+    const onTest = transition(waited, { ...testFail(["test"]), passed: ["hil"] }).state;
+    expect(onTest).toMatchObject({ stage: "blocked", fixes: 2, checkFixes: null });
+    // A later HIL failure shared with main, its re-run spent: the block returns no fixes.
+    const later = verifying({ fixes: 2, checkFixes: waited.checkFixes, checkReruns: { head, checks: ["hil"] } });
+    const blocked = transition(later, hilFail(["relay-traffic"], { tests: ["relay-traffic"] })).state;
+    expect(blocked).toMatchObject({ stage: "blocked", fixes: 2, checkFixes: null });
+    expect(blocked.history.some((h) => h.includes("block: returned"))).toBe(false);
+  });
   it("a check still running while another fails (lint, or HIL) keeps the attribution, and the later shared block returns it", () => {
     const base = verifying({ fixes: 2, checkFixes: { check: "test", tests: null, fixes: 2 } });
     const lint: ChainEvent = { type: "checks", status: "failed", log: "lint\nx", sensitive: false, at: AT, failedId: 9, failed: ["lint"], passed: [] };

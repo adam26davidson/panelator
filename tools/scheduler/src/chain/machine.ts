@@ -1230,9 +1230,9 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       // Spec 424 AC-5: a completed result that shows the attributed check passed, or (HIL) fails only other tests, ends the attribution.
       const cf = state.checkFixes;
       if (cf) {
-        const cleared = cf.tests === null
-          ? (event.passed ?? []).includes(cf.check)
-          : hilFailed && name === cf.check && (event.hilTests ?? []).length > 0 && !(event.hilTests ?? []).some((t) => cf.tests!.includes(t));
+        // A passed check clears either kind: a HIL attribution too, when the HIL check passed on a head whose required check failed.
+        const cleared = (event.passed ?? []).includes(cf.check)
+          || (cf.tests !== null && hilFailed && name === cf.check && (event.hilTests ?? []).length > 0 && !(event.hilTests ?? []).some((t) => cf.tests!.includes(t)));
         if (cleared) failed = { ...failed, checkFixes: null };
       }
       // Spec 424 AC-4: one re-run per failed check per head before any fix or block on main, whatever main shows.
