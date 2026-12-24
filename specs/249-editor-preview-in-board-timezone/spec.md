@@ -220,6 +220,12 @@ better ones, its layer may not):
   `Environment` of AC-1 to AC-4, reading the zone and the fallbacks from a
   ref so that a change takes effect on the next tick; with its test.
 - `web/e2e/editor-board-zone.spec.ts` (AC-7).
+- `web/src/pages/editor/ui/EditorZone.test.tsx`: the test of AC-6 that the
+  zone read reaches the running environment through the page (the engine's
+  `createScene` replaced by a recorder): a zone set in the cache of
+  `["timezone", <id>]` is read on the next tick with no rebuild of the scene,
+  the zone list's `utc_offset_s` is used for a name the browser lacks, and
+  offset 0 with AC-5's unknown-zone line when the list read fails.
 
 Changed:
 
@@ -229,6 +235,9 @@ Changed:
 - `web/src/widgets/screen-editor/ui/ScreenEditor.tsx` (and
   `PanelEditor.tsx` if the line sits there), with
   `ScreenEditor.test.tsx`: the zone's state as a prop and AC-5's line.
+- `web/src/widgets/screen-editor/index.ts`: exports the type `ZoneState` of
+  `model/boardEnvironment.ts`, which the editor page files and stories
+  import for the zone's state prop.
 - `web/src/pages/editor/ui/EditorPage.tsx`, `EditorScreen.tsx`,
   `Editor.stories.tsx`: the read of AC-2 (and AC-3's list read) passed to the
   screen editor; the stories of section 7.
