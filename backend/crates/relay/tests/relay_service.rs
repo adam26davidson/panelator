@@ -308,6 +308,7 @@ fn fast() -> RelayConfig {
         ping_interval: Duration::from_secs(60),
         idle_timeout: Duration::from_secs(60),
         close_grace: Duration::from_millis(500),
+        close_wait: Duration::from_millis(100),
         time_interval: Duration::from_secs(3600),
         ..RelayConfig::default()
     }
@@ -699,6 +700,30 @@ async fn closing_shutdown_answer_finishes_promptly_and_cleanly() {
     })
     .await
     .expect("shutdown ends well before its long wait");
+}
+
+#[tokio::test]
+async fn closing_shutdown_cancels_pending_authenticated_hello() {
+    let store = Arc::new(TestStore {
+        hello_gate: Some(Arc::new(Semaphore::new(0))),
+        ..TestStore::default()
+    });
+    let (relay, addr) = start(store.clone(), closing_config(Duration::from_secs(10))).await;
+    let client = Client::generate();
+    let mut ws = handshake(addr, &client).await;
+    timeout(Duration::from_secs(3), store.hello_entered.notified())
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(3), async {
+        tokio::join!(relay.shutdown(), async {
+            assert_eq!(closing_frame(&mut ws).await, Some(1001));
+            ws.flush().await.unwrap();
+            clean_end(&mut ws).await;
+        });
+    })
+    .await
+    .expect("stop cancels the gated hello without waiting for the store");
+    assert!(!relay.is_connected(&client.public));
 }
 
 #[tokio::test]

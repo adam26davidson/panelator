@@ -530,7 +530,8 @@ impl Relay {
     pub async fn shutdown(&self) {
         self.inner.stop.send_replace(true);
         let all = u32::try_from(self.inner.cfg.max_boards).unwrap_or(u32::MAX);
-        let wait = self.inner.cfg.close_grace + Duration::from_millis(500);
+        let wait =
+            self.inner.cfg.close_grace + self.inner.cfg.close_wait + Duration::from_millis(500);
         let _ = timeout(wait, self.inner.slots.acquire_many(all)).await;
     }
 

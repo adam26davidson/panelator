@@ -129,9 +129,127 @@ impl Server {
         }
         drop(self.listener);
         let _ = stop_tx.send(true);
-        relay.shutdown().await;
-        let _ = timeout(DRAIN, async { while tasks.join_next().await.is_some() {} }).await;
+        // Both budgets start at the stop, not one after the other: the default board close
+        // exchange (up to 2.5 s) must not add to the request drain's 3 s process budget.
+        let _ = tokio::join!(
+            relay.shutdown(),
+            timeout(DRAIN, async { while tasks.join_next().await.is_some() {} }),
+        );
         tasks.abort_all();
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::Bytes;
+    use futures_util::StreamExt;
+    use panelator_relay::Applied;
+    use panelator_relay::service::{
+        BoardKey, BoardStore, BoxFuture, RelayConfig, StoreError, Welcome, Zone,
+    };
+    use panelator_wire::Hello;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+    use tokio::sync::{Notify, oneshot};
+    use tokio::time::Instant;
+    use tokio_tungstenite::{connect_async, tungstenite::Message};
+
+    // This connection stops before hello, so no store operation should be reached.
+    struct UnusedStore;
+    impl BoardStore for UnusedStore {
+        fn hello<'a>(
+            &'a self,
+            _: &'a BoardKey,
+            _: &'a Hello,
+        ) -> BoxFuture<'a, Result<Welcome, StoreError>> {
+            unreachable!()
+        }
+        fn reset_sent<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<(), StoreError>> {
+            unreachable!()
+        }
+        fn zone<'a>(&'a self, _: &'a BoardKey) -> BoxFuture<'a, Result<Zone, StoreError>> {
+            unreachable!()
+        }
+        fn applied<'a>(
+            &'a self,
+            _: &'a BoardKey,
+        ) -> BoxFuture<'a, Result<Option<Applied>, StoreError>> {
+            unreachable!()
+        }
+        fn read_frames<'a>(
+            &'a self,
+            _: &'a BoardKey,
+            _: &'a str,
+            _: u64,
+            _: u64,
+        ) -> BoxFuture<'a, Result<Bytes, StoreError>> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_drains_requests_and_unanswered_board_close_concurrently() {
+        let relay = Relay::new(
+            Arc::new(UnusedStore),
+            RelayConfig {
+                close_grace: Duration::from_millis(100),
+                close_wait: Duration::from_millis(2200),
+                ..RelayConfig::default()
+            },
+        );
+        let entered = Arc::new(Notify::new());
+        let route_entered = entered.clone();
+        let app = relay.router().route(
+            "/pending",
+            axum::routing::get(move || {
+                let entered = route_entered.clone();
+                async move {
+                    entered.notify_one();
+                    std::future::pending::<()>().await;
+                    "never completes"
+                }
+            }),
+        );
+        let server = Server::bind("127.0.0.1:0".parse().unwrap(), None, app)
+            .await
+            .unwrap();
+        let addr = server.local_addr().unwrap();
+        let (stop_tx, stop_rx) = oneshot::channel();
+        let server = tokio::spawn(server.run(
+            async {
+                stop_rx.await.unwrap();
+            },
+            relay,
+        ));
+        let mut request = TcpStream::connect(addr).await.unwrap();
+        request
+            .write_all(b"GET /pending HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(3), entered.notified())
+            .await
+            .unwrap();
+        let (mut board, _) = connect_async(format!("ws://{addr}/relay")).await.unwrap();
+        let began = Instant::now();
+        stop_tx.send(()).unwrap();
+        let close = timeout(Duration::from_secs(2), board.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(close, Message::Close(Some(f)) if u16::from(f.code) == 1001));
+        // Do not flush the board's reply, and keep the HTTP request in flight. These waits used
+        // to add up to over five seconds; the request's three seconds now start at the stop.
+        timeout(Duration::from_millis(4500), server)
+            .await
+            .expect("non-additive shutdown budgets")
+            .unwrap()
+            .unwrap();
+        assert!(
+            began.elapsed() >= DRAIN,
+            "pending request received its drain budget"
+        );
     }
 }
