@@ -244,7 +244,7 @@ backlog's age. This spec covers all three reflections.
     and `hold_days: 7` and has a comment citing this spec.
   - A config test asserts the defaults, the values read, an entry without
     `max_open`, and each refusal.
-- AC-3. **The apply step ranks the agent's items in plan order, up to its
+- AC-3. Amended by [414-retried-apply-keeps-places-passed-on](../414-retried-apply-keeps-places-passed-on/spec.md) AC-1: each release is also recorded in the plan file, after the label is removed and before the item is labelled. **The apply step ranks the agent's items in plan order, up to its
   cap, and passes on stale places.**
   - When the step runs. `applyReflectionResult` runs this step for an agent
     with an entry in `reflection_ranking.agents` whose `max_open` is above 0.
@@ -349,7 +349,7 @@ backlog's age. This spec covers all three reflections.
     account removed is not added again. One that only the App removed is
     added again. One that another account added is not released (AC-3 case
     (d)).
-- AC-6. **The plan issue and the log say what was ranked.**
+- AC-6. Amended by [414-retried-apply-keeps-places-passed-on](../414-retried-apply-keeps-places-passed-on/spec.md) AC-2: the line also lists the places that an earlier attempt of the same plan key passed on, read from the plan file. **The plan issue and the log say what was ranked.**
   - Item lines. For an agent with an entry and `max_open` above 0, an
     `## Items` line whose kind is in the entry's `kinds` gains `, ranked
     ahead` inside its parentheses when its issue carries `L` after AC-3.
