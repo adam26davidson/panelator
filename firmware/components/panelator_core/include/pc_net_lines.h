@@ -64,11 +64,13 @@ int pc_format_portal_join_failed(char* buf, size_t size, pc_join_failure_t reaso
 
 /* screen: "none", "portal", "code", "claimed" or "reset". */
 int pc_format_setup_screen(char* buf, size_t size, const char* screen);
+/* The three lines below (button held, button released, reset) fit a buffer of this many bytes (spec 438 AC-1). */
+#define PC_RESET_LINE_MAX 96U
 int pc_format_button_held(char* buf, size_t size);
 int pc_format_button_released(char* buf, size_t size, uint32_t held_ms);
 typedef enum { PC_RESET_RELAY = 0, PC_RESET_BUTTON } pc_reset_source_t;
 typedef enum { PC_RESET_STORAGE_OK = 0, PC_RESET_STORAGE_FAILED, PC_RESET_STORAGE_NONE } pc_reset_storage_t;
-int pc_format_reset(char* buf, size_t size, pc_reset_source_t source, bool nvs_ok, pc_reset_storage_t storage);
+int pc_format_reset(char* buf, size_t size, pc_reset_source_t source, bool nvs_ok, pc_reset_storage_t storage, uint32_t stack_min);
 
 #ifdef __cplusplus
 }
