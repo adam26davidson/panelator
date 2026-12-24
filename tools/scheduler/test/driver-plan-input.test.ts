@@ -292,6 +292,34 @@ describe("driver: the rig evidence paragraph (spec 426)", () => {
     expect(reader.calls).toHaveLength(3);
   }, 60_000);
 
+  it("hands the spec, design, fix, question-check and no-change-check runs the reader's text too", async () => {
+    const neutral = "Add a small feature to the dashboard.";
+    const mkq = { ...Q, question: "Is the USB panel attached?" };
+    const cases: [string, string, Record<string, unknown>][] = [
+      ["spec", "The HIL rig.", { track: "spec", specMode: "write" }],
+      ["design", "The HIL rig.", { track: "spec" }],
+      ["fix", "The HIL rig.", { pendingFixInput: "Review requested changes" }],
+      ["question-check", neutral, { question: mkq, askingStage: "plan" }],
+      ["no-change-check", "The HIL rig.", { noChange: { claim: { ground: "closing_condition", reason: "r", issue_quote: "should be closed instead if the rig changed", evidence: [{ path: "a.txt", shows: "x" }] }, by: "spec", attempt: 1, mode: null } }],
+    ];
+    for (const [stage, body, patch] of cases) {
+      const w = await setup(
+        () => ({ spec: [], design: [], fix: [], "question-check": [], "no-change-check": [] }),
+        (sha) => ghRoutes(sha, { issueBody: body }),
+      );
+      const reader = fakeRigReader();
+      w.deps.rigEvidence = reader;
+      const c = at(w.claim, { stage: stage as never, plan: plan as never, pr: stage === "fix" ? { number: 9, head_sha: w.sha } : null, ...patch } as never);
+      await writeClaim(w.paths, c);
+      await step(w.deps, c);
+      const input = inputOf(w.paths, `7-${stage}-`);
+      expect(input.rig_evidence, stage).toBe(FAKE_RIG_TEXT);
+      expect(validate("stage-input", input).ok, stage).toBe(true);
+      expect(promptOf(w.paths, `7-${stage}-`), stage).toContain(FAKE_RIG_TEXT);
+      expect(reader.calls, stage).toHaveLength(1);
+    }
+  }, 300_000);
+
   it("leaves an unrelated run without the field and starts no reader", async () => {
     const w = await rigWorld("Add a small feature to the dashboard.");
     const reader = fakeRigReader();

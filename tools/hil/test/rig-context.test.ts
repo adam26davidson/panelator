@@ -71,6 +71,8 @@ describe("AC-2 and AC-3 what is looked at", () => {
     expect(exists).not.toHaveBeenCalled();
     expect(r.summary.host_observation).toMatchObject({ serial: "ambiguous" });
     expect(r.summary.conflicts).toEqual([]);
+    expect(r.text).toContain("serial ambiguous");
+    expect(r.text).toContain("No port is chosen");
   });
   it("never throws and passes no actions or units", () => {
     const { deps } = mk({ record: { ok: false, reason: "source-malformed" }, port: { env: {}, prefixes: [], list: () => { throw new Error("x"); }, exists: () => { throw new Error("y"); } } });
@@ -133,6 +135,7 @@ describe("AC-5 observation history", () => {
     const r = buildRigContext(mk({ history: h, declared: false }).deps);
     expect(r.summary.host_observation).toMatchObject({ serial: "unknown", freshness: "stale", last_candidate: { observed_at: iso(-901) } });
     expect(r.text).toContain("past and the present state unknown");
+    expect(r.text).toContain(`last_candidate ${iso(-901)}`);
   });
 });
 
@@ -201,6 +204,8 @@ describe("AC-7 the cases", () => {
   it("an unreadable listing gives unknown", () => {
     const r = buildRigContext(mk({ port: { env: {}, prefixes: ["usb-bridge"], list: () => { throw new Error("denied"); }, exists: () => true } }).deps);
     expect(r.summary.host_observation).toMatchObject({ serial: "unknown" });
+    expect(r.text).toContain("serial unknown");
+    expect(r.text).not.toContain("serial absent");
   });
   it("stale evidence", () => {
     const r = buildRigContext(mk({ record: rec({ reported_on: "2026-11-23", connection: "external-power", carrier_attached: true, panel_attached: true }) }).deps);
@@ -211,10 +216,16 @@ describe("AC-7 the cases", () => {
     const at = (rig: Record<string, unknown>) => buildRigContext(mk({ record: rec(rig) }).deps);
     const a = at({ connection: "external-power", carrier_attached: true, panel_attached: true, reported_on: "2026-12-24" });
     expect(a.summary.reported_wiring).toMatchObject({ optical_checks: "reported-available" });
+    expect(a.text).toContain(OPTICAL_SENTENCES["reported-available"]);
+    expect(a.text).not.toContain(OPTICAL_SENTENCES.unavailable);
     const b = at({ connection: "usb-only", carrier_attached: true, panel_attached: true });
     expect(b.summary.conflicts).toContain("wiring-usb-only-with-attachment");
     expect(b.summary.reported_wiring).toMatchObject({ optical_checks: "unknown" });
-    expect(at({ panel_attached: null }).summary.reported_wiring).toMatchObject({ optical_checks: "unknown" });
+    expect(b.text).toContain("wiring-usb-only-with-attachment");
+    expect(b.text).toContain(OPTICAL_SENTENCES.unknown);
+    const c = at({ panel_attached: null });
+    expect(c.summary.reported_wiring).toMatchObject({ optical_checks: "unknown" });
+    expect(c.text).toContain("- Optical checks: unknown;");
   });
   it("cloud runner with a declared rig host and an empty listing", () => {
     const r = buildRigContext(mk({ env: { RUNNER_ENVIRONMENT: "github-hosted" }, names: [] }).deps);

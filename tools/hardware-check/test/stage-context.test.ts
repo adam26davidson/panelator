@@ -80,8 +80,8 @@ describe("renderRigContext", () => {
 
   it("holds the character set and the byte bound for the longest case", () => {
     const worst = (): HardwareEvidenceSummary => {
-      const s = run(recordWith({ reported_on: "2026-01-01", connection: "external-power", carrier_attached: true, panel_attached: true }), [
-        obs("2026-12-24T11:40:00.000Z", "ambiguous"),
+      const s = run(recordWith({ reported_on: "2026-01-01", connection: "usb-only", carrier_attached: false, panel_attached: false }), [
+        obs("2026-12-24T11:59:00.000Z", "absent"),
         obs("2026-12-24T11:00:00.000Z"),
         obs("2026-12-24T11:00:00.000Z", "absent", "cloud-runner"),
         ...Array.from({ length: 5 }, () => "junk"),
@@ -94,6 +94,8 @@ describe("renderRigContext", () => {
     };
     const w = worst();
     expect(readSummary(w).ok).toBe(true);
+    expect(w.reported_wiring).toMatchObject({ freshness: "stale", optical_checks: "unavailable" });
+    expect(w.host_observation).toMatchObject({ serial: "absent" });
     const text = renderRigContext(w);
     expect(text).toMatch(CHARS);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_RIG_TEXT_BYTES);
