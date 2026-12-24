@@ -39,7 +39,9 @@ async function world(files: Record<string, string>, opts: { main?: Record<string
   w.deps.cfg.firmware = { paths: ["firmware/**"], hil_check: "hil", hil_workflow: "hil.yml", release_tag_prefix: "firmware-v" };
   const logs: Record<string, unknown>[] = [];
   w.deps.log = (r) => void logs.push(r);
-  const claim = at(w.claim, { stage: "verify", pr: { number: 9, head_sha: head(w.claim.worktree) }, plan: plan as never });
+  // Spec 424 AC-4: the issue track re-runs a failed check once per head before any fix; these worlds are of the verifies after it (e2e-424.test.ts holds the first).
+  const claimHead = head(w.claim.worktree);
+  const claim = at(w.claim, { stage: "verify", pr: { number: 9, head_sha: claimHead }, plan: plan as never, checkReruns: { head: claimHead, checks: ["hil"] } });
   return { ...w, claim, runs, byHead, logs };
 }
 const firmware = { "firmware/main/x.c": "x\n", [HIL_WORKFLOW]: "name: hil\n" };
@@ -532,7 +534,7 @@ describe("a failed HIL result is judged once (spec 405)", () => {
     expect(reruns(w)).toEqual([{ kind: "hil-rerun", issue: 7, run_id: 611, cause: "judged" }]);
   }, 120_000);
 
-  it("counts an invalid output as failed at every read and asks for no re-run", async () => {
+  it("counts an invalid output as failed, and (spec 424 AC-4, issue track) waits on one it already acted on that names no workflow run, asking for no re-run", async () => {
     const w = await world(firmware);
     const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
     w.runs.push({ ...hilRun(11, "pass"), output_text: "{}" });
@@ -540,7 +542,8 @@ describe("a failed HIL result is judged once (spec 405)", () => {
     expect(failed.state.stage).toBe("fix");
     expect(hilTransitions(w)[0]!.payload.failed_step).toBeNull();
     const again = await once(w, afterFix(failed));
-    expect(again.state.stage).toBe("fix");
+    expect(again.state.stage).toBe("verify");
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "hil-rerun-error", issue: 7 }));
     expect(call).not.toHaveBeenCalled();
   }, 120_000);
 

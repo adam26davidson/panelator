@@ -303,7 +303,7 @@ describe("workflowRuns (spec 290 AC-1)", () => {
     const runs = await c.workflowRuns("other.yml");
     expect(gh.calls[0]!.url).toContain("/workflows/other.yml/runs");
     expect(runs.map((r) => [r.event, r.status, r.run_attempt])).toEqual([["schedule", "queued", 1], ["pull_request", "in_progress", 2], ["workflow_dispatch", "completed", 1]]);
-    expect(runs[1]).toEqual({ id: 2, head_sha: "s2", head_branch: "x", event: "pull_request", status: "in_progress", run_attempt: 2, run_started_at: "t0", updated_at: "t1" });
+    expect(runs[1]).toEqual({ id: 2, head_sha: "s2", head_branch: "x", event: "pull_request", status: "in_progress", run_attempt: 2, run_started_at: "t0", updated_at: "t1", conclusion: null });
   });
 
   it("returns [] for an empty listing and for a 404, and rejects when a later page fails", async () => {
