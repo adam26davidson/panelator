@@ -294,11 +294,6 @@ walk, no new static object over `PATH_MAX_BYTES`, the stack's size
 unchanged) and AC-7 (nothing relaxed), the list of changed files against
 section 4, and the dev-log of AC-6 as a claim.
 
-## 6. UI design
-
-Not applicable: the domain is firmware, and nothing the panel draws
-changes.
-
-## 7. Open decisions
+## 6. Open decisions
 
 None.
