@@ -129,7 +129,7 @@ it.
   included), together with those `git ls-files --others --exclude-standard`
   lists. It prints the base's commit id and every changed path. It never
   fetches.
-- AC-3. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-5: the `shared` rule also holds `tools/scheduler/test/helpers/suite-projects.ts`. **The table.** Given the changed paths, then each path takes the
+- AC-3. Amended by [433-affected-tests-named-by-path](../433-affected-tests-named-by-path/spec.md) AC-2: a path under the `related` rule also adds every test file under a package of `tools/` whose text names the path. Amended by [278-web-checks-run-in-their-own-group](../278-web-checks-run-in-their-own-group/spec.md) AC-5: the `shared` rule also holds `tools/scheduler/test/helpers/suite-projects.ts`. **The table.** Given the changed paths, then each path takes the
   first rule below that matches it, and the rule decides what the path adds
   to the selection:
 
@@ -147,7 +147,7 @@ it.
   The test files of the `test:docs` script are read from the root
   `package.json` at run time (the arguments after `vitest run --project tests`),
   so the two scripts cannot drift.
-- AC-4. **The related test files.** Given at least one path under the
+- AC-4. Amended by [433-affected-tests-named-by-path](../433-affected-tests-named-by-path/spec.md) AC-2: beside the test files vitest selects, a `related` path adds every test file under a package of `tools/` whose text names the path, found by a text search at run time. **The related test files.** Given at least one path under the
   `related` rule, then the test files it adds are those that vitest selects
   for `--changed <base>` in the project `tests`: a changed test file, and
   every test file that imports a changed file directly or through other
@@ -187,7 +187,7 @@ it.
   that package when its `package.json` has a `typecheck` script, and
   `pnpm -F <name> lint` when it has a `lint` script, where `<name>` is the
   package's `name`. Each package is checked once.
-- AC-9. **Output and exit.** Given any run, then the script first prints the
+- AC-9. Amended by [433-affected-tests-named-by-path](../433-affected-tests-named-by-path/spec.md) AC-4: in the mode `affected` the selection also prints one `named` line for each test file added because its text names a changed path. **Output and exit.** Given any run, then the script first prints the
   selection: the base, each changed path with its rule, the mode, the test
   files (or `the whole suite`) and the package checks. It then runs each part
   in turn with its output passed through, and goes on to the next part after
