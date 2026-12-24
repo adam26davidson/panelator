@@ -351,7 +351,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
 
 **Lines, trust and cores**
 
-- AC-14. Amended by [280-hil-portal-screen](../280-hil-portal-screen/spec.md) AC-2: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, the panel's frame, which may show the portal's password, the claim code and the board's name. **Lines are portable texts,** written by portable formatters with
+- AC-14. Amended by [438-button-wipe-stack](../438-button-wipe-stack/spec.md) AC-3: the reset line ends with one more field, stack_min=<n>. Amended by [280-hil-portal-screen](../280-hil-portal-screen/spec.md) AC-2: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, the panel's frame, which may show the portal's password, the claim code and the board's name. **Lines are portable texts,** written by portable formatters with
   host tests, like spec 182 AC-11's:
 
   ```
@@ -450,7 +450,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
   button's hold times, and what AC-20's tests expect. (d) The relay stub
   wrapper passes AC-18's options and reads its two events.
 
-- AC-20. **Six HIL tests,** after the screen tests of spec 224, in this
+- AC-20. Amended by [438-button-wipe-stack](../438-button-wipe-stack/spec.md) AC-4: the reset-button test also fails when the reset line's stack_min is absent or under 1024. **Six HIL tests,** after the screen tests of spec 224, in this
   order, each skipped with a message when the one it starts from did not
   succeed, and failing with the lines seen and the stub's events
   otherwise. The run's NVS image holds no `identity` (spec 182 AC-17), so

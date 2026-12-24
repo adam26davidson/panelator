@@ -1,11 +1,13 @@
 # 438. The button's wipe fits its task's stack, and the HIL log keeps a panic's text
 
-Status: written 2026-12-24 for issue #1466. It marks as amended one unit of
+Status: written 2026-12-24 for issue #1466. It marks as amended these units of
 built [235-firmware-provisioning](../235-firmware-provisioning/spec.md):
-AC-12 (by AC-3 here), and one unit of built
+AC-12 and AC-14 (by AC-3 here) and AC-20 (by AC-4 here); one unit of built
 [262-hil-log-keeps-image-under-test-console](../262-hil-log-keeps-image-under-test-console/spec.md):
-AC-3 (by AC-5 here). Both specs are built (issues #444 and #878 closed), so
-the marks are plain and this spec's build carries them out.
+AC-3 (by AC-5 here); and one unit of built
+[280-hil-portal-screen](../280-hil-portal-screen/spec.md): AC-6 (by AC-4
+here). All three specs are built (issues #444, #878 and the one that built
+280 closed), so the marks are plain and this spec's build carries them out.
 Class: bug. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
