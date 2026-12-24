@@ -231,7 +231,10 @@ tests have a name in common.
   each check gets its own re-run before it can cause a fix or block.
 - AC-3. **The block.** Given AC-2 blocks, then the condition is `{ kind:
   "main_green", check: <hil>, main_sha: <sha>, tests: <names in common>,
-  main_run: <run_id> }`, `blocks` is one higher, and the actions are, in
+  main_run: <run_id> }`, where `main_sha` is `origin/main`'s current SHA read
+  when the block is created, **not** the SHA of the failing HIL run (which
+  is older when a documentation commit advanced main without a HIL run and
+  is recorded as `run_sha`), so AC-6 detects only a move after the block, `blocks` is one higher, and the actions are, in
   order: one `finding` (`what: "HIL check <hil> fails <tests> on
   origin/main's last run and on an implementation PR"`, `where:
   "origin/main <sha>, workflow run <run_id>"`, `evidence` the history
@@ -273,7 +276,16 @@ tests have a name in common.
   the issue track is included:** extend that judged path to a completed
   check whose output does not parse, resolving the producing workflow run
   from the check's `details_url` (`/actions/runs/<id>/`), not from the
-  untrusted/invalid summary. The persisted hil-read entry's check id and
+  untrusted/invalid summary. The producer does not set that URL today:
+  `createCheck` in `tools/hil/src/check.ts` posts the check without
+  `details_url`. This spec's build changes it: `createCheck` takes the
+  producing run's URL, built from `GITHUB_SERVER_URL`, `GITHUB_REPOSITORY`
+  and `GITHUB_RUN_ID` (read by `tools/hil/src/cli.ts`, which passes it at
+  both `createCheck` calls), and sends it as `details_url`; with any of
+  the three unset it is omitted and the check is as today. A check
+  without `details_url` (older ones, or an unset environment) and with
+  invalid output has no resolvable run: it stays pending with the logged
+  reason below and is bounded by spec 006 AC-17, never guessed. The persisted hil-read entry's check id and
   `rerun_at` still identify and deduplicate it. A judged invalid result is
   pending while its re-run is requested or awaited, not counted again at
   the next poll. Missing/invalid run metadata or a refused request is
@@ -405,12 +417,19 @@ tests have a name in common.
     differently named dispatch does not replace the applicable result.
     Runs sharing a SHA and re-run attempts are joined by identity, not
     conflated; the latest applicable invalid summary gives unknown main;
+  - (h0) main's HIL run was on A, a documentation commit advanced
+    `origin/main` to B without a HIL run, and the PR fails the same test
+    twice: the block records `main_sha` B and `run_sha` A, and the next
+    tick at B does not release it by the SHA test;
   - (h) the block of (a), main's SHA advances without any new HIL run, and
     the old failed HIL result is still latest: a tick resumes with
     rebase_push then verify. Separately test an unchanged SHA with a
     passing re-test (resumes), and an unchanged SHA with the same failed
     result, missing/invalid output or failed reads (stays blocked);
-  - (i) completed HIL output is invalid but its details_url identifies the
+  - (i) completed HIL output is invalid and its details_url, as the
+    producer now emits it (test `createCheck`'s request body in
+    `tools/hil/` with the three environment variables set and unset, and
+    feed the scheduler a check built from that body), identifies the
     producing workflow: first failure waits, the next gate asks for its
     judged re-run, a refusal is retried and an accepted request persists
     rerun_at. Re-reading the old invalid result remains pending and sends
@@ -434,6 +453,9 @@ tests have a name in common.
   re-run step before either a required-check or HIL block/fix on the issue
   track (AC-2 to AC-4); checkFixes attribution, budget resets and refunds
   that keep established rescues (AC-5).
+- `tools/hil/src/check.ts`, `tools/hil/src/cli.ts`: the producer sets the
+  check's `details_url` to the producing workflow run (AC-4); tests in
+  `tools/hil/test/` pin the posted body.
 - `tools/scheduler/src/chain/types.ts`: the event's hilTests and mainHil;
   tests and main_run on the main_green condition; checkFixes and per-head
   checkReruns on the state.
