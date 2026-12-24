@@ -387,6 +387,50 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
   });
 });
 
+describe("a soak read that saw no status line counts against the release (spec 421 AC-2)", () => {
+  const R = "c".repeat(40);
+  const H = "d".repeat(40);
+  const P = "e".repeat(40);
+  const hour = (h: number) => new Date(Date.parse("2026-12-01T00:00:00Z") + h * 3600_000).toISOString();
+  const release = (): FirmwareRelease => ({ tag: "v1", sha: R, published_at: hour(0), channel: "beta", hil: null, soak: null, promoted_at: null, promoted_by: null, demoted_at: null, criteria: null });
+  const common: HilRead[] = [
+    { check_run_id: 1, sha: R, kind: "main", conclusion: "success", completed_at: hour(0), outcome: "pass", firmware_sha: R, resets: 0 },
+    { check_run_id: 2, sha: H, kind: "soak", conclusion: "success", completed_at: hour(6), outcome: "pass", firmware_sha: R, resets: 0 },
+    { check_run_id: 3, sha: H, kind: "soak", conclusion: "success", completed_at: hour(12), outcome: "pass", firmware_sha: R, resets: 0 },
+  ];
+  const literal = {
+    outcome: "fail", kind: "soak", sha: H, run_id: 77,
+    board: { status: "ok", firmware_sha: R, uptime_s: null, resets: null, free_heap: null, free_psram: null },
+    tests: [{ name: "status-line", status: "fail", duration_ms: 20000, message: `no status line within 20 s; board.firmware_sha names the last-good image ${R}, the image the harness last put on the board` }],
+    log: "serial tail",
+  };
+  const soakClean = (reads: HilRead[]) => {
+    const d = derive(release(), reads);
+    const c = criteria({ release: { ...release(), ...d }, releases: [], soakMs: 12 * 3600_000, board: "ok", boardLeftOk: false, descends: () => false });
+    return { d, soak_clean: c.soak_clean };
+  };
+  it("case 1: the result validates and its entry names the release's image", async () => {
+    expect(validate("hil-result", literal).ok).toBe(true);
+    const p = await world();
+    await takeResult(p, at, { id: 50, status: "completed", conclusion: "failure", completed_at: hour(18), html_url: null, output_text: JSON.stringify(literal) }, { sha: H, pr: null });
+    const e = await readHilReads(p);
+    expect(e).toHaveLength(1);
+    expect(e[0]).toMatchObject({ kind: "soak", outcome: "fail", firmware_sha: R, resets: null });
+  });
+  it("case 2: the soak is unclean and soak_clean is false", () => {
+    const fail: HilRead = { check_run_id: 4, sha: H, kind: "soak", conclusion: "failure", completed_at: hour(18), outcome: "fail", firmware_sha: R, resets: null };
+    const { d, soak_clean } = soakClean([...common, fail]);
+    expect(d.soak).toEqual({ started_at: hour(0), results: 3, last_at: hour(18), resets: null, clean: false });
+    expect(soak_clean).toBe(false);
+  });
+  it("case 3: a build-failed pr entry leaves the count unknown and holds the release", () => {
+    const fail: HilRead = { check_run_id: 4, sha: P, kind: "pr", conclusion: "failure", completed_at: hour(18), outcome: "fail", firmware_sha: R, resets: null };
+    const { d, soak_clean } = soakClean([...common, fail]);
+    expect(d.soak?.resets).toBeNull();
+    expect(soak_clean).toBe(false);
+  });
+});
+
 describe("a soak is unclean only for a run that judged its own image (spec 420 AC-1)", () => {
   const R = "r".repeat(40);
   const P = "p".repeat(40);
