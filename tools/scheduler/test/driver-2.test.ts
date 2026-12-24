@@ -1,4 +1,5 @@
 import { AGED_PATHS_PARAGRAPH, OUT_OF_SCOPE_PARAGRAPH, UNCHANGED_WITHOUT_VERDICT_PARAGRAPH, specMoveReason } from "../src/chain/driver.ts";
+import { PROBE } from "./helpers/probe-file.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -329,6 +330,40 @@ describe("driveChain", () => {
     // The patch applies onto the remote head it was cut against.
     git(other, "am", patchPath);
     expect(readFileSync(join(other, "local.txt"), "utf8")).toBe("local only\n");
+  }, 60_000);
+
+  it("saves the local commits it drops when the worktree diverged from the PR head (spec 415 AC-4, bytes)", async () => {
+    const over: { prHead?: string } = {};
+    let other = "";
+    let local = "";
+    const { deps, claim, paths, sha } = await setup(() => ({}), (sha) => ghRoutes(sha, over), (pair, worktree) => {
+      git(worktree, "push", "-q", "-u", "origin", "issue-7");
+      other = join(pair.root, "other");
+      git(pair.root, "clone", "-q", "-b", "issue-7", pair.origin, other);
+      writeFileSync(join(other, "remote.txt"), "pushed from elsewhere\n");
+      git(other, "add", "-A");
+      git(other, "commit", "-q", "-m", "remote change");
+      git(other, "push", "-q", "origin", "issue-7");
+      over.prHead = git(other, "rev-parse", "HEAD").trim();
+      writeFileSync(join(worktree, "local.txt"), PROBE);
+      git(worktree, "add", "local.txt");
+      git(worktree, "commit", "-q", "-m", "local change");
+      local = git(worktree, "rev-parse", "HEAD").trim();
+    });
+    const atMerge: Claim = { ...claim, state: { ...claim.state, stage: "merge", pr: { number: 9, head_sha: sha } } };
+    await writeClaim(paths, atMerge);
+    const logs: Record<string, unknown>[] = [];
+    deps.log = (r) => { logs.push(r); };
+    const r1 = await step(deps, atMerge);
+    expect(r1.claim.state.stage).toBe("verify");
+    await step(deps, r1.claim);
+    expect(git(claim.worktree, "rev-parse", "HEAD").trim()).toBe(over.prHead);
+    const saved = readdirSync(paths.patches).filter((f) => /^7-.*\.patch$/.test(f));
+    expect(saved).toHaveLength(1);
+    const patchPath = join(paths.patches, saved[0]);
+    // The patch applies onto the remote head it was cut against.
+    git(other, "am", patchPath);
+    expect(readFileSync(join(other, "local.txt")).equals(PROBE)).toBe(true);
   }, 60_000);
 
   it("refuses an implement result whose PR is not issue-7 into main (I1, AC-10; spec 006 AC-1)", async () => {
