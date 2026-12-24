@@ -208,7 +208,7 @@ transition whose event is `chain_error` or whose target is `waiting` or
   with its PR number, and the number of standing `merge` events the step sends
   equals the number of `merge` events it records. A test asserts this for a
   spec, a design, an implementation and a split merge.
-- AC-5. **A merge outside a chain is recorded.** On every tick where
+- AC-5. Amended by [422-outside-merge-watch-survives-a-missing-issue](../422-outside-merge-watch-survives-a-missing-issue/spec.md) AC-1: when the lookup of the issue a merged PR names answers 404 or 410, the merge is recorded with no issue, and that answer is not a failed GitHub call. **A merge outside a chain is recorded.** On every tick where
   `origin/main`'s head differs from the head stored in `merge-watch.json` in
   the state directory's root, the service lists the closed PRs into `main`,
   newest updated first, one page of 100. When the file does not exist, the
