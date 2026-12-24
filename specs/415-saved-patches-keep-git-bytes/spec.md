@@ -284,11 +284,16 @@ report: each is held by its test on the completed tree.
 
 For the review, by reading:
 
-- In tools/scheduler/src/, every `git format-patch` call and every
-  `git diff --binary` call reads its output as a `Buffer`, and the bytes a
-  patch file receives from `commitsPatch`, `uncommittedPatch` or those calls
-  never pass through a string (`toString`, a template literal, `join`, string
-  concatenation) on the way (AC-1, AC-2, AC-4 to AC-7).
+- The calls whose output a patch file or the conversation turn's comparison
+  receives read it as a `Buffer`: `commitsPatch` and `uncommittedPatch` in
+  tools/scheduler/src/runner/worktree.ts, and the held-diverged
+  `git format-patch` call and the two `git diff --cached --binary` calls in
+  tools/scheduler/src/chain/driver.ts. The bytes a patch file receives from
+  them never pass through a string (`toString`, a template literal, `join`,
+  string concatenation) on the way (AC-1, AC-2, AC-4 to AC-7). The
+  `git diff --binary` call of `patchId` in
+  tools/scheduler/src/chain/merge-freshness.ts saves no patch file and stays
+  decoded (AC-10).
 - The conversation turn's comparison uses byte equality (AC-6).
 - The list of changed files holds only the paths of section 4 (AC-10), and
   no tracked file with the probe file's kind of content is added.
