@@ -172,6 +172,14 @@ describe("AC-15 the commands", () => {
     const named = [canaryNamedDir(reg), canaryNamedDir("a: [unclosed"), canaryNamedDir("unreadable"), canaryNamedDir("missing")];
     const runs = named.flatMap((d) => [summary(flags(d)), report(flags(d))]);
     runs.push(summary(["--register", named[3]!, "--zone", safeCanary(CAN[0]!), "--hour", "9"]), report(["--register", named[3]!, "--zone", safeCanary(CAN[0]!), "--hour", "9"]));
+    // A canary as each --requirements path: a missing file and a malformed one (spec 429 AC-15's test).
+    const reqDir = emptyDir();
+    const reqs = [join(reqDir, safeCanary(CAN[0]!)), join(reqDir, `${safeCanary(CAN[1]!)}.yaml`)];
+    writeFileSync(reqs[1]!, `schema: ${safeCanary(CAN[2]!)}\n`);
+    for (const q of reqs) {
+      for (const d of [emptyDir(), named[0]!]) runs.push(summary([...flags(d), "--requirements", q]), report([...flags(d), "--requirements", q]));
+    }
+    expect(runs).toHaveLength(18);
     for (const r of runs) {
       const text = r.out + r.err;
       for (const c of CAN) {
@@ -179,7 +187,11 @@ describe("AC-15 the commands", () => {
         expect(text).not.toContain(safeCanary(c));
       }
       expect(text).not.toContain("panelator-test-hwcheck");
+      expect(text).not.toContain(reqDir);
     }
+    // Every run with a requirements path still wrote its summary or its report, so the path was read.
+    for (const r of runs.slice(10)) expect(r.out).not.toBe("");
+    expect(JSON.parse(runs[10]!.out).version).toBe(5);
     expect(JSON.parse(runs[0]!.out).version).toBe(5);
   });
 });

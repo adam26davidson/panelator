@@ -426,6 +426,51 @@ describe("AC-14 sensitive input and the bound", () => {
     expect(e).not.toHaveBeenCalled();
     vi.restoreAllMocks();
   });
+  it("carries no canary from an accepted commit, a canary attempt id or a canary key name at any level", () => {
+    // The current attempt's id is a canary, as is the id of the attempt it replaces; every entry holds canary key names.
+    const [OLD, CUR, FW] = [CAN[0]!, CAN[10]!, CAN[9]!];
+    const k = (i: number) => CAN[i % CAN.length]!;
+    const reg: any = JSON.parse(JSON.stringify(unitsRegister()).replaceAll(`"${TRY}"`, JSON.stringify(CUR)));
+    reg.attempts.unshift({ id: OLD, package: "pkg-a", [k(1)]: k(2) });
+    reg.attempts[1].replaces = OLD;
+    reg.attempts[1][k(3)] = { [k(4)]: [k(5), { [k(6)]: k(7) }] };
+    reg[k(8)] = { [k(9)]: k(10), [k(0)]: [k(1)] };
+    reg.units = [
+      { id: k(4), attempt: CUR, kind: "assembled", [k(5)]: k(6), serial: { [k(7)]: k(8) } },
+      { id: k(5), attempt: CUR, kind: "bare", [k(9)]: FW },
+      { id: k(6), attempt: OLD, kind: "assembled", [k(10)]: k(0) },
+      { id: k(7), attempt: k(8), kind: "assembled" },
+    ];
+    reg.unit_log = [
+      // Each result's setup establishes its check, with a commit-shaped canary as the firmware the unit ran.
+      ...passAll(k(4)).map((e: any, i: number) => ({ ...e, firmware: FW, [k(i)]: k(i + 1), measured: { [k(i + 2)]: FW }, run: CUR })),
+      { ...assign(k(4), "rig", "2026-12-16", ["devkit", "panel"]), [k(2)]: k(3), photo: { [k(4)]: k(5) } },
+      { ...result(k(6), "firmware", "passed", "2026-12-16"), firmware: FW, [k(6)]: k(7) },
+      { unit: k(5), event: "rework", observed: "2026-12-16", [k(8)]: { [k(9)]: k(10) } },
+    ];
+    reg.acceptances = [
+      { attempt: OLD, decision: "accepted", by: "maintainer", observed: "2026-12-16", units: [k(6)], [k(0)]: k(1) },
+      { attempt: CUR, decision: "accepted", by: "maintainer", observed: "2026-12-17", units: [k(4), k(5), k(6), FW], [k(2)]: { [k(3)]: FW }, note: CUR },
+    ];
+    const log = vi.spyOn(console, "log");
+    const w = vi.spyOn(process.stdout, "write");
+    const e = vi.spyOn(process.stderr, "write");
+    const p = projectAcceptance(ok(reg), ok(baseRecord()), NOW) as any;
+    const s = sum5(reg);
+    // The canaries were read, not dropped: the commit established the checks and the canary attempt is the current one.
+    expect(p.value.other_attempts).toBe(1);
+    expect(p.value.current).toMatchObject({ registered: 2, assembled: 1, bare: 1, passing_units: 1, reworked: 1, qualification: "accepted", accepted_passing: 1 });
+    expect(p.value.current.checks.firmware.passed).toBe(1);
+    expect(p.value.current.assigned.rig).toBe(1);
+    expect(p.value.issues).toEqual([{ code: "entry-malformed", count: 1 }]);
+    expect(readSummaryV5(s).ok).toBe(true);
+    const text = JSON.stringify(p) + JSON.stringify(s) + renderReadinessReport(s).join("\n");
+    for (const x of CAN) expect(text).not.toContain(x);
+    expect(log).not.toHaveBeenCalled();
+    expect(w).not.toHaveBeenCalled();
+    expect(e).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
   it("a register of MAX_REGISTER_BYTES stays within MAX_SUMMARY_BYTES_V5", () => {
     const reg: any = unitsRegister();
     const per = stringify({ u: [unit("u0000")], l: [result("u0000", "fit", "passed", "2026-12-15"), assign("u0000", "rig", "2026-12-15", ["panel"])], a: [accept(["u0000"], "2026-12-16")] }).length;
