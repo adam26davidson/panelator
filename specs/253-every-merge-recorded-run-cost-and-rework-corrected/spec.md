@@ -311,8 +311,17 @@ transition whose event is `chain_error` or whose target is `waiting` or
 - `tools/scheduler/src/events/cost-corrections.ts` (new): `correctResumedCosts`
   (AC-2).
 - `tools/scheduler/src/events/kinds.ts`: `run.cost_corrected` in
-  `EVENT_KINDS`. The `merge` payload has no schema, as today.
-- `schemas/scheduler/event.json`: the new kind in the envelope's list.
+  `EVENT_KINDS`. `PAYLOAD_SCHEMAS` in that file gains no entry: it names
+  the kinds whose payload schema is a file of its own under
+  `schemas/scheduler/`, and neither `merge` nor `run.cost_corrected` is one.
+  The `merge` payload's schema is `$defs.payloads.merge` in the next bullet's
+  file.
+- `schemas/scheduler/event.json`: the new kind in the envelope's list. Its
+  `$defs.payloads.merge`, which the envelope's `allOf` applies to every
+  `merge` event, accepts the merges of AC-4 and AC-5: `issue` is an integer
+  or `null` (AC-5's merge with no issue), `pr_type` is optional and one of
+  `"spec"`, `"design"` or `"outside"`, and `merged_by` is optional, a string
+  or `null`. `issue`, `pr`, `cls` and `at` stay required.
 - `tools/scheduler/src/state/paths.ts`: `costCorrections`
   (`<state>/cost-corrections.json`) and `mergeWatch`
   (`<state>/merge-watch.json`). Neither is under `events/`.
