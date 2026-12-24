@@ -3,7 +3,7 @@ import { RECONCILIATION_CHECKS, UNIT_CHECKS } from "../../src/evidence-summary.t
 import { projectAcceptance } from "../../src/unit-acceptance.ts";
 import { projectRegister } from "../../src/order-register.ts";
 import { summarizeV5 } from "../../src/evidence-summary.ts";
-import { attempt, COMMIT, COMMIT2, emptyRegister, obs, pkg, recordFor, type Register } from "./registers.ts";
+import { attempt, ev, COMMIT, COMMIT2, emptyRegister, obs, pkg, recordFor, type Register } from "./registers.ts";
 import { baseRecord, NOW } from "./records.ts";
 
 type R = Record<string, unknown>;
@@ -85,6 +85,7 @@ export function sum5(reg: unknown, o: SumOpts = {}): any {
 /** Two assembled units with seven passes each, one on the rig with a panel, accepted by the maintainer: every gate is met. */
 export function allMet(): { reg: UnitsRegister; opts: SumOpts } {
   const reg = unitsRegister();
+  for (const k of ["local_package", "selected_bom", "placement_preview", "final_engineering_report"]) reg.evidence.push(ev(TRY, k, "held", "2026-12-11"));
   reg.units.push(unit("a"), unit("b"), unit("c", "bare"), unit("d", "bare"), unit("e", "bare"));
   reg.unit_log.push(...passAll("a"), ...passAll("b"), assign("a", "rig", "2026-12-16", ["devkit", "panel"]), assign("b", "bench", "2026-12-16"));
   reg.acceptances.push(accept(["a", "b"], "2026-12-17"));
