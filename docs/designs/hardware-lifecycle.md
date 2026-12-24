@@ -114,30 +114,22 @@ retiring a manual timer; never silently disable a maintainer's reminder.
 ## Children
 
 - `specs/425-hardware-evidence-summary/spec.md` (issue #1195; sections 1, 2 and 4: the typed, versioned, allowlisted summary of reported wiring, host observations, prototype gates, action categories and unit counts, its per-source freshness rules and the reader of the public Phase 1 record)
-- planned: hardware-rig-context
-  title: Supply dated rig evidence to pipeline stages without opening the serial port
-  brief: Section 2. Reuse the read-only HIL probe on the trusted rig host. Carry only the bounded summary into relevant stages, including shell-less planning, review and question checking. Distinguish the host from cloud runners. Test the USB-only QR regression, disconnected and multiple candidates, stale evidence, and later explicit wiring changes. Do not reset, flash, inspect frames or change HIL verdicts.
-  after: specs/425-hardware-evidence-summary/spec.md
-  class: class:tooling
-- planned: hardware-order-register
-  title: Read private prototype history locally and publish only sanitized engineering state
-  brief: Sections 3 and 4. Specify a backward-compatible private register and a trusted read-only projection into the shared summary. Model replacement attempts, package identity, independent fabrication and assembly states, actions, receipts and unavailable evidence. Document a private backup and restore drill. Test synthetic histories, missing access and canary redaction, including errors. No real order data, credentials, cloud sync or supplier access.
-  after: specs/425-hardware-evidence-summary/spec.md
-  class: class:tooling
+- `specs/426-hardware-rig-context/spec.md` (issue #1196; section 2: a trusted reader on the scheduler's host reuses the read-only HIL probe, labels the host as rig host or cloud runner, keeps a short observation history and renders the bounded summary into one paragraph that every relevant stage's prompt carries, the shell-less plan, review and question check included; it resets, flashes and gates nothing)
+- `specs/427-hardware-order-register/spec.md` (issue #1197; sections 3 and 4: the private register's one hand-kept file of packages, attempts, dated observations, evidence, actions and receipts, its trusted read-only projection into version 2 of the summary, where a replacement inherits nothing and no date, hash, identifier or free text leaves, and a local restore drill that reports off-host protection as not verified)
 - planned: hardware-action-reminders
   title: Remind the maintainer of outstanding hardware actions without contacting suppliers
   brief: Sections 3–5. Use existing delivery notifications for due follow-ups, holds and pending placement review from sanitized summaries. Define owner, due time, timezone and resolution semantics. Deduplicate across restarts and retries, re-arm on genuinely new work, and handle replacements, stale data and manual reminder migration. Test with a fake clock and notification sink. Never send vendor messages or authorize action.
-  after: hardware-order-register
+  after: specs/427-hardware-order-register/spec.md
   class: class:tooling
 - planned: hardware-delivery-console
   title: Show hardware evidence, pending actions and acceptance history in the delivery console
   brief: Sections 1–5. Use the existing authenticated delivery console and its design and visual review stages. Show reported wiring beside timestamped rig observations, HIL limits, prototype stage, separate job states, action owner, due status, gates and bounded history. Render missing producers without false success. Exercise USB-only, offline, conflicting and replacement cases, snapshot size limits and privacy with fixtures. No procurement controls.
-  after: hardware-rig-context, hardware-action-reminders
+  after: specs/426-hardware-rig-context/spec.md, hardware-action-reminders
   class: class:tooling
 - planned: hardware-supplier-reconciliation
   title: Compare offline supplier exports with the exact submitted package and final assembly requirements
   brief: Sections 3 and 4. Build a read-only offline comparison for local manifest, submitted files where available, selected BOM, placements and final DFM. Distinguish reference images from engineering acceptance, relative rotations from absolute angles and cancelled jobs from replacements. Cover the A2 connector and process gates, omissions, substitutions, hash drift, incomplete reports and untrusted input. Publish only bounded gate results. No live access or approval.
-  after: hardware-order-register
+  after: specs/427-hardware-order-register/spec.md
   class: class:tooling
 - planned: hardware-supplier-capabilities
   title: Document supported read-only manufacturer status sources and remaining manual checks
@@ -147,5 +139,5 @@ retiring a manual timer; never silently disable a maintainer's reminder.
 - planned: hardware-unit-acceptance
   title: Track received boards, rig assignment and prototype qualification by unit
   brief: Sections 2–4. Extend the private register for units, revision and batch linkage, attached peripherals, firmware and test evidence. Project only sanitized counts and gates. Test partial receipt, two assembled within five total, rework, retests, changing a rig assignment and a USB-only pass that cannot establish optical acceptance. Provide an operator checklist and repeat-order readiness report, not automated hardware operations, qualification or purchasing.
-  after: hardware-order-register
+  after: specs/427-hardware-order-register/spec.md
   class: class:tooling
