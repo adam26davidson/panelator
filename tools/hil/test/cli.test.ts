@@ -377,7 +377,15 @@ describe("the count and the lock of restore and net-config (spec 255 AC-3)", () 
   it("net-config with a carried count reads first, keeping the count open for the same image", async () => {
     const t = setup([], {}, [[line(L, 2)]]);
     writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    const write = t.flasher.writeImage.bind(t.flasher);
+    let lockedAtWrite = false;
+    t.flasher.writeImage = async (...args: Parameters<typeof write>) => {
+      lockedAtWrite = existsSync(join(cacheOf(t), "board.lock"));
+      expect(counted(t)).toEqual({ sha: L, carried: 3, seen: 0, open: true });
+      return write(...args);
+    };
     expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(0);
+    expect(lockedAtWrite).toBe(true);
     expect(t.flasher.order).toEqual(["open:passive", "write"]);
     expect(counted(t)).toEqual({ sha: L, carried: 3, seen: 0, open: true });
     expect(existsSync(join(cacheOf(t), "board.lock"))).toBe(false);
@@ -398,6 +406,29 @@ describe("the count and the lock of restore and net-config (spec 255 AC-3)", () 
     expect(t.out).toHaveLength(1);
     expect(t.flasher.order).toEqual([]);
     expect(counted(t)).toEqual({ sha: L, carried: 1, seen: 0, open: true });
+  });
+
+  it("net-config leaves the count as the before read left it when preparation fails", async () => {
+    const t = setup([], {}, [[line(L, 2)]]);
+    writeCount(cacheOf(t), { sha: L, carried: 1, seen: 0, open: true });
+    t.deps.nvs = { generate: async () => ({ ok: false, output: "generator failed" }) };
+    expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(1);
+    expect(t.flasher.order).toEqual(["open:passive"]);
+    expect(counted(t)).toEqual({ sha: L, carried: 1, seen: 2, open: true });
+    expect(existsSync(join(cacheOf(t), "board.lock"))).toBe(false);
+  });
+
+  it("net-config never reads or closes a count that appeared after it took the no-cache path without a lock", async () => {
+    const t = setup([]);
+    const appeared: Count = { sha: L, carried: 3, seen: 2, open: true };
+    const generator = t.deps.nvs!;
+    t.deps.nvs = { generate: async (...args) => {
+      writeCount(cacheOf(t), appeared);
+      return generator.generate(...args);
+    } };
+    expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(0);
+    expect(counted(t)).toEqual(appeared);
+    expect(t.flasher.order).toEqual(["write"]);
   });
 
   it("net-config without a carried count takes no lock and opens no serial session", async () => {

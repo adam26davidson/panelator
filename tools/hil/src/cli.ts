@@ -147,8 +147,10 @@ async function netConfig(
     const nvs = nvsPartition(readFileSync(join(build, "partition_table", "partition-table.bin")));
     const ca = readFileSync(resolve(from, values.ca), "utf8");
     const image = await writeNvsImage(deps.nvs, dir, { ssid: file.ssid, pass: file.psk, url: values.url, ca }, nvs.size);
-    const closed = closeNetConfig(readCount(cache), line);
-    if (closed) writeCount(cache, closed);
+    if (release) {
+      const closed = closeNetConfig(readCount(cache), line);
+      if (closed) writeCount(cache, closed);
+    }
     const written = await deps.hardware.flasher.writeImage(port.path, { offset: nvs.offset, file: image });
     deps.out(written.ok ? "net-config: written" : "net-config failed: the flash failed");
     return written.ok ? 0 : 1;
