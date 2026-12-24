@@ -1,7 +1,7 @@
 import { record } from "../events/store.ts";
 import type { HilCheckRun } from "../github/types.ts";
 import { withStateLock } from "../parameters/store.ts";
-import { validate } from "../schema/validate.ts";
+import { dropUnnamed, validate } from "../schema/validate.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { applyResult, type Applied } from "./board.ts";
 import { readJson, writeJson } from "./json.ts";
@@ -29,8 +29,9 @@ export interface HilRead {
   rerun_at?: string;
 }
 
-export type ParsedHil = { ok: true; result: HilResult } | { ok: false; error: string };
+export type ParsedHil = { ok: true; result: HilResult; unread: string[] } | { ok: false; error: string };
 
+/** The one place a HIL output is validated. Spec 423: a property the schema does not name is dropped first and listed in `unread`; what the schema names is validated as before. */
 export function parseHil(text: string | null): ParsedHil {
   let data: unknown;
   try {
@@ -38,8 +39,9 @@ export function parseHil(text: string | null): ParsedHil {
   } catch (e) {
     return { ok: false, error: text ? (e as Error).message : "the check run has no output text" };
   }
+  const unread = dropUnnamed("hil-result", data);
   const v = validate("hil-result", data);
-  return v.ok ? { ok: true, result: data as HilResult } : { ok: false, error: v.errors[0]! };
+  return v.ok ? { ok: true, result: data as HilResult, unread } : { ok: false, error: v.errors[0]! };
 }
 
 /** AC-2: the failed-check lines of a HIL result (spec 056). */
@@ -80,7 +82,7 @@ export function recordRerun(p: StatePaths, checkRunId: number, at: Date): Promis
 }
 
 /**
- * Reads one completed HIL check run. The first read applies the result to the board (before anything else), records
+ * Reads one completed HIL check run (spec 423: the `hil.result` payload names what the read dropped in `unread`, when anything was). The first read applies the result to the board (before anything else), records
  * `hil.result` and appends its entry; a later read of the same run does none of these (`seen`).
  * With `apply: false` the first read leaves the board alone (AC-6: a result whose run is being re-run after the board came back).
  */
@@ -95,7 +97,8 @@ export function takeResult(p: StatePaths, at: Date, run: HilCheckRun, ref: { sha
     if (r) {
       if (opts.apply) applied = await applyResult(p, at, new Date(run.completed_at ?? at.toISOString()), r, { check_run_id: run.id, pr: ref.pr });
       const { log: _log, ...payload } = r;
-      await record(p, "hil.result", at, payload, ref.issue === undefined ? {} : { issue: ref.issue });
+      const unread = parsed.ok ? parsed.unread : [];
+      await record(p, "hil.result", at, unread.length ? { ...payload, unread } : payload, ref.issue === undefined ? {} : { issue: ref.issue });
     }
     const entry: HilRead = {
       check_run_id: run.id, sha: ref.sha, kind: r?.kind ?? null, conclusion: run.conclusion, completed_at: run.completed_at ?? at.toISOString(),
