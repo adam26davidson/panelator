@@ -61,13 +61,15 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
   const plan = result.plan;
   const at = d.now();
 
-  // 1. The plan file; what an earlier attempt applied directly is kept.
+  // 1. The plan file; what an earlier attempt applied directly and the places it passed on (spec 414) are kept.
   const dir = join(d.paths.reflections, def.name);
   const file = join(dir, `${planKey}.json`);
   await mkdir(dir, { recursive: true });
-  const prior = await readFile(file, "utf8").then((t) => JSON.parse(t) as { applied?: string[] }).catch(() => null);
-  const save = async (extra: Record<string, unknown>) => { await writeFile(`${file}.tmp`, JSON.stringify({ plan_key: planKey, agent: def.name, at: at.toISOString(), plan, ...extra }, null, 2)); await rename(`${file}.tmp`, file); };
-  await save(prior?.applied ? { applied: prior.applied } : {});
+  const prior = await readFile(file, "utf8").then((t) => JSON.parse(t) as { applied?: string[]; released?: { issue: number; for: number }[] }).catch(() => null);
+  let applied: string[] | undefined = prior?.applied;
+  const released: { issue: number; for: number }[] = Array.isArray(prior?.released) ? [...prior.released] : [];
+  const save = async () => { await writeFile(`${file}.tmp`, JSON.stringify({ plan_key: planKey, agent: def.name, at: at.toISOString(), plan, ...(applied ? { applied } : {}), ...(released.length ? { released } : {}) }, null, 2)); await rename(`${file}.tmp`, file); };
+  await save();
 
   // 2. The plan issue: found by its marker (as the App wrote it) or created. Its body is complete only after step 4.
   const open = await d.gh.searchOpenIssuesByMarker(`${PREFIX}${planKey}:`);
@@ -75,8 +77,8 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
   const labels = ["reflection", `reflection:${short(def.name)}`];
   const title = `${short(def.name).replace(/^./, (c) => c.toUpperCase())} plan ${at.toISOString().slice(0, 10)}`;
   const direct = prior?.applied ?? null;
-  const render = (linked: Linked[] | null, deferred: { title: string; why: string }[], actions: string[], ranking: Ranking | null = null) => {
-    const passed = ranking?.released.length ? `\n\nPlaces passed on: ${ranking.released.map((r) => `#${r.issue} to #${r.for}`).join(", ")}` : "";
+  const render = (linked: Linked[] | null, deferred: { title: string; why: string }[], actions: string[], ranking: Ranking | null = null, pairs: { issue: number; for: number }[] = []) => {
+    const passed = pairs.length ? `\n\nPlaces passed on: ${pairs.map((r) => `#${r.issue} to #${r.for}`).join(", ")}` : "";
     const list = (xs: string[]) => (xs.length ? xs.map((x) => `- ${x}`).join("\n") : "None.");
     const items = linked === null
       ? plan.items.map((i) => `${n(i.title)} (${i.kind})`)
@@ -139,13 +141,13 @@ export async function applyReflectionResult(d: ApplyDeps, a: { def: StandingDefi
 
   // The direct actions and findings, once per plan key, so the body can list what this run applied (design 6.1).
   const actions = direct ?? await d.applyDirect();
-  if (!direct) await save({ applied: actions });
+  if (!direct) { applied = actions; await save(); }
 
   // Spec 240 AC-3 to AC-5: the plan's first items of the agent's kinds are labelled, up to the cap.
-  const ranking = await rankItems(d, linked, created, open, def.name, planKey, at);
+  const ranking = await rankItems(d, linked, created, open, def.name, planKey, at, async (pair) => { released.push(pair); await save(); });
 
   // 4. The body from this attempt's result, linking every item found or created.
-  await d.gh.setIssueBody(planIssue, render(linked, deferred, actions, ranking));
+  await d.gh.setIssueBody(planIssue, render(linked, deferred, actions, ranking, ranking ? released : []));
 
   // 5. The previous plan of this agent: the recorded number, closed only when open and authored by the App.
   const db = openIndex(d.paths, { readOnly: true });
@@ -195,9 +197,9 @@ function lastNamed(d: ApplyDeps, agent: string): Map<number, number> {
  * Spec 240 AC-3 to AC-5: goes through the linked items of the agent's kinds in index order and adds the agent's label
  * while fewer than `maxOpen` open issues not labelled abandoned carry it; when the cap is reached, a stale place
  * (App-labelled, not named by this plan, not claimed, held for `holdDays`) passes to the item. Idempotent: a labelled
- * issue is counted and kept. Null when the agent does not rank (the rendering is then unchanged).
+ * issue is counted and kept. Each release is handed to `onRelease` before the label is added, so the plan file keeps it between attempts (spec 414). Null when the agent does not rank (the rendering is then unchanged).
  */
-async function rankItems(d: ApplyDeps, linked: Linked[], created: Set<number>, open: IssueData[], agent: string, planKey: string, now: Date): Promise<Ranking | null> {
+async function rankItems(d: ApplyDeps, linked: Linked[], created: Set<number>, open: IssueData[], agent: string, planKey: string, now: Date, onRelease: (pair: { issue: number; for: number }) => Promise<void>): Promise<Ranking | null> {
   if (!d.ranking) return null;
   const { label, kinds, maxOpen, holdDays } = d.ranking;
   const ranking: Ranking = { items: new Map(), released: [] };
@@ -238,7 +240,9 @@ async function rankItems(d: ApplyDeps, linked: Linked[], created: Set<number>, o
     if (count >= maxOpen) {
       const c = (await findCandidates()).shift()!;
       await d.gh.removeLabel(c.issue, label);
-      ranking.released.push({ issue: c.issue, for: l.issue });
+      const pair = { issue: c.issue, for: l.issue };
+      ranking.released.push(pair);
+      await onRelease(pair);
     } else count++;
     await d.gh.addLabels(l.issue, [label]);
     ranking.items.set(l.issue, { ahead: true });
