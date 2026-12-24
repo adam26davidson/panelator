@@ -80,7 +80,7 @@ is the number of distinct issues among those claims and the running chains.
   not resumed on that tick and its paused record is kept; given the
   `waiting` chain later ends and frees the slot, then P is resumed before
   any shortlisted issue (spec 006 AC-15 unchanged).
-- AC-5. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-2: ready pipeline-stopping launches precede ordinary agent launches regardless of claim listing order. **Over-held state drains without new claims.** Given `slots: 1` and
+- AC-5. Amended by [439-updated-chain-holds-next-merge](../439-updated-chain-holds-next-merge/spec.md) AC-6: the ready launch of the chain that holds the next merge is tried before the other claims, regardless of listing order. Amended by [370-pipeline-stop-runs-first](../370-pipeline-stop-runs-first/spec.md) AC-2: ready pipeline-stopping launches precede ordinary agent launches regardless of claim listing order. **Over-held state drains without new claims.** Given `slots: 1` and
   three `waiting` claims whose `postponedUntil` has passed (the state the
   bug left), when ticks run, then one chain is started per free running
   slot, in the order the claims are listed, and no shortlisted issue is
