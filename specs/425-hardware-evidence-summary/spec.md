@@ -301,7 +301,8 @@ accepts the summary. That test asserts no value of the record, so a dated
 update by the maintainer does not break it; a new word in the record does,
 and its failure message says to extend the list and the version (AC-15).
 
-AC-18. Amended by [427-hardware-order-register](../427-hardware-order-register/spec.md) AC-17: the package gains a reader and two commands that read a register directory their caller names, outside the repository.
+AC-18. Amended by [429-hardware-supplier-reconciliation](../429-hardware-supplier-reconciliation/spec.md) AC-16: the package gains a second reader and a third command, which read the register directory their caller names and the export files its register lists.
+Amended by [427-hardware-order-register](../427-hardware-order-register/spec.md) AC-17: the package gains a reader and two commands that read a register directory their caller names, outside the repository.
 **No access and no effect.** The two source files import nothing but
 each other, `yaml` and `node:fs`; `node:fs` is imported only by the module
 that holds `loadPublicRecord`, which reads that one file and writes nothing.
