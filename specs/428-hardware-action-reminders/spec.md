@@ -98,7 +98,7 @@ instant; and the result is the same under two faked system times.
 
 AC-2. **What is read of an action.** `projectRegisterV3(register, record,
 now, rule)` returns what `projectRegister` returns for the same register,
-record and `now`, except that each entry of `actions` is
+record and `now`, except that `order.issues` gains the issues named below and each entry of `actions` is
 `{ category, owner, state, due, overdue_days, attempt, reminder }` and the
 entries are ordered as below. `category`, `owner` and `state` are handed on
 as before. From the same register entry it reads three more keys and no
@@ -125,7 +125,10 @@ the resolved ones, and in the register's order within each, so that the
 summary's limit of 16 drops a resolved or a scheduled action before a due one.
 `projectRegister` itself returns what it did. The register stays version 1:
 the three keys were unread before, and spec 427 AC-2's rule gives a newly read
-key no new version. A test holds that a register whose actions carry a canary
+key no new version. `order.issues` is the one other difference from
+`projectRegister`: it gains a `time-malformed` issue for each unreadable
+`due_on` and an `unrecognized-value` issue for each replaced `attempt` or
+`reminder`. A test holds that a register whose actions carry a canary
 in `due_on`, `attempt` and `reminder` projects no canary.
 
 AC-3. **Owner, due time and resolution.** These hold in the plan, the texts
@@ -229,7 +232,7 @@ otherwise these lines, joined by line feeds:
 Reminded now: <n>. Scheduled for a later day: <n>. Left to your own timers:
 <n>. Without a due day and never reminded: <n>.` from the counts, line 4
 above when it applies, and `ON_CLOSE`. Each text is at most
-`MAX_REMINDER_TEXT` (2048) characters and holds only the characters of
+`MAX_REMINDER_TEXT` (4096) characters and holds only the characters of
 `REMINDER_TEXT_PATTERN`. The tests hold the exact text of a plan with one
 entry of each owner and each due state, and of the plan of AC-5.
 
@@ -240,7 +243,7 @@ directory's name, when the version 3 projection, the summary, the plan and
 the command's two streams are serialised, then none contains a canary, a
 date other than the plan's `day`, or a key of the register. The same holds
 for a register that is not valid YAML, of another schema or version, missing
-or unreadable. The serialised plan is at most `MAX_PLAN_BYTES` (8192) bytes
+or unreadable. The serialised plan is at most `MAX_PLAN_BYTES` (16384) bytes
 for a register of `MAX_REGISTER_BYTES`.
 
 AC-9. **The command.** `runActionReminders(argv, io)` with `--register <dir>`,
@@ -341,7 +344,7 @@ a notice of it had been sent, the step clears that label and sends the
 notice of AC-14. A stale order (spec 427 AC-11) is not a failed read: the
 due days are the maintainer's own and are reminded as written, with line 6
 of AC-7. The tests hold: 59 minutes of failures send nothing and one more
-minute sends one notice; a day of failures sends two; marks held before a
+minute sends one notice; 25 hours of failures send two (the first notice at one hour, the second at 25); marks held before a
 failure and found again after it send no new reminder that day; a plan dated
 the day before the state's sends no reminder and, after an hour, the notice
 with the `clock` text; and a missing register on a host that never had one
@@ -374,8 +377,14 @@ is the home directory, as for `state_dir`), `zone` (default `UTC`) and
 `hour` (default 9). It refuses a block that is not a mapping, a key other
 than the three, a missing or empty `register_dir`, a zone
 `Intl.DateTimeFormat` refuses and an hour that is not an integer from 0 to
-23, each with a message naming `hardware_reminders` and no value. With no
-block the step is not built: no child is started and no state is written.
+23, each with a message naming `hardware_reminders` and no value. The step is built
+only when the block is present and the loop's dependencies hold a child
+starter (AC-10): with either missing no child is started and no state is
+written. The scheduler's own start-up (`tools/scheduler/bin/scheduler.ts`)
+passes the real starter; the shared loop and end-to-end harnesses build their
+configuration from the committed agents/scheduler.yaml, pass no starter and so
+get no step, which keeps their notifications, state and home directory as
+they were.
 `agents/scheduler.yaml` gains the block with `register_dir:
 ~/.local/share/panelator-hardware`, the directory hardware/tracking.md
 names, `zone: UTC`, `hour: 9` and a comment that says: the reminders read
@@ -453,9 +462,10 @@ Files the implementation adds or changes:
 - `tools/scheduler/src/state/paths.ts`: the path of the step's state file
   (AC-11).
 - `tools/scheduler/src/service/loop.ts`: the step's call in the tick, with
-  its interval (AC-10), and `tools/scheduler/src/` for the place that builds
-  the loop's dependencies and passes the real child starter, whose file the
-  plan names.
+  its interval (AC-10), and the optional dependency that holds the child
+  starter; an absent starter means no step, as for `aws` in that file.
+- `tools/scheduler/bin/scheduler.ts`: passes the real child starter where it
+  builds the loop's dependencies.
 - `tools/scheduler/test/hardware-reminders.test.ts` (new): AC-10 to AC-14 and
   the scheduler's part of AC-16.
 - `tools/scheduler/test/config.test.ts`: AC-15, and `tools/scheduler/test/`
@@ -482,8 +492,8 @@ export function projectRegisterV3(register: RegisterInput, record: RecordInput |
 // tools/hardware-check/src/reminder-plan.ts
 export const PLAN_SCHEMA = "panelator-hardware-reminder-plan";
 export const PLAN_VERSION = 1;
-export const MAX_PLAN_BYTES = 8192;
-export const MAX_REMINDER_TEXT = 2048;
+export const MAX_PLAN_BYTES = 16384;
+export const MAX_REMINDER_TEXT = 4096;
 export const LASTING_CATEGORIES = ["hold", "placement-review"] as const;
 export const REMINDER_TEXT_PATTERN = /^[A-Za-z0-9 .,:()'_\n-]*$/;
 export const ACTIONS_LEAD = "Hardware actions outstanding. This is a reminder only: it approves nothing, orders nothing and contacts no one.";
@@ -552,6 +562,12 @@ guides:
 
 - `tools/scheduler/test/config.test.ts` reads agents/scheduler.yaml and
   gains AC-15.
+- tools/scheduler/test/helpers/loop-harness.ts and
+  tools/scheduler/test/helpers/e2e-routes.ts load that file and pass a
+  temporary `repoDir`. They pass no child starter, so they build no step and
+  no test built on them changes; a loop test in hardware-reminders.test.ts
+  holds that the harness's configuration with the block gets no step and no
+  notification after an hour of fake time.
 - tools/hardware-check/test/order-register.test.ts and
   tools/hardware-check/test/evidence-summary-v2.test.ts pin spec 427 AC-8
   and AC-13 through `projectRegister`, `summarizeV2` and `readSummaryV2`,
