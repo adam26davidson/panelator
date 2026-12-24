@@ -167,7 +167,10 @@ architectural choice, so no ADR is recorded.
   not applied to `hil`. The latest completed run is what is compared.
 - `MAX_BLOCKS`, the block's record and slot, the stops-pipeline label and
   who sets it.
-- What `tools/hil/` writes, the `hil` workflow and its triggers: unchanged.
+- What the HIL harness tests and judges, the result it writes to the
+  check's summary, the `hil` workflow and its triggers: unchanged. The one
+  change under `tools/hil/` is that the check it posts carries a
+  `details_url` naming the producing workflow run (AC-4).
 - What a review, a plan and a window cost: the sibling specs.
 
 ## 3. Acceptance criteria
@@ -218,7 +221,8 @@ tests have a name in common.
   no rescue starts; the history gains the entry of spec 056 AC-2 followed by
   `check <hil> also fails <tests> on origin/main's last run <run_id>
   (<sha>); blocked until main's run passes them or main moves`, where
-  `<tests>` are the names in common; and the step is the block of AC-3. Given blocks at or
+  `<tests>` are the names in common and `<sha>` is the SHA that run tested
+  (AC-3's `run_sha`); and the step is the block of AC-3. Given blocks at or
   above `MAX_BLOCKS`, then the fix runs with the history line of spec 126
   AC-1, as spec 404 AC-3 has it for a required check. Given `mainHil`
   passed, or fails only other tests, or names no test, or is absent, then
@@ -230,14 +234,20 @@ tests have a name in common.
   HIL checks failing, required checks retain their existing priority;
   each check gets its own re-run before it can cause a fix or block.
 - AC-3. **The block.** Given AC-2 blocks, then the condition is `{ kind:
-  "main_green", check: <hil>, main_sha: <sha>, tests: <names in common>,
-  main_run: <run_id> }`, where `main_sha` is `origin/main`'s current SHA read
-  when the block is created, **not** the SHA of the failing HIL run (which
-  is older when a documentation commit advanced main without a HIL run and
-  is recorded as `run_sha`), so AC-6 detects only a move after the block, `blocks` is one higher, and the actions are, in
+  "main_green", check: <hil>, main_sha: <sha>, run_sha: <sha>, tests: <names
+  in common>, main_run: <run_id> }`, where `main_sha` is `origin/main`'s
+  current SHA read when the block is created and `run_sha` is the SHA that
+  the failing HIL run `main_run` tested. The two differ when a commit that
+  starts no HIL run (a documentation commit) advanced main after that run.
+  AC-6's main-moved release compares `origin/main` with `main_sha` only, so
+  it detects only a move after the block; `run_sha` says where the failure
+  was seen and decides nothing. The blocked record keeps both fields.
+  `blocks` is one higher, and the actions are, in
   order: one `finding` (`what: "HIL check <hil> fails <tests> on
   origin/main's last run and on an implementation PR"`, `where:
-  "origin/main <sha>, workflow run <run_id>"`, `evidence` the history
+  "origin/main <run_sha>, workflow run <run_id>"`, the SHA being `run_sha`
+  (the commit the failing run tested, as in AC-2's history line), never
+  `main_sha`, `evidence` the history
   entry's failing lines, `noticed_how: "verify of PR #<n> on the issue
   track"`, `stops_pipeline: true`), one `comment` on the issue saying that
   the HIL check fails the named tests on this PR and on main's last run, that
@@ -457,7 +467,8 @@ tests have a name in common.
   check's `details_url` to the producing workflow run (AC-4); tests in
   `tools/hil/test/` pin the posted body.
 - `tools/scheduler/src/chain/types.ts`: the event's hilTests and mainHil;
-  tests and main_run on the main_green condition; checkFixes and per-head
+  tests, main_run and run_sha on the main_green condition (the blocked
+  record's schema with them); checkFixes and per-head
   checkReruns on the state.
 - `tools/scheduler/src/service/loop.ts`: the test of a main_green condition
   that carries tests (AC-6).
@@ -504,8 +515,13 @@ it and names it in the PR's description. The spec stage did not read those
 three files case by case.
 
 Everything under tools/scheduler/ is a sensitive path, so the security
-review applies to the implementation PR. tools/hil/ and .github/ are not
-changed. The change adds a route that spends no bound, held to `MAX_BLOCKS`,
+review applies to the implementation PR. Everything under tools/hil/ is a
+sensitive path too (the harness handles the rig's WiFi passphrase and the
+stub's TLS key), and the implementation changes it: the two producer files
+and the tests named in the bullet above, to add the check's `details_url`
+from three GitHub Actions environment variables that hold no secret. That
+change is in scope and the security review reads it; nothing else under
+tools/hil/ changes, and .github/ and agents/ are not changed. The change adds a route that spends no bound, held to `MAX_BLOCKS`,
 and one pre-fix re-run per check per head; it skips no check (AC-7). It
 adds reads of GitHub the App can already make and re-runs through
 `actions: write`, which it already uses. It does not change the sensitive-path list, the
@@ -529,7 +545,9 @@ path must be listed in the spec.
   a failed or absent read of main's result leaves the event without
   `mainHil`; no path reaches review or merge on a failed or pending check
   or applicable board gate (AC-7); and the list of changed files holds no path outside
-  section 4 and none under tools/hil/, .github/ or agents/.
+  section 4, none under .github/ or agents/, and under tools/hil/ only
+  the two producer files of section 4 and test files in its test
+  directory.
 - Live, by whoever reads the event store and GitHub check runs after deploy
   (the brief's measure): use the start/end timestamps and stage/run ids in
   `run.ended`, including rescue model runs, with the PR check run/attempt
