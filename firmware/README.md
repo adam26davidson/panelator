@@ -390,7 +390,7 @@ The last-good image is in `$PANELATOR_HIL_CACHE/last-good/` (default `~/.cache/p
 pnpm -F @panelator/hil run restore
 ```
 
-It takes the board lock (`<cache>/board.lock`) as a run does, reads the board's status line (up to 20 s), finds the board, flashes the image, waits for the banner, prints the banner's commit and exits 0; otherwise it prints one line saying what failed (or that the lock was not free within its timeout, with nothing flashed) and exits 1. The same function is the harness's own restore.
+It finds the board, takes the board lock (`<cache>/board.lock`) as a run does, reads the board's status line (up to 20 s), flashes the image, waits for the banner, prints the banner's commit and exits 0; otherwise it prints one line saying what failed (or that the lock was not free within its timeout, with nothing flashed) and exits 1. The same function is the harness's own restore.
 
 ### The soak reset count across flashes (spec 255)
 
