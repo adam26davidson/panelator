@@ -122,15 +122,11 @@ retiring a manual timer; never silently disable a maintainer's reminder.
   brief: Sections 1–5. Use the existing authenticated delivery console and its design and visual review stages. Show reported wiring beside timestamped rig observations, HIL limits, prototype stage, separate job states, action owner, due status, gates and bounded history. Render missing producers without false success. Exercise USB-only, offline, conflicting and replacement cases, snapshot size limits and privacy with fixtures. No procurement controls.
   after: specs/426-hardware-rig-context/spec.md, specs/428-hardware-action-reminders/spec.md
   class: class:tooling
-- planned: hardware-supplier-reconciliation
-  title: Compare offline supplier exports with the exact submitted package and final assembly requirements
-  brief: Sections 3 and 4. Build a read-only offline comparison for local manifest, submitted files where available, selected BOM, placements and final DFM. Distinguish reference images from engineering acceptance, relative rotations from absolute angles and cancelled jobs from replacements. Cover the A2 connector and process gates, omissions, substitutions, hash drift, incomplete reports and untrusted input. Publish only bounded gate results. No live access or approval.
-  after: specs/427-hardware-order-register/spec.md
-  class: class:tooling
+- `specs/429-hardware-supplier-reconciliation/spec.md` (issue #1200; sections 3 and 4: a read-only offline comparison of the supplier exports the private register names for the current attempt with the revision's own package and assembly requirements, as nine checks that are met or open with fixed reasons, where a preview or reference image meets nothing, a relative rotation is a correction and not an angle and a cancelled job's entries are never used for its replacement, published as version 4 of the summary, built on spec 428's version 3)
 - planned: hardware-supplier-capabilities
   title: Document supported read-only manufacturer status sources and remaining manual checks
   brief: Section 4. Map documented JLCPCB APIs and export formats to the reconciliation inputs, including availability, permissions, limits, unsupported fields and how a maintainer can supply evidence manually. Validate the mapping with offline fixtures. Record any proposed live connector or supervised fallback as separate work requiring approval. Do not log in, request credentials, scrape accounts or contact suppliers.
-  after: hardware-supplier-reconciliation
+  after: specs/429-hardware-supplier-reconciliation/spec.md
   class: class:tooling
 - planned: hardware-unit-acceptance
   title: Track received boards, rig assignment and prototype qualification by unit
