@@ -276,9 +276,10 @@ names, depth first, and for each entry:
   the root (`mount-not-crossed`); its depth equals `--max-depth`, the root's
   own entries being depth 1 (`depth-limit`); `opendir` fails with `EACCES` or
   `EPERM` (`directory-denied`); it resolves to a dataset with `privacy:
-  secret` and no rule's path lies beneath it, or it lies strictly beneath the
-  rule's directory of a dataset with `measure: top-level` and no rule's path
-  lies beneath it (not a gap: AC-10). A top-level rule's own directory is
+  secret` and no rule's path lies beneath it, or it resolves to a
+  dataset with `measure: top-level`, is not that rule's own directory, and no
+  rule's path lies at or beneath it (not a gap: AC-10). A top-level rule's own
+  directory is
   entered, so that the entries directly inside it are counted;
 - an entry whose `lstat` fails is counted as unreadable (`entry-unreadable`).
 
