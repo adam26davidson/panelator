@@ -282,7 +282,7 @@ source, a fake clock and a fake GitHub; none of them needs a board.
   given no entry, then absent; given more than one, then absent with a
   `reason` listing them and naming `PANELATOR_HIL_PORT`. The laptop's other
   serial devices (its LTE modem is `usb-FIBOCOM_…`) are never touched.
-- AC-15. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-1: the reported `resets` is the harness's carried count plus the line's when the line is of the image the harness last flashed back. **A soak run flashes nothing and resets nothing.** Given a run of
+- AC-15. Amended by [421-soak-with-no-status-line-names-last-good](../421-soak-with-no-status-line-names-last-good/spec.md) AC-1: given no status line, `board.firmware_sha` is the commit of the last-good image when one is stored, and the other board fields stay `null`. Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-1: the reported `resets` is the harness's carried count plus the line's when the line is of the image the harness last flashed back. **A soak run flashes nothing and resets nothing.** Given a run of
   kind `soak`, then the harness finds the port (absent as in AC-12), opens it
   without asserting the lines that reset the board, and reads until a status
   line arrives or 20 seconds pass. Given a status line, then `outcome: pass`,
