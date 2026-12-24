@@ -116,15 +116,11 @@ retiring a manual timer; never silently disable a maintainer's reminder.
 - `specs/425-hardware-evidence-summary/spec.md` (issue #1195; sections 1, 2 and 4: the typed, versioned, allowlisted summary of reported wiring, host observations, prototype gates, action categories and unit counts, its per-source freshness rules and the reader of the public Phase 1 record)
 - `specs/426-hardware-rig-context/spec.md` (issue #1196; section 2: a trusted reader on the scheduler's host reuses the read-only HIL probe, labels the host as rig host or cloud runner, keeps a short observation history and renders the bounded summary into one paragraph that every relevant stage's prompt carries, the shell-less plan, review and question check included; it resets, flashes and gates nothing)
 - `specs/427-hardware-order-register/spec.md` (issue #1197; sections 3 and 4: the private register's one hand-kept file of packages, attempts, dated observations, evidence, actions and receipts, its trusted read-only projection into version 2 of the summary, where a replacement inherits nothing and no date, hash, identifier or free text leaves, and a local restore drill that reports off-host protection as not verified)
-- planned: hardware-action-reminders
-  title: Remind the maintainer of outstanding hardware actions without contacting suppliers
-  brief: Sections 3–5. Use existing delivery notifications for due follow-ups, holds and pending placement review from sanitized summaries. Define owner, due time, timezone and resolution semantics. Deduplicate across restarts and retries, re-arm on genuinely new work, and handle replacements, stale data and manual reminder migration. Test with a fake clock and notification sink. Never send vendor messages or authorize action.
-  after: specs/427-hardware-order-register/spec.md
-  class: class:tooling
+- `specs/428-hardware-action-reminders/spec.md` (issue #1198; sections 3–5: version 3 of the summary gives each action its due state by a configured zone and hour, its attempt relation and its reminder mode; a plan of outstanding groups and fixed-word texts is made beside the summary; a step of the scheduler's tick sends one reminder a day through the existing notifier, re-arms on a grown group, announces when the reminders start or cannot run, and never contacts a supplier or resolves an action)
 - planned: hardware-delivery-console
   title: Show hardware evidence, pending actions and acceptance history in the delivery console
   brief: Sections 1–5. Use the existing authenticated delivery console and its design and visual review stages. Show reported wiring beside timestamped rig observations, HIL limits, prototype stage, separate job states, action owner, due status, gates and bounded history. Render missing producers without false success. Exercise USB-only, offline, conflicting and replacement cases, snapshot size limits and privacy with fixtures. No procurement controls.
-  after: specs/426-hardware-rig-context/spec.md, hardware-action-reminders
+  after: specs/426-hardware-rig-context/spec.md, specs/428-hardware-action-reminders/spec.md
   class: class:tooling
 - planned: hardware-supplier-reconciliation
   title: Compare offline supplier exports with the exact submitted package and final assembly requirements
