@@ -175,7 +175,7 @@ AC-11 says.
   `first_contact`; the stage's own options stay in the comment and are not
   buttons. The question log entry (`schemas/scheduler/question-log-entry.json`)
   carries the request as `request`.
-- AC-5. Amended by [254-cited-answer-shows-reply-as-it-stands](../254-cited-answer-shows-reply-as-it-stands/spec.md) AC-6: a credential `done` reply with words after its first word keeps the whole reply after the check's answer. Amended by [175-mentions-are-first-contact](../175-mentions-are-first-contact/spec.md) AC-4: an approved `first_contact` request on the `github-mention` channel tells the resumed stage it may mention the account. **The scheduler acts on the answer before the stage resumes.** Given
+- AC-5. Amended by [419-first-contact-approval-keeps-the-reply](../419-first-contact-approval-keeps-the-reply/spec.md) AC-1: a `first_contact` approval with words after its first word keeps the whole reply after the approval's answer. Amended by [254-cited-answer-shows-reply-as-it-stands](../254-cited-answer-shows-reply-as-it-stands/spec.md) AC-6: a credential `done` reply with words after its first word keeps the whole reply after the check's answer. Amended by [175-mentions-are-first-contact](../175-mentions-are-first-contact/spec.md) AC-4: an approved `first_contact` request on the `github-mention` channel tells the resumed stage it may mention the account. **The scheduler acts on the answer before the stage resumes.** Given
   an answer (button or text) to a question with a request, then before the
   asking session resumes (spec 007 AC-13):
   - `first_contact`: an approval (`Approve`, or a text whose first word is
