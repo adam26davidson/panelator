@@ -427,6 +427,7 @@ describe("CI runs the typechecks of the HIL harness and the hardware check (spec
   const ROWS: Row[] = [
     { name: "@panelator/hil", dir: "tools/hil", globs: ["src/**/*.ts", "test/**/*.ts"] },
     { name: "@panelator/hardware-check", dir: "tools/hardware-check", globs: ["test/**/*.ts"] },
+    { name: "@panelator/recovery", dir: "tools/recovery", globs: ["src/**/*.ts", "test/**/*.ts"] },
   ];
   const INSTALL = "pnpm install --frozen-lockfile";
   const runOf = (row: Row): string => `pnpm -F ${row.name} typecheck`;

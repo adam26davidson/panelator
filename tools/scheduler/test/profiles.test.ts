@@ -371,11 +371,22 @@ describe("the sensitive-path list covers the firmware's networking and the HIL h
     for (const a of ADDED) expect(g.filter((x) => x === a), a).toHaveLength(1);
     expect(g.filter((x) => !ADDED.includes(x))).toEqual([
       "backend/**/auth/**", "backend/**/sandbox/**", "backend/**/provisioning/**", "backend/**/relay/**",
-      "firmware/**/provisioning/**", "firmware/**/wasm/**", "tools/scheduler/", "agents/", ".github/",
+      "firmware/**/provisioning/**", "firmware/**/wasm/**", "tools/scheduler/", "tools/recovery/", "agents/", ".github/",
       "docs/charter.md", "docs/product-spec.md", "docs/delivery-system-design.md", "docs/design-tree.md",
       "specs/001-scheduler-core/spec.md", "specs/006-no-human-stops/spec.md", "AGENTS.md", "package.json",
       "pnpm-workspace.yaml", "**/vitest.config.*",
     ]);
+  });
+  it("lists tools/recovery/ once, directly after tools/hil/ and below one comment line, and makes the package sensitive (spec 431 AC-2)", () => {
+    const g = readSensitiveGlobs(agentsDir);
+    expect(g.filter((x) => x === "tools/recovery/")).toHaveLength(1);
+    expect(g[g.indexOf("tools/hil/") + 1]).toBe("tools/recovery/");
+    const lines = readFileSync(join(agentsDir, "sensitive-paths.txt"), "utf8").split("\n");
+    const at = lines.indexOf("tools/recovery/");
+    expect(lines[at - 1]).toMatch(/^# .*recovery tooling reads private directories on the delivery host \(spec 431\)$/);
+    expect(lines[at - 2]).toBe("tools/hil/");
+    expect(isSensitive(["tools/recovery/catalog.yaml", "tools/recovery/src/scan.ts", "tools/recovery/test/scan.test.ts"], g)).toEqual(["tools/recovery/catalog.yaml", "tools/recovery/src/scan.ts", "tools/recovery/test/scan.test.ts"]);
+    expect(isSensitive(["tools/hardware-check/src/order-register.ts"], g)).toEqual([]);
   });
   it("makes today's networking, relay and harness files sensitive and leaves their neighbours alone (AC-3)", () => {
     const g = readSensitiveGlobs(agentsDir);
