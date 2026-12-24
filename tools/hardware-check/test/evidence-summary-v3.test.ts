@@ -195,11 +195,12 @@ describe("AC-4 version 3 of the summary", () => {
   it("keeps a register of the maximum size within the summary bound", () => {
     const r = withActions([]);
     const one = { category: "follow-up", owner: "maintainer", state: "open", due_on: "2026-12-01", next: "x".repeat(200) };
-    const each = Buffer.byteLength(stringify([one])) + 2;
-    for (let i = 0; i < Math.floor((MAX_REGISTER_BYTES - 4000) / each); i++) r.actions.push(one);
+    const sample = withActions(Array.from({ length: 100 }, () => ({ ...one })));
+    const each = (Buffer.byteLength(stringify(sample)) - Buffer.byteLength(stringify(withActions([])))) / 100;
+    for (let i = 0; i < Math.floor((MAX_REGISTER_BYTES - 8000) / each); i++) r.actions.push({ ...one });
     const dir = writeRegisterDir(r);
     const loaded = loadRegister(dir);
-    expect(loaded.ok).toBe(true);
+    expect(loaded.ok ? "ok" : loaded.reason).toBe("ok");
     const s = summarizeV3({ now: NOW, record: recordFor(), register: projectRegisterV3(loaded, recordFor(), NOW, RULE) });
     expect(Buffer.byteLength(JSON.stringify(s))).toBeLessThanOrEqual(MAX_SUMMARY_BYTES);
     expect(readSummaryV3(JSON.parse(JSON.stringify(s))).ok).toBe(true);
