@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -92,7 +93,7 @@ function stub(path: string, body: string): void {
 
 beforeEach(() => {
   // One level down, so that a test can make the directory around the checkout a repository.
-  checkout = join(mkdtempSync(join(tmpdir(), "panelator-fw-build-")), "checkout");
+  checkout = join(mkdtempSync(join(tmpdir(), "panelator-fw-build-")), "checkout with spaces");
   for (const path of ["firmware/scripts/build.sh", "firmware/scripts/stop-build.sh", "firmware/idf-image.txt", "firmware/wamr-commit.txt"]) {
     mkdirSync(dirname(at(path)), { recursive: true });
     copyFileSync(join(repo, path), at(path));
@@ -129,6 +130,10 @@ if (args[0] === "inspect") {
   }
   const entry = inventory[args[3]];
   if (!entry) process.exit(1);
+  if (process.env.FAKE_DISAPPEAR) {
+    delete inventory[args[3]];
+    fs.writeFileSync(inventoryPath, JSON.stringify(inventory));
+  }
   process.stdout.write(JSON.stringify([entry]));
   process.exit(0);
 }
@@ -169,11 +174,11 @@ process.exit(Number(process.env.FAKE_RUN_STATUS || 0));
 
 afterEach(() => rmSync(dirname(checkout), { recursive: true, force: true }));
 
-function run(mode: Mode, overrides: Record<string, string> = {}) {
+function run(mode: Mode, overrides: Record<string, string> = {}, scriptRoot = checkout) {
   for (const path of ["boundary.json", "host.log"]) rmSync(at(path), { force: true });
   inputs = { defaults: readFileSync(at(DEFAULTS), "utf8"), defaultsAot: readFileSync(at(DEFAULTS_AOT), "utf8") };
   // Nothing of the caller's build settings reaches the script, which is run from outside the checkout.
-  return spawnSync("bash", [at("firmware/scripts/build.sh")], {
+  return spawnSync("bash", [join(scriptRoot, "firmware/scripts/build.sh")], {
     cwd: tmpdir(),
     encoding: "utf8",
     env: {
@@ -250,6 +255,16 @@ describe("every configure starts without generated configuration (spec 326)", ()
       expect(args).toContain(`PANELATOR_COMMIT=${commit}`);
       expect(args).toContain(`${checkout}:/work`);
       expect(args.slice(-4)).toEqual([image, "idf.py", "reconfigure", "build"]);
+      expect(args).toEqual([
+        "run", "--rm", "--user", `${process.getuid!()}:${process.getgid!()}`,
+        "--cidfile", handleOf({ args } as Boundary),
+        "--label", "panelator.firmware-build=1", "--label", `panelator.worktree=${checkout}`,
+        "--tmpfs", "/opt/esp/root_managed_components:rw,mode=1777",
+        "-e", "HOME=/tmp/idf-home", "-e", "IDF_TARGET=esp32s3", "-e", `PANELATOR_WASM_MODE=${mode}`,
+        "-e", `PANELATOR_COMMIT=${commit}`, "-v", `${checkout}:/work`, "-w", "/work/firmware",
+        image, "idf.py", "reconfigure", "build",
+      ]);
+      expect(dockerLog()).toEqual([args]);
 
       const host = readFileSync(at("host.log"), "utf8").trim().split("\n").map((line) => line.split(" ")[0]);
       const aot = mode === "aot" ? ["build-wamrc.sh", "compile-aot.sh"] : [];
@@ -295,6 +310,25 @@ describe("invocation-owned build handles (spec 437 AC-1, AC-2)", () => {
     });
   }
 
+  it("uses the physical root through a symlinked checkout path, including cancellation", () => {
+    const alias = join(dirname(checkout), "checkout alias");
+    symlinkSync(checkout, alias);
+    const result = run("interp", {}, alias);
+    expect(result.status, result.stderr).toBe(0);
+    const seen = JSON.parse(readFileSync(at("boundary.json"), "utf8")) as Boundary;
+    expect(seen.args.filter((arg) => arg.startsWith("panelator.worktree="))).toEqual([`panelator.worktree=${checkout}`]);
+    const handle = handleOf(seen);
+    expect(handle.startsWith(`${checkout}/`)).toBe(true);
+    expect(result.stderr).toContain(handle);
+    const id = readFileSync(handle, "utf8").trim();
+    clearDockerLog();
+    const stopped = spawnSync("bash", [join(alias, "firmware/scripts/stop-build.sh"), handle.replace(checkout, alias)], {
+      cwd: tmpdir(), encoding: "utf8", env: { ...inheritedEnv(), PATH: `${at("bin")}:${process.env.PATH}` },
+    });
+    expect(stopped.status, stopped.stderr).toBe(0);
+    expect(dockerLog()).toEqual([["inspect", "--type", "container", id], ["stop", "--time", "10", id]]);
+  });
+
   it("propagates Docker run failure", () => {
     expect(run("interp", { FAKE_RUN_STATUS: "42" }).status).toBe(42);
   });
@@ -339,10 +373,37 @@ function stop(args: string[], env: Record<string, string> = {}) {
 
 describe("checked single-build cancellation (spec 437 AC-3)", () => {
   it("inspects ownership and stops only the full ID in the retained handle", () => {
-    const handle = handleOf(build("interp"));
+    const first = build("interp");
+    const handle = handleOf(first);
     const id = readFileSync(handle, "utf8").trim();
+    const second = build("aot");
+    const secondHandle = handleOf(second);
+    expect(secondHandle).not.toBe(handle);
+    const foreign = join(dirname(checkout), "other checkout");
+    cpSync(checkout, foreign, { recursive: true });
+    const foreignResult = spawnSync("bash", [join(foreign, "firmware/scripts/build.sh")], {
+      cwd: tmpdir(), encoding: "utf8",
+      env: { ...inheritedEnv(), PATH: `${at("bin")}:${process.env.PATH}` },
+    });
+    expect(foreignResult.status, foreignResult.stderr).toBe(0);
+    const foreignBuild = JSON.parse(readFileSync(at("boundary.json"), "utf8")) as Boundary;
+    const foreignId = readFileSync(handleOf(foreignBuild), "utf8").trim();
+    expect(inventory()[foreignId].Config.Labels).toEqual({
+      "panelator.firmware-build": "1", "panelator.worktree": foreign,
+    });
     const before = inventory();
+    for (const [digit, labels] of [["d", { "panelator.dev-db": "1" }], ["e", { tool: "hil" }]] as const) {
+      const unrelatedId = digit.repeat(64);
+      before[unrelatedId] = { Id: unrelatedId, Config: { Labels: { ...labels } } };
+    }
+    put("inventory.json", JSON.stringify(before));
+    // The full launch log contains exactly the three explicit builds, and nothing was discovered.
+    expect(dockerLog()).toEqual([first.args, second.args, foreignBuild.args]);
     clearDockerLog();
+    const foreignRefusal = stop([handleOf(foreignBuild)]);
+    expect(foreignRefusal.status).not.toBe(0);
+    expect(dockerLog()).toEqual([]);
+    expect(inventory()).toEqual(before);
     const result = stop([handle]);
     expect(result.status, result.stderr).toBe(0);
     expect(dockerLog()).toEqual([["inspect", "--type", "container", id], ["stop", "--time", "10", id]]);
@@ -364,11 +425,132 @@ describe("checked single-build cancellation (spec 437 AC-3)", () => {
     });
   }
 
+  for (const content of ["no newline", "one newline"] as const) {
+    it(`accepts a full ID with ${content}`, () => {
+      const handle = handleOf(build("interp"));
+      const id = readFileSync(handle, "utf8").trim();
+      writeFileSync(handle, id + (content === "one newline" ? "\n" : ""));
+      clearDockerLog();
+      const result = stop([handle]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(dockerLog()).toEqual([["inspect", "--type", "container", id], ["stop", "--time", "10", id]]);
+      expect(inventory()).toEqual({});
+    });
+  }
+
+  it("refuses missing, relative, extra, unwritten and non-file handles without Docker", () => {
+    const handle = handleOf(build("interp"));
+    const before = inventory();
+    const unwritten = at("firmware/build/container-runs/not-yet-written/container.cid");
+    mkdirSync(dirname(unwritten));
+    const directory = at("firmware/build/container-runs/directory/container.cid");
+    mkdirSync(directory, { recursive: true });
+    const nested = at("firmware/build/container-runs/nested/too/deep/container.cid");
+    put("firmware/build/container-runs/nested/too/deep/container.cid", "a".repeat(64));
+    const wrongName = join(dirname(handle), "other.cid");
+    writeFileSync(wrongName, "a".repeat(64));
+    for (const args of [[], [handle, handle], ["firmware/build/container-runs/missing/container.cid"],
+      [at("absent")], [unwritten], [directory], [nested], [wrongName]]) {
+      clearDockerLog();
+      const result = stop(args);
+      expect(result.status, JSON.stringify(args)).not.toBe(0);
+      expect(result.stderr).toContain("stop-build.sh:");
+      expect(dockerLog()).toEqual([]);
+      expect(inventory()).toEqual(before);
+    }
+  });
+
+  for (const escape of ["file", "run directory", "tree", "build ancestor"] as const) {
+    it(`refuses a symlink escape through the ${escape} without Docker`, () => {
+      const handle = handleOf(build("interp"));
+      const before = inventory();
+      const outside = join(dirname(checkout), "foreign");
+      mkdirSync(outside);
+      if (escape === "file") {
+        copyFileSync(handle, join(outside, "container.cid"));
+        rmSync(handle);
+        symlinkSync(join(outside, "container.cid"), handle);
+      } else {
+        const path = escape === "run directory" ? dirname(handle)
+          : escape === "tree" ? at("firmware/build/container-runs") : at("firmware/build");
+        const moved = join(outside, "moved");
+        renameSync(path, moved);
+        symlinkSync(moved, path);
+      }
+      clearDockerLog();
+      const result = stop([handle]);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("stop-build.sh:");
+      expect(dockerLog()).toEqual([]);
+      expect(inventory()).toEqual(before);
+    });
+  }
+
+  for (const labels of [null, {}, { "panelator.worktree": "local" }, { "panelator.firmware-build": "1" },
+    { "panelator.firmware-build": "0", "panelator.worktree": "local" },
+    { "panelator.firmware-build": "1", "panelator.worktree": "foreign" }]) {
+    it(`refuses missing or wrong ownership labels ${JSON.stringify(labels)}`, () => {
+      const handle = handleOf(build("interp"));
+      const id = readFileSync(handle, "utf8").trim();
+      const entries = inventory();
+      entries[id].Config.Labels = labels === null ? null : Object.fromEntries(
+        Object.entries(labels).map(([key, value]) => [key, value === "local" ? checkout : value]),
+      );
+      put("inventory.json", JSON.stringify(entries));
+      clearDockerLog();
+      const result = stop([handle]);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("ownership");
+      expect(dockerLog()).toEqual([["inspect", "--type", "container", id]]);
+      expect(inventory()).toEqual(entries);
+    });
+  }
+
+  for (const response of ["", "not json", "{}", "[]", "[{}, {}]", "[null]", '[{"Config":null}]',
+    '[{"Id":"wrong","Config":{"Labels":{}}}]', '[{"Id":"one","Id":"two"}]']) {
+    it(`refuses failed or unreadable inspection ${JSON.stringify(response)}`, () => {
+      const handle = handleOf(build("interp"));
+      const id = readFileSync(handle, "utf8").trim();
+      const before = inventory();
+      clearDockerLog();
+      const result = stop([handle], { FAKE_INSPECT_RESPONSE: response });
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("stop-build.sh:");
+      expect(dockerLog()).toEqual([["inspect", "--type", "container", id]]);
+      expect(inventory()).toEqual(before);
+    });
+  }
+
+  for (const failure of ["inspection failure", "absent container", "stop failure", "disappears before stop"] as const) {
+    it(`fails closed with no fallback on ${failure}`, () => {
+      const handle = handleOf(build("interp"));
+      const id = readFileSync(handle, "utf8").trim();
+      const before = inventory();
+      if (failure === "absent container") {
+        delete before[id];
+        put("inventory.json", JSON.stringify(before));
+      }
+      clearDockerLog();
+      const env: Record<string, string> = failure === "inspection failure" ? { FAKE_INSPECT_STATUS: "1" }
+        : failure === "stop failure" ? { FAKE_STOP_STATUS: "1" }
+        : failure === "disappears before stop" ? { FAKE_DISAPPEAR: "1" } : {};
+      const result = stop([handle], env);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("stop-build.sh:");
+      const calls = [["inspect", "--type", "container", id]];
+      if (failure === "stop failure" || failure === "disappears before stop") calls.push(["stop", "--time", "10", id]);
+      expect(dockerLog()).toEqual(calls);
+      if (failure === "disappears before stop") delete before[id];
+      expect(inventory()).toEqual(before);
+    });
+  }
+
   it("refuses a copied foreign ID before mutation", () => {
     const handle = handleOf(build("interp"));
     const entries = inventory();
-    const id = readFileSync(handle, "utf8").trim();
-    entries[id].Config.Labels!["panelator.worktree"] = `${checkout}-other`;
+    const id = "f".repeat(64);
+    entries[id] = { Id: id, Config: { Labels: { "panelator.firmware-build": "1", "panelator.worktree": `${checkout}-other` } } };
+    writeFileSync(handle, `${id}\n`);
     put("inventory.json", JSON.stringify(entries));
     clearDockerLog();
     const result = stop([handle]);
@@ -483,6 +665,7 @@ describe("build.sh names the commit from the host's git (spec 106 AC-2)", () => 
         const seen = build(mode, { PANELATOR_COMMIT_DIRTY: "1" });
         expect(commitEnv(seen)).toEqual(clean);
         expect(seen.args.filter((arg) => arg.endsWith(":/work"))).toEqual([`${checkout}:/work`]);
+        expect(seen.args.filter((arg) => arg.startsWith("panelator.worktree="))).toEqual([`panelator.worktree=${checkout}`]);
 
         put(DEFAULTS, "CONFIG_UNSTAGED=y\n");
         expect(commitEnv(build(mode))).toEqual(dirty);
