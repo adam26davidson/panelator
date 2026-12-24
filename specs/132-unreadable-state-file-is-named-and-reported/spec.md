@@ -181,7 +181,7 @@ array or number.
   agent's state file NUL bytes (the infra-health agent's own is valid) and
   asserts the run fails before the adapter with an error text (the run's
   recorded and logged error) that contains that file's path.
-- AC-5. Amended by [328-unreadable-disk-sweep-report-is-rebuilt](../328-unreadable-disk-sweep-report-is-rebuilt/spec.md) AC-5: the disk report is replaced by the sweep without manual removal and a continuing unreadable report calls for investigation of a persistent read/write failure. Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) AC-6: the repair names `agents/<name>.json` too. **Infra health knows what an unreadable file is.**
+- AC-5. Amended by [435-unreadable-state-file-notifies-the-maintainer](../435-unreadable-state-file-notifies-the-maintainer/spec.md) AC-5: an entry for `aws/cost.json`, `aws/ledger.json` or an agent's state file is no finding, and its repair is in the scheduler's notification. Amended by [328-unreadable-disk-sweep-report-is-rebuilt](../328-unreadable-disk-sweep-report-is-rebuilt/spec.md) AC-5: the disk report is replaced by the sweep without manual removal and a continuing unreadable report calls for investigation of a persistent read/write failure. Amended by [178-unreadable-agent-state-skips-the-agent](../178-unreadable-agent-state-skips-the-agent/spec.md) AC-6: the repair names `agents/<name>.json` too. **Infra health knows what an unreadable file is.**
   `agents/standing/infra-health.md` describes `unreadable_files` beside
   `skipped_lines` and adds one limit: each entry of `unreadable_files` is a
   finding, one per file per run, with `what` "unreadable state file <file>"
