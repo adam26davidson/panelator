@@ -415,6 +415,9 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     });
     w.setChecks((sha) => (sha === bad ? FAILED : GREEN));
     await w.tick();
+    // Spec 424 AC-4: the first failure of the head is re-run and waited for; the second starts the fixes.
+    expect(w.rerunFailedJobs).toHaveLength(1);
+    await w.tick();
 
     expect(w.adapter.ran).toEqual(["plan", "implement", "fix", "fix", "review"]);
     expect(w.rerequested).toEqual([]);

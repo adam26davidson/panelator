@@ -98,7 +98,8 @@ describe("driveChain", () => {
       ? { ...rt, reply: () => { const ok = reads++ > 0; return { body: { total_count: 1, check_runs: [{ id: 1, name: "test", status: "completed", conclusion: ok ? "success" : "failure" }] } }; } }
       : rt);
     deps.gh = new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: mockGitHub(failing).fetch } }), "o/r");
-    const s = await step(deps, r);
+    // Spec 424 AC-4: the head's one re-run is already spent, so the failure goes to the fix.
+    const s = await step(deps, { ...r, state: { ...r.state, checkReruns: { head: r.state.pr!.head_sha, checks: ["test"] } } });
     expect(s.claim.state.stage).toBe("fix");
     expect(s.claim.state.pendingFixInput).toMatch(/check failed/);
   }, 60_000);

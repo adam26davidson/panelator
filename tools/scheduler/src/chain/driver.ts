@@ -52,6 +52,7 @@ import { openIndex } from "../events/index.ts";
 import { recordChecks } from "../events/ci.ts";
 import { workflowRunId } from "../standing/events.ts";
 import { boardGate, hilRunToRepeat, type HilRerun } from "../firmware/gate.ts";
+import { readMainHil } from "../firmware/main-hil.ts";
 import { recordRerun } from "../firmware/hil.ts";
 import { listBlocked, writeBlocked } from "../state/blocked.ts";
 import { blockEndsWhen } from "../service/loop.ts";
@@ -2442,6 +2443,22 @@ async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: strin
   }
 }
 
+/** Spec 404 AC-1, spec 424 AC-1: whether main's result may be compared with this issue's failure (false: the label, or labels that cannot be read; both are logged). */
+async function mainComparable(deps: DriverDeps, claim: Claim): Promise<boolean> {
+  let labels: string[];
+  try {
+    labels = await deps.gh.issueLabels(claim.issue);
+  } catch (e) {
+    deps.log({ kind: "issue-labels-unknown", issue: claim.issue, error: (e as Error).message });
+    return false;
+  }
+  if (labels.includes(deps.cfg.labels.stops_pipeline)) {
+    deps.log({ kind: "main-comparison-skipped", issue: claim.issue, reason: "stops-pipeline" });
+    return false;
+  }
+  return true;
+}
+
 async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`verify without a PR (issue ${claim.issue})`);
@@ -2470,7 +2487,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     claim.state.mainUpdateScope = null;
   }
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
-  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null }) : null;
+  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null, track: claim.state.track }) : null;
   if (gate && "behind" in gate) {
     deps.log({ kind: "hil-workflow-behind", issue: claim.issue, pr: pr.number, path: gate.path, main_sha: gate.main_sha });
     return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
@@ -2479,14 +2496,31 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   // Spec 276 AC-8, spec 361: a result that says nothing of the diff is re-run by the chain itself; verify then waits for it,
   // and no fix stage starts.
   let refused = "";
+  if (gate && "hil" in gate && gate.hil === "pending" && gate.rerunError !== undefined) {
+    deps.log({ kind: "hil-rerun-error", issue: claim.issue, pr: pr.number, error: gate.rerunError });
+    refused = ` (${gate.rerunError})`;
+  }
   if (gate && "hil" in gate && gate.hil === "pending" && gate.rerun !== undefined) {
     const { run_id } = gate.rerun;
     const error = await askRerun(deps, claim, pr.head_sha, gate.rerun, gate.cause);
     // Spec 361 AC-3: the six-hour bound prints the pending list, so it names the refusal.
     if (error !== null) refused = ` (its last result needs a re-run of workflow run ${run_id}, which was refused: ${error.split("\n")[0]})`;
   }
+  // Spec 424 AC-5: the checks that completed and passed, so a still-running check is never taken for a passed one.
+  const passed = summary.runs.filter((r) => r.status === "completed" && r.conclusion === "success").map((r) => r.name);
   if (summary.status !== "failed" && gate?.hil === "failed") {
-    return { type: "checks", status: "failed", log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id };
+    const hilFailed = { type: "checks" as const, status: "failed" as const, log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id, passed };
+    if (claim.state.track !== "issue") return hilFailed;
+    // Spec 424 AC-1: the PR's failed tests, and main's latest applicable HIL result unless the label or an unreadable label exempts the issue.
+    const withTests = { ...hilFailed, hilTests: gate.testNames ?? [] };
+    if (!(await mainComparable(deps, claim))) return withTests;
+    try {
+      const mh = await readMainHil(deps.gh, fw!);
+      return mh ? { ...withTests, mainHil: { ...mh, mainSha: await originMain(deps) } } : withTests;
+    } catch (e) {
+      deps.log({ kind: "main-hil-unknown", issue: claim.issue, error: (e as Error).message });
+      return withTests;
+    }
   }
   if (summary.status === "failed") {
     const first = summary.failed[0];
@@ -2502,21 +2536,9 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const log = await deps.gh.jobLogExcerpt(readId).catch(() => `(no log for ${culprit?.name ?? first.name})`);
     // Spec 229 AC-1: a failed read of the job never fails verify.
     const step = await deps.gh.failedStep(readId).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: readId, error: e.message }); return null; });
-    const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step };
-    if (claim.state.track === "issue") {
-      // Spec 404 AC-1: the chain of an issue labelled stops-pipeline is never compared with main; unknown labels never block.
-      let labels: string[];
-      try {
-        labels = await deps.gh.issueLabels(claim.issue);
-      } catch (e) {
-        deps.log({ kind: "issue-labels-unknown", issue: claim.issue, error: (e as Error).message });
-        return failed;
-      }
-      if (labels.includes(deps.cfg.labels.stops_pipeline)) {
-        deps.log({ kind: "main-comparison-skipped", issue: claim.issue, reason: "stops-pipeline" });
-        return failed;
-      }
-    }
+    const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step, passed };
+    // Spec 404 AC-1: the chain of an issue labelled stops-pipeline is never compared with main; unknown labels never block.
+    if (claim.state.track === "issue" && !(await mainComparable(deps, claim))) return failed;
     return { ...failed, main: await mainChecks(deps, claim.issue) };
   }
   if (summary.status === "pending" || gate?.hil === "pending") {
@@ -2856,8 +2878,20 @@ async function rerunCheck(deps: DriverDeps, claim: Claim, id: number): Promise<v
 }
 
 /** Spec 398 AC-6: re-runs main's workflow run once for a check whose result there is old. Never throws, never re-runs failed jobs. */
-async function retestMain(deps: DriverDeps, claim: Claim, check: string, sha: string): Promise<void> {
+async function retestMain(deps: DriverDeps, claim: Claim, check: string, sha: string, hilRun?: number): Promise<void> {
   const issue = claim.issue;
+  if (hilRun !== undefined) {
+    // Spec 424 AC-3: the failed HIL run on main is re-run whole; a refusal is logged and is no error of the step.
+    try {
+      await deps.gh.rerunWorkflowRun(hilRun);
+      deps.log({ kind: "main-retest", issue, sha, check, run_id: hilRun });
+    } catch (e) {
+      const status = (e as { status?: number }).status;
+      if (status === 403 || status === 404 || status === 409 || status === 422) deps.log({ kind: "main-retest-refused", issue, sha, check, run_id: hilRun, reason: "not re-runnable" });
+      else deps.log({ kind: "main-retest-error", issue, sha, check, error: (e as Error).message });
+    }
+    return;
+  }
   const refuse = (reason: string, extra: Record<string, unknown> = {}) => deps.log({ kind: "main-retest-refused", issue, sha, check, ...extra, reason });
   try {
     if ((await originMain(deps)) !== sha) { refuse("main moved"); return; }
@@ -3215,7 +3249,7 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         await rerunCheck(deps, claim, a.id);
         break;
       case "retest_main":
-        await retestMain(deps, claim, a.check, a.sha);
+        await retestMain(deps, claim, a.check, a.sha, a.run_id);
         break;
       case "rebase_push": {
         const r = await rebasePush(deps, claim);

@@ -868,8 +868,10 @@ describe("chain: questions (AC-8, AC-12 to AC-15, AC-17)", () => {
     const s = at("verify", { pr: pr3, pendingSince: AT, checksRerun: true });
     const g = transition(s, { type: "checks", status: "green", sensitive: false, at: plusH(1) });
     expect(g.state).toMatchObject({ stage: "review", pendingSince: null, checksRerun: false });
-    const f = transition(s, { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: plusH(1) });
+    const f = transition({ ...s, checkReruns: { head: pr3.head_sha, checks: ["FAIL"] } }, { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: plusH(1) });
     expect(f.state).toMatchObject({ stage: "fix", pendingSince: null, checksRerun: false });
+    // Spec 424 AC-4: without the one re-run of this head, the first failure waits for it.
+    expect(transition(s, { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: plusH(1) }).state).toMatchObject({ stage: "verify", pendingSince: null, checksRerun: false });
   });
   it("send pauses with a single pause action (AC-13)", () => {
     const r = transition(at("question-check", { question: q, askingStage: "spec", track: "spec" }), checkSays("send"));
@@ -1985,6 +1987,9 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
   const verifying = (track: "issue" | "spec" | "design", over: Partial<ChainState> = {}) => at("verify", { track, pr: pr8, ...over });
   const failedEvent = (over: Partial<Extract<ChainEvent, { type: "checks" }>> = {}): ChainEvent => ({ type: "checks", status: "failed", log: failedLog, sensitive: false, at: AT, failedId: 41, ...over });
 
+  /** Spec 424 AC-4: the issue track re-runs a failed check once per head first; these cases start after that re-run. */
+  const reran = (pr: { head_sha: string }, check = "test") => ({ checkReruns: { head: pr.head_sha, checks: [check] } });
+
   it("AC-2: main red on the same check blocks a spec or design PR without a fix, with finding, comment and block in order, and no notification (spec 282 AC-1)", () => {
     for (const track of ["spec", "design"] as const) {
       const r = transition(verifying(track), failedEvent({ main: { sha, failed: ["test"] } }));
@@ -1998,7 +2003,7 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
   });
 
   it("spec 404 AC-2, AC-5: main red on the same check blocks an implementation PR, changing only blocks, with the issue track's texts", () => {
-    const before = verifying("issue", { pr: pr3 });
+    const before = verifying("issue", { pr: pr3, ...reran(pr3) });
     const r = transition(before, failedEvent({ main: { sha, failed: ["test"] } }));
     expect(r.state).toMatchObject({ stage: "blocked", fixes: before.fixes, rescues: before.rescues, replans: before.replans, specRevisions: before.specRevisions, attempt: before.attempt, blocked: { on: { kind: "main_green", check: "test", main_sha: sha }, blocks: 1 } });
     expect(types(r.actions)).toEqual(["finding", "comment", "block"]);
@@ -2011,7 +2016,7 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
 
   it("spec 404 AC-4: the issue track with no main, or main green, fixes at once with no re-run", () => {
     for (const main of [undefined, { sha, failed: [] }, { sha, failed: ["lint"] }]) {
-      const before = verifying("issue", { pr: pr3 });
+      const before = verifying("issue", { pr: pr3, ...reran(pr3) });
       const r = transition(before, failedEvent({ ...(main ? { main } : {}), failedId: 41 }));
       expect(r.state.stage).toBe("fix");
       expect(r.state.checkRerun).toBe(before.checkRerun);
@@ -2022,7 +2027,7 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
   });
 
   it("spec 404 AC-7: unblocked by stops_pipeline resumes with rebase_push and verify, keeping blocks, with its history line", () => {
-    const last = transition(verifying("issue", { pr: pr3 }), failedEvent({ main: { sha, failed: ["test"] } })).state;
+    const last = transition(verifying("issue", { pr: pr3, ...reran(pr3) }), failedEvent({ main: { sha, failed: ["test"] } })).state;
     const r = transition(last, { type: "unblocked", main_sha: "8".repeat(40), by: "stops_pipeline" });
     expect(r.state).toMatchObject({ stage: "verify", blocked: { blocks: 1 } });
     expect(types(r.actions)).toEqual(["rebase_push", "verify"]);
@@ -2030,19 +2035,19 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
   });
 
   it("spec 404 AC-6: on the issue track a stale or pending main result is retested or waited for, then the fix runs without a re-run", () => {
-    const stale = transition(verifying("issue", { pr: pr3 }), failedEvent({ main: { sha, failed: [], stale: ["test"] } }));
+    const stale = transition(verifying("issue", { pr: pr3, ...reran(pr3) }), failedEvent({ main: { sha, failed: [], stale: ["test"] } }));
     expect(types(stale.actions)).toEqual(["retest_main", "wait"]);
     expect(stale.state.mainRetest).toEqual({ asked: sha, since: AT });
     const again = transition(stale.state, failedEvent({ main: { sha, failed: [], stale: ["test"] } }));
     expect(again.state.stage).toBe("fix");
     expect(types(again.actions)).not.toContain("rerun_check");
-    const pend = transition(verifying("issue", { pr: pr3 }), failedEvent({ main: { sha, failed: [], pending: ["test"] } }));
+    const pend = transition(verifying("issue", { pr: pr3, ...reran(pr3) }), failedEvent({ main: { sha, failed: [], pending: ["test"] } }));
     expect(types(pend.actions)).toEqual(["wait"]);
     expect(pend.state.mainRetest).toEqual({ asked: null, since: AT });
     const red = transition(pend.state, failedEvent({ main: { sha, failed: ["test"] } }));
     expect(red.state.stage).toBe("blocked");
     const bound = { blocked: { on: null, since: null, check: null, main_sha: null, blocks: MAX_BLOCKS } };
-    const atBound = transition(verifying("issue", { pr: pr3, ...bound }), failedEvent({ main: { sha, failed: [], pending: ["test"] } }));
+    const atBound = transition(verifying("issue", { pr: pr3, ...bound, ...reran(pr3) }), failedEvent({ main: { sha, failed: [], pending: ["test"] } }));
     expect(atBound.state.stage).toBe("fix");
   });
 
@@ -2104,7 +2109,7 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
   });
 
   it("spec 404 AC-3: the issue track at MAX_BLOCKS fixes, with the bound line and no block", () => {
-    const r = transition(verifying("issue", { pr: pr3, ...spent(MAX_BLOCKS) }), failedEvent(red));
+    const r = transition(verifying("issue", { pr: pr3, ...spent(MAX_BLOCKS), ...reran(pr3) }), failedEvent(red));
     expect(r.state).toMatchObject({ stage: "fix", blocked: { blocks: MAX_BLOCKS } });
     expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix", fixInput: `A required check failed:\n${failedLog}` });
     noBlock(r.actions);
@@ -2132,7 +2137,9 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
 
   it("AC-3: without a failed run id (or on the issue track) there is no re-run", () => {
     expect(transition(verifying("spec"), failedEvent({ failedId: undefined })).state.stage).toBe("fix");
-    expect(transition(verifying("issue", { pr: pr3 }), failedEvent()).state.stage).toBe("fix");
+    expect(transition(verifying("issue", { pr: pr3, ...reran(pr3) }), failedEvent()).state.stage).toBe("fix");
+    // Spec 424 AC-4: the issue track has one, before any fix.
+    expect(types(transition(verifying("issue", { pr: pr3 }), failedEvent()).actions)).toEqual(["rerun_check", "wait"]);
   });
 
   const verdict = (over: Partial<{ head_sha: string; paths: string[] }> = {}, extra: Partial<Extract<ChainEvent, { type: "stage_ok" }>> = {}): ChainEvent => ({
@@ -3400,7 +3407,7 @@ describe("spec 352: a refused merge keeps approvals of the unchanged head", () =
 
   it("findings, a fix and another PR leave no evidence (AC-5)", () => {
     expect(run_(at("review", { plan, pr: pr3, approvals: approved().approvals }), reviewed(false, changes)).approvals).toBeNull();
-    const fixed = run_(at("verify", { plan, pr: pr3, approvals: approved().approvals }), { type: "checks", status: "failed", log: "test\nboom", sensitive: false, at: AT }, fixOk(H));
+    const fixed = run_(at("verify", { plan, pr: pr3, approvals: approved().approvals, checkReruns: { head: pr3.head_sha, checks: ["test"] } }), { type: "checks", status: "failed", log: "test\nboom", sensitive: false, at: AT }, fixOk(H));
     expect(fixed.approvals).toBeNull();
     expect(run_(at("fix", { plan, pr: pr3, pendingFixInput: "x", approvals: { pr: 8, head_sha: H, normal: true, security: true } }), fixOk(H)).approvals).toBeNull();
   });

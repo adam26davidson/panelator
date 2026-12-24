@@ -17,7 +17,7 @@
               "type": "object",
               "required": ["kind", "check", "main_sha"],
               "additionalProperties": false,
-              "properties": { "kind": { "const": "main_green" }, "check": { "type": "string" }, "main_sha": { "type": "string" } }
+              "properties": { "kind": { "const": "main_green" }, "check": { "type": "string" }, "main_sha": { "type": "string" }, "tests": { "type": "array", "items": { "type": "string" } }, "main_run": { "type": "integer" }, "run_sha": { "type": "string" } }
             },
             {
               "type": "object",

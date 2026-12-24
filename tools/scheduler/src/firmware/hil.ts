@@ -58,6 +58,11 @@ export function failedTests(parsed: ParsedHil): string | null {
   return names.length ? names.join(", ") : null;
 }
 
+/** Spec 424 AC-1: the names of the failed tests as a list; empty for an invalid result or none failed. */
+export function failedTestNames(parsed: ParsedHil): string[] {
+  return parsed.ok ? parsed.result.tests.filter((t) => t.status === "fail").map((t) => t.name) : [];
+}
+
 /** The latest HIL check run of a commit, or null. */
 export const latestRun = (runs: HilCheckRun[]): HilCheckRun | null => runs.reduce<HilCheckRun | null>((a, b) => (a && a.id > b.id ? a : b), null);
 

@@ -140,6 +140,8 @@ describe("driver: a draft PR is made ready (spec 387)", () => {
       let c = await toVerify(t);
       t.world.checks = checks;
       t.world.failedReads = 0;
+      // Spec 424 AC-4: the head's one re-run is already spent, so the failure goes to the fix.
+      if (checks === "failed") c = { ...c, state: { ...c.state, checkReruns: { head: c.state.pr!.head_sha, checks: ["test"] } } };
       const before = prReads(t);
       c = (await step(t.deps, c)).claim;
       expect(prReads(t)).toBe(before);

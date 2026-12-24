@@ -4,7 +4,7 @@ import { fakeTelegram } from './helpers/fake-telegram.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { agentsDir } from "../src/config.ts";
 import { BLOCK_PATHS_MAX_S, BLOCK_PENDING_RECHECK_S, BLOCK_RECHECK_S, Scheduler, type SchedulerDeps } from "../src/service/loop.ts";
 import { recordDowntime } from "../src/service/host.ts";
@@ -19,6 +19,7 @@ import { listPaused, writePaused } from "../src/state/paused.ts";
 import type { Route } from "./helpers/mock-github.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { awsWorld } from "./helpers/aws.ts";
+import { hilRun } from "./helpers/hil.ts";
 import { ME, BOT_LOGIN, comment, issue, routes, setup, claimedPayloads, pausedState, record, waiting, firstStep, waitFor, settled, logLines, labelCalls, serviceRecords, type Harness, rmClaim, holdingDrive, grantLog, readyClaim, withStanding, answeredRoutes, recordingInhibitor } from "./helpers/loop-harness.ts";
 
 describe("Scheduler.tick: fair slot scheduling, failure and crash windows (spec 016)", () => {
@@ -465,6 +466,86 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
     expect(t.claimed).toEqual([7]);
     expect(await listBlocked(h.paths)).toEqual([]);
   }, 30_000);
+
+  describe("a HIL condition that carries tests (spec 424 AC-6)", () => {
+    const RUN_SHA = "8".repeat(40);
+    const hilWorld = async (result: "fail-same" | "pass" | "fail-other" | "invalid" | "throws" | "rerunning" | "absent" | "dispatch-pass") => {
+      const h = await setup(routes([waiting(["validated", "class:product", "in-progress"])]), 1, holdingDrive().drive);
+      h.deps.cfg.firmware = { paths: ["firmware/**"], hil_check: "hil", hil_workflow: "hil.yml", release_tag_prefix: "firmware-v" };
+      vi.spyOn(h.deps.gh, "listReleases").mockResolvedValue([]);
+      const reads = { n: 0 };
+      vi.spyOn(h.deps.gh, "workflowRuns").mockImplementation(async () => {
+        const older = { id: 499, head_sha: "7".repeat(40), head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, run_started_at: "2026-10-12T08:00:00Z", updated_at: "2026-10-12T08:30:00Z" };
+        const going = result === "rerunning";
+        if (result === "absent") return [];
+        // Spec 424 AC-8 (g): a newer default non-soak dispatch on main that passed, over the failing push 500.
+        const dispatch = { id: 501, head_sha: "6".repeat(40), head_branch: "main", event: "workflow_dispatch", status: "completed", conclusion: "success", run_attempt: 1, run_started_at: "2026-10-12T11:00:00Z", updated_at: "2026-10-12T11:30:00Z" };
+        if (result === "dispatch-pass") return [dispatch, { id: 500, head_sha: RUN_SHA, head_branch: "main", event: "push", status: "completed", conclusion: "failure", run_attempt: 1, run_started_at: "2026-10-12T10:00:00Z", updated_at: "2026-10-12T10:30:00Z" }];
+        return [{ id: 500, head_sha: RUN_SHA, head_branch: "main", event: "push", status: going ? "in_progress" : "completed", conclusion: going ? null : result === "pass" ? "success" : "failure", run_attempt: going ? 2 : 1, run_started_at: "2026-10-12T10:00:00Z", updated_at: "2026-10-12T10:30:00Z" }, ...(going ? [older] : [])];
+      });
+      const out = result === "pass" ? hilRun(1, "pass", { kind: "main", run_id: 500 })
+        : { ...hilRun(1, "fail", { kind: "main", run_id: 500, tests: [{ name: result === "fail-other" ? "other" : "relay-traffic", status: "fail", duration_ms: 1 }] }), ...(result === "invalid" ? { output_text: "{}" } : {}) };
+      vi.spyOn(h.deps.gh, "checkRunsNamed").mockImplementation(async (sha: string) => { if (result === "dispatch-pass" && sha === "6".repeat(40)) return [{ ...hilRun(3, "pass", { kind: "main", run_id: 501 }), details_url: "https://github.com/o/r/actions/runs/501" }]; if (result === "dispatch-pass") return [{ ...hilRun(1, "fail", { kind: "main", run_id: 500, tests: [{ name: "relay-traffic", status: "fail", duration_ms: 1 }] }), details_url: "https://github.com/o/r/actions/runs/500" }]; if (sha !== RUN_SHA && result === "rerunning") return [{ ...hilRun(2, "pass", { kind: "main", run_id: 499 }), details_url: "https://github.com/o/r/actions/runs/499" }]; if (sha === RUN_SHA) reads.n++; if (result === "throws" && sha === RUN_SHA) throw new Error("boom"); return [{ ...out, details_url: "https://github.com/o/r/actions/runs/500" }]; });
+      await block(h, { kind: "main_green", check: "hil", main_sha: mainHead(h), run_sha: RUN_SHA, tests: ["relay-traffic"], main_run: 500 }, { state: blockedState({ track: "issue" }) });
+      return { h, reads };
+    };
+
+    it("a main move that starts no HIL run releases the block without reading main's result", async () => {
+      const { h } = await hilWorld("fail-same");
+      moveMain(h, { "docs.txt": "x\n" });
+      expect((await h.s.tick()).claimed).toEqual([7]);
+      expect(await listBlocked(h.paths)).toEqual([]);
+    }, 60_000);
+
+    it("stays blocked while the failing run is being re-run, though an older run passed", async () => {
+      const { h } = await hilWorld("rerunning");
+      await h.s.tick();
+      expect(await listBlocked(h.paths)).toHaveLength(1);
+    }, 60_000);
+
+    it("an unchanged SHA with a passing result, or one failing only other tests, resumes", async () => {
+      for (const r of ["pass", "fail-other"] as const) {
+        const { h } = await hilWorld(r);
+        expect((await h.s.tick()).claimed).toEqual([7]);
+        expect(await listBlocked(h.paths)).toEqual([]);
+      }
+    }, 60_000);
+
+    it("a newer passing default dispatch releases the block at an unchanged SHA (AC-8 g)", async () => {
+      const { h } = await hilWorld("dispatch-pass");
+      expect((await h.s.tick()).claimed).toEqual([7]);
+      expect(await listBlocked(h.paths)).toEqual([]);
+    }, 60_000);
+
+    it("a failed read or no run on main stays blocked and is retried at the next interval (AC-8 h)", async () => {
+      for (const r of ["throws", "absent"] as const) {
+        const { h } = await hilWorld(r);
+        h.allowErrors(/./);
+        await h.s.tick();
+        expect(await listBlocked(h.paths)).toHaveLength(1);
+        h.setNow(new Date(Date.parse("2026-10-12T12:00:00Z") + BLOCK_RECHECK_S * 1000));
+        await h.s.tick();
+        expect(await listBlocked(h.paths)).toHaveLength(1);
+      }
+    }, 120_000);
+
+    it("an unchanged SHA with the same failure, or invalid output stays blocked, read once per BLOCK_RECHECK_S", async () => {
+      for (const r of ["fail-same", "invalid"] as const) {
+        const { h } = await hilWorld(r);
+        await h.s.tick();
+        expect(await listBlocked(h.paths)).toHaveLength(1);
+        const first = (await listBlocked(h.paths))[0]!.last_check;
+        expect(first).toBe("2026-10-12T12:00:00.000Z");
+        h.setNow(new Date(Date.parse("2026-10-12T12:00:00Z") + (BLOCK_RECHECK_S - 1) * 1000));
+        await h.s.tick();
+        expect((await listBlocked(h.paths))[0]!.last_check).toBe(first);
+        h.setNow(new Date(Date.parse("2026-10-12T12:00:00Z") + BLOCK_RECHECK_S * 1000));
+        await h.s.tick();
+        expect((await listBlocked(h.paths))[0]!.last_check).not.toBe(first);
+        expect(await listBlocked(h.paths)).toHaveLength(1);
+      }
+    }, 120_000);
+  });
 
   it("a pending check on main does not resume (AC-7)", async () => {
     const world = { calls: [] as string[], conclusion: null as string | null, status: "in_progress" };
