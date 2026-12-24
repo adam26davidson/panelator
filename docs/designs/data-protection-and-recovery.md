@@ -155,19 +155,16 @@ alert while the laptop or network is down. No new cloud service is implied.
 
 ## Children
 
-- planned: recovery-data-inventory
-  title: Inventory persistent delivery data and gaps with bounded metadata-only discovery
-  brief: Sections 2–3. Define a catalog and a read-only inventory command for explicitly named roots. Map known producers from repository code; report coverage, size, unique work and gaps without leaking filenames or opening private contents. Test missing and inaccessible roots, links, mounts, traversal limits and synthetic sensitive canaries. Cover the new tooling with sensitive-path review. No live scan.
-  class: class:tooling
+- `specs/431-recovery-data-inventory/spec.md` (issue #1206; sections 2–3: a versioned catalog that maps each dataset to the paths its producer writes, taken from the repository's code, with owner, privacy class and protect-or-exclude treatment; a read-only command that walks explicitly named roots by directory listing and file metadata alone, never following a link or crossing a mount, within depth and entry limits; a report of coverage states, sizes, unique work and gaps that holds no file name, path or content; the tooling under `tools/recovery/`, added to the sensitive paths; no live scan)
 - planned: recovery-disk-headroom
   title: Estimate backup workspace and report unsafe disk headroom without deleting files
   brief: Sections 2 and 4. Reuse existing host disk signals and floors; report source and staging bytes and inodes, growth and bounded peak space. Test shared volumes, missing readings, sudden pressure and safe deferral. No new sweeper, threshold relaxation or live cleanup. Coordinate with #720 and #972 without depending on their implementation.
-  after: recovery-data-inventory
+  after: specs/431-recovery-data-inventory/spec.md
   class: class:tooling
 - planned: recovery-dataset-policy
   title: Define per-dataset recovery priorities, privacy, retention and snapshot contracts
   brief: Sections 2–4. Validate the catalog against an explicit policy, default deny unclassified inputs, and produce a private capture plan and redacted summary. Include existing JSONL, SQLite, hardware evidence and file datasets, documented rebuild or exclusion reasons and recovery targets. Test invalid policies, stale evidence, unknown stores, conflicting roots and redaction. No forced database migration.
-  after: recovery-data-inventory
+  after: specs/431-recovery-data-inventory/spec.md
   class: class:tooling
 - planned: recovery-secret-custody
   title: Plan independent recovery of backup keys, accounts and non-reissuable secrets
