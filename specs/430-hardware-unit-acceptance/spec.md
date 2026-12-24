@@ -183,8 +183,8 @@ other six checks are established passes:
 - the same with `power: external` and no `panel`, with `panel` and no
   firmware commit, and with `source: hil` on external power with both
   peripherals: `unavailable` each time;
-- a `firmware` result `passed` with `source: hil`, `power: usb` and
-  `peripherals: [devkit]`: `firmware` is `passed`, and `optical` is what it
+- a `firmware` result `passed` with `source: hil`, `power: usb`,
+  `peripherals: [devkit]` and a firmware commit: `firmware` is `passed`, and `optical` is what it
   was;
 - then a later `optical` `passed` with `source: maintainer`,
   `power: external`, `peripherals: [devkit, panel]` and a commit: `passed`,
@@ -269,7 +269,11 @@ mapping, and then has exactly `registered`, `assembled`, `bare`, `assigned`
 `true`), `qualification` (from `QUALIFICATIONS`, else `unknown`),
 `accepted_passing`, `evidence_after_acceptance` (`true` only for `true`),
 `age_days` and `freshness`. A count that is not an integer from 0 to 999 is
-`0` with `unrecognized-value`. The input's `observed_on`, the latest day
+`0` with `unrecognized-value`. A `current` whose counts, once so
+sanitized, break a sum of AC-5 or AC-8 (the six counts of a check do not sum
+to `assembled`, or the six `assigned` counts do not sum to `registered`) is
+not kept: `current` is `null` and the issue is `source-malformed`, so the
+summary stays one `readSummaryV5` accepts. The input's `observed_on`, the latest day
 among the kept log entries of the current attempt's units and its kept
 acceptance entries, is read and aged as spec 427 AC-11 says of the order's,
 with `UNIT_EVIDENCE_FRESH_DAYS` (30) and both sides of the boundary tested;
@@ -337,7 +341,7 @@ AC-16. **The report.** `renderReadinessReport(summary)` takes a version 5
 summary and returns these lines, in this order, built from the summary alone
 and from fixed words:
 1. `Repeat-order readiness: revision <label>`, the label being the section's
-   `revision`;
+   `revision`, or `unknown` for an unavailable section;
 2. `units: <n> fabricated, <n> assembled, <n> received, <n> identified, <n> on the rig`,
    a `null` or unavailable number written `unknown`;
 3. seven lines, one for each check in the order of `UNIT_CHECKS`:
