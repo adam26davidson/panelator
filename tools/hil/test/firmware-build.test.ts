@@ -93,7 +93,7 @@ function stub(path: string, body: string): void {
 beforeEach(() => {
   // One level down, so that a test can make the directory around the checkout a repository.
   checkout = join(mkdtempSync(join(tmpdir(), "panelator-fw-build-")), "checkout");
-  for (const path of ["firmware/scripts/build.sh", "firmware/idf-image.txt", "firmware/wamr-commit.txt"]) {
+  for (const path of ["firmware/scripts/build.sh", "firmware/scripts/stop-build.sh", "firmware/idf-image.txt", "firmware/wamr-commit.txt"]) {
     mkdirSync(dirname(at(path)), { recursive: true });
     copyFileSync(join(repo, path), at(path));
   }
@@ -119,9 +119,39 @@ const root = ${JSON.stringify(checkout)};
 const read = (p) => (fs.existsSync(root + "/" + p) ? fs.readFileSync(root + "/" + p, "utf8") : null);
 const args = process.argv.slice(2);
 fs.appendFileSync(root + "/docker.log", JSON.stringify(args) + "\\n");
+const inventoryPath = root + "/inventory.json";
+const inventory = fs.existsSync(inventoryPath) ? JSON.parse(fs.readFileSync(inventoryPath, "utf8")) : {};
+if (args[0] === "inspect") {
+  if (process.env.FAKE_INSPECT_STATUS) process.exit(1);
+  if (process.env.FAKE_INSPECT_RESPONSE !== undefined) {
+    process.stdout.write(process.env.FAKE_INSPECT_RESPONSE);
+    process.exit(0);
+  }
+  const entry = inventory[args[3]];
+  if (!entry) process.exit(1);
+  process.stdout.write(JSON.stringify([entry]));
+  process.exit(0);
+}
+if (args[0] === "stop") {
+  if (process.env.FAKE_STOP_STATUS || !inventory[args[3]]) process.exit(1);
+  delete inventory[args[3]];
+  fs.writeFileSync(inventoryPath, JSON.stringify(inventory));
+  process.exit(0);
+}
+if (args[0] !== "run") throw new Error("unexpected Docker operation");
 if (args.includes("--cidfile")) {
   const cid = args[args.indexOf("--cidfile") + 1];
-  fs.writeFileSync(cid, "a".repeat(64) + "\\n", { flag: "wx" });
+  const id = (Object.keys(inventory).length + 1).toString(16).padStart(64, "a");
+  fs.writeFileSync(cid, id + "\\n", { flag: "wx" });
+  const labels = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--label") {
+      const split = args[++i].indexOf("=");
+      labels[args[i].slice(0, split)] = args[i].slice(split + 1);
+    }
+  }
+  inventory[id] = { Id: id, Config: { Labels: labels } };
+  fs.writeFileSync(inventoryPath, JSON.stringify(inventory));
 }
 fs.writeFileSync(root + "/boundary.json", JSON.stringify({
   args: process.argv.slice(2),
@@ -256,7 +286,7 @@ describe("invocation-owned build handles (spec 437 AC-1, AC-2)", () => {
         expect(cid).toMatch(new RegExp(`^${checkout}/firmware/build/container-runs/[^/]+/container\\.cid$`));
         expect(result.stderr).toContain(cid);
         expect(result.stderr).toContain("after Docker has written");
-        expect(readFileSync(cid, "utf8")).toBe(`${"a".repeat(64)}\n`);
+        expect(readFileSync(cid, "utf8")).toMatch(/^[a-f0-9]{64}\n$/);
         expect(statSync(dirname(cid)).mode & 0o777).toBe(0o700);
         handles.push(cid);
       }
@@ -284,6 +314,68 @@ describe("invocation-owned build handles (spec 437 AC-1, AC-2)", () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("container-runs");
     expect(existsSync(at("docker.log"))).toBe(false);
+  });
+});
+
+interface Container {
+  Id: string;
+  Config: { Labels: Record<string, string> | null };
+}
+
+const inventory = (): Record<string, Container> => JSON.parse(readFileSync(at("inventory.json"), "utf8"));
+const dockerLog = (): string[][] => existsSync(at("docker.log"))
+  ? readFileSync(at("docker.log"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[])
+  : [];
+const clearDockerLog = () => rmSync(at("docker.log"), { force: true });
+const handleOf = ({ args }: Boundary) => args[args.indexOf("--cidfile") + 1];
+
+function stop(args: string[], env: Record<string, string> = {}) {
+  return spawnSync("bash", [at("firmware/scripts/stop-build.sh"), ...args], {
+    cwd: tmpdir(),
+    encoding: "utf8",
+    env: { ...inheritedEnv(), PATH: `${at("bin")}:${process.env.PATH}`, ...env },
+  });
+}
+
+describe("checked single-build cancellation (spec 437 AC-3)", () => {
+  it("inspects ownership and stops only the full ID in the retained handle", () => {
+    const handle = handleOf(build("interp"));
+    const id = readFileSync(handle, "utf8").trim();
+    const before = inventory();
+    clearDockerLog();
+    const result = stop([handle]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(dockerLog()).toEqual([["inspect", "--type", "container", id], ["stop", "--time", "10", id]]);
+    delete before[id];
+    expect(inventory()).toEqual(before);
+  });
+
+  for (const content of ["", "a".repeat(63), "A".repeat(64), "--all", "name", `${"a".repeat(64)}\n\n`, `${"a".repeat(64)}\n${"b".repeat(64)}\n`, `${"a".repeat(64)}\0`, `${"a".repeat(64)}\r\n`]) {
+    it(`refuses malformed CID bytes ${JSON.stringify(content)} without any Docker call`, () => {
+      const handle = handleOf(build("interp"));
+      writeFileSync(handle, content);
+      clearDockerLog();
+      const before = inventory();
+      const result = stop([handle]);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("stop-build.sh:");
+      expect(dockerLog()).toEqual([]);
+      expect(inventory()).toEqual(before);
+    });
+  }
+
+  it("refuses a copied foreign ID before mutation", () => {
+    const handle = handleOf(build("interp"));
+    const entries = inventory();
+    const id = readFileSync(handle, "utf8").trim();
+    entries[id].Config.Labels!["panelator.worktree"] = `${checkout}-other`;
+    put("inventory.json", JSON.stringify(entries));
+    clearDockerLog();
+    const result = stop([handle]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("ownership");
+    expect(dockerLog()).toEqual([["inspect", "--type", "container", id]]);
+    expect(inventory()).toEqual(entries);
   });
 });
 
