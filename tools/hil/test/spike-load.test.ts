@@ -3,18 +3,21 @@ import { describe, expect, it } from "vitest";
 import { LiveBoard, Log } from "../src/board.ts";
 import { parseCalls, parseModule, parseProfile } from "../src/lines.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
-import { banner, bootLines, callsLine, config, FakeClock, FakeRelay, FakeSerial, netStatus, network, networkLines, NET, SHA, spikeSample, spikeWindow } from "./fakes.ts";
+import { banner, bootLines, callsLine, config, FakeClock, FakeRelay, FakeSerial, netStatus, network, networkLines, NET, SHA, spikeSample, spikeWindow, switchedProbe } from "./fakes.ts";
 
 const boot = (spike: string[]) => [...bootLines(SHA).slice(0, -networkLines(SHA).length), ...networkLines(SHA, { spike, hello: [], apply: [], repush: [], refused: [], offline: [] })];
 
-async function run(lines: string[], names = suite.map((t) => t.name)) {
+async function run(lines: string[], names = suite.map((t) => t.name), probe?: ReturnType<typeof switchedProbe>) {
   const clock = new FakeClock();
   const session = await new FakeSerial(clock, [lines]).open("p", { reset: true });
-  const board = new LiveBoard(session, clock, new Log(), SHA, config);
+  const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", undefined, probe ? { probe: probe.probe(clock) } : {});
   const relay = new FakeRelay();
   board.relay = { genCert: (d) => relay.genCert(d), start: (o) => relay.start(o), stopAll: () => relay.stopAll(), problem: null, host: NET.host, port: NET.port, certDir: "/run/certs", impostorDir: "/run/impostor" };
   const outcomes: Record<string, TestOutcome> = {};
-  for (const test of suite.filter((t) => names.includes(t.name))) outcomes[test.name] = await test.run(board);
+  for (const test of suite.filter((t) => names.includes(t.name))) {
+    if (test.name === "spike-load") probe?.degrade(clock);
+    outcomes[test.name] = await test.run(board);
+  }
   return outcomes["spike-load"]!;
 }
 
@@ -87,6 +90,7 @@ describe("spike-load (spec 191 AC-8)", () => {
     const message = (out as { message: string }).message;
     expect(message.split("\n")[0]).toMatch(new RegExp(`^spike-load mode=interp scene=spike budget_us=${config.expected.runtime.budget_us} window_s=\\d+ pass=false$`));
     expect(message).toContain(why);
+    expect(out).not.toHaveProperty("cause");
   });
 
   it("is cut short when no status line arrives within the status timeout", async () => {
@@ -105,5 +109,61 @@ describe("spike-load (spec 191 AC-8)", () => {
     const lines = boot(spikeWindow(SHA)).filter((l) => !l.startsWith("panelator placement "));
     const out = await run(lines, ["relay-connect", "relay-traffic", "relay-reconnect", "spike-load"]);
     expect(out).toMatchObject({ status: "skip" });
+  });
+});
+
+describe("spike-load and the link (spec 432 AC-1, AC-2, AC-4)", () => {
+  const txShort = window((up) => (up >= 100 ? sample(up, { tx: 100 }) : undefined));
+  const rxShort = window((up) => (up >= 100 ? sample(up, { rx: 1500 }) : undefined));
+  const degraded = () => switchedProbe();
+  const clean = () => ({ probe: switchedProbe().probe, degrade: () => {} });
+  const messageOf = (o: TestOutcome) => (o as { message: string }).message.split("\n");
+  const FIRST = /^spike-load mode=interp scene=spike budget_us=\d+ window_s=\d+ pass=false$/;
+
+  it.each([
+    ["tx", txShort, "1: tx rose by"],
+    ["rx", rxShort, "1: rx rose by"],
+  ])("fails with cause link for a short %s alone in a degraded span", async (_n, lines, why) => {
+    const out = await run(boot(lines), undefined, degraded());
+    expect(out).toMatchObject({ status: "fail", cause: "link" });
+    const m = messageOf(out);
+    expect(m[0]).toMatch(FIRST);
+    const failedAt = m.findIndex((l) => l.startsWith(why));
+    const linkAt = m.findIndex((l) => l.startsWith("link degraded: link: "));
+    expect(failedAt).toBeGreaterThan(0);
+    expect(linkAt).toBe(failedAt + 1);
+    expect(m[linkAt + 1]).toBe("lines:");
+  });
+
+  it("fails with no cause for a rate fault in a span that is not degraded", async () => {
+    const out = await run(boot(txShort), undefined, clean());
+    expect(out.status).toBe("fail");
+    expect(out).not.toHaveProperty("cause");
+    expect(messageOf(out).some((l) => l.startsWith("link not degraded: link: "))).toBe(true);
+  });
+
+  it("fails with no cause for a rate fault in a run without a probe", async () => {
+    const out = await run(boot(txShort));
+    expect(out).not.toHaveProperty("cause");
+    expect(messageOf(out)).toContain("link not degraded: link: 0 samples, bytes_sent rose by 0, bytes_retrans by 0, rtt_ms at most none");
+  });
+
+  it("fails with no cause for a rate fault beside another failed condition", async () => {
+    const out = await run(boot(window((up) => (up >= 100 ? sample(up, { tx: 100, late: 4 }) : undefined))), undefined, degraded());
+    expect(out.status).toBe("fail");
+    expect(out).not.toHaveProperty("cause");
+  });
+
+  it("fails with no cause and no line on the link for a changed connects alone", async () => {
+    const out = await run(boot(window((up) => (up === 100 ? sample(up, { connects: 2 }) : undefined))), undefined, degraded());
+    expect(out.status).toBe("fail");
+    expect(out).not.toHaveProperty("cause");
+    expect(messageOf(out).some((l) => l.startsWith("link degraded:") || l.startsWith("link not degraded:"))).toBe(false);
+  });
+
+  it("passes a healthy window in a degraded span, with no line on the link", async () => {
+    const out = await run(boot(spikeWindow(SHA)), undefined, degraded());
+    expect(out.status).toBe("pass");
+    expect(messageOf(out).some((l) => l.startsWith("link degraded:") || l.startsWith("link not degraded:"))).toBe(false);
   });
 });

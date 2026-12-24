@@ -27,7 +27,7 @@ After a physical change, update `rig` and its date from the maintainer's report 
 
 ## Hardware evidence summary
 
-Later parts of the hardware lifecycle exchange one small summary, `panelator-hardware-evidence`, instead of raw records. Version 1 (spec 425) is made by `summarize` and read by `readSummary`; version 2 (spec 427) adds an `order` section and fills `actions` and `units` from the private register, and is made by `summarizeV2` and read by `readSummaryV2`; version 3 (spec 428) is version 2 with a due state, a count of days overdue, the attempt relation and the reminder mode on each action, made by `summarizeV3` and read by `readSummaryV3`; version 4 (spec 429) is version 3 plus a `reconciliation` section (below), made by `summarizeV4` and read by `readSummaryV4`. Each reader accepts its own version only, and a caller without the register gets version 1. `summarize` in `tools/hardware-check/src/evidence-summary.ts` makes it, and `tools/hardware-check/src/public-record.ts` reads this directory's `status.yaml` into it. The function builds each field from a fixed list, a calendar day, an instant or a bounded integer, so free text, unknown keys and unlisted words are dropped and counted, never copied. The four commands (the three of the next section and the reconciliation command) and the scheduler's rig paragraph below (spec 426) call it; the scheduler runs the reminder command and the rig command as child processes and imports nothing of them, and the console does not call it.
+Later parts of the hardware lifecycle exchange one small summary, `panelator-hardware-evidence`, instead of raw records. Version 1 (spec 425) is made by `summarize` and read by `readSummary`; version 2 (spec 427) adds an `order` section and fills `actions` and `units` from the private register, and is made by `summarizeV2` and read by `readSummaryV2`; version 3 (spec 428) is version 2 with a due state, a count of days overdue, the attempt relation and the reminder mode on each action, made by `summarizeV3` and read by `readSummaryV3`; version 4 (spec 429) is version 3 plus a `reconciliation` section (below), made by `summarizeV4` and read by `readSummaryV4`; version 5 (spec 430) is version 4 plus an `acceptance` section (see Unit acceptance below) and `units.installed` filled from the unit assignments, made by `summarizeV5` and read by `readSummaryV5`. Each reader accepts its own version only, and a caller without the register gets version 1. `summarize` in `tools/hardware-check/src/evidence-summary.ts` makes it, and `tools/hardware-check/src/public-record.ts` reads this directory's `status.yaml` into it. The function builds each field from a fixed list, a calendar day, an instant or a bounded integer, so free text, unknown keys and unlisted words are dropped and counted, never copied. The five commands (the three of the next section, the reconciliation command and the acceptance command) and the scheduler's rig paragraph below (spec 426) call it, and the readiness report calls it through the acceptance command; the scheduler runs the reminder command and the rig command as child processes and imports nothing of them, and the console does not call it.
 
 - **Words the record may use.** `connection`: `usb-only`, `external-power`, `disconnected`. `devkit`: `ESP32-S3-N16R8`. `stage`: `design`, `awaiting-manufacturer`, `manufacturing`, `shipped`, `received`, `on-hold`, `cancelled`. Each of the eleven gates under `evidence` (`local_design_checks`, `selected_bom_match`, `placement_preview`, `final_assembly_report`, `j4_four_contacts_and_two_anchors`, `j3_max_220C_10s_process`, `manual_placement_approval`, `receipt`, `fit_and_polarity`, `electrical_validation`, `optical_validation`): `passed`, `confirmed`, `failed`, `pending`, `unconfirmed`, `preliminary-only`, `untested`, `deferred`, `unavailable`. Any other word shows as `unknown` with an issue, and the package's test on this record fails until the lists and the version are extended.
 - **Freshness.** A wiring report (`rig.reported_on`) is current for 30 days; the prototype's `checked_on` for 14 days; a host probe observation for 900 s. A day may be one day ahead of UTC (the reporter's zone) and an observation up to 120 s ahead of the clock; a larger lead is refused. A stale report keeps every value and changes none.
@@ -162,3 +162,65 @@ A cancelled attempt's entries are never used for its replacement (`export-missin
 **What leaves, and what never does.** The summary's `reconciliation` section holds the nine states, their reasons, counts (`required`, `selected`, `assembled`, `omitted`, `substituted`, `rotation_changes`, `exports_other_attempts`), the revision label and an age in days (`current` up to 14 days, `stale` beyond; a stale result keeps every state). No reference, part number, hash, angle, file name, path or supplier text leaves, in the summary, in a log or in an error. Two conflicts join the others: `reconciliation-open-for-passed-gate` (a gate is `passed` while its check is `open`) and `reconciliation-revision-differs`; a conflict changes no gate and no check.
 
 **Command.** `node tools/hardware-check/src/reconciliation-summary.ts --register <dir> --zone <zone> --hour <hour> [--requirements <file>]` prints the version 4 summary as one line of JSON and exits 0, also when the register, an export or the requirements cannot be read (the summary says so). Exit 2 for a usage error or a register directory inside this repository; exit 1 for any other failure. Messages carry no path. The zone and the hour are those of the reminder command. No CI workflow, stage or scheduler runs it.
+
+## Unit acceptance
+
+Spec 427 counts the boards of a receipt; spec 430 lets the maintainer write down which board is which, where it is, what each test showed and whether a person accepted the revision. Three more lists in `register.yaml` (the `version` stays `1`), read only, never appended to or reformatted by a tool. Every entry names a unit or an attempt by an id the maintainer chose; the ids never leave the register. Invented examples:
+
+```yaml
+units:                          # one entry per board that arrived; only an entry makes a unit
+  - { id: "board-01", attempt: "try-2", kind: "assembled", serial: "fictional-0001" }
+  - { id: "board-02", attempt: "try-2", kind: "bare" }
+unit_log:                       # dated results, rework and assignments, in the order written
+  - { unit: "board-01", event: "result", check: "fit", state: "passed", source: "maintainer", power: "none", peripherals: [], observed: "2026-12-22" }
+  - { unit: "board-01", event: "result", check: "optical", state: "passed", source: "maintainer", power: "external", peripherals: ["devkit", "panel"], firmware: "<40 hex digits of the firmware commit>", observed: "2026-12-23" }
+  - { unit: "board-01", event: "rework", observed: "2026-12-24" }
+  - { unit: "board-01", event: "assignment", to: "rig", peripherals: ["devkit", "panel"], observed: "2026-12-24" }
+acceptances:                    # the maintainer's own decision on an attempt's units
+  - { attempt: "try-2", decision: "accepted", by: "maintainer", units: ["board-01"], observed: "2026-12-24" }
+```
+
+**Words.** `kind`: `assembled`, `bare`. `event`: `result`, `rework`, `assignment`. `check`: `inspection`, `fit`, `polarity`, `power_up`, `electrical`, `firmware`, `optical`. `state` of a result: `passed`, `failed`, `deferred`. `source`: `maintainer`, `hil`. `power`: `none`, `usb`, `external` (there is no word for both; never connect both). `peripherals`: `devkit`, `panel`. `to`: `rig`, `bench`, `storage`, `retired`. `decision`: `accepted`, `rejected`; `by` is `maintainer`. `firmware` is the 40 hexadecimal digits of the commit the board ran. Any other word reads as `unknown` with an issue; keys not named here (serial numbers, measurements, run identifiers, photographs) are skipped unread.
+
+**What a result can establish.** A result stands as `passed` or `failed` only when its setup can show that check; otherwise the check reads `unavailable` (the board did not fail; the check was not made).
+
+| Check | Source | Power | Peripherals | Firmware |
+|---|---|---|---|---|
+| `inspection`, `fit`, `polarity` | `maintainer` | any word of `power` | any | not needed |
+| `power_up`, `electrical` | `maintainer` | `usb` or `external` | any | not needed |
+| `firmware` | `maintainer` or `hil` | `usb` or `external` | `devkit` | present |
+| `optical` | `maintainer` | `external` | `devkit` and `panel` | present |
+
+**Rules.**
+- A unit exists only by its `units` entry; a planned or ordered quantity makes none. The current attempt's units are checked against its receipt: more units than boards received, or more assembled than the assembly observation says, is a conflict.
+- The latest entry decides (later day, then later in the file); an older result appended late replaces nothing newer; a newer unreadable word never shows the older one. A `rework` entry sets every check of that unit back to untested: only results listed after it, and not older, count. Write it before retesting.
+- Only an `assignment` entry moves a unit; a test never does. A unit with no assignment is `unassigned`. A second unit on the `rig` is a conflict, not a move. The `rig` section of `status.yaml` is still updated by hand, on physical confirmation of the wiring.
+- Only the maintainer's own `acceptances` entry is acceptance; passing every test is not. A later `rejected` withdraws an earlier `accepted`. An acceptance that names no passing unit, or that is older than later unit evidence, still reads `accepted` as written, lists a conflict and keeps its gates open.
+- A USB-only pass is not an optical result. No state but `passed` counts toward a passing unit (all seven checks passed), a `supports` value or a readiness gate.
+
+**What leaves the register.** Counts (units, assembled, bare, places, checks by state, passing units, reworked, accepted passing), the words of the lists above, booleans (`supports`, the panel on the rig, evidence after acceptance), the nine readiness gates and an age in days (`current` up to 30 days, `stale` beyond; a stale result keeps every count). No unit id, serial, commit, day or measurement leaves in the summary or the report. The projection carries one day, `current.observed_on`, and the summary ages it and drops it. Three readings the code makes where the criteria are silent: with the `units` section unavailable it stays unavailable and none of `acceptance-units-exceed-counts`, `acceptance-units-without-receipt` and `units-installed-exceed-received` is listed (there is no number to compare); each readiness gate is open whenever a section it reads is unavailable, and the sections are `units` (receipt_counted, units_identified, unit_records_consistent), `reported_wiring` and `prototype` (unit_records_consistent), `prototype` (earlier_gates_passed), `reconciliation` (supplier_checks_met) and `actions` (no_open_action), all beside `acceptance`; and the projection holds no other day than `observed_on`.
+
+**Commands.** `node tools/hardware-check/src/acceptance-summary.ts --register <dir> --zone <zone> --hour <hour> [--requirements <file>]` prints the version 5 summary as one line of JSON and exits 0, also when the register cannot be read. `node tools/hardware-check/src/readiness-report.ts` takes the same flags and prints the repeat-order readiness in fixed words: it exits 0 when every gate is met and 1 otherwise. Exit 2 for a usage error or a register directory inside this repository. They read; they flash, reset, order and accept nothing, and no CI workflow, stage or scheduler runs them.
+
+## Unit acceptance checklist
+
+For the person at the bench, one board at a time. Write each entry in `register.yaml` by hand.
+
+1. Count the boards that arrived and write a receipt with that count.
+2. Label each board and write its `units` entry (its id, the attempt and whether it is assembled or bare).
+3. `inspection`: look over the board unpowered; any power word, source `maintainer`.
+4. `fit`: check the fit unpowered; source `maintainer`.
+5. `polarity`: check the harness polarity unpowered; source `maintainer`.
+6. `power_up`: first power-up on USB or external power, source `maintainer`.
+7. `electrical`: measure on USB or external power, source `maintainer`.
+8. `firmware`: flash and run the devkit on USB or external power with the devkit attached; write the firmware commit.
+9. `optical`: look at the panel on external power with the devkit and the panel attached; write the firmware commit.
+10. Write a `rework` entry before retesting a reworked board.
+11. Write an `assignment` entry when a board is moved, and update the status record's `rig` section only after seeing the wiring.
+12. Write an acceptance entry only as the maintainer's own decision.
+13. Run the readiness report.
+
+- Never connect USB and external J4 power at the same time.
+- A pass on USB alone is not an optical result.
+- Stop at the first failed step and record it.
+- The tools read the register; they flash, reset, order and accept nothing.

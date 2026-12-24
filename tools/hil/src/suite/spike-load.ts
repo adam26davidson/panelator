@@ -1,5 +1,8 @@
 // The rule of "a stable 60 Hz with the relay's traffic running" (spec 191 AC-8), judged over a window of status lines.
+// A window whose only failed conditions are the rises of rx and tx, in a link-degraded span, fails with cause "link",
+// and a window with such a fault carries a line on the link's figures (spec 432).
 import type { Board } from "../board.ts";
+import { figuresText, linkDegraded, spanFigures } from "../link.ts";
 import { BANNER_PATTERN, CALLS_PATTERN, parseCalls, parseStatus, PLACEMENT_PATTERN, STATUS_PATTERN, type CallsLine, type Status } from "../lines.ts";
 import { lineIndex, seenAt } from "./find.ts";
 import type { HilTest } from "./index.ts";
@@ -88,13 +91,20 @@ const spikeLoadTest: HilTest = {
     const tolerated = (rate: number): number => (1 - relay.rate_tolerance) * rate * (dt - 1);
 
     const failed: string[] = [];
+    let rateFaults = 0;
     // 1. traffic flowed
     const notUp = samples.filter((s) => s.status.net !== "up");
     if (notUp.length) failed.push(`1: net was not up in ${notUp.length} lines, first: ${notUp[0]!.line}`);
     const connects = [...new Set(samples.map((s) => s.status.connects))];
     if (connects.length > 1) failed.push(`1: connects changed: ${connects.join(", ")}`);
-    if (rise((s) => s.rx) < tolerated(relay.down_rate)) failed.push(`1: rx rose by ${rise((s) => s.rx)}, at least ${tolerated(relay.down_rate).toFixed(1)}`);
-    if (rise((s) => s.tx) < tolerated(relay.up_rate)) failed.push(`1: tx rose by ${rise((s) => s.tx)}, at least ${tolerated(relay.up_rate).toFixed(1)}`);
+    if (rise((s) => s.rx) < tolerated(relay.down_rate)) {
+      failed.push(`1: rx rose by ${rise((s) => s.rx)}, at least ${tolerated(relay.down_rate).toFixed(1)}`);
+      rateFaults++;
+    }
+    if (rise((s) => s.tx) < tolerated(relay.up_rate)) {
+      failed.push(`1: tx rose by ${rise((s) => s.tx)}, at least ${tolerated(relay.up_rate).toFixed(1)}`);
+      rateFaults++;
+    }
     // 2. the rate
     const off = rest.filter((s) => s.status.fps === undefined || Math.abs(s.status.fps - panel.content_hz) > panel.fps_tolerance);
     if (off.length) failed.push(`2: fps outside ${panel.content_hz} +- ${panel.fps_tolerance} in ${off.length} lines, first: ${off[0]!.line}`);
@@ -139,8 +149,19 @@ const spikeLoadTest: HilTest = {
       return [s.line, ...[...s.calls.keys()].sort((x, y) => x - y).map((i) => callsText(board, s, i))];
     });
     const pass = failed.length === 0;
-    const message = [head(dt, pass), ...numbers, ...(pass ? [] : ["failed:", ...failed]), "lines:", ...quoted].join("\n");
-    return pass ? { status: "pass", message } : { status: "fail", message };
+    // The span of the window on the harness's clock, set against the link's figures when a rate fault failed (spec 432).
+    let linkLine: string[] = [];
+    let degraded = false;
+    if (rateFaults > 0) {
+      const spanFrom = board.arrivedAt(first.at);
+      const spanTo = board.arrivedAt(last.at);
+      const all = board.link.samples();
+      degraded = linkDegraded(all, spanFrom, spanTo, expected.link);
+      linkLine = [`${degraded ? "link degraded" : "link not degraded"}: ${figuresText(spanFigures(all, spanFrom, spanTo))}`];
+    }
+    const message = [head(dt, pass), ...numbers, ...(pass ? [] : ["failed:", ...failed]), ...linkLine, "lines:", ...quoted].join("\n");
+    if (pass) return { status: "pass", message };
+    return degraded && rateFaults === failed.length ? { status: "fail", message, cause: "link" } : { status: "fail", message };
   },
 };
 
