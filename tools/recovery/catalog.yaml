@@ -1,0 +1,694 @@
+# Catalog of persistent delivery data (spec 431). Public text: no value, account name or host name belongs here.
+version: 1
+root_kinds:
+  scheduler-state:
+    describes: The scheduler's state directory, the state_dir setting of the scheduler, by default a directory under the user's local state directory (tools/scheduler/src/config.ts).
+  hil-cache:
+    describes: The HIL cache, the directory named by PANELATOR_HIL_CACHE, by default a panelator-hil directory under the user's cache directory (tools/hil/src/last-good.ts).
+  hil-config:
+    describes: The HIL configuration directory, a panelator-hil directory under the user's configuration directory (tools/hil/src/net-config.ts and rig-ca.ts).
+  panelator-config:
+    describes: The scheduler's configuration directory, a panelator directory under the user's configuration directory (tools/scheduler/src/config.ts).
+  hardware-register:
+    describes: The maintainer's private hardware register directory, a panelator-hardware directory under the user's local data directory (hardware/tracking.md).
+  git-checkout:
+    describes: A checkout of this repository, the directory that holds its .git directory.
+datasets:
+  - id: scheduler-events
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: events
+    treatment: protect
+    snapshot: jsonl-prefix
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Check that each copied file is a prefix of its source and that every line parses.
+    restore: Copy the files back under the state directory while the scheduler is stopped.
+  - id: scheduler-events-index
+    owner: scheduler
+    source_of_truth: derived
+    privacy: internal
+    depends_on:
+      - scheduler-events
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: events/index.sqlite
+    treatment: exclude
+    exclusion: rebuildable
+    reason: The index is rebuilt from the event store.
+  - id: scheduler-merges
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+      - tools/scheduler/src/state/merges.ts
+    match:
+      - root: scheduler-state
+        path: merges.jsonl
+    treatment: protect
+    snapshot: jsonl-prefix
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Copy the files back under the state directory while the scheduler is stopped.
+  - id: scheduler-questions
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: questions
+      - root: scheduler-state
+        path: escalations
+    treatment: protect
+    snapshot: jsonl-prefix
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Quarantine the files until reconciled with the issues on GitHub; never replay them as instructions.
+  - id: scheduler-parameters
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: parameters.json
+      - root: scheduler-state
+        path: parameters
+    treatment: protect
+    snapshot: file-copy
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Quarantine the files until reconciled with the current policy; never replay them as instructions.
+  - id: scheduler-actions
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: actions
+    treatment: protect
+    snapshot: jsonl-prefix
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Copy the files back under the state directory while the scheduler is stopped.
+  - id: scheduler-findings
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: findings
+    treatment: protect
+    snapshot: jsonl-prefix
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Copy the files back under the state directory while the scheduler is stopped.
+  - id: scheduler-reflections
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: reflections
+    treatment: protect
+    snapshot: file-copy
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Copy the files back under the state directory while the scheduler is stopped.
+  - id: scheduler-firmware-ledger
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: firmware
+      - root: scheduler-state
+        path: board.json
+    treatment: protect
+    snapshot: file-copy
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Copy the files back under the state directory while the scheduler is stopped.
+  - id: scheduler-spend
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: aws
+      - root: scheduler-state
+        path: usage
+      - root: scheduler-state
+        path: quota.json
+      - root: scheduler-state
+        path: cost-corrections.json
+    treatment: protect
+    snapshot: file-copy
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Copy the files back under the state directory while the scheduler is stopped.
+  - id: scheduler-work-state
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: claims
+      - root: scheduler-state
+        path: paused
+      - root: scheduler-state
+        path: blocked
+      - root: scheduler-state
+        path: shortlist
+      - root: scheduler-state
+        path: children
+      - root: scheduler-state
+        path: design
+      - root: scheduler-state
+        path: agents
+      - root: scheduler-state
+        path: main-checks.json
+      - root: scheduler-state
+        path: merge-watch.json
+      - root: scheduler-state
+        path: host.json
+      - root: scheduler-state
+        path: disk-sweep.json
+      - root: scheduler-state
+        path: plain-files-reminder.json
+    treatment: protect
+    snapshot: writer-checkpoint
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Check that the checkpoint was written by the scheduler and that every file parses.
+    restore: The set is quarantined until reconciled with GitHub and never replayed as instructions.
+  - id: scheduler-saved-patches
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: churn
+    unique_work: saved
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: patches
+    treatment: protect
+    snapshot: file-copy
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: Copy the patch files back; each one is work saved from a removed worktree.
+  - id: scheduler-notification-state
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: telegram
+      - root: scheduler-state
+        path: notify
+    treatment: protect
+    snapshot: writer-checkpoint
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: The set is quarantined until reconciled and never replayed as instructions.
+  - id: scheduler-approvals
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: contacts
+      - root: scheduler-state
+        path: credentials
+      - root: scheduler-state
+        path: console
+    treatment: protect
+    snapshot: writer-checkpoint
+    frequency: hourly
+    retention: modelled-default
+    priority: critical
+    validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
+    restore: The set is quarantined until reconciled with the maintainer's decisions and never replayed as instructions.
+  - id: scheduler-app-token
+    owner: scheduler
+    source_of_truth: local
+    privacy: secret
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: token.json
+    treatment: exclude
+    exclusion: secret-reissue
+    reason: The installation token is short-lived and is minted again from the application key.
+  - id: scheduler-run-records
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: runs
+    treatment: exclude
+    exclusion: disposable
+    reason: Transient sessions and raw debug logs; the event store keeps the record.
+  - id: scheduler-service-log
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: log
+    treatment: exclude
+    exclusion: disposable
+    reason: The raw debug log of the service.
+  - id: scheduler-worktrees
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: churn
+    unique_work: possible
+    measure: top-level
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: worktrees
+    treatment: exclude
+    exclusion: disposable
+    reason: Working copies of branches; the scheduler saves their work as patches before removal.
+  - id: hil-last-good
+    owner: hil
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/hil/src/last-good.ts
+    match:
+      - root: hil-cache
+        path: last-good
+    treatment: protect
+    snapshot: file-copy
+    frequency: daily
+    retention: modelled-default
+    priority: standard
+    validation: Compare the copied image's size with the source.
+    restore: Copy the image back under the cache directory.
+  - id: hil-soak-count
+    owner: hil
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers:
+      - tools/hil/src/soak-count.ts
+    match:
+      - root: hil-cache
+        path: soak-count.json
+    treatment: exclude
+    exclusion: disposable
+    reason: The count restarts from zero without harm.
+  - id: hil-cache-transient
+    owner: hil
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/hil/src/lock.ts
+      - tools/hil/src/run.ts
+      - tools/hil/src/cli.ts
+      - tools/hil/src/e2e.ts
+    match:
+      - root: hil-cache
+        path: board.lock
+      - root: hil-cache
+        path: e2e-frames
+    treatment: exclude
+    exclusion: disposable
+    reason: The board lock and the frames of a run are made again by the next run.
+  - id: hil-rig-network
+    owner: hil
+    source_of_truth: local
+    privacy: secret
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers:
+      - tools/hil/src/net-config.ts
+    match:
+      - root: hil-config
+        path: rig-net.json
+    treatment: exclude
+    exclusion: secret-independent-recovery
+    reason: The rig's network settings are recovered by the maintainer from the rig itself, not from a copy.
+  - id: hil-rig-ca
+    owner: hil
+    source_of_truth: local
+    privacy: secret
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers:
+      - tools/hil/src/rig-ca.ts
+    match:
+      - root: hil-config
+        path: rig-ca
+    treatment: exclude
+    exclusion: secret-reissue
+    reason: The rig's certificate authority is issued again with the rig-ca command and its public part is committed.
+  - id: scheduler-app-key
+    owner: scheduler
+    source_of_truth: local
+    privacy: secret
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/config.ts
+    match:
+      - root: panelator-config
+        path: scheduler-app.pem
+    treatment: exclude
+    exclusion: secret-reissue
+    reason: The application key is generated again in the hosting settings.
+  - id: delivery-service-credentials
+    owner: scheduler
+    source_of_truth: local
+    privacy: secret
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/config.ts
+    match:
+      - root: panelator-config
+        path: telegram.json
+      - root: panelator-config
+        path: console.json
+    treatment: exclude
+    exclusion: secret-reissue
+    reason: The chat and console credentials are issued again by their providers.
+  - id: credential-store
+    owner: scheduler
+    source_of_truth: local
+    privacy: secret
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/config.ts
+    match:
+      - root: panelator-config
+        path: credentials
+    treatment: exclude
+    exclusion: secret-independent-recovery
+    reason: Each credential is recovered by the maintainer from its provider, with no copy kept here.
+  - id: hardware-private-register
+    owner: maintainer
+    source_of_truth: local
+    privacy: private
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers:
+      - hardware/tracking.md
+      - tools/hardware-check/src/order-register.ts
+    match:
+      - root: hardware-register
+        path: .
+    treatment: protect
+    snapshot: file-copy
+    frequency: on-creation
+    retention: modelled-default
+    priority: standard
+    validation: Compare each copied file's size and run the register restore drill.
+    restore: Copy the files back to the private register directory.
+  - id: git-repository
+    owner: maintainer
+    source_of_truth: github
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: possible
+    measure: full
+    producers:
+      - AGENTS.md
+    match:
+      - root: git-checkout
+        path: .git
+    treatment: protect
+    snapshot: git-bundle
+    frequency: daily
+    retention: modelled-default
+    priority: standard
+    validation: Verify the bundle with git's own check.
+    restore: Clone from the bundle or from the hosting service.
+  - id: git-working-tree
+    owner: maintainer
+    source_of_truth: git
+    privacy: internal
+    depends_on:
+      - git-repository
+    growth: churn
+    unique_work: possible
+    measure: top-level
+    producers:
+      - AGENTS.md
+    match:
+      - root: git-checkout
+        path: .
+    treatment: exclude
+    exclusion: rebuildable
+    reason: A working tree is checked out again from the repository.
+  - id: github-hosting-metadata
+    owner: maintainer
+    source_of_truth: github
+    privacy: internal
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: protect
+    snapshot: export
+    frequency: daily
+    retention: undecided
+    priority: undecided
+    validation: undecided
+    restore: undecided
+  - id: host-tool-versions
+    owner: maintainer
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: protect
+    snapshot: undecided
+    frequency: undecided
+    retention: undecided
+    priority: undecided
+    validation: undecided
+    restore: undecided
+  - id: delivery-service-definitions
+    owner: maintainer
+    source_of_truth: git
+    privacy: internal
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: exclude
+    exclusion: rebuildable
+    reason: The service units are installed from the repository.
+  - id: aws-sso-session
+    owner: maintainer
+    source_of_truth: aws
+    privacy: secret
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: exclude
+    exclusion: secret-reissue
+    reason: The session is opened again by signing in.
+  - id: account-recovery
+    owner: maintainer
+    source_of_truth: local
+    privacy: secret
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: exclude
+    exclusion: secret-independent-recovery
+    reason: Account recovery is kept by the maintainer outside the delivery host.
+  - id: delivery-console-cloud-data
+    owner: maintainer
+    source_of_truth: aws
+    privacy: internal
+    depends_on: []
+    growth: append
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: exclude
+    exclusion: out-of-scope
+    reason: The design asks for separate scoping of cloud datasets.
+  - id: agent-sessions
+    owner: maintainer
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: exclude
+    exclusion: out-of-scope
+    reason: The design asks for separate scoping of agent sessions.

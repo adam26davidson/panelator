@@ -1,0 +1,236 @@
+import { chmodSync, linkSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { scanRoot, realFs, type FsPair, type Limits, type StatLike } from "../src/scan.ts";
+import { build, cleanTemp, dataset, excluded, fixtureCatalog, isRoot, loaded, mainCatalog, tempDir } from "./helpers.ts";
+
+afterEach(cleanTemp);
+const L: Limits = { max_depth: 12, max_entries: 200000 };
+const cat = loaded(fixtureCatalog([
+  dataset("data", [["alpha", "data"]]),
+  dataset("sub", [["alpha", "data/sub"]]),
+  dataset("whole", [["beta", "."]]),
+  dataset("secret", [["alpha", "keys"]], { privacy: "secret", treatment: "exclude", exclusion: "secret-reissue", snapshot: undefined, frequency: undefined, retention: undefined, priority: undefined, validation: undefined, restore: undefined, reason: "Reissued." }),
+  excluded("tops", [["alpha", "trees"]], { measure: "top-level" }),
+  dataset("deep", [["alpha", "deep/er/est"]]),
+]));
+const alpha = (root: string, fs: FsPair = realFs, limits: Limits = L, c = cat) => scanRoot(c, "alpha", root, limits, fs);
+
+describe("spec 431 AC-8: metadata only", () => {
+  it("makes no call but lstat and opendir/read/close", () => {
+    const root = tempDir();
+    build(root, { "data/a": "xx", "data/sub/b": "yyy", "keys/k": "s", "x/y/z": "q", "l": { link: "data/a" } });
+    const calls = new Set<string>();
+    const rec: FsPair = {
+      lstat: (p) => { calls.add("lstat"); return realFs.lstat(p); },
+      opendir: (p) => {
+        calls.add("opendir");
+        const d = realFs.opendir(p);
+        return { readSync: () => { calls.add("read"); return d.readSync(); }, closeSync: () => { calls.add("close"); d.closeSync(); } };
+      },
+    };
+    alpha(root, rec);
+    expect([...calls].sort()).toEqual(["close", "lstat", "opendir", "read"]);
+  });
+  it("counts files of mode 000 in readable directories, with their sizes, and no denied", () => {
+    const root = tempDir();
+    build(root, { "data/a": "xx", "data/b": "yyy" });
+    chmodSync(join(root, "data/a"), 0);
+    chmodSync(join(root, "data/b"), 0);
+    const r = alpha(root);
+    expect(r.status).toBe("scanned");
+    expect(r.datasets.get("data")).toMatchObject({ files: 2, bytes: 5 });
+    expect(r.notEntered).toEqual([]);
+  });
+  it("imports only lstatSync and opendirSync in scan.ts, readFileSync only in catalog.ts, and nothing else risky", () => {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+    const banned = /["']node:(fs\/promises|child_process|net|tls|dgram|http|https|http2|worker_threads)["']/;
+    for (const f of readdirSync(dir)) {
+      const text = readFileSync(join(dir, f), "utf8");
+      const fsImports = [...text.matchAll(/import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']node:fs["']/g)].flatMap((m) => m[1]!.split(",").map((s) => s.trim()).filter(Boolean));
+      expect(/from\s+["']node:fs["']/.test(text) && fsImports.length === 0, `${f} imports node:fs as a whole`).toBe(false);
+      expect(/import\s+\*?\s*as?\s*\w*\s*from\s+["']node:fs["']/.test(text), f).toBe(false);
+      if (f === "scan.ts") expect(fsImports.sort()).toEqual(["lstatSync", "opendirSync"]);
+      else if (f === "catalog.ts") expect(fsImports).toEqual(["readFileSync"]);
+      else expect(fsImports, f).toEqual([]);
+      expect(banned.test(text), f).toBe(false);
+      expect(text.includes("fetch("), f).toBe(false);
+      expect(/require\(/.test(text), f).toBe(false);
+    }
+  });
+});
+
+describe("spec 431 AC-9: traversal", () => {
+  it("counts files with size and allocated bytes, links unfollowed, others, directories", () => {
+    const root = tempDir();
+    build(root, { "data/a": "xx", "data/d/e": "yyy", "data/l": { link: "a" } });
+    const r = alpha(root);
+    const t = r.datasets.get("data")!;
+    expect(t).toMatchObject({ files: 2, directories: 2, links: 1, bytes: 5 });
+    expect(t.allocated).toBeGreaterThanOrEqual(5);
+    expect(r.links).toBe(1);
+  });
+  it("counts a hard-linked file once per root", () => {
+    const root = tempDir();
+    build(root, { "data/a": "xxxx" });
+    linkSync(join(root, "data/a"), join(root, "data/b"));
+    expect(alpha(root).datasets.get("data")).toMatchObject({ files: 1, bytes: 4 });
+  });
+  it("never follows a link to a directory outside the root, or a loop", () => {
+    const root = tempDir();
+    const outside = tempDir();
+    build(outside, { "CANARY-file": "z" });
+    build(root, { "data/out": { link: outside }, "data/loop": { link: "." }, "data/self": { link: "self" } });
+    const seen: string[] = [];
+    const rec: FsPair = { lstat: (p) => { seen.push(p); return realFs.lstat(p); }, opendir: (p) => { seen.push(p); return realFs.opendir(p); } };
+    const r = alpha(root, rec);
+    expect(r.datasets.get("data")).toMatchObject({ links: 3, files: 0, directories: 1 });
+    expect(seen.some((p) => p.includes("CANARY"))).toBe(false);
+  });
+  it("walks depth first in byte order", () => {
+    const root = tempDir();
+    build(root, { "b/x": "1", "a/y": "1", "a/z/w": "1", "B": "1" });
+    const seen: string[] = [];
+    const rec: FsPair = { lstat: (p) => { seen.push(p.slice(root.length)); return realFs.lstat(p); }, opendir: realFs.opendir };
+    alpha(root, rec);
+    expect(seen.slice(1)).toEqual(["/B", "/a", "/a/y", "/a/z", "/a/z/w", "/b", "/b/x"].slice(0, seen.length - 1));
+  });
+  it("does not cross a directory with another device number", () => {
+    const root = tempDir();
+    build(root, { "data/m/f": "1", "data/n/f": "1" });
+    const rec: FsPair = {
+      lstat: (p) => { const s = realFs.lstat(p); return p.endsWith("/data/m") ? ({ ...s, dev: s.dev + 1, isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false } as StatLike) : s; },
+      opendir: realFs.opendir,
+    };
+    const r = alpha(root, rec);
+    expect(r.mountBoundaries).toBe(1);
+    expect(r.datasets.get("data")).toMatchObject({ files: 1, directories: 3 });
+    expect(r.datasets.get("data")!.reasons.has("mount-not-crossed")).toBe(true);
+  });
+  it("stops at max_depth: one less enters, equal does not", () => {
+    const root = tempDir();
+    build(root, { "a/b/c/f": "1" });
+    expect(alpha(root, realFs, { max_depth: 4, max_entries: 100 }).unclassified.files).toBe(1);
+    const r = alpha(root, realFs, { max_depth: 3, max_entries: 100 });
+    expect(r.unclassified.files).toBe(0);
+    expect(r.notEntered.map((n) => n.code)).toEqual(["depth-limit"]);
+    expect(r.status).toBe("scanned");
+  });
+  it("stops at max_entries: one less scans, equal truncates", () => {
+    const root = tempDir();
+    build(root, { "a": "1", "b": "1", "c": "1" });
+    expect(alpha(root, realFs, { max_depth: 5, max_entries: 4 })).toMatchObject({ status: "scanned", entries: 3 });
+    expect(alpha(root, realFs, { max_depth: 5, max_entries: 3 })).toMatchObject({ status: "truncated", entries: 3 });
+    expect(alpha(root, realFs, { max_depth: 5, max_entries: 2 })).toMatchObject({ status: "truncated", entries: 2 });
+  });
+  it("records an entry whose lstat fails as unreadable", () => {
+    const root = tempDir();
+    build(root, { "data/a": "1", "data/b": "1" });
+    const rec: FsPair = { lstat: (p) => { if (p.endsWith("/data/b")) throw Object.assign(new Error("CANARY"), { code: "EIO" }); return realFs.lstat(p); }, opendir: realFs.opendir };
+    const r = alpha(root, rec);
+    expect(r.unreadableEntries).toBe(1);
+    expect(r.datasets.get("data")).toMatchObject({ files: 1, unreadable: 1 });
+  });
+  it("records a directory whose opendir is refused as denied (injected)", () => {
+    const root = tempDir();
+    build(root, { "data/closed/f": "1", "data/open/f": "1" });
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { if (p.endsWith("/closed")) throw Object.assign(new Error("x"), { code: "EACCES" }); return realFs.opendir(p); } };
+    const r = alpha(root, rec);
+    expect(r.deniedDirectories).toBe(1);
+    expect(r.notEntered[0]).toMatchObject({ code: "directory-denied", dataset: "data" });
+    expect(r.datasets.get("data")).toMatchObject({ files: 1, directories: 3 });
+  });
+  it.skipIf(isRoot())("records a real directory of mode 000 as denied", () => {
+    const root = tempDir();
+    build(root, { "data/closed/f": "1" });
+    chmodSync(join(root, "data/closed"), 0);
+    const r = alpha(root);
+    expect(r.deniedDirectories).toBe(1);
+    chmodSync(join(root, "data/closed"), 0o755);
+  });
+  it("lets another opendir failure escape", () => {
+    const root = tempDir();
+    build(root, { "data/d/f": "1" });
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { if (p.endsWith("/d")) throw Object.assign(new Error("x"), { code: "EMFILE" }); return realFs.opendir(p); } };
+    expect(() => alpha(root, rec)).toThrow();
+  });
+});
+
+describe("spec 431 AC-10: matching, top-level and secret datasets", () => {
+  it("assigns the longest rule and the rest to unclassified", () => {
+    const root = tempDir();
+    build(root, { "data/a": "xx", "data/sub/b": "yyy", "other/c": "q", "top": "z" });
+    const r = alpha(root);
+    expect(r.datasets.get("data")).toMatchObject({ files: 1, directories: 1, bytes: 2 });
+    expect(r.datasets.get("sub")).toMatchObject({ files: 1, bytes: 3 });
+    expect(r.unclassified).toMatchObject({ entries: 3, topLevel: 2, files: 2, bytes: 2 });
+  });
+  it("reports a secret dataset by presence and does not enter its directory", () => {
+    const root = tempDir();
+    build(root, { "keys/k1": "s", "keys/deeper/k2": "s" });
+    const seen: string[] = [];
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { seen.push(p); return realFs.opendir(p); } };
+    const r = alpha(root, rec);
+    expect(r.datasets.get("secret")).toMatchObject({ files: 0, directories: 1 });
+    expect(seen.some((p) => p.endsWith("/keys"))).toBe(false);
+  });
+  it("enters a top-level dataset's own directory and counts its direct entries only", () => {
+    const root = tempDir();
+    build(root, { "trees/one/deep/f": "1", "trees/two/f": "1", "trees/file": "1" });
+    const seen: string[] = [];
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { seen.push(p.slice(root.length)); return realFs.opendir(p); } };
+    const r = alpha(root, rec);
+    expect(r.datasets.get("tops")).toMatchObject({ directories: 3, files: 1 });
+    expect(seen).toContain("/trees");
+    expect(seen).not.toContain("/trees/one");
+    expect(r.notEntered).toEqual([]);
+  });
+  it("enters a directory under a top-level dataset when a rule lies beneath it", () => {
+    const c = loaded(fixtureCatalog([excluded("tops", [["alpha", "trees"]], { measure: "top-level" }), dataset("inner", [["alpha", "trees/one/keep"]])]));
+    const root = tempDir();
+    build(root, { "trees/one/keep/f": "1", "trees/one/other/g": "1", "trees/two/h": "1" });
+    const r = alpha(root, realFs, L, c);
+    expect(r.datasets.get("inner")).toMatchObject({ files: 1 });
+    expect(r.datasets.get("tops")).toMatchObject({ directories: 4, files: 0 });
+  });
+  it("records a link exactly at a rule's path as link-not-followed", () => {
+    const root = tempDir();
+    build(root, { "data": { link: "other" }, "other/f": "1" });
+    const r = alpha(root);
+    expect(r.datasets.get("data")!.linkAtRule).toBe(true);
+    expect(r.datasets.get("data")!.reasons.has("link-not-followed")).toBe(true);
+  });
+  it("on the catalog on main: scheduler-state worktrees is entered, its entries counted, not entered further", () => {
+    const root = tempDir();
+    build(root, { "worktrees/wt1/src/f": "1", "worktrees/wt2/g": "1", "events/e.jsonl": "{}" });
+    const r = scanRoot(mainCatalog(), "scheduler-state", root, L, realFs);
+    expect(r.datasets.get("scheduler-worktrees")).toMatchObject({ directories: 3, files: 0 });
+    expect(r.datasets.get("scheduler-events")).toMatchObject({ files: 1 });
+  });
+  it("on the catalog on main: git-checkout .git is counted in full, other directories are not entered", () => {
+    const root = tempDir();
+    build(root, { ".git/objects/ab/cd": "12345", ".git/HEAD": "ref", "src/deep/f.ts": "1", "README.md": "r" });
+    const r = scanRoot(mainCatalog(), "git-checkout", root, L, realFs);
+    expect(r.datasets.get("git-repository")).toMatchObject({ files: 2, directories: 3 });
+    expect(r.datasets.get("git-working-tree")).toMatchObject({ files: 1, directories: 1 });
+    expect(r.notEntered).toEqual([]);
+  });
+});
+
+describe("spec 431 AC-9: the root itself", () => {
+  it("examines a missing root, a file, a link and a closed directory", () => {
+    const base = tempDir();
+    build(base, { "file": "x", "dir/f": "1", "lnk": { link: "dir" }, "closed/f": "1" });
+    expect(alpha(join(base, "nope")).status).toBe("missing");
+    expect(alpha(join(base, "file")).status).toBe("not-a-directory");
+    expect(alpha(join(base, "lnk")).status).toBe("link");
+    if (!isRoot()) {
+      chmodSync(join(base, "closed"), 0);
+      expect(alpha(join(base, "closed")).status).toBe("denied");
+      chmodSync(join(base, "closed"), 0o755);
+    }
+    const inj: FsPair = { lstat: () => { throw Object.assign(new Error("x"), { code: "EACCES" }); }, opendir: realFs.opendir };
+    expect(alpha(base, inj).status).toBe("denied");
+  });
+});
