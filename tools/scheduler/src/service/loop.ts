@@ -62,6 +62,9 @@ import type { ServiceLog } from "./log.ts";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import type { StatePaths } from "../state/paths.ts";
 import type { ConsoleAutoDeploy } from "../console/auto-deploy.ts";
+import { readCost as readAwsCost, readLedger as readAwsLedger } from "../aws/book.ts";
+import { Episodes, stateFileLabel, stateFileNotification, type StateFileKind } from "./state-file-notice.ts";
+import { sep } from "node:path";
 import { awsTick, type AwsTickField } from "../aws/cost.ts";
 import type { ConsolePusher } from "../console/push.ts";
 import type { AwsContext } from "../aws/context.ts";
@@ -213,7 +216,7 @@ export class Scheduler {
   #hardwareRemindersAt: number | null = null;
   #expiryCheckedAt: number | null = null;
   /** Spec 178 AC-3: the unreadable agent state files already reported, by path, with the error reported. */
-  #unreadableAgents = new Map<string, string>();
+  #unreadable = new Episodes();
   #activeStanding = new Map<string,Promise<void>>();
   #stopping = false;
   /** Spec 199: the last tick left an answered question waiting for a running slot. */
@@ -1077,19 +1080,56 @@ export class Scheduler {
     return info;
   }
 
-  /** Spec 178 AC-3, AC-7: one record, and for infra health's own file one notification, per file and error. */
+  /** Spec 435 AC-3: sends the notification of a file whose episode has none sent yet, once per tick. */
+  async #notifyUnreadable(file: string, kind: StateFileKind, message: string, agent?: string): Promise<void> {
+    const d = this.#deps;
+    if (!this.#unreadable.due(file)) return;
+    try {
+      await d.notifier.notify(stateFileNotification(d.paths.root, kind, file, message, agent));
+      this.#unreadable.markSent(file);
+    } catch (e) {
+      if (this.#unreadable.markFailed(file)) d.serviceLog.write({ kind: "error", error: `notify state file: ${(e as Error).message}` });
+    }
+  }
+
+  /** Spec 435 AC-3: the end of a file's episode clears its label when its notice was sent. */
+  async #endUnreadable(file: string): Promise<void> {
+    const d = this.#deps;
+    const { sent } = this.#unreadable.end(file);
+    if (!sent) return;
+    try {
+      await d.notifier.clear?.({ issue: 0, gate: "infra", label: stateFileLabel(d.paths.root, file) });
+    } catch (e) {
+      d.serviceLog.write({ kind: "error", error: `clear state file: ${(e as Error).message}` });
+    }
+  }
+
+  /** Spec 178 AC-3, spec 435 AC-1: one record per episode, and a notification until one is sent. */
   async #reportUnreadable(found: [string, StateFileError][]): Promise<void> {
     const d = this.#deps;
     for (const [agent, { file, message }] of found) {
-      if (this.#unreadableAgents.get(file) === message) continue;
-      this.#unreadableAgents.set(file, message);
-      d.serviceLog.write({ kind: "state-file-unreadable", file, error: message, agent });
-      if (d.registry?.[agent]?.input !== "infra-health-input") continue;
+      if (this.#unreadable.observe(file, message)) d.serviceLog.write({ kind: "state-file-unreadable", file, error: message, agent });
+      await this.#notifyUnreadable(file, d.registry?.[agent] ? "registered-agent" : "unregistered-agent", message, agent);
+    }
+  }
+
+  /** Spec 435 AC-2: reads the AWS ledger and cost record before awsTick and reports an unreadable one. */
+  async #readAwsFiles(): Promise<void> {
+    const d = this.#deps;
+    const files: [string, StateFileKind, () => Promise<unknown>][] = [
+      [d.paths.awsLedger, "aws-ledger", () => readAwsLedger(d.paths)],
+      [d.paths.awsCost, "aws-cost", () => readAwsCost(d.paths)],
+    ];
+    for (const [file, kind, read] of files) {
       try {
-        await d.notifier.notify({ issue: 0, gate: "infra", label: "agent-state", text: `The state file of standing agent ${agent} cannot be read: ${file}. Error: ${message}. ${agent} is not launched until the file is repaired. Repair it by hand as a valid agent state: \`paused\` and \`paused_by\` as the maintainer last set them (the action log's last pause_agent or resume_agent for ${agent}; unpaused when there is none), \`next_run\` the time of the repair, \`pending_events\` empty, \`failures\` 0 and \`last_run\` null. Do not remove the file: the next tick would recreate it unpaused.` });
+        await read();
       } catch (e) {
-        d.serviceLog.write({ kind: "error", error: `notify agent state: ${(e as Error).message}` });
+        if (!(e instanceof StateFileError)) throw e;
+        if (this.#unreadable.observe(file, e.message)) d.serviceLog.write({ kind: "state-file-unreadable", file, error: e.message });
+        await this.#notifyUnreadable(file, kind, e.message);
+        continue;
       }
+      await this.#endUnreadable(file);
     }
   }
 
@@ -1099,13 +1139,15 @@ export class Scheduler {
     const found: [string, StateFileError][] = [];
     await initializeAgents(d.paths, d.registry!, d.parameters!, d.now(), (agent, error) => found.push([agent, error]));
     const files = new Set(found.map(([, e]) => e.file));
-    for (const file of this.#unreadableAgents.keys()) if (!files.has(file)) this.#unreadableAgents.delete(file);
+    const agentsPrefix = d.paths.agents + sep;
+    for (const file of this.#unreadable.files()) if (file.startsWith(agentsPrefix) && !files.has(file)) await this.#endUnreadable(file);
     await this.#reportUnreadable(found);
   }
 
   async tick(): Promise<TickInfo> {
     if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restart.draining };
     this.#ticking = true;
+    this.#unreadable.newTick();
     const d = this.#deps;
     const info: TickInfo = { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: [], restartPending: this.#restart.draining };
     const steps = new TickSteps(d.monotonic);
@@ -1376,7 +1418,7 @@ export class Scheduler {
 
       steps.enter("aws");
       // Spec 022: the identity, the due pull and the forecast, after the resumes and before the standing agents; a failure never stops the tick.
-      if (d.aws) info.aws = await awsTick({ ...d.aws, emitEvent: d.emitEvent }).catch((e) => { info.errors.push(`aws: ${(e as Error).message}`); return { off: (e as Error).message }; });
+      if (d.aws) info.aws = await (async () => { if (d.aws!.config) await this.#readAwsFiles(); return awsTick({ ...d.aws!, emitEvent: d.emitEvent }); })().catch((e) => { info.errors.push(`aws: ${(e as Error).message}`); return { off: (e as Error).message }; });
       // Spec 367 AC-1: the console's deploy decision, once per tick whose fetch succeeded; a deploy it starts is not awaited.
       if (d.aws && d.consoleAutoDeploy && fresh) {
         this.#advanceRestart();
