@@ -232,7 +232,7 @@ sent.
   upgrade while `--max-boards` connections are open 503. Accepting a
   connection creates no board (AC-9 does).
 
-- AC-9. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: after the hello the backend sends a challenge, and the store records the hello only after the board's `auth` verifies. **The hello.** Given an accepted connection, then the backend sends
+- AC-9. Amended by [436-relay-completes-the-closing-handshake](../436-relay-completes-the-closing-handshake/spec.md) AC-1 and AC-2: before the hello too, a board's close is answered, and after a close frame of its own the backend reads a bounded time for the board's before it ends the connection. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: after the hello the backend sends a challenge, and the store records the hello only after the board's `auth` verifies. **The hello.** Given an accepted connection, then the backend sends
   nothing until the board's first binary frame, which must arrive within 10
   seconds and decode with `decode_board_message` to a `hello`. Given it
   does, then the store records the board's firmware version, panel and the
@@ -261,7 +261,7 @@ sent.
   no longer converts (it cannot happen for one AC-17 stored) is logged as an
   error and not sent; the connection stays.
 
-- AC-11. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-17: a push waits for the assets it needs, and by AC-18 there an `asset_result` is accepted after the handshake. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-3: a connected board may also send `widget_logs` and `widget_error`, which are read and never close the connection unless they fail to decode. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: a second `auth` also closes with 1007, and (d) applies to the board's key, not a name. **A connection after its hello.** (a) Given a binary frame that
+- AC-11. Amended by [436-relay-completes-the-closing-handshake](../436-relay-completes-the-closing-handshake/spec.md) AC-1 and AC-2: a board's close is answered, and after a close frame of its own the backend reads a bounded time for the board's before it ends the connection, the board no longer counting as connected meanwhile. Amended by [349-backend-assets](../349-backend-assets/spec.md) AC-17: a push waits for the assets it needs, and by AC-18 there an `asset_result` is accepted after the handshake. Amended by [348-backend-widget-reports](../348-backend-widget-reports/spec.md) AC-3: a connected board may also send `widget_logs` and `widget_error`, which are read and never close the connection unless they fail to decode. Amended by [232-board-identity-and-claiming](../232-board-identity-and-claiming/spec.md) AC-5: a second `auth` also closes with 1007, and (d) applies to the board's key, not a name. **A connection after its hello.** (a) Given a binary frame that
   decodes to a second `hello`, or one that fails as `malformed`,
   `trailing-bytes`, `shape` or `limit`, then the connection is closed with
   status 1007; given `unknown-type`, then the frame is counted, logged at
