@@ -3661,16 +3661,42 @@ describe("spec 439 merge hold in the machine", () => {
     expect(transition(merge(), { type: "rebase_conflict", detail: "x" }).state.mergeHold ?? null).toBeNull();
     expect(transition(merge(), { type: "merge_result", status: "merged" }).state.mergeHold ?? null).toBeNull();
   });
-  it("AC-5: the hold is removed by a head move, a failed check, a changes review, a conflict, a pause, a release and the merge", () => {
+  it("AC-5: the hold is removed by a head move, a scope failure, a failed check, a changes review, a finding, a question, a pause, a release, a conflict and the merge", () => {
     expect(transition(held("verify"), { type: "head_moved", head_sha: "e".repeat(40) }).state.mergeHold).toBeNull();
     expect(transition(held("verify"), { type: "verify_scope_failed", scope: { ok: false, violations: ["outside.ts"] } }).state).toMatchObject({ stage: "fix", mergeHold: null });
     expect(transition(held("review"), { type: "stage_ok", stage: "review", result: changes, security: false }).state.mergeHold).toBeNull();
     expect(transition(held("merge"), { type: "rebase_conflict", detail: "x" }).state.mergeHold).toBeNull();
     expect(transition(held("merge"), { type: "merge_result", status: "merged" }).state.mergeHold).toBeNull();
+    // A failed check, a finding on a normal review, a pause and a release.
+    expect(transition(held("verify", { checkReruns: { head: pr3.head_sha, checks: ["FAIL"] } }), { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: plusH(1) }).state).toMatchObject({ stage: "fix", mergeHold: null });
+    expect(transition(held("review", { sensitive: true }), { type: "stage_ok", stage: "review", result: { ...approve, findings_on_pr: changes.findings_on_pr }, security: true, sensitive: true }).state).toMatchObject({ stage: "fix", mergeHold: null });
+    expect(transition(held("review"), reviewEscalates(qCapability)).state.mergeHold).toBeNull();
+    const qc = transition(held("review"), reviewEscalates(qCapability)).state;
+    expect(transition(qc, { type: "stage_ok", stage: "question-check", result: { verdict: "send", reasoning: "r" } }).state).toMatchObject({ stage: "paused", mergeHold: null });
+    expect(transition(held("review"), { type: "liveness_expired" }).state).toMatchObject({ stage: "released", mergeHold: null });
   });
   it("AC-5: the hold is kept by a pending verify and a wait that resumes review", () => {
     expect(transition(held("verify"), { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] }).state.mergeHold).toEqual({ pr: 3, head: pr3.head_sha, since: SINCE });
     expect(transition(held("review"), { type: "stage_failed", stage: "review", reason: "limit", postpone: true, quota: true } as never).state).toMatchObject({ stage: "waiting", resumeStage: "review", mergeHold: { since: SINCE } });
+  });
+  it("AC-5: the hold is kept by a board wait, the security pass and the approval back to merge", () => {
+    const keptHold = { pr: 3, head: pr3.head_sha, since: SINCE };
+    const wait = { entries: [] } as never;
+    expect(transition(held("verify"), { type: "board", action: "wait", wait, sensitive: false, at: AT }).state).toMatchObject({ stage: "verify", mergeHold: keptHold });
+    const sec = transition(held("review", { sensitive: true, securityPass: false }), { type: "stage_ok", stage: "review", result: approve, security: false });
+    expect(sec.state).toMatchObject({ stage: "review", securityPass: true, mergeHold: keptHold });
+    const back = transition({ ...sec.state }, { type: "stage_ok", stage: "review", result: approve, security: true });
+    expect(back.state).toMatchObject({ stage: "merge", mergeHold: keptHold });
+  });
+  it("AC-3: mergeQueued survives a fix, a new head and a new approval of the same pull request", () => {
+    const q = { pr: 3, at: SINCE };
+    const run = (s: ChainState, ...evs: ChainEvent[]) => evs.reduce((st, e) => transition(st, e).state, s);
+    const failed = run(at("verify", { plan, pr: pr3, mergeQueued: q, checkReruns: { head: pr3.head_sha, checks: ["test"] } }), { type: "checks", status: "failed", log: "test\nboom", sensitive: false, at: AT });
+    expect(failed).toMatchObject({ stage: "fix", mergeQueued: q });
+    const fixed = run(failed, fixOk("c".repeat(40)));
+    expect(fixed.mergeQueued).toEqual(q);
+    const approved2 = run(fixed, { type: "checks", status: "green", sensitive: false, at: AT }, { type: "stage_ok", stage: "review", result: approve, security: false });
+    expect(approved2).toMatchObject({ stage: "merge", mergeQueued: q });
   });
   it("AC-5: mergeQueued is carried by every transition", () => {
     const q = { pr: 3, at: SINCE };

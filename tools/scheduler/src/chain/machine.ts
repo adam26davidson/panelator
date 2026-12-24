@@ -1548,7 +1548,7 @@ export function holdOnPath(state: ChainState): boolean {
   if (!state.pr || h.pr !== state.pr.number || h.head !== state.pr.head_sha) return false;
   return ["verify", "review", "merge"].includes(state.stage) || (state.stage === "waiting" && state.resumeStage === "review");
 }
-function withoutEndedHold(state: ChainState): ChainState {
+export function withoutEndedHold(state: ChainState): ChainState {
   return state.mergeHold && !holdOnPath(state) ? { ...state, mergeHold: null } : state;
 }
 

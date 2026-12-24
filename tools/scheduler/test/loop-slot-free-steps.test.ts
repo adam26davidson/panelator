@@ -484,6 +484,27 @@ describe("the chain that holds the next merge, and a chain that waits at merge (
     expect(w.log.grants).toEqual(["chain:3"]);
   }, 60_000);
 
+  it("AC-6: a ready pipeline-stopping launch comes before the holder's review", async () => {
+    const w = await world(1, { extra: [prRoute], listed: [issue(5, ["validated", "class:product", "stops-pipeline"])] });
+    await readyClaim(w, 1);
+    await withHold(w, 3, "review", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    const stopper = await prClaim(w, 5, { stage: "review" });
+    heads[stopper.pr.number] = stopper.pr.head_sha;
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.log.grants).toEqual(["chain:5"]);
+  }, 60_000);
+
+  it("AC-6: an answered resume comes before the holder's review", async () => {
+    const w = await world(1, { extra: [prRoute], listed: [waiting()] });
+    await readyClaim(w, 1);
+    await withHold(w, 3, "review", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    await writePaused(w.paths, record({ phase: "resuming", answer: "Use the file store.", reply_comment_id: 501 }));
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.log.grants).toEqual(["chain:7"]);
+  }, 60_000);
+
   it("AC-6: without a holder the first claim in listing order starts", async () => {
     const w = await world(1, { extra: [prRoute] });
     await readyClaim(w, 1);

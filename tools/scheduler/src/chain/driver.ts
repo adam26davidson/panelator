@@ -69,7 +69,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
+import { MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition, withoutEndedHold } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
@@ -3302,7 +3302,11 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           await recordHoldEnd(deps, claim.issue, prior, claim.state);
         }
         // Spec 352 AC-4, AC-5: a pushed rebase is a new head; the old one's approvals and refusal clock end before the next step is chosen.
-        else claim.state = keyed(claim.state);
+        else {
+          const prior = claim.state;
+          claim.state = withoutEndedHold(keyed(claim.state));
+          await recordHoldEnd(deps, claim.issue, prior, claim.state);
+        }
         break;
       }
       case "rerun_hil":
