@@ -185,7 +185,7 @@ export interface Units {
   installed: number | null;
 }
 export interface Issue { section: IssueSection; code: IssueCode; count: number }
-export interface IssueV2 { section: IssueSectionV4; code: IssueCode; count: number }
+export interface IssueV2 { section: IssueSectionV2; code: IssueCode; count: number }
 
 export interface CurrentAttempt {
   disposition: Of<typeof DISPOSITIONS>;
