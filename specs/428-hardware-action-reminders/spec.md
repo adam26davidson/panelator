@@ -98,7 +98,8 @@ instant; and the result is the same under two faked system times.
 
 AC-2. **What is read of an action.** `projectRegisterV3(register, record,
 now, rule)` returns what `projectRegister` returns for the same register,
-record and `now`, except that `order.issues` gains the issues named below and each entry of `actions` is
+record and `now`, except that `order.issues` gains the issues named below
+and each entry of `actions` is
 `{ category, owner, state, due, overdue_days, attempt, reminder }` and the
 entries are ordered as below. `category`, `owner` and `state` are handed on
 as before. From the same register entry it reads three more keys and no
@@ -233,8 +234,18 @@ Reminded now: <n>. Scheduled for a later day: <n>. Left to your own timers:
 <n>. Without a due day and never reminded: <n>.` from the counts, line 4
 above when it applies, and `ON_CLOSE`. Each text is at most
 `MAX_REMINDER_TEXT` (4096) characters and holds only the characters of
-`REMINDER_TEXT_PATTERN`. The tests hold the exact text of a plan with one
-entry of each owner and each due state, and of the plan of AC-5.
+`REMINDER_TEXT_PATTERN`. No text is shortened: the bound is above the
+longest text these rules make. The summary lists at most 16 entries, the
+longest line 2 is 144 characters (`engineering-report-review`, the
+manufacturer, 99 days or more, an attempt the register does not name), and
+16 such lines with every other line of the list come to fewer than 3000
+characters. The tests hold the exact text of a plan with one entry of each
+owner and each due state, and of the plan of AC-5; and that the plan of a
+truncated summary of 16 such longest entries with a stale order has texts
+within the bound and is at most `MAX_PLAN_BYTES` bytes. The scheduler's
+test holds that `acceptPlan` accepts an output whose `actions_text` is the
+lead, 16 lines of 144 characters and every other line of the list, written
+out in that test, which imports nothing of the hardware-check package.
 
 AC-8. **Sensitive input.** Given the fictional registers of spec 427 AC-14,
 with its canaries also as every action's `due_on`, `attempt`, `reminder`,
@@ -331,8 +342,9 @@ back, or an older plan arrived late). A failed read changes neither the
 state's marks nor its `actions_sent_day`, sends no reminder of actions and
 clears nothing: a missing source is never read as no work. The step records
 `failing_since` at the first failure of a run of failures. When reads have
-failed for `UNAVAILABLE_AFTER_MS` (3600000) and no notice of it was sent in
-the last `UNAVAILABLE_REPEAT_MS` (86400000), it calls `notify` with
+failed for at least `UNAVAILABLE_AFTER_MS` (3600000) since `failing_since`,
+and either no notice of this run of failures was sent or at least
+`UNAVAILABLE_REPEAT_MS` (86400000) have passed since the last one, it calls `notify` with
 `{ issue: 0, gate: "hardware", label: "reminders-unavailable" }` and the
 text of `UNAVAILABLE_TEXTS` for the reason, records the time, and calls
 `clear` for the label `reminders-on`, so that the notice of a later start
@@ -344,8 +356,9 @@ a notice of it had been sent, the step clears that label and sends the
 notice of AC-14. A stale order (spec 427 AC-11) is not a failed read: the
 due days are the maintainer's own and are reminded as written, with line 6
 of AC-7. The tests hold: 59 minutes of failures send nothing and one more
-minute sends one notice; 25 hours of failures send two (the first notice at one hour, the second at 25); marks held before a
-failure and found again after it send no new reminder that day; a plan dated
+minute sends one notice; 24 hours 59 minutes of failures send one and 25
+hours send two (the first notice at one hour, the second 24 hours after
+it); marks held before a failure and found again after it send no new reminder that day; a plan dated
 the day before the state's sends no reminder and, after an hour, the notice
 with the `clock` text; and a missing register on a host that never had one
 sends nothing for a week.
@@ -567,7 +580,12 @@ guides:
   temporary `repoDir`. They pass no child starter, so they build no step and
   no test built on them changes; a loop test in hardware-reminders.test.ts
   holds that the harness's configuration with the block gets no step and no
-  notification after an hour of fake time.
+  notification after an hour of fake time. The other tests that load
+  agents/scheduler.yaml (among them bin.test.ts for the credential command,
+  metrics.test.ts and credentialed-runs.test.ts) run a command that starts
+  no loop, and the tests that start the loop of
+  tools/scheduler/bin/scheduler.ts write a configuration of their own with
+  no block; none needs a change.
 - tools/hardware-check/test/order-register.test.ts and
   tools/hardware-check/test/evidence-summary-v2.test.ts pin spec 427 AC-8
   and AC-13 through `projectRegister`, `summarizeV2` and `readSummaryV2`,
@@ -637,7 +655,11 @@ guides:
   recording notification sink, a faked child and fictional registers in
   temporary directories that they remove; the only real files read are
   hardware/status.yaml, through the command's test, which asserts no value
-  of it, and agents/scheduler.yaml, through the configuration's test.
+  of it, and agents/scheduler.yaml, through the configuration's test and
+  through the helpers and tests that already load it (section 4). Loading
+  the block turns `~/` into a path and opens nothing; no test passes the
+  real child starter, so no test starts the reader on the documented
+  directory.
 - The test files of spec 425 and spec 427 pass unchanged; the review checks
   that the pull request's list of changed files holds none of them.
 - The types are checked by `pnpm -F @panelator/hardware-check typecheck` and
