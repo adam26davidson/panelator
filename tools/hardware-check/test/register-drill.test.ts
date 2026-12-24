@@ -150,7 +150,7 @@ describe("AC-16 the restore drill", () => {
     const { src } = tree();
     const inner = join(src, `sub-${safe(CAN[0]!)}`);
     const msgs = new Set<string>();
-    for (const [a, b] of [[src, src], [src, inner], [inner, src], [src, `${src}/`], [src, join(src, "x", "..")]]) {
+    for (const [a, b] of [[src, src], [src, inner], [inner, src], [src, `${src}/`], [src, join(src, "x", "..")], [src, join(src, "..restored")], [join(src, "..restored"), src]]) {
       const r = run(["--register", a!, "--restored", b!]);
       expect(r.code).toBe(2);
       expect(r.out).toBe("");

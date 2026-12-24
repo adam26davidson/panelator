@@ -72,7 +72,7 @@ describe("AC-15 the summary command", () => {
   });
   it("returns 2 for a directory inside the repository, also one that does not exist", () => {
     const root = repositoryRoot();
-    for (const dir of [root, join(root, "tools"), join(root, "no-such-dir-for-this-test"), join(root, "a", "..", "b"), `${root}/tools/../hardware`]) {
+    for (const dir of [root, join(root, "tools"), join(root, "no-such-dir-for-this-test"), join(root, "a", "..", "b"), join(root, "..private"), join(root, "tools", "..x"), `${root}/tools/../hardware`]) {
       const r = run(["--register", dir]);
       expect(r.code).toBe(2);
       expect(r.out).toBe("");

@@ -5,7 +5,7 @@
 //
 //   node tools/hardware-check/src/register-summary.ts --register <dir>
 import { realpathSync } from "node:fs";
-import { dirname, relative, resolve, isAbsolute } from "node:path";
+import { dirname, relative, resolve, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { summarizeV2 } from "./evidence-summary.ts";
 import { loadRegister, projectRegister } from "./order-register.ts";
@@ -30,7 +30,7 @@ export function repositoryRoot(): string {
 export function isInside(dir: string, root: string): boolean {
   const within = (a: string, b: string) => {
     const r = relative(b, a);
-    return r === "" || (!r.startsWith("..") && !isAbsolute(r));
+    return r === "" || (r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r));
   };
   const realOrSelf = (p: string): string => {
     try {
