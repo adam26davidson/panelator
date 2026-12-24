@@ -309,6 +309,33 @@ Two releases of the same major version, such as two 18.x patch releases, can for
 
 It runs clang-format over every `.c`, `.h`, `.cpp` and `.hpp` (outside `build/`, `third_party/` and `managed_components/`), checks the generators of `test/host/CMakeLists.txt` (every generated file is carried by at most one target, or by one custom target that every other target naming it depends on, so that a parallel build runs each generator once; spec 287), builds `test/host/` with `-Wall -Wextra -Werror` and the address and undefined-behaviour sanitizers, runs clang-tidy over the portable components and their tests, and runs `ctest` (Unity, vendored under `test/host/third_party/unity/`). Logic goes in components that include no ESP-IDF header (`components/panelator_core/`), where this covers it; `main/` stays thin glue.
 
+### Shared relay fixture coverage (spec 410)
+
+`scripts/gen_fixture_tables.py` dispatches CBOR entries by `(schema, message_type)`, never by
+filename prefix or a fallback codec. The generated index's `message_type` is the exact wire
+tag: derived from accepted messages' serialized `type`, explicitly supplied by rejected
+fixture definitions even when invalid bytes cannot be decoded. Non-relay entries omit it.
+Missing, empty or non-string relay classification is an error; accepted metadata is checked
+against its JSON twin's `type` before any type-specific fields, even for unsupported types.
+
+The positive mapping covers backend `config_push`; `challenge`, `claim_code`, `claimed` and
+`factory_reset`; `time`; `asset_begin`, `asset_chunk` and `asset_drop`; and board `hello`, `auth`
+and `asset_result`. Every accepted and rejected backend CBOR entry of a supported type gets
+one decoder row with its original expected error, and every accepted board CBOR entry of a
+supported type gets one encoder row. Reordered entries are included. Rejected board entries
+are not encoder inputs. Existing truncation, mutation, unknown-type and sanitizer tests remain.
+
+Unmapped schema/type pairs get no row, accepted or rejected. The generator reports each
+excluded CBOR filename, direction and tag on stderr in deterministic filename order, outside
+the generated C; this currently includes widget reports and the deliberate unknown `telemetry`
+fixture. Unsupported codecs cannot be expected to reproduce Rust's shape or limit errors.
+Rust still checks every entry and the original expectations, without consulting this mapping.
+
+A backend child adds its Rust variant and fixtures and regenerates the index without editing
+firmware. A firmware child implementing a codec adds its mapping, table handler and tests at
+the same time. Adding fixtures of a supported type needs no generator edit. Fixture payload
+bytes, wire schemas and runtime unknown-type behaviour are unchanged by this classification.
+
 ## What the board prints
 
 Once per boot, before any status line:
@@ -384,7 +411,7 @@ The board runs the screen the backend sends it, and keeps running it with no bac
 - **The partition table** is `partitions.csv` (above). `storage` is mounted by `components/storage` at `/storage` in the main task before the render task starts (formatted and mounted once more when it does not mount); the line is `panelator storage state=<mounted|formatted> total=<bytes> used=<bytes>`, or `state=failed`. A failed storage never restarts the board: it runs as with no stored screen and stores nothing.
 - **The store** (`pc_store.c`, portable) keeps the last applied screen as `screen.cbor`: the config push message, unchanged. A save writes `screen.tmp`, flushes, closes and renames it over `screen.cbor`, so a failure at any step leaves the old file; a leftover `screen.tmp` is removed by the next load or save. A file over 65536 bytes is invalid and left. Nothing else is written under `/storage` yet (`firmware-assets` adds files beside it).
 - **The hello** is the first frame of every connection: `{"type", "firmware_version", "panel": {"width", "height"}}` by `pc_msg_encode_hello`, `firmware_version` being `0.0.0-dev+g<sha>` (the commit of the boot banner cut to 40 characters, until `firmware-release-workflow-and-signing`) and the panel the panel configuration's total width and height. A hello that cannot be sent closes the connection, which is retried as before.
-- **The decoder** (`pc_cbor_msg.c`, portable, hand-written) reads a config push into a fixed `pc_screen_t` (at most 16 placements, as spec 227 has the wire hold, and `limit` for more; texts are pointers into the message) or returns a kind of spec 210 AC-6: `malformed`, `trailing-bytes`, `unknown-type`, `shape` or `limit`. It is tested against every fixture of `schemas/product/fixtures/` (`scripts/gen_fixture_tables.py` writes the tables at host-build time) and under the sanitizers with every truncation, every single-byte change and 100,000 random inputs.
+- **The decoder** (`pc_cbor_msg.c`, portable, hand-written) reads a config push into a fixed `pc_screen_t` (at most 16 placements, as spec 227 has the wire hold, and `limit` for more; texts are pointers into the message) or returns a kind of spec 210 AC-6: `malformed`, `trailing-bytes`, `unknown-type`, `shape` or `limit`. It is tested against every applicable fixture of its supported message types in `schemas/product/fixtures/` (`scripts/gen_fixture_tables.py` writes the tables at host-build time) and under the sanitizers with every truncation, every single-byte change and 100,000 random inputs.
 - **What the board refuses** is counted in `push_refused` and printed as `panelator screen source=push state=refused reason=<malformed|trailing-bytes|shape|limit|panel|placements|pattern>`: a decode error, a screen laid out for another panel (the board neither clips nor scales), more than 16 placements (what the widget host runs), or any push with `PANELATOR_CONTENT=pattern`. A refusal never closes the connection, restarts the board or stops the picture: the backend sends the applied screen again after every hello. Frames that are no config push (a family this firmware does not know, and the relay stub's filler, a CBOR byte string) are counted in `rx_unknown` and printed nowhere.
 - **Apply, then store.** The relay task hands the message to the render task through a one-place mailbox; the render task takes it between frames, destroys the running scene, creates the scene of the screen with the live scene's budgets and prints the placement lines (`scene=screen`). The relay task then saves the message and prints `panelator screen source=push state=applied placements=<n> bytes=<n> sha256=<hex> stored=<0|1>`; the screen runs either way. The same message again (same SHA-256) changes nothing (`state=unchanged`), and saves it when the running screen was not stored. When the scene cannot be created the line is `state=failed reason=memory` and the screen that ran before (from its kept bytes), else the live scene, runs again. After the content loop has started the render task opens no file.
 - **Boot.** After the conformance run and before the content loop the board loads the store, decodes and checks it as a push and shows its scene first: `panelator screen source=boot state=<applied|none|refused>`. It needs no WiFi, no relay and no network configuration: a board with a stored screen renders it for as long as it is powered (the offline rule). With no file, an invalid one or `storage state=failed` it draws the live scene.

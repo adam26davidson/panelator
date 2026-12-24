@@ -138,6 +138,9 @@ pub fn files() -> Vec<File> {
             let mut entry = serde_json::Map::new();
             entry.insert("file".into(), f.file.clone().into());
             entry.insert("schema".into(), f.schema.into());
+            if let Some(message_type) = &f.message_type {
+                entry.insert("message_type".into(), message_type.clone().into());
+            }
             match &f.expect {
                 Expect::Accept { value, encoding } => {
                     entry.insert("expect".into(), "accept".into());

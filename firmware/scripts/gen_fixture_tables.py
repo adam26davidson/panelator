@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Turns the fixture index of schemas/product/fixtures/ into C tables for the host tests (spec 224 AC-4).
 
-Every .cbor file the index lists for a relay message schema becomes a row (its bytes, whether it is accepted, the error
-kind the index names); the value of an accepted one is read from the .json twin the index names. Nothing is copied by
-hand: the tables are written when the host tests are built.
+Every applicable .cbor fixture of a supported (schema, message_type) pair becomes a row, with the original error
+kind for backend rejections. Accepted values come from the named .json twin. Unsupported types are reported, not
+sent to a different codec. The tables are written when the host tests are built (spec 410).
 """
 import argparse
 import base64
@@ -42,23 +42,51 @@ def b64url_bytes(text, length):
     return data
 
 
-# Fixtures of the messages spec 232 added (auth, challenge, claim_code, claimed, factory_reset).
-RELAY_AUTH_PREFIXES = ("auth", "challenge", "claim-code", "claimed", "factory-reset")
-# Fixtures of the backend's `time` message (spec 233); read by the board's decoder (spec 247 AC-2).
-TIME_PREFIX = "time-"
-# The board's reports (spec 348 AC-2): the firmware has no encoder for them yet, and every other accepted board message
-# but `auth` is read as a hello. firmware-widget-storage-logs-and-overruns removes this exception.
-REPORT_PREFIXES = ("widget-logs", "widget-error")
+# Positive codec coverage, extended by the firmware child that adds a codec and its table tests.
+# Backend children add fixtures without synchronising a filename exclusion list (spec 410 AC-2).
+HANDLERS = {
+    (BACKEND, "config_push"): "pushes",
+    (BACKEND, "challenge"): "backends",
+    (BACKEND, "claim_code"): "backends",
+    (BACKEND, "claimed"): "backends",
+    (BACKEND, "factory_reset"): "backends",
+    (BACKEND, "time"): "times",
+    (BACKEND, "asset_begin"): "assets",
+    (BACKEND, "asset_chunk"): "assets",
+    (BACKEND, "asset_drop"): "assets",
+    (BOARD, "hello"): "hellos",
+    (BOARD, "auth"): "auths",
+    (BOARD, "asset_result"): "asset_results",
+}
+
+
+class FixtureError(ValueError):
+    """Invalid classification, never an unsupported-codec exclusion."""
+
+
+def message_type(entry):
+    tag = entry.get("message_type")
+    if not isinstance(tag, str) or not tag:
+        raise FixtureError("%s: message_type must be a nonempty string" % entry["file"])
+    return tag
+
+
+def accepted_value(directory, entry):
+    """Read and check the twin before any type-specific access, even for an unsupported type."""
+    with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
+        value = json.load(f)
+    if not isinstance(value, dict) or value.get("type") != message_type(entry):
+        raise FixtureError("%s: message_type mismatch with value %s type" % (entry["file"], entry["value"]))
+    return value
 
 
 def rows(fixtures):
-    """The relay-message rows of an index, each with its twin value read: (entry, bytes, value or None)."""
+    """All relay CBOR candidates in filename order, with required classification validated."""
     result = []
     for entry in sorted(fixtures["entries"], key=lambda e: e["file"]):
         if entry["schema"] not in (BACKEND, BOARD) or not entry["file"].endswith(".cbor"):
             continue
-        if entry["schema"] == BOARD and entry["file"].startswith(REPORT_PREFIXES):
-            continue
+        message_type(entry)
         result.append(entry)
     return result
 
@@ -190,20 +218,22 @@ def generate(directory, vectors=None, tz_vectors=None):
     assets = []
     asset_results = []
     for entry in rows({"entries": index["fixtures"]}):
+        accept = entry["expect"] == "accept"
+        value = accepted_value(directory, entry) if accept else {}
+        handler = HANDLERS.get((entry["schema"], entry["message_type"]))
+        if handler is None:
+            print("gen_fixture_tables: excluded %s (%s, message_type=%s)" % (
+                entry["file"], entry["schema"].removesuffix(".schema.json"), entry["message_type"]), file=sys.stderr)
+            continue
+        if entry["schema"] == BOARD and not accept:
+            continue  # a rejected board message is not for the encoders
         with open(os.path.join(directory, entry["file"]), "rb") as f:
             data = f.read()
         ident = entry["file"][: -len(".cbor")].replace("-", "_")
-        accept = entry["expect"] == "accept"
-        if entry["schema"] == BOARD and not accept:
-            continue  # a rejected board message is not for the encoders
         lines.append("static const uint8_t bytes_%s[] = %s;" % (ident, c_bytes(data)))
         error = entry.get("error", "")
-        if entry["file"].startswith("asset-"):
-            value = {}
-            if accept:
-                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
-                    value = json.load(f)
-            if entry["schema"] == BOARD:
+        if handler in ("assets", "asset_results"):
+            if handler == "asset_results":
                 asset_results.append('{%s,bytes_%s,sizeof(bytes_%s),%s,%s}' % (
                     c_text(entry["file"]), ident, ident, c_text(value["name"]), c_text(value["result"])))
                 continue
@@ -219,21 +249,17 @@ def generate(directory, vectors=None, tz_vectors=None):
                 value.get("bytes", 0), c_bytes(b64url_bytes(value["sha256"], 32) if "sha256" in value else bytes(32)),
                 value.get("offset", 0), ident, len(data), ident, len(names)))
             continue
-        if entry["file"].startswith(TIME_PREFIX):
+        if handler == "times":
             unix_ms, zone, rule = 0, "", ""
             if accept:
-                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
-                    value = json.load(f)
                 unix_ms, zone, rule = value["unix_ms"], value["timezone"], value["rule"]
             times.append(
                 '{"%s",bytes_%s,sizeof(bytes_%s),%d,"%s",%dULL,%s,%s}'
                 % (entry["file"], ident, ident, 1 if accept else 0, error, unix_ms, c_text(zone), c_text(rule))
             )
             continue
-        if entry["file"].startswith(RELAY_AUTH_PREFIXES):
-            if entry["schema"] == BOARD:
-                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
-                    value = json.load(f)
+        if handler in ("auths", "backends"):
+            if handler == "auths":
                 auths.append(
                     '{"%s",bytes_%s,sizeof(bytes_%s),%s,%s}'
                     % (
@@ -247,8 +273,6 @@ def generate(directory, vectors=None, tz_vectors=None):
                 continue
             kind, nonce, code, name = "", [0] * 32, "", ""
             if accept:
-                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
-                    value = json.load(f)
                 kind = value["type"]
                 if kind == "challenge":
                     nonce = list(b64url_bytes(value["nonce"], 32))
@@ -259,13 +283,11 @@ def generate(directory, vectors=None, tz_vectors=None):
                 % (entry["file"], ident, ident, 1 if accept else 0, error, kind, c_bytes(nonce), c_text(code), c_text(name))
             )
             continue
-        if entry["schema"] == BACKEND:
+        if handler == "pushes":
             placements = ""
             panel = (0, 0)
             count = 0
             if accept:
-                with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
-                    value = json.load(f)
                 screen = value["screen"]
                 panel = (screen["panel"]["width"], screen["panel"]["height"])
                 count = len(screen["placements"])
@@ -303,9 +325,7 @@ def generate(directory, vectors=None, tz_vectors=None):
                     ("placements_" + ident) if accept else "NULL",
                 )
             )
-        elif accept:
-            with open(os.path.join(directory, entry["value"]), encoding="utf-8") as f:
-                value = json.load(f)
+        elif handler == "hellos":
             inventory = value.get("assets", [])
             lines.append("static const pc_asset_inventory_entry_t inventory_%s[] = {%s};" % (
                 ident, ",".join("{%s,%d}" % (c_text(a["name"]), a["bytes"]) for a in inventory) or "{0}"))
@@ -355,7 +375,7 @@ def main():
     args = parser.parse_args()
     try:
         text = generate(args.fixtures, args.vectors, args.tz_vectors)
-    except CaseError as e:
+    except (CaseError, FixtureError) as e:
         print("gen_fixture_tables: %s" % e, file=sys.stderr)
         return 1
     with open(args.out, "w", encoding="utf-8") as f:

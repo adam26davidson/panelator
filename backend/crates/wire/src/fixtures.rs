@@ -61,6 +61,9 @@ pub struct Fixture {
     pub file: String,
     /// The file name of its schema under `schemas/product/`.
     pub schema: &'static str,
+    /// Exact relay wire tag; rejected fixtures supply their intended tag explicitly.
+    /// Non-relay fixtures have no message classification.
+    pub message_type: Option<String>,
     /// What a receiver does with it.
     pub expect: Expect,
     /// Its bytes.
@@ -68,9 +71,22 @@ pub struct Fixture {
 }
 
 fn accept_json(file: &str, schema: &'static str, bytes: Vec<u8>) -> Fixture {
+    let message_type = if matches!(schema, BACKEND_MESSAGE_SCHEMA | BOARD_MESSAGE_SCHEMA) {
+        let value: Value = serde_json::from_slice(&bytes).expect("an accepted JSON fixture");
+        Some(
+            value["type"]
+                .as_str()
+                .filter(|tag| !tag.is_empty())
+                .expect("an accepted relay fixture has a wire type")
+                .to_owned(),
+        )
+    } else {
+        None
+    };
     Fixture {
         file: file.into(),
         schema,
+        message_type,
         expect: Expect::Accept {
             value: None,
             encoding: None,
@@ -84,23 +100,45 @@ fn reject(file: &str, schema: &'static str, kind: &'static str, bytes: Vec<u8>) 
         file: file.into(),
         schema,
         expect: Expect::Reject(kind),
+        message_type: None,
         bytes,
+    }
+}
+
+/// Classify invalid bytes at their definition, without trying to decode them.
+fn reject_message(
+    file: &str,
+    schema: &'static str,
+    message_type: &str,
+    kind: &'static str,
+    bytes: Vec<u8>,
+) -> Fixture {
+    assert!(matches!(
+        schema,
+        BACKEND_MESSAGE_SCHEMA | BOARD_MESSAGE_SCHEMA
+    ));
+    assert!(!message_type.is_empty());
+    Fixture {
+        message_type: Some(message_type.into()),
+        ..reject(file, schema, kind, bytes)
     }
 }
 
 /// A `.cbor` fixture and its `.json` twin, both accepted.
 fn message_pair(stem: &str, schema: &'static str, json: Vec<u8>, cbor: Vec<u8>) -> [Fixture; 2] {
+    let twin = accept_json(&format!("{stem}.json"), schema, json);
     [
         Fixture {
             file: format!("{stem}.cbor"),
             schema,
+            message_type: twin.message_type.clone(),
             expect: Expect::Accept {
                 value: Some(format!("{stem}.json")),
                 encoding: Some(format!("{stem}.cbor")),
             },
             bytes: cbor,
         },
-        accept_json(&format!("{stem}.json"), schema, json),
+        twin,
     ]
 }
 
@@ -290,12 +328,8 @@ fn member<'a>(value: &'a mut Cbor, name: &str) -> &'a mut Cbor {
         .1
 }
 
-/// Every fixture, in the order of their file names.
-///
-/// # Panics
-/// Never: the fixtures are fixed values of the right shape.
-#[must_use]
-pub fn all() -> Vec<Fixture> {
+/// Screen configs, their pushes and push-specific malformed encodings.
+fn screen_fixtures() -> Vec<Fixture> {
     let mut out = Vec::new();
     for (stem, screen) in screen_configs() {
         out.push(accept_json(
@@ -316,6 +350,7 @@ pub fn all() -> Vec<Fixture> {
             out.push(Fixture {
                 file: format!("{stem}-reordered.cbor"),
                 schema: BACKEND_MESSAGE_SCHEMA,
+                message_type: out.last().expect("the accepted twin").message_type.clone(),
                 expect: Expect::Accept {
                     value: Some(format!("{stem}.json")),
                     encoding: Some(format!("{stem}.cbor")),
@@ -325,15 +360,17 @@ pub fn all() -> Vec<Fixture> {
             let canonical = encode(&message);
             let mut trailing = canonical.clone();
             trailing.push(0x00);
-            out.push(reject(
+            out.push(reject_message(
                 "config-push-trailing-byte.cbor",
                 BACKEND_MESSAGE_SCHEMA,
+                "config_push",
                 "trailing-bytes",
                 trailing,
             ));
-            out.push(reject(
+            out.push(reject_message(
                 "config-push-truncated.cbor",
                 BACKEND_MESSAGE_SCHEMA,
+                "config_push",
                 "malformed",
                 canonical[..canonical.len() - 5].to_vec(),
             ));
@@ -343,14 +380,25 @@ pub fn all() -> Vec<Fixture> {
                 panic!("placements")
             };
             set_member(&mut placements[0], "x", Some(Cbor::Text("0".into())));
-            out.push(reject(
+            out.push(reject_message(
                 "config-push-text-x.cbor",
                 BACKEND_MESSAGE_SCHEMA,
+                "config_push",
                 "shape",
                 cbor_bytes(&text_x),
             ));
         }
     }
+    out
+}
+
+/// Every fixture, in the order of their file names.
+///
+/// # Panics
+/// Never: the fixtures are fixed values of the right shape.
+#[must_use]
+pub fn all() -> Vec<Fixture> {
+    let mut out = screen_fixtures();
     for (stem, manifest) in manifests() {
         out.push(accept_json(
             &format!("{stem}.json"),
@@ -367,9 +415,10 @@ pub fn all() -> Vec<Fixture> {
     ));
     let mut no_panel = cbor_value(&hello);
     set_member(&mut no_panel, "panel", None);
-    out.push(reject(
+    out.push(reject_message(
         "hello-without-panel.cbor",
         BOARD_MESSAGE_SCHEMA,
+        "hello",
         "shape",
         cbor_bytes(&no_panel),
     ));
@@ -377,15 +426,17 @@ pub fn all() -> Vec<Fixture> {
         (Cbor::Text("type".into()), Cbor::Text("telemetry".into())),
         (Cbor::Text("uptime_s".into()), Cbor::Integer(3600.into())),
     ]);
-    out.push(reject(
+    out.push(reject_message(
         "telemetry.cbor",
         BOARD_MESSAGE_SCHEMA,
+        "telemetry",
         "unknown-type",
         cbor_bytes(&telemetry),
     ));
-    out.push(reject(
+    out.push(reject_message(
         "config-push-17-placements.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "config_push",
         "limit",
         encode(&push(seventeen())),
     ));
@@ -465,9 +516,10 @@ fn identity_fixtures() -> Vec<Fixture> {
         public_key: FIXTURE_PUBLIC_KEY[..86].into(),
         ..auth.clone()
     });
-    out.push(reject(
+    out.push(reject_message(
         "auth-short-public-key.cbor",
         BOARD_MESSAGE_SCHEMA,
+        "auth",
         "limit",
         encode(&short_key),
     ));
@@ -479,23 +531,26 @@ fn identity_fixtures() -> Vec<Fixture> {
         signature: loose,
         ..auth
     });
-    out.push(reject(
+    out.push(reject_message(
         "auth-non-canonical-signature.cbor",
         BOARD_MESSAGE_SCHEMA,
+        "auth",
         "limit",
         encode(&loose),
     ));
     let long = time_message("", "Europe/Berlin", &"A".repeat(65)).1;
-    out.push(reject(
+    out.push(reject_message(
         "time-rule-too-long.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "time",
         "limit",
         encode(&long),
     ));
     let spaced = time_message("", "Europe/Berlin", "CET -1").1;
-    out.push(reject(
+    out.push(reject_message(
         "time-rule-space.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "time",
         "limit",
         encode(&spaced),
     ));
@@ -505,15 +560,17 @@ fn identity_fixtures() -> Vec<Fixture> {
         "unix_ms",
         Some(Cbor::Text("1798761600000".into())),
     );
-    out.push(reject(
+    out.push(reject_message(
         "time-unix-ms-text.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "time",
         "shape",
         cbor_bytes(&text_ms),
     ));
-    out.push(reject(
+    out.push(reject_message(
         "claim-code-lower-case.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "claim_code",
         "limit",
         encode(&BackendMessage::ClaimCode(ClaimCode {
             code: "7k2m-9qxd".into(),
@@ -642,18 +699,23 @@ fn report_fixtures() -> Vec<Fixture> {
             encode(&message),
         ));
     }
-    let limit = |file: &str, bytes: Vec<u8>| reject(file, BOARD_MESSAGE_SCHEMA, "limit", bytes);
+    let limit = |file: &str, tag: &str, bytes: Vec<u8>| {
+        reject_message(file, BOARD_MESSAGE_SCHEMA, tag, "limit", bytes)
+    };
     let one = line("weather", LogLevel::Info, "tick");
     out.push(limit(
         "widget-logs-no-lines.cbor",
+        "widget_logs",
         encode(&logs(Vec::new())),
     ));
     out.push(limit(
         "widget-logs-17-lines.cbor",
+        "widget_logs",
         encode(&logs(vec![one.clone(); 17])),
     ));
     out.push(limit(
         "widget-logs-long-text.cbor",
+        "widget_logs",
         encode(&logs(vec![line(
             "weather",
             LogLevel::Info,
@@ -666,19 +728,25 @@ fn report_fixtures() -> Vec<Fixture> {
         panic!("lines")
     };
     set_member(&mut lines[0], "level", text("fatal"));
-    out.push(limit("widget-logs-unknown-level.cbor", cbor_bytes(&level)));
+    out.push(limit(
+        "widget-logs-unknown-level.cbor",
+        "widget_logs",
+        cbor_bytes(&level),
+    ));
     let error = widget_error("weather", WidgetErrorKind::Trap, "");
     let mut unknown = cbor_value(&error);
     set_member(&mut unknown, "error", text("crashed"));
     out.push(limit(
         "widget-error-unknown-error.cbor",
+        "widget_error",
         cbor_bytes(&unknown),
     ));
     let mut no_screen = cbor_value(&error);
     set_member(&mut no_screen, "screen", None);
-    out.push(reject(
+    out.push(reject_message(
         "widget-error-without-screen.cbor",
         BOARD_MESSAGE_SCHEMA,
+        "widget_error",
         "shape",
         cbor_bytes(&no_screen),
     ));
@@ -1058,23 +1126,26 @@ fn asset_fixtures() -> Vec<Fixture> {
         bytes: begin.bytes + 1,
         ..begin
     });
-    out.push(reject(
+    out.push(reject_message(
         "asset-begin-bytes-not-the-product.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "asset_begin",
         "limit",
         encode(&bad_begin),
     ));
     let mut text_data = cbor_value(&chunk);
     set_member(&mut text_data, "data", Some(Cbor::Text("AAEC".into())));
-    out.push(reject(
+    out.push(reject_message(
         "asset-chunk-data-text.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "asset_chunk",
         "shape",
         cbor_bytes(&text_data),
     ));
-    out.push(reject(
+    out.push(reject_message(
         "asset-drop-empty.cbor",
         BACKEND_MESSAGE_SCHEMA,
+        "asset_drop",
         "limit",
         encode(&BackendMessage::AssetDrop(AssetDrop { names: Vec::new() })),
     ));
@@ -1088,9 +1159,10 @@ fn asset_fixtures() -> Vec<Fixture> {
             bytes: 12288,
         },
     ]);
-    out.push(reject(
+    out.push(reject_message(
         "hello-assets-name-twice.cbor",
         BOARD_MESSAGE_SCHEMA,
+        "hello",
         "limit",
         encode(&twice),
     ));

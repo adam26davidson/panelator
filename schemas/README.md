@@ -17,3 +17,22 @@ pnpm -F @panelator/schema-types generate
 which writes `product/` again and then `web/src/shared/api/wire.gen.ts`. `backend/check.sh` (the crate's
 test `committed`) fails when a file of `product/` differs from what Rust emits, and `pnpm test` fails
 when the generated TypeScript differs from what the schemas generate.
+
+## Product fixture index metadata (spec 410)
+
+Every relay entry in `product/fixtures/index.json` (JSON or CBOR, accepted or rejected,
+canonical or reordered) carries `message_type`, the exact nonempty wire tag such as
+`config_push` or `asset_chunk`. Accepted tags come from the Rust message's serialized `type`
+and agree with the value twin and canonical encoding entry. Invalid relay definitions supply
+an explicit intended tag even if the payload is truncated or lacks `type`; the deliberate
+unknown board fixture is classified as `telemetry`. Non-relay entries omit this field, even
+when their API value has a `type`. It changes no payload bytes or wire schemas.
+
+Rust round-trip tests continue to check every entry against its original expectation, and
+schema-types tests validate metadata and accepted relationships without a tag allowlist.
+Firmware tests cover applicable fixtures of supported `(schema, message_type)` pairs only:
+all accepted and rejected backend fixtures, accepted board encoder fixtures, including
+reordered encodings. Unsupported types in either direction produce a deterministic stderr
+exclusion report rather than another codec's rows or rewritten rejection errors. Backend
+children add fixtures and regenerate without firmware exclusions; firmware children extend
+the positive mapping, table handlers and tests when they implement a codec.

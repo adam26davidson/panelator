@@ -97,6 +97,171 @@ fn cbor_decode(schema: &str, bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>), &'stati
     }
 }
 
+/// Metadata classifies even malformed relay fixtures without decoding them (spec 410 AC-1).
+#[test]
+fn emitted_index_classifies_every_relay_fixture() {
+    let files = panelator_wire::emit::files();
+    let index = files
+        .iter()
+        .find(|f| f.path == "fixtures/index.json")
+        .expect("index");
+    let index: Value = serde_json::from_slice(&index.bytes).expect("index JSON");
+    for entry in index["fixtures"].as_array().expect("fixtures") {
+        let file = entry["file"].as_str().expect("file");
+        let relay = matches!(
+            entry["schema"].as_str(),
+            Some("backend-message.schema.json" | "board-message.schema.json")
+        );
+        if relay {
+            assert!(
+                entry["message_type"]
+                    .as_str()
+                    .is_some_and(|tag| !tag.is_empty()),
+                "{file}: message_type must be a nonempty string"
+            );
+        } else {
+            assert!(
+                entry.get("message_type").is_none(),
+                "{file}: non-relay message_type"
+            );
+        }
+    }
+}
+
+/// Metadata validation is independent of which codecs the firmware currently supports.
+fn validate_metadata(entries: &[Value]) -> Result<(), String> {
+    for entry in entries {
+        let file = entry["file"].as_str().expect("file");
+        let relay = matches!(
+            entry["schema"].as_str(),
+            Some("backend-message.schema.json" | "board-message.schema.json")
+        );
+        if !relay {
+            if entry.get("message_type").is_some() {
+                return Err(format!("{file}: message_type on non-relay entry"));
+            }
+            continue;
+        }
+        let tag = entry["message_type"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("{file}: message_type must be a nonempty string"))?;
+        if entry["expect"] != "accept" {
+            continue;
+        }
+        let extension = Path::new(file).extension().and_then(|ext| ext.to_str());
+        let value_file = if extension == Some("json") {
+            file
+        } else {
+            entry["value"]
+                .as_str()
+                .ok_or_else(|| format!("{file}: missing value"))?
+        };
+        let value: Value = serde_json::from_slice(&read(value_file)).expect("accepted JSON");
+        if value["type"].as_str() != Some(tag) {
+            return Err(format!(
+                "{file}: message_type mismatch with {value_file} type"
+            ));
+        }
+        if extension == Some("cbor") {
+            for field in ["value", "encoding"] {
+                let name = entry[field]
+                    .as_str()
+                    .ok_or_else(|| format!("{file}: missing {field}"))?;
+                let related = entries
+                    .iter()
+                    .find(|e| e["file"] == name)
+                    .ok_or_else(|| format!("{file}: missing {field} entry {name}"))?;
+                if related["message_type"].as_str() != Some(tag) {
+                    return Err(format!(
+                        "{file}: message_type mismatch with {field} entry {name}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn index_metadata_matches_definitions_values_and_relationships() {
+    let index: Value = serde_json::from_slice(&read("index.json")).expect("index");
+    let entries = index["fixtures"].as_array().expect("fixtures");
+    validate_metadata(entries).expect("valid metadata");
+    let definitions = panelator_wire::fixtures::all();
+    assert_eq!(definitions.len(), entries.len());
+    for entry in entries {
+        let file = entry["file"].as_str().expect("file");
+        let definition = definitions
+            .iter()
+            .find(|f| f.file == file)
+            .expect("definition");
+        assert_eq!(
+            entry["message_type"].as_str(),
+            definition.message_type.as_deref(),
+            "{file}"
+        );
+    }
+    for (file, tag) in [
+        ("telemetry.cbor", "telemetry"),
+        ("config-push-truncated.cbor", "config_push"),
+        ("config-push-text-x.cbor", "config_push"),
+        ("auth-short-public-key.cbor", "auth"),
+        ("time-unix-ms-text.cbor", "time"),
+        ("widget-error-without-screen.cbor", "widget_error"),
+        ("asset-chunk-data-text.cbor", "asset_chunk"),
+        ("hello-without-panel.cbor", "hello"),
+    ] {
+        let entry = entries.iter().find(|e| e["file"] == file).expect("fixture");
+        assert_eq!(entry["message_type"], tag, "{file}");
+    }
+}
+
+#[test]
+fn metadata_validation_rejects_bad_tags_and_relationships() {
+    let index: Value = serde_json::from_slice(&read("index.json")).expect("index");
+    let entries = index["fixtures"].as_array().expect("fixtures");
+    for bad in [
+        None,
+        Some(Value::Null),
+        Some(Value::Bool(true)),
+        Some(Value::String(String::new())),
+    ] {
+        let mut changed = entries.clone();
+        let entry = changed
+            .iter_mut()
+            .find(|e| e["file"] == "config-push-truncated.cbor")
+            .expect("fixture");
+        let object = entry.as_object_mut().expect("entry");
+        object.remove("message_type");
+        if let Some(value) = bad {
+            object.insert("message_type".into(), value);
+        }
+        let error = validate_metadata(&changed).expect_err("invalid metadata");
+        assert!(
+            error.contains("config-push-truncated.cbor") && error.contains("message_type"),
+            "{error}"
+        );
+    }
+    for file in [
+        "config-push-three-placements-reordered.cbor",
+        "config-push-three-placements.json",
+        "config-push-three-placements.cbor",
+    ] {
+        let mut changed = entries.clone();
+        let entry = changed
+            .iter_mut()
+            .find(|e| e["file"] == file)
+            .expect("fixture");
+        entry["message_type"] = "unfamiliar".into();
+        let error = validate_metadata(&changed).expect_err("mismatch");
+        assert!(
+            error.contains("message_type") && error.contains("mismatch"),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn round_trip() {
     let index: Value = serde_json::from_slice(&read("index.json")).expect("the index");
@@ -114,6 +279,11 @@ fn round_trip() {
                     result.unwrap_or_else(|kind| panic!("{file}: refused, {kind}"));
                 let value = entry["value"].as_str().expect("value");
                 let encoding = entry["encoding"].as_str().expect("encoding");
+                let decoded: Value = serde_json::from_slice(&json).expect("decoded JSON");
+                assert_eq!(
+                    entry["message_type"], decoded["type"],
+                    "{file}: decoded message_type"
+                );
                 assert_eq!(json, read(value), "{file} decodes to the value of {value}");
                 assert_eq!(
                     encoded,

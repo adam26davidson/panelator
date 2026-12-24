@@ -36,6 +36,25 @@ which runs the emitter and then writes `web/src/shared/api/wire.gen.ts` from the
 differs from what Rust emits, and `tools/schema-types/test/schema-types.test.ts` (run by `pnpm test`)
 fails when the TypeScript differs from what the schemas generate or a fixture does not validate.
 
+## Relay fixture classification (spec 410)
+
+Every index entry for `backend-message.schema.json` or `board-message.schema.json` has a
+nonempty `message_type`: the exact wire tag, not a filename stem. Accepted JSON, canonical CBOR
+and reordered CBOR entries share the tag derived from the serialized message's `type`.
+Rejected relay definitions use `reject_message` with an explicit intended tag, even for malformed
+bytes or messages without `type`; the deliberate unknown board fixture names `telemetry`.
+Non-relay entries omit the field, including API bodies with their own `type` member. The field
+is index metadata only, not part of a payload or schema.
+
+A backend child adds its variants and fixtures here and regenerates; it needs no firmware
+filename carve-out. Rust's round-trip tests still check **every** index entry and its original
+expectation. Firmware's table generator uses a positive `(schema, message_type)` mapping for
+codecs it implements, reporting unsupported CBOR entries on stderr in filename order without
+making them decoder failures. A later firmware child adds the mapping, handler and tests with
+its codec. New fixtures for an already supported type need no generator edit. Metadata tests
+check the definitions, accepted values, twins and canonical encoding relationships independently
+of firmware coverage.
+
 ## Tests
 
 - `tests/round_trip.rs`: every entry of the fixture index decodes, re-encodes and is refused as the index
