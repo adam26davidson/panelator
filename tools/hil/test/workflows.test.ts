@@ -373,8 +373,12 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), text);
     };
-    /** Runs the step with the base holding `base` and the head applying `change`; returns the output file and status. */
-    function decide(base: string[], change: (dir: string) => void, event = "pull_request", baseSha?: string) {
+    /**
+     * Runs the step with the base holding `base` and the head applying `change`; returns the output file, status,
+     * the step's untrimmed standard output, and the lines of the test's own `git diff --no-renames --name-only`
+     * (read untrimmed, final newline removed). `pathDir`, when given, is put first on PATH.
+     */
+    function decide(base: string[], change: (dir: string) => void, event = "pull_request", baseSha?: string, pathDir?: string) {
       const origin = mkdtempSync(join(tmpdir(), "ci-origin-"));
       const work = mkdtempSync(join(tmpdir(), "ci-work-"));
       git(origin, "init", "-q");
@@ -394,10 +398,18 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
       writeFileSync(out, "");
       const r = spawnSync("bash", ["-e", "-c", run], {
         cwd: work,
-        env: { ...process.env, GITHUB_EVENT_NAME: event, BASE_SHA: baseSha ?? sha, GITHUB_OUTPUT: out },
+        env: {
+          ...process.env,
+          ...(pathDir === undefined ? {} : { PATH: `${pathDir}:${process.env.PATH}` }),
+          GITHUB_EVENT_NAME: event,
+          BASE_SHA: baseSha ?? sha,
+          GITHUB_OUTPUT: out,
+        },
         encoding: "utf8",
       });
-      return { status: r.status, output: readFileSync(out, "utf8").trim() };
+      const d = spawnSync("git", ["diff", "--no-renames", "--name-only", sha, "HEAD"], { cwd: work, encoding: "utf8" });
+      const diffLines = d.stdout.replace(/\n$/, "").split("\n");
+      return { status: r.status, output: readFileSync(out, "utf8").trim(), stdout: r.stdout, diffLines };
     }
     const edit = (...files: string[]) => (dir: string) => {
       for (const f of files) put(dir, f, "changed\n");
@@ -423,8 +435,9 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
       "AGENTS.md", "README.md", "package.json", ".github/workflows/ci.yml", "docs/charter.md", "docs/widget-abi.md",
       "docs/designs/x.mdx", "specs/001-x/design/a.png", "specs/001-x/design/a.stories.mdx", "specs/001-x/design/a.stories.tsx",
       "tools/scheduler/test/design-tree.test.ts", "specs/001-x/é.md",
+      "::warning::x", "::error::x", "##[warning]x", "  ::warning::x",
     ];
-    it("is false when a file outside the set changes, alone or beside documentation", () => {
+    it("is false when a file outside the set changes, alone or beside documentation (spec 417 AC-3 a)", () => {
       for (const f of other) {
         expect(decide([], edit(f)).output, f).toBe("docs_only=false");
         expect(decide(docsBase, edit(f, "specs/001-x/spec.md")).output, `beside ${f}`).toBe("docs_only=false");
@@ -446,6 +459,42 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
       expect(r.status).not.toBe(0);
       expect(r.output).toBe("");
     });
+
+    it("prints the paths between a stop and a resume line (spec 417 AC-3 b)", () => {
+      const printed = (stdout: string, diffLines: string[], decision: string) => {
+        const lines = stdout.replace(/\n$/, "").split("\n");
+        const token = lines[1].replace(/^::stop-commands::/, "");
+        expect(token).toMatch(/^[0-9a-f]{32}$/);
+        expect(lines).toEqual(["changed paths:", `::stop-commands::${token}`, ...diffLines, `::${token}::`, `documentation only: ${decision}`]);
+        return token;
+      };
+      const first = decide([], edit("::warning::x", "::error::x", "##[warning]x", "  ::warning::x", "specs/001-x/spec.md"));
+      expect(first.output).toBe("docs_only=false");
+      const t1 = printed(first.stdout, first.diffLines, "false");
+      const second = decide([], edit("specs/001-x/::warning::x.md", "specs/001-x/##[warning]x.md"));
+      expect(second.output).toBe("docs_only=true");
+      const t2 = printed(second.stdout, second.diffLines, "true");
+      expect(t1).not.toBe(t2);
+    }, 120_000);
+
+    it("prints one line for a push (spec 417 AC-3 c)", () => {
+      expect(decide(docsBase, edit("specs/001-x/spec.md"), "push").stdout).toBe("not a pull request: the whole suite runs\n");
+    }, 120_000);
+
+    it("fails with no output when openssl fails or gives no token (spec 417 AC-3 d)", () => {
+      const dir = mkdtempSync(join(tmpdir(), "ci-openssl-"));
+      try {
+        for (const script of ["exit 1", "echo\nexit 0"]) {
+          writeFileSync(join(dir, "openssl"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+          const r = decide([], edit("::warning::x"), "pull_request", undefined, dir);
+          expect(r.status, script).not.toBe(0);
+          expect(r.output, script).toBe("");
+          expect(r.stdout, script).not.toContain("::warning::x");
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }, 120_000);
   });
 
   describe("the suite's parts (spec 244 AC-3, AC-4)", () => {
