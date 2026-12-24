@@ -122,7 +122,7 @@ restart a due standing agent is granted first.
   paused issue, then P is not resumed and its record is kept; it is resumed
   on the first tick after the running chain ends, before any claim on disk,
   standing agent or shortlisted issue.
-- AC-4. **Standing agents are not starved by claims.** Given `slots: 1`,
+- AC-4. Amended by [439-updated-chain-holds-next-merge](../439-updated-chain-holds-next-merge/spec.md) AC-6: when a claim holds the next merge and may start, it is started before the first claim in listing order. **Standing agents are not starved by claims.** Given `slots: 1`,
   three claims on disk that may start (held 3), the turn `chain`, and a due
   standing agent S, when a tick runs, then S runs and no claim is started.
   Given S's run ends and a tick runs, then the first claim in listing order
