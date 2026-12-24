@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Holds hardware/ (licence, README, pin mapping, moved files) and the root README's licence statement in place (spec 119) and the root README's predecessor record (spec 142). Also holds the hardware evidence summary of spec 425 (a bounded, versioned summary of the public hardware record and host observations, with its freshness rules), and the private order register of spec 427: its reader and projection (src/order-register.ts, version 2 of the summary) and two read-only commands, register-summary and register-drill.",
+  "description": "Holds hardware/ (licence, README, pin mapping, moved files) and the root README's licence statement in place (spec 119) and the root README's predecessor record (spec 142). Also holds the hardware evidence summary of spec 425 (a bounded, versioned summary of the public hardware record and host observations, with its freshness rules), and the private order register of spec 427: its reader and projection (src/order-register.ts, version 2 of the summary) and two read-only commands, register-summary and register-drill; and the reminder plan of spec 428 (src/reminder-plan.ts, version 3 of the summary) with its read-only command, action-reminders.",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
