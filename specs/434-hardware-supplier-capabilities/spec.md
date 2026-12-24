@@ -187,7 +187,8 @@ as an export of the current attempt: `bom-upload` as the `selected_bom`,
   `export-incomplete`; none carries `omission` or `substitution`; `selected`,
   in the first case, and `assembled`, in the second, are `null`;
 - the members of `EXPORT_TABLE_COLUMNS` that no column of the entry maps to
-  are `LCSC Part #` and `Assembled` for `bom-upload`, and `LCSC Part #`,
+  are `LCSC Part #`, `Assembled`, `Rotation` and `Rotation basis` for
+  `bom-upload`, and `LCSC Part #`,
   `Assembled` and `Rotation basis` for `placement-upload`.
 
 A third fixture registers, as the `selected_bom`, bytes that begin as a ZIP
