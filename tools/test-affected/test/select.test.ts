@@ -37,6 +37,7 @@ const run = (paths: string[], extra: Partial<SelectInput> = {}) =>
     packages,
     schedulerTestFiles,
     agentsTestFiles: ["tools/hil/test/workflows.test.ts"],
+    namedPaths: [],
     ...extra,
   });
 const ruleOf = (path: string, extra: Partial<SelectInput> = {}) => run([path], extra).reasons[0]?.rule;
@@ -101,7 +102,7 @@ describe("selectTests rules (AC-3)", () => {
 });
 
 function baseInput(): SelectInput {
-  return { changed: [], docsFiles: DOCS_FILES, related: [], e2eNames: E2E_NAMES, packages, schedulerTestFiles, agentsTestFiles: [] };
+  return { changed: [], docsFiles: DOCS_FILES, related: [], e2eNames: E2E_NAMES, packages, schedulerTestFiles, agentsTestFiles: [], namedPaths: [] };
 }
 
 describe("selectTests modes", () => {
@@ -169,5 +170,57 @@ describe("selectTests projects (spec 278 AC-5, AC-6)", () => {
   it("the modes docs and full give no projects", () => {
     expect(run(["specs/263-x/spec.md"]).projects).toEqual([]);
     expect(run(["README.md"]).projects).toEqual([]);
+  });
+});
+
+describe("selectTests named paths (spec 433 AC-7)", () => {
+  const SRC = "tools/schema-types/src/generate.ts";
+  const names = (file: string, ...paths: string[]) => ({ file, paths });
+  it("1: a test file of the same package that names the path", () => {
+    const r = run([SRC], { namedPaths: [names("tools/schema-types/test/s2.test.ts", SRC)] });
+    expect(r.mode).toBe("affected");
+    expect(r.files).toEqual(["tools/schema-types/test/s2.test.ts"]);
+    expect(r.named).toEqual([{ path: SRC, file: "tools/schema-types/test/s2.test.ts" }]);
+    expect(r.checks).toEqual([
+      { pkg: "@panelator/schema-types", script: "typecheck" },
+      { pkg: "@panelator/schema-types", script: "lint" },
+    ]);
+  });
+  it("2: a test file of another package", () => {
+    const r = run([SRC], { namedPaths: [names("tools/hil/test/workflows.test.ts", SRC)] });
+    expect(r.files).toEqual(["tools/hil/test/workflows.test.ts"]);
+  });
+  it("3: a file in vitest's list is listed once and has no named pair", () => {
+    const f = "tools/schema-types/test/s1.test.ts";
+    const r = run([SRC], { related: [f], namedPaths: [names(f, SRC)] });
+    expect(r.files).toEqual([f]);
+    expect(r.named).toEqual([]);
+  });
+  it("4: an unchanged e2e chain file is left out", () => {
+    const r = run([SRC], { namedPaths: [names("tools/scheduler/test/e2e-1.test.ts", SRC)] });
+    expect(r.files).not.toContain("tools/scheduler/test/e2e-1.test.ts");
+    expect(r.named).toEqual([]);
+  });
+  it("5: an unchanged named path, and a deleted file's path, add nothing", () => {
+    const deleted = "tools/schema-types/src/old.ts";
+    const r = selectTests({
+      ...baseInput(),
+      changed: [{ path: SRC, exists: true }, { path: deleted, exists: false }],
+      namedPaths: [names("tools/hil/test/workflows.test.ts", "tools/x/src/other.ts", deleted)],
+    });
+    expect(r.files).not.toContain("tools/hil/test/workflows.test.ts");
+    expect(r.named).toEqual([]);
+  });
+  it("6: a shared path beside it gives full and no named pair", () => {
+    const r = run([SRC, "README.md"], { namedPaths: [names("tools/hil/test/workflows.test.ts", SRC)] });
+    expect(r.mode).toBe("full");
+    expect(r.files).toEqual([]);
+    expect(r.named).toEqual([]);
+  });
+  it("7: a related list that is an error gives full with the reason", () => {
+    const r = run([SRC], { related: new Error("boom"), namedPaths: [names("tools/hil/test/workflows.test.ts", SRC)] });
+    expect(r.mode).toBe("full");
+    expect(r.fallback).toContain("boom");
+    expect(r.named).toEqual([]);
   });
 });
