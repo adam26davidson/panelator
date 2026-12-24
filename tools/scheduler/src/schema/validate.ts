@@ -30,3 +30,32 @@ export function validate(name: SchemaName, data: unknown, fragment?: string): Va
   const errors = (fn.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message ?? ""}${Object.keys(e.params ?? {}).length ? " " + JSON.stringify(e.params) : ""}`.trim());
   return { ok: false, errors };
 }
+
+/**
+ * Spec 423: removes from `data` (in place) every property that the registered schema `name` does not name, in each object
+ * the schema closes with `additionalProperties: false`, and returns what was removed as paths (`/board/free_stack`; the
+ * index of an array entry is left out), each once, sorted by code unit. `validate` itself stays closed.
+ */
+export function dropUnnamed(name: SchemaName, data: unknown): string[] {
+  const root = ajv.getSchema(`${name}.json`)?.schema;
+  if (!root) throw new Error(`unknown schema: ${name}`);
+  const dropped = new Set<string>();
+  const walk = (schema: any, value: unknown, path: string): void => {
+    if (!schema || typeof schema !== "object") return;
+    if (Array.isArray(value)) {
+      if (schema.items && typeof schema.items === "object") for (const v of value) walk(schema.items, v, path);
+      return;
+    }
+    if (value === null || typeof value !== "object" || !schema.properties) return;
+    const obj = value as Record<string, unknown>;
+    for (const key of Object.keys(obj)) {
+      if (!Object.hasOwn(schema.properties, key)) {
+        if (schema.additionalProperties === false) { delete obj[key]; dropped.add(`${path}/${key}`); }
+        continue;
+      }
+      walk(schema.properties[key], obj[key], `${path}/${key}`);
+    }
+  };
+  walk(root, data, "");
+  return [...dropped].sort();
+}
