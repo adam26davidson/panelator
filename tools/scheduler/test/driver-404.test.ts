@@ -30,7 +30,8 @@ describe("driver: an implementation PR's failed check is compared with main (spe
     pairRef = w.pair;
     const logs: Record<string, unknown>[] = [];
     w.deps.log = (rec) => { logs.push(rec); };
-    const claim: Claim = { ...w.claim, state: { ...w.claim.state, stage: "verify", track, pr: { number: 9, head_sha: PR_HEAD } } as ChainState };
+    // Spec 424 AC-4: the issue track's one re-run of the head is already spent: these cases are of the verify that follows it.
+    const claim: Claim = { ...w.claim, state: { ...w.claim.state, stage: "verify", track, pr: { number: 9, head_sha: PR_HEAD }, checkReruns: { head: PR_HEAD, checks: ["test"] } } as ChainState };
     const r = await step(w.deps, claim);
     return { ...w, r, logs, mainReads: mainRequests };
   };

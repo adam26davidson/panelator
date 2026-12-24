@@ -4,7 +4,8 @@ import { recordChecks } from "../events/ci.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { boardHeld, readBoard } from "./board.ts";
-import { failedTests, failureLines, latestRun, parseHil, readHilReads, takeResult } from "./hil.ts";
+import { workflowRunId } from "../standing/events.ts";
+import { failedTestNames, failedTests, failureLines, latestRun, parseHil, readHilReads, takeResult } from "./hil.ts";
 import { isFirmwarePr } from "./paths.ts";
 
 /** What stops a firmware PR's chain from verifying at all (AC-3, AC-5). */
@@ -21,8 +22,8 @@ export type HilRerun = { run_id: number; check_run_id: number };
 export type HilVerdict =
   | { hil: "pass" }
   /** `rerun`: set while a result needs a re-run that GitHub has not accepted (spec 361 AC-2). */
-  | { hil: "pending"; rerun?: HilRerun; cause?: "rig" | "stale" | "judged" }
-  | { hil: "failed"; id: number; log: string; /** Spec 405 AC-4: names of the failed tests. */ tests: string | null };
+  | { hil: "pending"; rerun?: HilRerun; cause?: "rig" | "stale" | "judged"; /** Spec 424 AC-4: why a judged invalid result cannot be re-run (no producing run in its `details_url`). */ rerunError?: string }
+  | { hil: "failed"; id: number; log: string; /** Spec 405 AC-4: names of the failed tests. */ tests: string | null; /** Spec 424 AC-1: the same names as a list. */ testNames?: string[] };
 
 export interface GateInput {
   cfg: FirmwareConfig;
@@ -38,6 +39,8 @@ export interface GateInput {
   rigReruns?: number;
   /** Spec 405 AC-1: the chain's `hilJudged`, the check run it last counted as failed. */
   judged?: number | null;
+  /** Spec 424 AC-4: the issue track also re-runs a judged result whose output does not parse. */
+  track?: "issue" | "spec" | "design";
 }
 
 function headHas(worktree: string, sha: string, path: string): boolean {
@@ -94,14 +97,20 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
   if (done.conclusion === "success" && outcome === "pass") return { hil: "pass" };
   // Spec 405 AC-1, AC-2: a valid result the chain already acted on is not counted again; its workflow run is re-run once.
   if (read.parsed.ok && done.id === i.judged) return rerun(read.parsed.result.run_id, "judged");
+  // Spec 424 AC-4: on the issue track an invalid result the chain already acted on is re-run from its check's `details_url`, never from its output.
+  if (!read.parsed.ok && i.track === "issue" && done.id === i.judged) {
+    const run_id = workflowRunId(done.details_url ?? null);
+    if (run_id === null) return { hil: "pending", rerunError: `the invalid result of check run ${done.id} names no workflow run (no details_url)` };
+    return rerun(run_id, "judged");
+  }
   if (outcome === "rig" && read.parsed.ok) {
     // Spec 276 AC-8: the rig's link spoiled the run. It is re-run up to the bound of such results on the head; past it the check counts as failed.
     const bound = i.rigReruns ?? 3;
     const spoiled = (await readHilReads(i.paths)).filter((e) => e.sha === sha && e.outcome === "rig").length;
     if (spoiled <= bound) return rerun(read.parsed.result.run_id, "rig");
-    return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}`, tests: failedTests(read.parsed) };
+    return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}`, tests: failedTests(read.parsed), testNames: failedTestNames(read.parsed) };
   }
-  return { hil: "failed", id: done.id, log: failureLines(read.parsed), tests: failedTests(read.parsed) };
+  return { hil: "failed", id: done.id, log: failureLines(read.parsed), tests: failedTests(read.parsed), testNames: failedTestNames(read.parsed) };
 }
 
 /**

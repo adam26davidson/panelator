@@ -74,6 +74,8 @@ export interface WorkflowRun {
   run_attempt: number;
   run_started_at: string;
   updated_at: string;
+  /** Spec 424 AC-1: how a completed run ended; absent in a run built without it. */
+  conclusion?: string | null;
 }
 
 export interface Release {

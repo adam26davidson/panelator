@@ -11,6 +11,7 @@ import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
+import { readMainHil } from "../firmware/main-hil.ts";
 import { boardTick, firmwareHold, releaseTick } from "../firmware/tick.ts";
 import type { FirmwareTick } from "../firmware/promote.ts";
 import {backlogWake,backlogWakePossible,eventsWake,initializeAgents,readAgentState,runningUnits,type OnUnreadable} from '../standing/state.ts';
@@ -127,7 +128,7 @@ export const BLOCK_PATHS_MAX_S = 86400;
 /** Spec 229 AC-2: what ends a block, in words; one function beside the test of the condition (`#blockHolds`). */
 export function blockEndsWhen(c: BlockCondition): string {
   switch (c.kind) {
-    case "main_green": return `required check ${c.check} is neither failed nor pending on main's head`;
+    case "main_green": return c.tests ? `main moves, or main's latest HIL run passes ${c.check} or fails none of ${c.tests.join(", ")}` : `required check ${c.check} is neither failed nor pending on main's head`;
     case "paths": return c.source === "gate"
       ? "main changes a file equal to or under one of the paths"
       : `main changes a file equal to or under one of the paths, or ${BLOCK_PATHS_MAX_S / 3600} hours of scheduler running time pass`;
@@ -1025,6 +1026,19 @@ export class Scheduler {
     // Spec 404 AC-7: the chain of an issue that carries the stops-pipeline label is the work that clears main, so it is released.
     if (rec.state.track === "issue" && open && this.#priority.isLabelled(rec.issue)) return { holds: true, rec, by: "stops_pipeline" };
     const now = d.now();
+    // Spec 424 AC-6: a HIL block ends when main moved since the block, or main's latest applicable HIL result no longer fails a shared test.
+    if (c.tests && d.cfg.firmware) {
+      if (head !== c.main_sha) return { holds: true, rec };
+      if (rec.last_check != null && now.getTime() - Date.parse(rec.last_check) < BLOCK_RECHECK_S * 1000) return { holds: false, rec };
+      const next = { ...rec, last_check: now.toISOString(), checked_sha: head };
+      try {
+        const mh = await readMainHil(d.gh, d.cfg.firmware);
+        return { holds: !!mh && (mh.passed || (mh.tests.length > 0 && !mh.tests.some((t) => c.tests!.includes(t)))), rec: next };
+      } catch (e) {
+        d.serviceLog.write({ kind: "main-hil-unknown", issue: rec.issue, error: (e as Error).message });
+        return { holds: false, rec: next };
+      }
+    }
     // Spec 126 AC-3: a head not yet read is read at once; the same head is paced by what the last read found there.
     const interval = rec.check_pending ? BLOCK_PENDING_RECHECK_S : BLOCK_RECHECK_S;
     const due = rec.last_check == null || head !== rec.checked_sha || now.getTime() - Date.parse(rec.last_check) >= interval * 1000;

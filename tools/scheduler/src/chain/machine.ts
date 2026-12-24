@@ -330,7 +330,7 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
   // The PR is closed: its fix input, conflict and rescue flag go with it, and so do a decide-mode input, an ADR requirement on its
   // run and the answer it was applying (T-minor 3); an answer not yet recorded on main stays in `pendingAnswer` (T4).
   const dropPr: Partial<ChainState> = {
-    pr: null, pendingFixInput: null, conflictPending: false, conflictRounds: 0, conflictRound: false, rescueRun: false, rescueOn: null, rescueFirstRun: false, decideInput: null, decidedQuestion: null, recordAnswer: false, securityPass: false,
+    pr: null, pendingFixInput: null, conflictPending: false, conflictRounds: 0, conflictRound: false, rescueRun: false, rescueOn: null, rescueFirstRun: false, decideInput: null, decidedQuestion: null, recordAnswer: false, securityPass: false, checkFixes: null, checkReruns: null,
     answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null, recordIds: [], recordKind: null, specChange: null,
     // Spec 284 AC-2: the re-plan and the spec revision discard the issue PR's work by design, so the dropped work on issue-<n> goes.
     droppedWork: s.droppedWork.filter((d) => d.branch !== `issue-${s.issue}`),
@@ -794,7 +794,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       const carriedRequest = !boardRuns && pr && state.pr?.number === pr.number && state.boardRequest?.head === pr.head_sha ? state.boardRequest : null;
       const done = {
         ...unholdIfBound(settle(state, event.stage)), pr, fixes, conflictRounds, conflictPending: false, conflictRound: false,
-        checkRerun: headUnchanged ? state.checkRerun : null, mainRetest: headUnchanged ? state.mainRetest : null, unchangedWithoutVerdict: unverdicted,
+        checkRerun: headUnchanged ? state.checkRerun : null, checkFixes: event.stage === "fix" ? state.checkFixes ?? null : null, mainRetest: headUnchanged ? state.mainRetest : null, unchangedWithoutVerdict: unverdicted,
         boardRequest: boardRuns && pr ? { head: pr.head_sha, runs: boardRuns } : carriedRequest, boardWait: keptWait, boardEvidenceRun: false,
         boardWaits: event.stage === "implement" && state.pr?.number !== pr?.number ? 0 : state.boardWaits ?? 0,
         ...(owed?.planned ? { specChange: null } : {}),
@@ -1143,6 +1143,40 @@ function draftCleared(state: ChainState): Step {
   return { state: s, actions: [{ type: "verify" }] };
 }
 
+/** Spec 424 AC-5: one more fix charged to `check` (for HIL, a failed test in common); another failure starts its own count. */
+function attributeFix(prev: ChainState["checkFixes"], check: string, tests: string[] | null, fresh: boolean): NonNullable<ChainState["checkFixes"]> {
+  const same = !fresh && prev && prev.check === check && (tests === null || (prev.tests ?? []).some((t) => tests.includes(t)));
+  return { check, tests, fixes: same ? prev!.fixes + 1 : 1 };
+}
+
+/** Spec 424 AC-5: a block on main returns the fixes charged to the same failure (not below 0), never the rescue. */
+function refundFixes(s: ChainState, check: string, tests: string[] | null): ChainState {
+  const cf = s.checkFixes;
+  if (s.track !== "issue" || !cf || cf.check !== check) return s;
+  if (tests !== null && !(cf.tests ?? []).some((t) => tests.includes(t))) return s;
+  return note({ ...s, fixes: Math.max(0, s.fixes - cf.fixes), checkFixes: null }, `block: returned ${cf.fixes} fixes`);
+}
+
+/** Spec 424 AC-2, AC-3: the block of a counted HIL failure that main's latest run shares; the comment, the retest of main's run and the finding are its own. */
+function blockOnHil(failed: ChainState, name: string, mh: NonNullable<Extract<ChainEvent, { type: "checks" }>["mainHil"]>, common: string[]): Step {
+  const tests = common.join(", ");
+  const line = `check ${name} also fails ${tests} on origin/main's last run ${mh.run_id} (${mh.sha}); blocked until main's run passes them or main moves`;
+  const noted = refundFixes(note(failed, line), name, common);
+  const finding: Finding = {
+    what: `HIL check ${name} fails ${tests} on origin/main's last run and on an implementation PR`, where: `origin/main ${mh.sha}, workflow run ${mh.run_id}`,
+    evidence: lastCheckFailure(failed).entry || line, noticed_how: `verify of PR #${failed.pr?.number ?? "?"} on the issue track`, stops_pipeline: true,
+  };
+  const step = block(noted, { kind: "main_green", check: name, main_sha: mh.mainSha ?? mh.sha, run_sha: mh.sha, tests: common, main_run: mh.run_id }, undefined, finding);
+  const comment = `The HIL check ${name} fails ${tests} on this PR and on origin/main's last run (workflow run ${mh.run_id}), so the chain spends no fix on it. The PR stays open on its branch; the chain waits for main's run to pass them or main to move, then rebases the PR and verifies again. The failure has been filed as a finding.`;
+  const actions: Action[] = [];
+  for (const a of step.actions) {
+    if (a.type === "comment") actions.push({ type: "comment", text: comment });
+    else if (a.type === "block") actions.push({ type: "retest_main", check: name, sha: mh.sha, run_id: mh.run_id }, a);
+    else actions.push(a);
+  }
+  return { state: step.state, actions };
+}
+
 function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
   const checked = { ...state, sensitive: event.sensitive };
   if (event.firmwareBehind) {
@@ -1186,13 +1220,41 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
     if (event.hilRun !== undefined) moved.hilJudged = event.hilRun;
     const log = event.log ?? "(no log excerpt)";
     const name = log.split("\n")[0];
-    const failed = note(moved, checkFailureEntry(log));
+    let failed = note(moved, checkFailureEntry(log));
     // Spec 404 AC-2: on every track. Spec 060 AC-2: failed on main too, so the PR cannot clear it. Spec 126 AC-1: at MAX_BLOCKS the chain does not block
     // again; the re-run and the fix below run, so every path still ends.
     const main = event.main?.failed.includes(name) ? event.main : null;
     const atBound = (state.blocked?.blocks ?? 0) >= MAX_BLOCKS;
+    const hilFailed = event.hilRun !== undefined;
+    if (state.track === "issue") {
+      // Spec 424 AC-5: a completed result that shows the attributed check passed, or (HIL) fails only other tests, ends the attribution.
+      const cf = state.checkFixes;
+      if (cf) {
+        // A passed check clears either kind: a HIL attribution too, when the HIL check passed on a head whose required check failed.
+        const cleared = (event.passed ?? []).includes(cf.check)
+          || (cf.tests !== null && hilFailed && name === cf.check && (event.hilTests ?? []).length > 0 && !(event.hilTests ?? []).some((t) => cf.tests!.includes(t)));
+        if (cleared) failed = { ...failed, checkFixes: null };
+      }
+      // Spec 424 AC-4: one re-run per failed check per head before any fix or block on main, whatever main shows.
+      const rerunHead = state.pr?.head_sha ?? null;
+      const rerunDone = rerunHead !== null && state.checkReruns?.head === rerunHead ? state.checkReruns.checks : [];
+      if (rerunHead !== null && !rerunDone.includes(name)) {
+        const asked: Action[] = !hilFailed && event.failedId !== undefined ? [{ type: "rerun_check", id: event.failedId }] : [];
+        return {
+          state: note({ ...failed, checkReruns: { head: rerunHead, checks: [...rerunDone, name] } }, `check ${name} failed; re-run requested once`),
+          actions: [...asked, { type: "wait", seconds: PENDING_WAIT_S }],
+        };
+      }
+      // AC-2: the HIL check blocks only when main's latest result fails a test the PR fails too.
+      const mh = event.mainHil;
+      const common = hilFailed && mh && !mh.passed ? (event.hilTests ?? []).filter((t) => mh.tests.includes(t)) : [];
+      if (mh && common.length > 0) {
+        if (!atBound) return blockOnHil(failed, name, mh, common);
+        failed = note(failed, `check ${name} also fails on origin/main ${mh.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`);
+      }
+    }
     if (main && !atBound) {
-      return block(note(failed, `check ${name} also fails on origin/main ${main.sha}; blocked until main is green on it`), { kind: "main_green", check: name, main_sha: main.sha });
+      return block(refundFixes(note(failed, `check ${name} also fails on origin/main ${main.sha}; blocked until main is green on it`), name, null), { kind: "main_green", check: name, main_sha: main.sha });
     }
     // Spec 398 AC-3, AC-4: main's result for this check is old or on its way; main is re-tested or waited for before the PR's re-run.
     const mm = event.main;
@@ -1218,11 +1280,16 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       };
     }
     const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
-    return toFix(request ? { ...bounded, boardRequest: null } : bounded, `A required check failed:\n${log}${requestText}`);
+    const fixed = toFix(request ? { ...bounded, boardRequest: null } : bounded, `A required check failed:\n${log}${requestText}`);
+    if (state.track !== "issue" || !fixed.actions.some((a) => a.type === "run_stage" && a.stage === "fix")) return fixed;
+    // Spec 424 AC-5: this fix is charged to the failed check (a rescue that began now starts the count again in its own budget).
+    const tests = hilFailed ? event.hilTests ?? [] : null;
+    const fresh = fixed.state.rescueFirstRun && !state.rescueFirstRun;
+    return { state: { ...fixed.state, checkFixes: attributeFix(failed.checkFixes, name, tests, fresh) }, actions: fixed.actions };
   }
   // Spec 352 AC-1: after a refused merge, approvals of this head that cover it are not asked for again.
-  if (moved.refusal && approvalsCover(moved)) return { state: { ...moved, stage: "merge" }, actions: [{ type: "merge" }] };
-  return run(moved, "review", reviewProfile(moved));
+  if (moved.refusal && approvalsCover(moved)) return { state: { ...moved, checkFixes: null, stage: "merge" }, actions: [{ type: "merge" }] };
+  return run({ ...moved, checkFixes: null }, "review", reviewProfile(moved));
 }
 
 /** Spec 406 AC-2 to AC-8: the step the driver took on a board request or wait, in the state's terms. */

@@ -33,6 +33,10 @@ describe("end to end: an implementation PR whose check also fails on main waits 
     const { w, state } = await world();
     w.setChecks(() => FAILED);
     await w.tick();
+    // Spec 424 AC-4: the first failure of the head is re-run and waited for; the second, still red on main, blocks.
+    expect(blockedRecord(w)).toBeNull();
+    expect(w.rerunFailedJobs).toHaveLength(1);
+    await w.tick();
     expect(w.adapter.ran).toEqual(["plan", "implement"]);
     expect(await listClaims(w.paths)).toEqual([]);
     expect(blockedRecord(w)).toMatchObject({ issue: 7, condition: { kind: "main_green", check: "test" } });
@@ -55,10 +59,10 @@ describe("end to end: an implementation PR whose check also fails on main waits 
     const main = mainSha(w);
     w.setChecks((sha) => (sha === state.bad ? FAILED : sha === main ? FAILED : GREEN));
     await w.tick();
-    // A read of main's head happens at pickup (before the PR exists); the verify that follows must make none.
-    const afterVerify = w.checkRequests.slice(w.checkRequests.indexOf(state.bad));
-    expect(afterVerify).toContain(state.bad);
-    expect(afterVerify).not.toContain(main);
+    await w.tick();
+    // The watcher reads main's head at each tick's start; the verify itself makes no comparison, and says why.
+    expect(w.checkRequests).toContain(state.bad);
+    expect(w.logs.filter((r) => r.kind === "main-comparison-skipped").length + serviceRecords(w).filter((r) => r.kind === "main-comparison-skipped").length).toBeGreaterThanOrEqual(2);
     expect(blockedRecord(w)).toBeNull();
     expect(w.adapter.ran.slice(0, 3)).toEqual(["plan", "implement", "fix"]);
     expect(w.adapter.ran.filter((s) => s === "fix")).toHaveLength(1);
@@ -68,6 +72,7 @@ describe("end to end: an implementation PR whose check also fails on main waits 
   it("(c) blocked, then labelled with main still red: released by stops_pipeline, and a failing head takes a fix", async () => {
     const { w, state } = await world();
     w.setChecks(() => FAILED);
+    await w.tick();
     await w.tick();
     expect(blockedRecord(w)).not.toBeNull();
     w.labels.add("stops-pipeline");
@@ -80,14 +85,15 @@ describe("end to end: an implementation PR whose check also fails on main waits 
     expect(state.bad).toHaveLength(40);
   }, 120_000);
 
-  it("(d) main green, not labelled: one fix with the log excerpt and no re-run of the PR's jobs", async () => {
+  it("(d) main green, not labelled: one fix with the log excerpt and exactly the one re-run of the PR's jobs before it (spec 424 AC-4)", async () => {
     const { w, state } = await world();
     w.setChecks((sha) => (sha === state.bad ? FAILED : GREEN));
+    await w.tick();
     await w.tick();
     expect(w.adapter.ran.filter((s) => s === "fix")).toHaveLength(1);
     const input = w.adapter.runs.find((r) => r.stage === "fix")!.input.fix_input as string;
     expect(input.startsWith("A required check failed:\n")).toBe(true);
-    expect(w.rerunFailedJobs).toEqual([]);
+    expect(w.rerunFailedJobs).toHaveLength(1);
     expect(blockedRecord(w)).toBeNull();
   }, 120_000);
 });

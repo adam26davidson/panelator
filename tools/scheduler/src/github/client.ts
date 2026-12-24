@@ -320,7 +320,7 @@ export class GitHubClient {
       if (seen.has(id)) continue;
       seen.set(id, {
         id, head_sha: String(r.head_sha), head_branch: r.head_branch == null ? null : String(r.head_branch), event: String(r.event), status: String(r.status),
-        run_attempt: Number(r.run_attempt ?? 1), run_started_at: String(r.run_started_at ?? r.created_at ?? ""), updated_at: String(r.updated_at ?? ""),
+        run_attempt: Number(r.run_attempt ?? 1), run_started_at: String(r.run_started_at ?? r.created_at ?? ""), updated_at: String(r.updated_at ?? ""), conclusion: r.conclusion == null ? null : String(r.conclusion),
       });
     }
     return [...seen.values()];

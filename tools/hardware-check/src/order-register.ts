@@ -162,6 +162,57 @@ export function projectRegisterV3(register: RegisterInput, record: RecordInput |
   return project(register, record, now, rule);
 }
 
+type ListOf = (name: string) => unknown[];
+
+/** The packages and attempts of a register and the current attempt: the last one in file order that no other replaces. */
+function readAttempts(list: ListOf, idOf: (v: unknown) => string | null, issue: (c: IssueCode) => void) {
+  const packages = new Map<string, Pkg>();
+  for (const e of list("packages")) {
+    const id = isMap(e) ? idOf(get(e, "id")) : null;
+    if (!isMap(e) || id === null || packages.has(id)) {
+      issue("entry-malformed");
+      continue;
+    }
+    const rev = get(e, "revision");
+    const c = get(e, "design_commit");
+    const h = get(e, "gerber_sha256");
+    packages.set(id, {
+      revision: typeof rev === "string" && REVISION.test(rev) ? rev : null,
+      commit: typeof c === "string" && COMMIT.test(c) ? c : null,
+      sha: typeof h === "string" && SHA256.test(h) ? h : null,
+    });
+  }
+
+  // attempts
+  const attempts = new Map<string, Attempt>();
+  const rawReplaces = new Map<string, unknown>();
+  for (const e of list("attempts")) {
+    const id = isMap(e) ? idOf(get(e, "id")) : null;
+    if (!isMap(e) || id === null || attempts.has(id)) {
+      issue("entry-malformed");
+      continue;
+    }
+    const p = get(e, "package");
+    const pkg = typeof p === "string" && packages.has(p) ? p : null;
+    if (pkg === null) issue("unrecognized-value");
+    attempts.set(id, { pkg, replaces: null });
+    rawReplaces.set(id, get(e, "replaces"));
+  }
+  const replacedIds = new Set<string>();
+  for (const [id, a] of attempts) {
+    const r = rawReplaces.get(id);
+    if (r === undefined || r === null) continue;
+    if (typeof r === "string" && r !== id && attempts.has(r)) {
+      a.replaces = r;
+      replacedIds.add(r);
+    } else issue("unrecognized-value");
+  }
+  let currentId: string | null = null;
+  for (const id of attempts.keys()) if (!replacedIds.has(id)) currentId = id;
+  return { packages, attempts, replacedIds, currentId };
+}
+
+
 const DUE_ORDER = ["unreadable", "overdue", "today", "none", "scheduled"] as const;
 
 function project(register: RegisterInput, record: RecordInput | undefined, now: Date, rule: DueRule | undefined): RegisterInput {
@@ -190,50 +241,7 @@ function project(register: RegisterInput, record: RecordInput | undefined, now: 
     };
     const idOf = (v: unknown): string | null => (typeof v === "string" && v.length >= 1 && v.length <= 64 ? v : null);
 
-    // packages
-    const packages = new Map<string, Pkg>();
-    for (const e of list("packages")) {
-      const id = isMap(e) ? idOf(get(e, "id")) : null;
-      if (!isMap(e) || id === null || packages.has(id)) {
-        issue("entry-malformed");
-        continue;
-      }
-      const rev = get(e, "revision");
-      const c = get(e, "design_commit");
-      const h = get(e, "gerber_sha256");
-      packages.set(id, {
-        revision: typeof rev === "string" && REVISION.test(rev) ? rev : null,
-        commit: typeof c === "string" && COMMIT.test(c) ? c : null,
-        sha: typeof h === "string" && SHA256.test(h) ? h : null,
-      });
-    }
-
-    // attempts
-    const attempts = new Map<string, Attempt>();
-    const rawReplaces = new Map<string, unknown>();
-    for (const e of list("attempts")) {
-      const id = isMap(e) ? idOf(get(e, "id")) : null;
-      if (!isMap(e) || id === null || attempts.has(id)) {
-        issue("entry-malformed");
-        continue;
-      }
-      const p = get(e, "package");
-      const pkg = typeof p === "string" && packages.has(p) ? p : null;
-      if (pkg === null) issue("unrecognized-value");
-      attempts.set(id, { pkg, replaces: null });
-      rawReplaces.set(id, get(e, "replaces"));
-    }
-    const replacedIds = new Set<string>();
-    for (const [id, a] of attempts) {
-      const r = rawReplaces.get(id);
-      if (r === undefined || r === null) continue;
-      if (typeof r === "string" && r !== id && attempts.has(r)) {
-        a.replaces = r;
-        replacedIds.add(r);
-      } else issue("unrecognized-value");
-    }
-    let currentId: string | null = null;
-    for (const id of attempts.keys()) if (!replacedIds.has(id)) currentId = id;
+    const { packages, attempts, replacedIds, currentId } = readAttempts(list, idOf, issue);
 
     // dated entries: observations and evidence
     const latest = new Map<string, { day: number; text: string }>();
@@ -417,5 +425,36 @@ function project(register: RegisterInput, record: RecordInput | undefined, now: 
     };
   } catch {
     return MALFORMED;
+  }
+}
+
+/** The current attempt of spec 427 AC-3: its id, its package's hash and whether its disposition is `cancelled`. */
+export function resolveCurrentAttempt(register: RegisterInput, now: Date): { id: string; gerber_sha256: string | null; cancelled: boolean } | null {
+  try {
+    if (!isMap(register) || register.ok !== true || !isMap(register.value)) return null;
+    const reg = register.value;
+    if (get(reg, "schema") !== REGISTER_SCHEMA || get(reg, "version") !== REGISTER_VERSION) return null;
+    if (!(now instanceof Date) || Number.isNaN(now.getTime())) return null;
+    const today = Math.floor(now.getTime() / DAY_MS);
+    const list: ListOf = (name) => {
+      const v = get(reg, name);
+      return Array.isArray(v) ? v : [];
+    };
+    const idOf = (v: unknown): string | null => (typeof v === "string" && v.length >= 1 && v.length <= 64 ? v : null);
+    const { packages, attempts, currentId } = readAttempts(list, idOf, () => undefined);
+    if (currentId === null) return null;
+    let best: { day: number; state: string } | null = null;
+    for (const e of list("observations")) {
+      if (!isMap(e) || get(e, "attempt") !== currentId || get(e, "aspect") !== "disposition") continue;
+      const d = readDay(get(e, "observed"));
+      if (d === null || d.day - today >= 2) continue;
+      const state = pick(STATE_LISTS.disposition as readonly string[], get(e, "state")) ?? "unknown";
+      if (!best || d.day >= best.day) best = { day: d.day, state };
+    }
+    const a = attempts.get(currentId)!;
+    const p = a.pkg === null ? undefined : packages.get(a.pkg);
+    return { id: currentId, gerber_sha256: p?.sha ?? null, cancelled: best?.state === "cancelled" };
+  } catch {
+    return null;
   }
 }

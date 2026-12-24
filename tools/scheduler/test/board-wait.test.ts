@@ -326,7 +326,7 @@ describe("a request through an intermediate repair (spec 406 AC-2)", () => {
 describe("a failed check and the request (spec 406 AC-3)", () => {
   it("drops the request and tells the fix", () => {
     const C = "a".repeat(40);
-    const state: ChainState = { ...initialChainState(7), stage: "verify", pr: { number: 9, head_sha: C }, plan: plan as never, boardRequest: { head: C, runs: [aot, still] } };
+    const state: ChainState = { ...initialChainState(7), stage: "verify", pr: { number: 9, head_sha: C }, plan: plan as never, boardRequest: { head: C, runs: [aot, still] }, checkReruns: { head: C, checks: ["test"] } };
     const t = transition(state, { type: "checks", status: "failed", log: "test\nboom", sensitive: false, at: "x" });
     expect(t.state.boardRequest).toBeNull();
     expect(t.state.pendingFixInput).toContain("hil-aot, hil-interp-host-still");
@@ -334,7 +334,7 @@ describe("a failed check and the request (spec 406 AC-3)", () => {
   });
   it.each(["pending", "stale", "failed"] as const)("keeps the request while main's result is %s, and tells the fix that follows", (status) => {
     const C = "a".repeat(40);
-    const state: ChainState = { ...initialChainState(7), stage: "verify", pr: { number: 9, head_sha: C }, plan: plan as never, boardRequest: { head: C, runs: [aot] } };
+    const state: ChainState = { ...initialChainState(7), stage: "verify", pr: { number: 9, head_sha: C }, plan: plan as never, boardRequest: { head: C, runs: [aot] }, checkReruns: { head: C, checks: ["test"] } };
     const waiting = transition(state, { type: "checks", status: "failed", log: "test\nboom", sensitive: false, at: "2026-12-23T10:00:00Z", main: { sha: "m", failed: status === "failed" ? ["test"] : [], pending: status === "pending" ? ["test"] : [], stale: status === "stale" ? ["test"] : [] } });
     expect(waiting.state.stage).toBe(status === "failed" ? "blocked" : "verify");
     expect(waiting.state.boardRequest).toEqual({ head: C, runs: [aot] });
