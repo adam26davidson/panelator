@@ -10,6 +10,8 @@ import {
   mkdtempSync,
   readFileSync,
   renameSync,
+  statSync,
+  symlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -115,6 +117,12 @@ for w in spike-clock spike-scroll spike-image clock image; do : >"${checkout}/ta
 const fs = require("node:fs");
 const root = ${JSON.stringify(checkout)};
 const read = (p) => (fs.existsSync(root + "/" + p) ? fs.readFileSync(root + "/" + p, "utf8") : null);
+const args = process.argv.slice(2);
+fs.appendFileSync(root + "/docker.log", JSON.stringify(args) + "\\n");
+if (args.includes("--cidfile")) {
+  const cid = args[args.indexOf("--cidfile") + 1];
+  fs.writeFileSync(cid, "a".repeat(64) + "\\n", { flag: "wx" });
+}
 fs.writeFileSync(root + "/boundary.json", JSON.stringify({
   args: process.argv.slice(2),
   generated: ${JSON.stringify(GENERATED)}.filter((p) => fs.existsSync(root + "/" + p)),
@@ -123,6 +131,7 @@ fs.writeFileSync(root + "/boundary.json", JSON.stringify({
   run: read(${JSON.stringify(RUN)}),
   extraCa: read("firmware/build/extra-ca.pem"),
 }));
+process.exit(Number(process.env.FAKE_RUN_STATUS || 0));
 `,
   );
   chmodSync(at("bin/docker"), 0o755);
@@ -205,6 +214,9 @@ describe("every configure starts without generated configuration (spec 326)", ()
 
       const image = readFileSync(at("firmware/idf-image.txt"), "utf8").trim();
       expect(args.slice(0, 4)).toEqual(["run", "--rm", "--user", `${process.getuid!()}:${process.getgid!()}`]);
+      expect(args.filter((arg) => arg === "--label")).toHaveLength(2);
+      expect(args).toContain("panelator.firmware-build=1");
+      expect(args).toContain(`panelator.worktree=${checkout}`);
       expect(args).toContain(`PANELATOR_COMMIT=${commit}`);
       expect(args).toContain(`${checkout}:/work`);
       expect(args.slice(-4)).toEqual([image, "idf.py", "reconfigure", "build"]);
@@ -229,6 +241,50 @@ describe("every configure starts without generated configuration (spec 326)", ()
       expect(existsSync(at(`${path}/occupant`))).toBe(true);
     });
   }
+});
+
+describe("invocation-owned build handles (spec 437 AC-1, AC-2)", () => {
+  for (const mode of MODES) {
+    it(`${mode}: announces a fresh private handle on every launch, written only by Docker`, () => {
+      const handles: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        const result = run(mode);
+        expect(result.status, result.stderr).toBe(0);
+        const { args } = JSON.parse(readFileSync(at("boundary.json"), "utf8")) as Boundary;
+        expect(args.filter((arg) => arg === "--cidfile")).toHaveLength(1);
+        const cid = args[args.indexOf("--cidfile") + 1];
+        expect(cid).toMatch(new RegExp(`^${checkout}/firmware/build/container-runs/[^/]+/container\\.cid$`));
+        expect(result.stderr).toContain(cid);
+        expect(result.stderr).toContain("after Docker has written");
+        expect(readFileSync(cid, "utf8")).toBe(`${"a".repeat(64)}\n`);
+        expect(statSync(dirname(cid)).mode & 0o777).toBe(0o700);
+        handles.push(cid);
+      }
+      expect(handles[0]).not.toBe(handles[1]);
+      for (const cid of handles) expect(existsSync(cid)).toBe(true);
+    });
+  }
+
+  it("propagates Docker run failure", () => {
+    expect(run("interp", { FAKE_RUN_STATUS: "42" }).status).toBe(42);
+  });
+
+  it("aborts before Docker when private-directory allocation fails", () => {
+    stub("bin/mktemp", 'echo "allocation refused" >&2; exit 1');
+    const result = run("interp");
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("allocation refused");
+    expect(existsSync(at("docker.log"))).toBe(false);
+  });
+
+  it("refuses an escaping run-directory parent before Docker", () => {
+    mkdirSync(at("firmware/build"), { recursive: true });
+    symlinkSync(dirname(checkout), at("firmware/build/container-runs"));
+    const result = run("interp");
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("container-runs");
+    expect(existsSync(at("docker.log"))).toBe(false);
+  });
 });
 
 describe("the extra CA is the current invocation's alone (spec 309 AC-1)", () => {
