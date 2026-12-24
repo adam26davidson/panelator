@@ -161,9 +161,9 @@ because its failing entry is of kind `soak`, so none of the three files
 changes: "consumes a failed soak on a former head as R's unclean soak, once"
 in the scheduler's firmware-releases test; "derives nothing from a failed
 main run, and marks a failed soak" in its firmware-loop test; and the `rig`
-assertion at the end of "validates a result with and without before, and
-writes before_sha and before_resets" in the file named above, which stays as
-it is. No test asserts the README's sentence.
+assertion at the end of "validates a rig result with cause and link, writes
+its entry and the event payload, and leaves the board ok (spec 276 AC-6,
+AC-8)" in the file named above, which stays as it is. No test asserts the README's sentence.
 
 Sensitive paths: everything under tools/scheduler/ is one, and the two
 backticked files above that lie under it are the only sensitive files the
