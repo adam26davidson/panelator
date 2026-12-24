@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseBanner, parseStatus } from "../src/lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
+import { netFilePath } from "../src/net-config.ts";
 import { findPort } from "../src/port.ts";
 import { fitSummary, completeCheck, summaryOf, CheckError, type CheckApi } from "../src/check.ts";
 import { loadConfig } from "../src/config.ts";
@@ -152,7 +153,20 @@ describe("the last-good image", () => {
   });
   it("reads the cache from PANELATOR_HIL_CACHE", () => {
     expect(cacheDir({ PANELATOR_HIL_CACHE: "/x" })).toBe("/x");
-    expect(cacheDir({})).toMatch(/\.cache\/panelator-hil$/);
+  });
+  it("refuses the home default under the test runner, and keeps it outside (spec 255 AC-9)", () => {
+    expect(process.env.VITEST).toBeTruthy();
+    expect(() => cacheDir({})).toThrow(/PANELATOR_HIL_CACHE/);
+    expect(() => netFilePath({ HOME: "/home/u" })).toThrow(/PANELATOR_HIL_NET/);
+    expect(netFilePath({ PANELATOR_HIL_NET: "/n" })).toBe("/n");
+    vi.stubEnv("VITEST", "");
+    try {
+      expect(cacheDir({})).toMatch(/\.cache\/panelator-hil$/);
+      expect(netFilePath({ HOME: "/home/u" })).toBe("/home/u/.config/panelator-hil/rig-net.json");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(process.env.VITEST).toBeTruthy();
   });
 });
 
