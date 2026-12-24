@@ -6,7 +6,10 @@ import { dirname, join } from "node:path";
 import { readFlasherArgs } from "./flasher-args.ts";
 
 export function cacheDir(env: Record<string, string | undefined> = process.env): string {
-  return env.PANELATOR_HIL_CACHE || join(homedir(), ".cache", "panelator-hil");
+  if (env.PANELATOR_HIL_CACHE) return env.PANELATOR_HIL_CACHE;
+  // The rig's own cache holds the real board lock, last-good image and carried count (spec 255 AC-9): no test may reach it.
+  if (process.env.VITEST) throw new Error("PANELATOR_HIL_CACHE is not set: under the test runner the harness refuses the home cache; set PANELATOR_HIL_CACHE to a temporary directory");
+  return join(homedir(), ".cache", "panelator-hil");
 }
 
 export interface LastGood {

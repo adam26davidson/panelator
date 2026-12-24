@@ -42,6 +42,8 @@ export interface HilResult {
   tests: TestResult[];
   /** Present on a run with a relay rig. */
   link?: LinkSummary;
+  /** The status line read before the flash and its reported count (spec 255 AC-3); null fields when no line arrived. */
+  before?: { firmware_sha: string | null; resets: number | null };
   reason?: string;
   log: string;
 }
@@ -149,5 +151,6 @@ export function fitResult(result: HilResult): HilResult {
   const bare = { ...result, log: "" };
   const n = JSON.stringify(bare).length;
   if (n <= OUTPUT_LIMIT) return bare;
-  return harnessFailure(result.sha, result.kind, result.run_id, `the result is ${n} characters, over the check run's ${OUTPUT_LIMIT.toLocaleString("en-US")}`, result.board);
+  const failure = harnessFailure(result.sha, result.kind, result.run_id, `the result is ${n} characters, over the check run's ${OUTPUT_LIMIT.toLocaleString("en-US")}`, result.board);
+  return result.before ? { ...failure, before: result.before } : failure;
 }

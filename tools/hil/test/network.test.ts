@@ -1,5 +1,6 @@
 // The relay client's part of the harness (spec 182 AC-13 to AC-17), on the fake serial source, rig and network file.
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
@@ -233,9 +234,9 @@ describe("the five tests (AC-14, AC-15)", () => {
 });
 
 describe("the network file (AC-17)", () => {
-  it("is $PANELATOR_HIL_NET, or rig-net.json under the user's configuration", () => {
+  it("is $PANELATOR_HIL_NET, and the home default is refused under the test runner", () => {
     expect(netFilePath({ PANELATOR_HIL_NET: "/x" })).toBe("/x");
-    expect(netFilePath({ HOME: "/home/u" })).toBe("/home/u/.config/panelator-hil/rig-net.json");
+    expect(() => netFilePath({ HOME: "/home/u" })).toThrow(/PANELATOR_HIL_NET/);
   });
 
   it("is read when its modes and keys are right, an open network too", () => {
@@ -391,7 +392,7 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
   it.each([
     ["the flash fails", (r: ReturnType<typeof rig>) => { r.flasher.flashes = [false]; }],
     ["the flasher throws", (r: ReturnType<typeof rig>) => { r.flasher.throwOnFlash = true; }],
-    ["the serial port fails", (r: ReturnType<typeof rig>) => { r.deps.serial = { open: async () => { throw new Error("busy"); } }; }],
+    ["the serial port fails", (r: ReturnType<typeof rig>) => { const real = r.deps.serial; r.deps.serial = { open: async (port, o) => { if (!o.reset) return real.open(port, o); throw new Error("busy"); } }; }],
   ])("removes the run's directory and stops the stubs when %s", async (_name, break_) => {
     const r = rig([bootLines(SHA)]);
     break_(r);
@@ -400,7 +401,7 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
   });
 
   it("reads the file only to redact on a soak run, writing nothing", async () => {
-    const r = rig([[netStatus(SHA, 5), `E (9) transport_ws: Error connecting to host ${NET.host}:8443`]]);
+    const r = rig([], { passive: [[netStatus(SHA, 5), `E (9) transport_ws: Error connecting to host ${NET.host}:8443`]] });
     const result = await runHil({ kind: "soak", sha: SHA, runId: 9, buildDir: null }, r.deps);
     expect(result.outcome).toBe("pass");
     expect(r.flasher.calls).toEqual([]);
@@ -446,7 +447,7 @@ describe("the commands (AC-16, AC-17)", () => {
     const build = makeBuild();
     const out: string[] = [];
     const deps = {
-      env: { PANELATOR_HIL_NET: netFile() },
+      env: { PANELATOR_HIL_NET: netFile(), PANELATOR_HIL_CACHE: mkdtempSync(join(tmpdir(), "hil-cache-")) },
       fetch,
       hardware: { flasher, serial: new FakeSerial(new FakeClock(), []) },
       clock: new FakeClock(),
