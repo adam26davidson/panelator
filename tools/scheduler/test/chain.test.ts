@@ -1385,7 +1385,7 @@ describe("chain: every event in every stage (AC-27)", () => {
     { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: AT },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"], conflicts: true },
-    { type: "main_update", before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true },
+    { type: "main_update", before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, at: AT },
     { type: "verify_scope_failed", scope: { ok: false, violations: ["outside.ts"] } },
     { type: "merge_result", status: "merged" },
     { type: "merge_result", status: "merged", specGate: { ok: true } },
@@ -3617,7 +3617,7 @@ describe("chain: a wait on other issues (spec 390)", () => {
 
 
 describe("spec 403 main update evidence", () => {
-  const event = { type: "main_update" as const, before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true };
+  const event = { type: "main_update" as const, before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, at: AT };
   const approved = () => at("merge", { pr: pr3, sensitive: true, approvals: { pr: 3, head_sha: pr3.head_sha, normal: true, security: true }, pendingSince: AT, checkRerun: pr3.head_sha, hilJudged: 12 });
   it("binds the updated head, resets all gates and keeps only provenance, not approvals", () => {
     const next = transition(approved(), event);
@@ -3641,5 +3641,40 @@ describe("spec 403 main update evidence", () => {
     const first = transition(approved(), event).state;
     const next = transition({ ...first, stage: "merge", approvals: { pr: 3, head_sha: event.after, normal: true, security: true } }, { ...event, before: event.after, after: "e".repeat(40) });
     expect(next.state.mainUpdate?.approved_head).toBe(event.after);
+  });
+});
+
+describe("spec 439 merge hold in the machine", () => {
+  const SINCE = "2026-10-27T01:00:00.000Z";
+  const upd = { type: "main_update" as const, before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, at: SINCE };
+  const merge = () => at("merge", { pr: pr3, approvals: { pr: 3, head_sha: pr3.head_sha, normal: true, security: false } });
+  const held = (stage: ChainStage, extra: Partial<ChainState> = {}) => at(stage, { pr: pr3, mergeHold: { pr: 3, head: pr3.head_sha, since: SINCE }, ...extra });
+  it("AC-1: an update takes the hold with since = at; the holder's own earlier since is kept", () => {
+    const first = transition(merge(), upd).state;
+    expect(first.mergeHold).toEqual({ pr: 3, head: upd.after, since: SINCE });
+    const again = transition({ ...first, stage: "merge", approvals: { pr: 3, head_sha: upd.after, normal: true, security: false } }, { ...upd, before: upd.after, after: "e".repeat(40), at: "2026-10-27T01:30:00.000Z", holdSince: SINCE }).state;
+    expect(again.mergeHold).toEqual({ pr: 3, head: "e".repeat(40), since: SINCE });
+    const lapsed = transition({ ...first, stage: "merge" }, { ...upd, before: upd.after, after: "e".repeat(40), at: "2026-10-27T05:00:00.000Z" }).state;
+    expect(lapsed.mergeHold?.since).toBe("2026-10-27T05:00:00.000Z");
+  });
+  it("AC-1: a merge result, a conflict and a fresh merge take no hold", () => {
+    expect(transition(merge(), { type: "rebase_conflict", detail: "x" }).state.mergeHold ?? null).toBeNull();
+    expect(transition(merge(), { type: "merge_result", status: "merged" }).state.mergeHold ?? null).toBeNull();
+  });
+  it("AC-5: the hold is removed by a head move, a failed check, a changes review, a conflict, a pause, a release and the merge", () => {
+    expect(transition(held("verify"), { type: "head_moved", head_sha: "e".repeat(40) }).state.mergeHold).toBeNull();
+    expect(transition(held("verify"), { type: "verify_scope_failed", scope: { ok: false, violations: ["outside.ts"] } }).state).toMatchObject({ stage: "fix", mergeHold: null });
+    expect(transition(held("review"), { type: "stage_ok", stage: "review", result: changes, security: false }).state.mergeHold).toBeNull();
+    expect(transition(held("merge"), { type: "rebase_conflict", detail: "x" }).state.mergeHold).toBeNull();
+    expect(transition(held("merge"), { type: "merge_result", status: "merged" }).state.mergeHold).toBeNull();
+  });
+  it("AC-5: the hold is kept by a pending verify and a wait that resumes review", () => {
+    expect(transition(held("verify"), { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] }).state.mergeHold).toEqual({ pr: 3, head: pr3.head_sha, since: SINCE });
+    expect(transition(held("review"), { type: "stage_failed", stage: "review", reason: "limit", postpone: true, quota: true } as never).state).toMatchObject({ stage: "waiting", resumeStage: "review", mergeHold: { since: SINCE } });
+  });
+  it("AC-5: mergeQueued is carried by every transition", () => {
+    const q = { pr: 3, at: SINCE };
+    const s = transition(at("verify", { pr: pr3, mergeQueued: q }), { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: AT }).state;
+    expect(s.mergeQueued).toEqual(q);
   });
 });

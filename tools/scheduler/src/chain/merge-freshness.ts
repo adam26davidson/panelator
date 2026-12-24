@@ -68,3 +68,58 @@ export async function exclusivelyMerge<T>(operation: () => Promise<T>): Promise<
   await previous;
   try { return await operation(); } finally { release(); }
 }
+
+/** Spec 439 section 3: the bound on a hold, in minutes of running time. No setting changes it. */
+export const MERGE_HOLD_MAX_MIN = 120;
+
+/** The parts of a claim the order reads. */
+export interface OrderClaim {
+  issue: number;
+  outage?: { retry_at: string } | null;
+  state: {
+    stage: string;
+    resumeStage?: string | null;
+    pr?: { number: number; head_sha: string } | null;
+    mergeHold?: { pr: number; head: string; since: string } | null;
+    mergeQueued?: { pr: number; at: string } | null;
+  };
+}
+export type DowntimeMs = (fromIso: string, toMs: number) => number;
+
+/** Spec 439 section 3 (a) to (c): the claim's own hold, in force at `now`. */
+export function ownHoldInForce(c: OrderClaim, now: Date, downtime: DowntimeMs = () => 0): boolean {
+  const h = c.state.mergeHold;
+  const pr = c.state.pr;
+  if (!h || !pr || h.pr !== pr.number || h.head !== pr.head_sha) return false;
+  const s = c.state;
+  if (!(["verify", "review", "merge"].includes(s.stage) || (s.stage === "waiting" && s.resumeStage === "review"))) return false;
+  const running = now.getTime() - new Date(h.since).getTime() - downtime(h.since, now.getTime());
+  return running < MERGE_HOLD_MAX_MIN * 60_000;
+}
+/** Spec 439 (d): the claim that holds the next merge: the earliest `since`, then the lowest issue. */
+export function mergeHolder(claims: OrderClaim[], now: Date, downtime: DowntimeMs = () => 0): OrderClaim | null {
+  let best: OrderClaim | null = null;
+  for (const c of claims) {
+    if (!ownHoldInForce(c, now, downtime)) continue;
+    if (!best) { best = c; continue; }
+    const a = c.state.mergeHold!.since, b = best.state.mergeHold!.since;
+    if (a < b || (a === b && c.issue < best.issue)) best = c;
+  }
+  return best;
+}
+/** Spec 439 AC-3: the first claim ahead of `x`, in the merge stage, with an earlier `mergeQueued`; one in a transient outage is not ahead. */
+export function firstAhead(claims: OrderClaim[], x: OrderClaim, now: Date): OrderClaim | null {
+  const xq = x.state.mergeQueued;
+  if (!xq || !x.state.pr || xq.pr !== x.state.pr.number) return null;
+  let best: OrderClaim | null = null;
+  for (const c of claims) {
+    if (c.issue === x.issue || c.state.stage !== "merge" || !c.state.pr) continue;
+    if (c.outage && new Date(c.outage.retry_at) > now) continue;
+    const q = c.state.mergeQueued;
+    if (!q || q.pr !== c.state.pr.number) continue;
+    const ahead = q.at < xq.at || (q.at === xq.at && c.issue < x.issue);
+    if (!ahead) continue;
+    if (!best || q.at < best.state.mergeQueued!.at || (q.at === best.state.mergeQueued!.at && c.issue < best.issue)) best = c;
+  }
+  return best;
+}
