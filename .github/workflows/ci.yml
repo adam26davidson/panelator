@@ -27,12 +27,25 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           paths=$(git diff --no-renames --name-only "$BASE_SHA" HEAD)
-          echo "changed paths:"
-          echo "$paths"
+          token=$(openssl rand -hex 16)
+          if [ "${#token}" -ne 32 ]; then
+            echo "the stop-commands token is not 32 characters" >&2
+            exit 1
+          fi
+          case "$token" in
+            *[!0123456789abcdef]*)
+              echo "the stop-commands token is not lowercase hexadecimal" >&2
+              exit 1
+              ;;
+          esac
           docs_only=false
           if [ -n "$paths" ] && ! printf '%s\n' "$paths" | grep -qvE '^(specs|docs/designs|docs/decisions)/.+\.md$|^docs/(product-spec|delivery-system-design|design-tree)\.md$'; then
             docs_only=true
           fi
+          echo "changed paths:"
+          echo "::stop-commands::$token"
+          printf '%s\n' "$paths"
+          echo "::$token::"
           echo "documentation only: $docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
