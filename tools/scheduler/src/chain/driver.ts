@@ -56,7 +56,7 @@ import { recordRerun } from "../firmware/hil.ts";
 import { listBlocked, writeBlocked } from "../state/blocked.ts";
 import { blockEndsWhen } from "../service/loop.ts";
 import { emptyTelegram, listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
-import { savePatch } from "../state/patches.ts";
+import { patchIsEmpty, savePatch } from "../state/patches.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { answeredEntries, answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
 import { readJsonLines } from "../state/jsonl.ts";
@@ -216,6 +216,10 @@ const specNumber = (specPath: string): number => Number(/^specs\/(\d{3})-/.exec(
 
 async function gitOut(cwd: string, ...args: string[]): Promise<string> {
   return (await execFileP("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })).stdout;
+}
+
+async function gitBytes(cwd: string, ...args: string[]): Promise<Buffer> {
+  return (await execFileP("git", args, { cwd, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 })).stdout;
 }
 
 async function worktreeHead(worktree: string): Promise<string> {
@@ -894,7 +898,7 @@ async function holdWork(deps: DriverDeps, claim: Claim, stage: Exclude<AgentStag
   if (claim.stageRun?.held?.head === head) return head;
   const branch = branchOf(claim.state);
   const commits = await commitsPatch(claim.worktree, "origin/main");
-  const patch = commits.trim() ? await savePatch(deps.paths, claim.issue, commits, deps.now(), "held") : null;
+  const patch = !patchIsEmpty(commits) ? await savePatch(deps.paths, claim.issue, commits, deps.now(), "held") : null;
   const pushed = await pushedBranch(claim.worktree, branch);
   const prs = await openPrsFrom(deps, claim.issue, branch);
   deps.log({ kind: "held-work", issue: claim.issue, stage, branch, head, pushed, prs, patch, ...(carried === undefined ? {} : { carried }) });
@@ -929,8 +933,8 @@ async function keepHeldWork(deps: DriverDeps, claim: Claim, branch: string): Pro
     } else if (current !== branch || tip !== held.head) {
       // The branch went elsewhere: its own commits are saved before it is put back at the held head (spec 005).
       // Only the branch's own commits: not the held head's, and not main's (a branch reset onto a moved main carries them).
-      const own = tip !== null && tip !== held.head ? await gitOut(wt, "format-patch", "--stdout", tip, `^${held.head}`, "^origin/main") : "";
-      const patch = own.trim() ? await savePatch(deps.paths, claim.issue, own, deps.now(), "held-diverged") : null;
+      const own = tip !== null && tip !== held.head ? await gitBytes(wt, "format-patch", "--stdout", tip, `^${held.head}`, "^origin/main") : Buffer.alloc(0);
+      const patch = !patchIsEmpty(own) ? await savePatch(deps.paths, claim.issue, own, deps.now(), "held-diverged") : null;
       await checkoutBranch(wt, branch, held.head);
       deps.log({ kind: "held-work-restored", issue: claim.issue, branch, head: held.head, source: "local", patch });
     }
@@ -984,7 +988,7 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
   await deps.fetchOrigin();
   // A dirty tree makes the rebase or reset throw or lose work: keep the leftovers as a patch, then start from HEAD.
   const patch = await uncommittedPatch(claim.worktree);
-  if (patch.trim()) {
+  if (!patchIsEmpty(patch)) {
     const saved = await savePatch(deps.paths, claim.issue, patch, deps.now(), "uncommitted");
     await discardUncommitted(claim.worktree);
     deps.log({ kind: "recovered-uncommitted", issue: claim.issue, patch: saved });
@@ -1002,7 +1006,7 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
     // AC-6: the held work of another branch (the issue's, while the spec track records an answer) is already saved and kept.
     const wtHead = claim.state.heldWork.some((h) => h.branch !== branch) ? await worktreeHead(claim.worktree) : null;
     const heldElsewhere = claim.state.heldWork.some((h) => h.branch !== branch && h.head === wtHead);
-    if (commits.trim() && !heldElsewhere) {
+    if (!patchIsEmpty(commits) && !heldElsewhere) {
       const saved = await savePatch(deps.paths, claim.issue, commits, deps.now(), "commits");
       deps.log({ kind: "recovered-commits", issue: claim.issue, patch: saved, base: "origin/main" });
     }
@@ -1597,7 +1601,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
    */
   const undoRebase = async (): Promise<void> => {
     if (beforeRebase === null) return;
-    if ((await worktreeHead(claim.worktree)) !== start || (await uncommittedPatch(claim.worktree)).trim()) return;
+    if ((await worktreeHead(claim.worktree)) !== start || patchIsEmpty(await uncommittedPatch(claim.worktree)) === false) return;
     await gitOut(claim.worktree, "reset", "-q", "--hard", beforeRebase);
     deps.log({ kind: "rebase-undone", issue: claim.issue, stage, from: start, to: beforeRebase });
   };
@@ -1744,8 +1748,8 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (resumeTree !== undefined) input.resume_tree = resumeTree;
 
   input.decision=state.decision??undefined;
-  const beforePatch=state.conversation?await uncommittedPatch(claim.worktree):'';
-  const beforeIndex=state.conversation?await gitOut(claim.worktree,'diff','--cached','--binary'):'';
+  const beforePatch=state.conversation?await uncommittedPatch(claim.worktree):Buffer.alloc(0);
+  const beforeIndex=state.conversation?await gitBytes(claim.worktree,'diff','--cached','--binary'):Buffer.alloc(0);
   const attempt = state.attempt;
   const resumeBefore = state.resumeSession;
   /** The runner's view of the coordinator: a launch's successful spawn is noted so the stage's own exit does not settle it as not started. */
@@ -1843,7 +1847,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
    * and writes `claim.state`: the worktree's preparation may have replaced the state object (issue #1384).
    */
   const keepCommits = async (reason: string): Promise<void> => {
-    if (stage !== "implement" || claim.state.pr !== null || (await worktreeHead(claim.worktree)) === start || !(await commitsPatch(claim.worktree, "origin/main")).trim()) return;
+    if (stage !== "implement" || claim.state.pr !== null || (await worktreeHead(claim.worktree)) === start || patchIsEmpty(await commitsPatch(claim.worktree, "origin/main"))) return;
     const head = await holdWork(deps, claim, stage, reason);
     const branch = `issue-${claim.issue}`;
     claim.state.heldWork = [...claim.state.heldWork.filter((h) => h.branch !== branch), { branch, head, carried: reason }];
@@ -1908,10 +1912,10 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   }
   if (out.limit) deps.log({ kind: "quota-limit", issue: claim.issue, stage, run_id: out.runId, key: out.limit.key, scope: out.limit.scope, resets_at: out.limit.resets_at, source: out.limit.source, ...out.limit.openai_report });
   if(state.conversation){
-    if((await worktreeHead(claim.worktree))!==start||(await uncommittedPatch(claim.worktree))!==beforePatch||(await gitOut(claim.worktree,'diff','--cached','--binary'))!==beforeIndex){
+    if((await worktreeHead(claim.worktree))!==start||!(await uncommittedPatch(claim.worktree)).equals(beforePatch)||!(await gitBytes(claim.worktree,'diff','--cached','--binary')).equals(beforeIndex)){
       await discardUncommitted(claim.worktree);await gitOut(claim.worktree,'reset','--hard',start);
-      if(beforePatch){const path=join(deps.paths.patches,`conversation-${randomUUID()}.patch`);await writeFile(path,beforePatch);await gitOut(claim.worktree,'apply',path);}
-      if(beforeIndex){const path=join(deps.paths.patches,`conversation-index-${randomUUID()}.patch`);await writeFile(path,beforeIndex);await gitOut(claim.worktree,'apply','--cached',path);}
+      if(beforePatch.length){const path=join(deps.paths.patches,`conversation-${randomUUID()}.patch`);await writeFile(path,beforePatch);await gitOut(claim.worktree,'apply',path);}
+      if(beforeIndex.length){const path=join(deps.paths.patches,`conversation-index-${randomUUID()}.patch`);await writeFile(path,beforeIndex);await gitOut(claim.worktree,'apply','--cached',path);}
       // Spec 124 AC-4: the turn is taken here and below; only a taken run ends the asking session.
       state.resumeSession=null;
       return {type:'stage_failed',stage,reason:'conversation: worktree changed'};
@@ -2068,7 +2072,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     // Spec 169 AC-5: only a kill at the wall-clock budget is marked; `bounds`, `failed` and an invalid result are not.
     const timedOut = out.outcome === "timeout" ? { timeout: true as const } : {};
     // Spec 053 AC-1: a run the harness stopped before its result keeps the commits it left for the retry or the rescue.
-    if (stage === "implement" && out.stopped && state.pr === null && (await commitsPatch(claim.worktree, "origin/main")).trim()) {
+    if (stage === "implement" && out.stopped && state.pr === null && !patchIsEmpty(await commitsPatch(claim.worktree, "origin/main"))) {
       const held = await holdWork(deps, claim, stage, reason);
       // Spec 124 AC-4: the failure is taken only once nothing before the return can throw.
       state.resumeSession = null;
@@ -3172,7 +3176,7 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         // AC-4, AC-21: back on issue-<n> from origin/main, then the spec branch goes locally and on GitHub.
         // Spec 005: unpushed or unmerged work on the branch is saved first; a branch whose changes are on main is not.
         const leftovers = await uncommittedPatch(claim.worktree).catch(() => "");
-        if (leftovers.trim()) {
+        if (!patchIsEmpty(leftovers)) {
           await savePatch(deps.paths, claim.issue, leftovers, deps.now(), "uncommitted");
           await discardUncommitted(claim.worktree);
         }
