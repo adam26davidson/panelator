@@ -146,7 +146,7 @@ the one test board, with its state in `board.json` (AC-4).
 
 **The board gate** (process-spec 3 and 5)
 
-- AC-2. Amended by [405-failed-hil-result-is-judged-once](../405-failed-hil-result-is-judged-once/spec.md) AC-1: a failed result sends the chain to the fix stage once, and when a later verify finds the same check run still the latest on the head it counts as neither passed nor failed and its workflow run is re-run. Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-8: a result whose outcome is `rig` counts as neither passed nor failed and its workflow run is re-run, at most `bounds.rig_reruns` times for a head, after which it counts as failed. **A firmware PR's verify requires the HIL check.** Given firmware on
+- AC-2. Amended by [423-hil-result-read-drops-unknown-properties](../423-hil-result-read-drops-unknown-properties/spec.md) AC-1 to AC-3: a property the schema does not name, in the result or in an object inside it, is dropped before the output is validated and does not make it invalid, and the `hil.result` payload leaves it out and names it in `unread`. Amended by [405-failed-hil-result-is-judged-once](../405-failed-hil-result-is-judged-once/spec.md) AC-1: a failed result sends the chain to the fix stage once, and when a later verify finds the same check run still the latest on the head it counts as neither passed nor failed and its workflow run is re-run. Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-8: a result whose outcome is `rig` counts as neither passed nor failed and its workflow run is re-run, at most `bounds.rig_reruns` times for a head, after which it counts as failed. **A firmware PR's verify requires the HIL check.** Given firmware on
   and a chain at verify whose PR is a firmware PR, then the HIL check is
   read beside `required_checks` on the head SHA: pending or absent, verify
   waits as for any required check (spec 006 AC-17's six-hour rule applies
@@ -499,6 +499,8 @@ None.
 
 ## 8. The HIL job contract (what the firmware's workflows implement)
 
+> Amended by [423-hil-result-read-drops-unknown-properties](../423-hil-result-read-drops-unknown-properties/spec.md) AC-5: the scheduler that reads a pull request's result is `main`'s, so one PR may add an optional property to the result, which that scheduler drops, while a new enum value, a changed type, range or meaning of a named property, and a property whose every value must be read land in the scheduler first.
+>
 > Amended by [276-hil-degraded-link-is-the-rigs](../276-hil-degraded-link-is-the-rigs/spec.md) AC-6 and AC-7: the outcomes gain `rig` (a test failed on a board that boots, and every failed test carries the cause `link`), a test may carry `cause` and a result may carry `link`, the figures of the rig's link.
 >
 > Amended by [255-soak-reset-count-survives-reflash](../255-soak-reset-count-survives-reflash/spec.md) AC-7: `resets` counts the unexpected resets since the image became the board's last-good image, across the harness's flash-backs, -1 when not known, and a result may carry `before`, the board as read before the run flashed anything.
