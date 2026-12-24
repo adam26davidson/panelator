@@ -111,7 +111,7 @@ iPhone-class, an iPad-class and a laptop width)*.
   (`designScopeGate` beside `specScopeGate`); a file outside it is a scope
   violation handled as a spec PR's is (spec 006 AC-22: one fix with the
   violations, a second violation escalates).
-- AC-3. **The visual review.** Given a design PR, then the review stage runs
+- AC-3. Amended by [412-design-review-holds-web-designs-to-the-token-set](../412-design-review-holds-web-designs-to-the-token-set/spec.md) AC-1: for the design of a `web-ui` spec, "one set of tokens is used throughout" also means that no colour, fixed size, radius or media-query condition is outside the token set, by the test of web-ui review criterion 5. **The visual review.** Given a design PR, then the review stage runs
   with profile `design` (`agents/profiles/design/`), on an independent
   reviewer (design section 6.3: a fresh session, the other vendor when quota
   allows, else the same Claude model), which reads the PNGs and the stories
