@@ -192,7 +192,7 @@ the implementer, not changed):
 |---|---|---|---|
 | `hil-cache` | the HIL cache (`$PANELATOR_HIL_CACHE`, by default `~/.cache/panelator-hil`) | `hil-last-good`: `last-good` | protect, `file-copy`, daily, standard |
 | | | `hil-soak-count`: `soak-count.json` | exclude, disposable |
-| | | `hil-cache-transient`: every other path tools/hil/src/ writes under the cache (the board lock, the staging names of the last-good image) | exclude, disposable |
+| | | `hil-cache-transient`: every other path tools/hil/src/ writes under the cache (the board lock; the pid-named staging names of the last-good image and the soak count, such as `last-good.new-4242`, match no rule and show as unclassified with the gap `unclassified-entries`) | exclude, disposable |
 | `hil-config` | `~/.config/panelator-hil` | `hil-rig-network`: `rig-net.json` | exclude, `secret-independent-recovery` |
 | | | `hil-rig-ca`: `rig-ca` | exclude, `secret-reissue` |
 | `panelator-config` | `~/.config/panelator` | `scheduler-app-key`: `scheduler-app.pem` | exclude, `secret-reissue` |
@@ -276,8 +276,10 @@ names, depth first, and for each entry:
   the root (`mount-not-crossed`); its depth equals `--max-depth`, the root's
   own entries being depth 1 (`depth-limit`); `opendir` fails with `EACCES` or
   `EPERM` (`directory-denied`); it resolves to a dataset with `privacy:
-  secret`, or to one with `measure: top-level`, and no rule's path lies beneath
-  it (not a gap: AC-10);
+  secret` and no rule's path lies beneath it, or it lies strictly beneath the
+  rule's directory of a dataset with `measure: top-level` and no rule's path
+  lies beneath it (not a gap: AC-10). A top-level rule's own directory is
+  entered, so that the entries directly inside it are counted;
 - an entry whose `lstat` fails is counted as unreadable (`entry-unreadable`).
 
 When the entries visited in a root reach `--max-entries`, the scan of that root
