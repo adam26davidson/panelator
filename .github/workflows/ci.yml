@@ -27,8 +27,15 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           paths=$(git diff --no-renames --name-only "$BASE_SHA" HEAD)
+          token=$(openssl rand -hex 16)
+          if ! [[ "$token" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "no usable token for stop-commands" >&2
+            exit 1
+          fi
           echo "changed paths:"
-          echo "$paths"
+          echo "::stop-commands::$token"
+          printf '%s\n' "$paths"
+          echo "::$token::"
           docs_only=false
           if [ -n "$paths" ] && ! printf '%s\n' "$paths" | grep -qvE '^(specs|docs/designs|docs/decisions)/.+\.md$|^docs/(product-spec|delivery-system-design|design-tree)\.md$'; then
             docs_only=true
