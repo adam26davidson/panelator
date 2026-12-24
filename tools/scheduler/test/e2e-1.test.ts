@@ -220,6 +220,9 @@ describe("end to end: verified heads contain main (spec 403)", () => {
     expect(events.filter((e) => e.kind === "merge.main_update").map((e) => e.payload)).toEqual([
       { pr: 9, before, after, base: git(w.pair.origin, "merge-base", before, main).trim(), main_sha: main, patch_unchanged: true },
     ]);
+    expect(events.filter((e) => e.kind === "merge.hold").map((e) => e.payload)).toEqual([
+      { pr: 9, head: after, since: expect.any(String), ended_by: "merged" },
+    ]);
     expect(w.logs.filter((r) => r.kind === "main-update-review").map((r) => [r.security, r.mode])).toEqual([[false, "scoped"], [true, "scoped"]]);
     await expectSettled(w);
   }, 120_000);
