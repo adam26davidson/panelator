@@ -482,11 +482,13 @@ describe("the carried soak count (spec 255 AC-1 to AC-4, AC-6)", () => {
   it("reads the board after the port is found and before the first chip query, under the lock, and reports it as before", async () => {
     const r = rig([bootLines(SHA)], { passive: [[line(L, 0)]] });
     const lock = `${r.cache}/board.lock`;
+    const list = r.deps.ports.list;
+    r.deps.ports.list = () => { r.flasher.order.push("port"); return list(); };
     const real = r.deps.serial;
     const lockedAt: boolean[] = [];
     r.deps.serial = { open: async (port, o) => { lockedAt.push(exists(lock)); return real.open(port, o); } };
     const res = await runHil(input(), r.deps);
-    expect(r.flasher.order.slice(0, 3)).toEqual(["open:passive", "chip", "flash"]);
+    expect(r.flasher.order.slice(0, 4)).toEqual(["port", "open:passive", "chip", "flash"]);
     expect(lockedAt[0]).toBe(true);
     expect(res.before).toEqual({ firmware_sha: L, resets: 0 });
     expect(schemaErrors(res)).toBeNull();
@@ -505,6 +507,20 @@ describe("the carried soak count (spec 255 AC-1 to AC-4, AC-6)", () => {
     const res = await runHil(input({ buildDir: null }), r.deps);
     expect(res.tests[0]).toMatchObject({ name: "harness" });
     expect(res.before).toEqual({ firmware_sha: L, resets: 2 });
+  });
+
+  it("keeps before in the fallback when the result writer refuses the first result", async () => {
+    const r = rig([bootLines(SHA)], { passive: [[line(L, 2)]] });
+    const write = r.deps.writeResult;
+    let writes = 0;
+    r.deps.writeResult = (res) => {
+      if (writes++ === 0) throw new Error("refused result");
+      write(res);
+    };
+    const res = await runHil(input(), r.deps);
+    expect(res).toMatchObject({ outcome: "fail", before: { firmware_sha: L, resets: 2 }, tests: [{ name: "harness", message: "refused result" }] });
+    expect(r.written).toEqual([res]);
+    expect(exists(`${r.cache}/board.lock`)).toBe(false);
   });
 
   it("carries no before in a soak run, a build-failed run or an absent run", async () => {
@@ -536,6 +552,12 @@ describe("the carried soak count (spec 255 AC-1 to AC-4, AC-6)", () => {
   it("closes the count with the reported count when the flash begins, and opens it after the flash back", async () => {
     const r = rig([bootLines(SHA), back()], { lastGood: L, passive: [[line(L, 2)]] });
     seed(r.cache, { sha: L, carried: 1, seen: 0, open: true });
+    const flash = r.flasher.flash.bind(r.flasher);
+    let flashes = 0;
+    r.flasher.flash = async (...args: Parameters<typeof flash>) => {
+      if (flashes++ === 0) expect(counted(r.cache)).toEqual({ sha: L, carried: 3, seen: 2, open: false });
+      return flash(...args);
+    };
     const res = await runHil(input(), r.deps);
     expect(res.before).toEqual({ firmware_sha: L, resets: 3 });
     expect(res.board.resets).toBe(3);
@@ -558,6 +580,31 @@ describe("the carried soak count (spec 255 AC-1 to AC-4, AC-6)", () => {
     seed(r.cache, { sha: L, carried: 1, seen: 0, open: true });
     await runHil(input(), r.deps);
     expect(counted(r.cache)).toEqual({ sha: L, carried: 1, seen: 2, open: true });
+  });
+
+  it("does not close when a harness error prevents the flash", async () => {
+    const r = rig([], { passive: [[line(L, 2)]] });
+    seed(r.cache, { sha: L, carried: 1, seen: 0, open: true });
+    const res = await runHil(input({ buildDir: null }), r.deps);
+    expect(res).toMatchObject({ before: { firmware_sha: L, resets: 3 }, tests: [{ name: "harness" }] });
+    expect(counted(r.cache)).toEqual({ sha: L, carried: 1, seen: 2, open: true });
+    expect(r.flasher.calls).toEqual([]);
+  });
+
+  it("carries before when the flash-back fails, leaving the count closed", async () => {
+    const r = rig([bootLines(SHA), []], { lastGood: L, passive: [[line(L, 2)]] });
+    seed(r.cache, { sha: L, carried: 1, seen: 0, open: true });
+    const res = await runHil(input(), r.deps);
+    expect(res).toMatchObject({ outcome: "bricked", before: { firmware_sha: L, resets: 3 } });
+    expect(counted(r.cache)).toEqual({ sha: L, carried: 3, seen: 2, open: false });
+  });
+
+  it("an in-run restore opens the carried count before reporting its status", async () => {
+    const r = rig([[], back()], { lastGood: L, passive: [[line(L, 2)]] });
+    seed(r.cache, { sha: L, carried: 1, seen: 0, open: true });
+    const res = await runHil(input(), r.deps);
+    expect(res).toMatchObject({ outcome: "fail", before: { firmware_sha: L, resets: 3 }, board: { firmware_sha: L, resets: 3 } });
+    expect(counted(r.cache)).toEqual({ sha: L, carried: 3, seen: 0, open: true });
   });
 
   it("changes nothing in a count that is not open, missing or invalid before the flash", async () => {

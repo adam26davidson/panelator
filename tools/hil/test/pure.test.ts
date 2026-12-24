@@ -160,7 +160,7 @@ describe("the last-good image", () => {
     expect(() => cacheDir({})).toThrow(/PANELATOR_HIL_CACHE/);
     expect(() => netFilePath({ HOME: "/home/u" })).toThrow(/PANELATOR_HIL_NET/);
     expect(netFilePath({ PANELATOR_HIL_NET: "/n" })).toBe("/n");
-    vi.stubEnv("VITEST", "");
+    vi.stubEnv("VITEST", undefined);
     try {
       expect(cacheDir({})).toMatch(/\.cache\/panelator-hil$/);
       expect(netFilePath({ HOME: "/home/u" })).toBe("/home/u/.config/panelator-hil/rig-net.json");
@@ -195,12 +195,13 @@ describe("fitResult (spec 258 AC-2)", () => {
     expect(log.endsWith(fitted.log)).toBe(true);
   });
   it("becomes the harness failure when an empty log is still too long", () => {
-    const r = sample({ tests: [{ name: "t", status: "fail", duration_ms: 1, message: "m".repeat(70000) }], outcome: "fail" });
+    const before = { firmware_sha: SHA, resets: 3 };
+    const r = sample({ tests: [{ name: "t", status: "fail", duration_ms: 1, message: "m".repeat(70000) }], outcome: "fail", before });
     const fitted = fitResult(r);
     const n = JSON.stringify({ ...r, log: "" }).length;
     expect(fitted.tests).toHaveLength(1);
     expect(fitted.tests[0]).toMatchObject({ name: "harness", status: "fail", message: `the result is ${n} characters, over the check run's 65,535` });
-    expect(fitted).toMatchObject({ outcome: "fail", log: "", sha: SHA, run_id: 1 });
+    expect(fitted).toMatchObject({ outcome: "fail", log: "", sha: SHA, run_id: 1, before });
     expect(schemaErrors(fitted)).toBeNull();
   });
 });
@@ -400,8 +401,10 @@ describe("the carried count (spec 255 AC-1 to AC-3)", () => {
   });
 
   it("reports -1 for a negative carried or board count, and when the board's count fell below seen", () => {
-    expect(report(ok({ carried: -1 }), { sha: A, resets: 3 }).resets).toBe(-1);
-    expect(report(ok(), { sha: A, resets: -1 }).resets).toBe(-1);
+    expect(report(ok({ carried: -1 }), { sha: A, resets: 3 })).toEqual({ resets: -1, next: { sha: A, carried: -1, seen: 3, open: true } });
+    // A negative board count cannot become `seen` (which must stay nonnegative), but it also cannot turn clean later.
+    expect(report(ok(), { sha: A, resets: -1 })).toEqual({ resets: -1, next: { sha: A, carried: -1, seen: 1, open: true } });
+    expect(report(ok({ carried: -1 }), { sha: A, resets: 1 })).toEqual({ resets: -1, next: null });
     expect(report(ok({ seen: 4 }), { sha: A, resets: 3 })).toEqual({ resets: -1, next: { sha: A, carried: -1, seen: 3, open: true } });
   });
 

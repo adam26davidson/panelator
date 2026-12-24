@@ -71,10 +71,12 @@ export function writeCount(cache: string, count: Count): void {
 export function report(loaded: Loaded, line: Line): { resets: number; next: Count | null } {
   const c = loaded.state === "ok" ? loaded.count : null;
   if (!c || !c.open || c.sha !== line.sha) return { resets: line.resets, next: null };
-  if (c.carried < 0 || line.resets < 0) return { resets: -1, next: null };
-  if (line.resets < c.seen) return { resets: -1, next: { ...c, carried: -1, seen: line.resets } };
-  const next = line.resets === c.seen ? null : { ...c, seen: line.resets };
-  return { resets: c.carried + line.resets, next };
+  const carried = line.resets < c.seen ? -1 : c.carried;
+  // `seen` is nonnegative even when a board reports its own count as unknown. Still remember every valid read,
+  // including when carried is already -1; an unexplained fall (a negative count included) makes carried unknown.
+  const seen = line.resets < 0 ? c.seen : line.resets;
+  const next = carried === c.carried && seen === c.seen ? null : { ...c, carried, seen };
+  return { resets: carried < 0 || line.resets < 0 ? -1 : carried + line.resets, next };
 }
 
 /** AC-2, a passing `main` run's image stored as the last-good image. */
