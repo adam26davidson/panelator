@@ -1227,6 +1227,14 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
     const atBound = (state.blocked?.blocks ?? 0) >= MAX_BLOCKS;
     const hilFailed = event.hilRun !== undefined;
     if (state.track === "issue") {
+      // Spec 424 AC-5: a completed result that shows the attributed check passed, or (HIL) fails only other tests, ends the attribution.
+      const cf = state.checkFixes;
+      if (cf) {
+        const cleared = cf.tests === null
+          ? hilFailed || (event.failed !== undefined && !event.failed.includes(cf.check))
+          : hilFailed && name === cf.check && (event.hilTests ?? []).length > 0 && !(event.hilTests ?? []).some((t) => cf.tests!.includes(t));
+        if (cleared) failed = { ...failed, checkFixes: null };
+      }
       // Spec 424 AC-4: one re-run per failed check per head before any fix or block on main, whatever main shows.
       const rerunHead = state.pr?.head_sha ?? null;
       const rerunDone = rerunHead !== null && state.checkReruns?.head === rerunHead ? state.checkReruns.checks : [];
@@ -1242,7 +1250,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       const common = hilFailed && mh && !mh.passed ? (event.hilTests ?? []).filter((t) => mh.tests.includes(t)) : [];
       if (mh && common.length > 0) {
         if (!atBound) return blockOnHil(failed, name, mh, common);
-        failed = note(failed, `check ${name} also fails ${common.join(", ")} on origin/main's last run ${mh.run_id}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`);
+        failed = note(failed, `check ${name} also fails on origin/main ${mh.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`);
       }
     }
     if (main && !atBound) {
@@ -1277,7 +1285,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
     // Spec 424 AC-5: this fix is charged to the failed check (a rescue that began now starts the count again in its own budget).
     const tests = hilFailed ? event.hilTests ?? [] : null;
     const fresh = fixed.state.rescueFirstRun && !state.rescueFirstRun;
-    return { state: { ...fixed.state, checkFixes: attributeFix(state.checkFixes, name, tests, fresh) }, actions: fixed.actions };
+    return { state: { ...fixed.state, checkFixes: attributeFix(failed.checkFixes, name, tests, fresh) }, actions: fixed.actions };
   }
   // Spec 352 AC-1: after a refused merge, approvals of this head that cover it are not asked for again.
   if (moved.refusal && approvalsCover(moved)) return { state: { ...moved, checkFixes: null, stage: "merge" }, actions: [{ type: "merge" }] };

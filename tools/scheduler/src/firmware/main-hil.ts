@@ -15,10 +15,16 @@ export interface MainHil { run_id: number; sha: string; passed: boolean; tests: 
  */
 export async function readMainHil(gh: Pick<GitHubClient, "workflowRuns" | "checkRunsNamed">, cfg: Pick<FirmwareConfig, "hil_workflow" | "hil_check">): Promise<MainHil | null> {
   const runs = (await gh.workflowRuns(cfg.hil_workflow))
-    .filter((r) => r.head_branch === "main" && (r.event === "push" || r.event === "workflow_dispatch") && r.status === "completed" && ["success", "failure"].includes(r.conclusion ?? ""))
+    .filter((r) => r.head_branch === "main" && (r.event === "push" || r.event === "workflow_dispatch") && (r.status !== "completed" || ["success", "failure"].includes(r.conclusion ?? "")))
     .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id || b.run_attempt - a.run_attempt);
   const checks = new Map<string, HilCheckRun[]>();
   for (const run of runs) {
+    // A run being re-run shows at its newest attempt, queued or in progress; its previous completed attempt is the
+    // applicable result and is not readable here, so main is unknown rather than an older run's result.
+    if (run.status !== "completed") {
+      if (run.run_attempt > 1) return null;
+      continue;
+    }
     if (!checks.has(run.head_sha)) checks.set(run.head_sha, await gh.checkRunsNamed(run.head_sha, cfg.hil_check));
     const mine = checks.get(run.head_sha)!.filter((c) => c.status === "completed" && ownedBy(c, run)).sort((a, b) => b.id - a.id);
     const check = mine[0];

@@ -77,7 +77,7 @@ describe("spec 424 AC-2, AC-3: a HIL failure shared with main blocks after the r
   it("at MAX_BLOCKS the fix runs with the bound line", () => {
     const r = second(hilFail(["a"], { tests: ["a"] }), { blocked: { on: null, since: null, check: "hil", main_sha, blocks: MAX_BLOCKS } });
     expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix" });
-    expect(r.state.history.some((h) => h.includes("block bound reached"))).toBe(true);
+    expect(r.state.history).toContain(`check hil also fails on origin/main ${run_sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`);
   });
 });
 
@@ -100,10 +100,30 @@ describe("spec 424 AC-5: the block returns the fixes the failure spent and keeps
     const r = transition(base, hilFail(["a"], { tests: ["a"] }));
     expect(r.state).toMatchObject({ stage: "blocked", fixes: 0, rescues: 1, rescueOn: "issue-1" });
   });
+  it("a rescue begun on this failure whose first run finished stays in effect: two charged fixes of its budget return to 0, rescues unchanged", () => {
+    const base = verifying({ fixes: 2, rescues: 1, rescueOn: "issue-1", rescueRun: true, rescueFirstRun: false, checkFixes: { check: "hil", tests: ["a"], fixes: 2 }, checkReruns: { head, checks: ["hil"] } });
+    const r = transition(base, hilFail(["a"], { tests: ["a"] }));
+    expect(r.state).toMatchObject({ stage: "blocked", fixes: 0, rescues: 1, rescueOn: "issue-1", checkFixes: null });
+    expect(r.state.history).toContain("block: returned 2 fixes");
+    expect(r.state.history.some((h) => h.includes("rescue spent"))).toBe(false);
+  });
   it("nothing is returned without a matching attribution, and a green verify clears it", () => {
     const base = verifying({ fixes: 2, checkFixes: { check: "hil", tests: ["a"], fixes: 2 }, checkReruns: { head, checks: ["hil"] } });
     expect(transition(base, hilFail(["b"], { tests: ["b"] })).state).toMatchObject({ stage: "blocked", fixes: 2 });
     expect(transition(base, green).state.checkFixes).toBeNull();
+  });
+  it("a completed result that fails only other tests clears the attribution before the re-run wait, so the later block returns nothing", () => {
+    const base = verifying({ fixes: 2, checkFixes: { check: "hil", tests: ["a"], fixes: 2 } });
+    const waited = transition(base, hilFail(["z"]));
+    expect(waited.state.checkFixes).toBeNull();
+    const blocked = transition(waited.state, hilFail(["a"], { tests: ["a"] }));
+    expect(blocked.state).toMatchObject({ stage: "blocked", fixes: 2 });
+  });
+  it("a head where the attributed required check passed (another check fails) clears it", () => {
+    const base = verifying({ fixes: 1, checkFixes: { check: "test", tests: null, fixes: 1 } });
+    const other: ChainEvent = { type: "checks", status: "failed", log: "lint\nx", sensitive: false, at: AT, failedId: 9, failed: ["lint"] };
+    expect(transition(base, other).state.checkFixes).toBeNull();
+    expect(transition(base, testFail()).state.checkFixes).toEqual({ check: "test", tests: null, fixes: 1 });
   });
   it("a required-check block returns the check's fixes", () => {
     const base = verifying({ fixes: 1, checkFixes: { check: "test", tests: null, fixes: 1 }, checkReruns: { head, checks: ["test"] } });

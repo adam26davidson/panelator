@@ -44,4 +44,16 @@ describe("spec 424 AC-1: main's latest applicable HIL result", () => {
   it("answers unknown when there is no run", async () => {
     expect(await readMainHil(world([], {}), cfg)).toBeNull();
   });
+  it("answers unknown while the latest applicable run is being re-run, never an older run's result", async () => {
+    const a = run(10), b = run(11, { status: "in_progress", conclusion: null, run_attempt: 2 });
+    const w = world([a, b], { [a.head_sha]: [check(1, 10, "pass", [["t", "pass"]])], [b.head_sha]: [check(2, 11, "fail", [["relay-traffic", "fail"]])] });
+    expect(await readMainHil(w, cfg)).toBeNull();
+    const queued = run(11, { status: "queued", conclusion: null, run_attempt: 2 });
+    expect(await readMainHil(world([a, queued], { [a.head_sha]: [check(1, 10, "pass", [["t", "pass"]])] }), cfg)).toBeNull();
+  });
+  it("a re-run attempt of an older run does not hide a newer completed result", async () => {
+    const a = run(10, { status: "in_progress", conclusion: null, run_attempt: 2, updated_at: "2026-12-14T01:00:00Z" }), b = run(11, { updated_at: "2026-12-14T05:00:00Z" });
+    const w = world([a, b], { [b.head_sha]: [check(2, 11, "pass", [["t", "pass"]])] });
+    expect(await readMainHil(w, cfg)).toMatchObject({ run_id: 11, passed: true });
+  });
 });

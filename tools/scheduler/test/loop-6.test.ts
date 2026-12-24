@@ -469,17 +469,19 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
 
   describe("a HIL condition that carries tests (spec 424 AC-6)", () => {
     const RUN_SHA = "8".repeat(40);
-    const hilWorld = async (result: "fail-same" | "pass" | "fail-other" | "invalid" | "throws") => {
+    const hilWorld = async (result: "fail-same" | "pass" | "fail-other" | "invalid" | "throws" | "rerunning") => {
       const h = await setup(routes([waiting(["validated", "class:product", "in-progress"])]), 1, holdingDrive().drive);
       h.deps.cfg.firmware = { paths: ["firmware/**"], hil_check: "hil", hil_workflow: "hil.yml", release_tag_prefix: "firmware-v" };
       vi.spyOn(h.deps.gh, "listReleases").mockResolvedValue([]);
       const reads = { n: 0 };
       vi.spyOn(h.deps.gh, "workflowRuns").mockImplementation(async () => {
-        return [{ id: 500, head_sha: RUN_SHA, head_branch: "main", event: "push", status: "completed", conclusion: result === "pass" ? "success" : "failure", run_attempt: 1, run_started_at: "2026-10-12T10:00:00Z", updated_at: "2026-10-12T10:30:00Z" }];
+        const older = { id: 499, head_sha: "7".repeat(40), head_branch: "main", event: "push", status: "completed", conclusion: "success", run_attempt: 1, run_started_at: "2026-10-12T08:00:00Z", updated_at: "2026-10-12T08:30:00Z" };
+        const going = result === "rerunning";
+        return [{ id: 500, head_sha: RUN_SHA, head_branch: "main", event: "push", status: going ? "in_progress" : "completed", conclusion: going ? null : result === "pass" ? "success" : "failure", run_attempt: going ? 2 : 1, run_started_at: "2026-10-12T10:00:00Z", updated_at: "2026-10-12T10:30:00Z" }, ...(going ? [older] : [])];
       });
       const out = result === "pass" ? hilRun(1, "pass", { kind: "main", run_id: 500 })
         : { ...hilRun(1, "fail", { kind: "main", run_id: 500, tests: [{ name: result === "fail-other" ? "other" : "relay-traffic", status: "fail", duration_ms: 1 }] }), ...(result === "invalid" ? { output_text: "{}" } : {}) };
-      vi.spyOn(h.deps.gh, "checkRunsNamed").mockImplementation(async (sha: string) => { if (sha === RUN_SHA) reads.n++; if (result === "throws" && sha === RUN_SHA) throw new Error("boom"); return [{ ...out, details_url: "https://github.com/o/r/actions/runs/500" }]; });
+      vi.spyOn(h.deps.gh, "checkRunsNamed").mockImplementation(async (sha: string) => { if (sha !== RUN_SHA && result === "rerunning") return [{ ...hilRun(2, "pass", { kind: "main", run_id: 499 }), details_url: "https://github.com/o/r/actions/runs/499" }]; if (sha === RUN_SHA) reads.n++; if (result === "throws" && sha === RUN_SHA) throw new Error("boom"); return [{ ...out, details_url: "https://github.com/o/r/actions/runs/500" }]; });
       await block(h, { kind: "main_green", check: "hil", main_sha: mainHead(h), run_sha: RUN_SHA, tests: ["relay-traffic"], main_run: 500 }, { state: blockedState({ track: "issue" }) });
       return { h, reads };
     };
@@ -489,6 +491,12 @@ describe("Scheduler.tick: a chain blocked on main (spec 060)", () => {
       moveMain(h, { "docs.txt": "x\n" });
       expect((await h.s.tick()).claimed).toEqual([7]);
       expect(await listBlocked(h.paths)).toEqual([]);
+    }, 60_000);
+
+    it("stays blocked while the failing run is being re-run, though an older run passed", async () => {
+      const { h } = await hilWorld("rerunning");
+      await h.s.tick();
+      expect(await listBlocked(h.paths)).toHaveLength(1);
     }, 60_000);
 
     it("an unchanged SHA with a passing result, or one failing only other tests, resumes", async () => {

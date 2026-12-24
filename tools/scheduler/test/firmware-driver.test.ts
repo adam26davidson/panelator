@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { step } from "../src/chain/driver.ts";
@@ -545,6 +546,23 @@ describe("a failed HIL result is judged once (spec 405)", () => {
     expect(again.state.stage).toBe("verify");
     expect(w.logs).toContainEqual(expect.objectContaining({ kind: "hil-rerun-error", issue: 7 }));
     expect(call).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("spec 424 AC-8(i): on the spec and design tracks an invalid output is counted as failed at every read, with no wait, no hil-rerun-error and no re-run (spec 405 unchanged)", async () => {
+    for (const track of ["spec", "design"] as const) {
+      const w = await world(firmware);
+      const call = vi.spyOn(w.deps.gh, "rerunWorkflowRun");
+      w.runs.push({ ...hilRun(11, "pass"), output_text: "{}" });
+      execFileSync("git", ["-C", w.claim.worktree, "checkout", "-q", "-B", `${track}-7`]);
+      execFileSync("git", ["-C", w.claim.worktree, "push", "-q", "origin", `${track}-7`]);
+      const start = { ...w.claim, state: { ...w.claim.state, track } } as Claim;
+      const failed = await once(w, start);
+      expect(failed.state.stage).toBe("fix");
+      const again = await once(w, afterFix({ ...failed, state: { ...failed.state, track } } as Claim));
+      expect(again.state.stage).toBe("fix");
+      expect(w.logs.some((l) => l.kind === "hil-rerun-error")).toBe(false);
+      expect(call).not.toHaveBeenCalled();
+    }
   }, 120_000);
 
   it("blocks on a held board and makes no call", async () => {
