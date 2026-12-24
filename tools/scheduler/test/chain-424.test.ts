@@ -13,6 +13,7 @@ const hilFail = (tests: string[], main?: { passed?: boolean; tests: string[] }):
   ...(main ? { mainHil: { run_id: 5, sha: run_sha, mainSha: main_sha, passed: main.passed ?? false, tests: main.tests } } : {}),
 });
 const testFail = (main?: string[]): ChainEvent => ({ type: "checks", status: "failed", log: "test\nFAIL x", sensitive: false, at: AT, failedId: 41, failed: ["test"], ...(main ? { main: { sha: main_sha, failed: main } } : {}) });
+const withPassed = (e: ChainEvent, passed: string[]): ChainEvent => ({ ...e, passed } as ChainEvent);
 const green: ChainEvent = { type: "checks", status: "green", sensitive: false, at: AT };
 const pending: ChainEvent = { type: "checks", status: "pending", sensitive: false, at: AT };
 
@@ -170,12 +171,12 @@ describe("spec 424 AC-5: the block returns the fixes the failure spent and keeps
   it("a head where the attributed HIL check passed while a required check fails clears it, so a later HIL block returns nothing", () => {
     const base = verifying({ fixes: 2, checkFixes: { check: "hil", tests: ["relay-traffic"], fixes: 2 } });
     // HIL still running (not in passed): the attribution is kept.
-    expect(transition(base, { ...testFail(), passed: [] }).state.checkFixes).toEqual({ check: "hil", tests: ["relay-traffic"], fixes: 2 });
+    expect(transition(base, withPassed(testFail(), [])).state.checkFixes).toEqual({ check: "hil", tests: ["relay-traffic"], fixes: 2 });
     // HIL completed and passed on this head, `test` failed: cleared.
-    const waited = transition(base, { ...testFail(), passed: ["hil"] }).state;
+    const waited = transition(base, withPassed(testFail(), ["hil"])).state;
     expect(waited.checkFixes).toBeNull();
     // `test` fails again and main's `test` is red: the block on `test` returns nothing of the HIL fixes.
-    const onTest = transition(waited, { ...testFail(["test"]), passed: ["hil"] }).state;
+    const onTest = transition(waited, withPassed(testFail(["test"]), ["hil"])).state;
     expect(onTest).toMatchObject({ stage: "blocked", fixes: 2, checkFixes: null });
     // A later HIL failure shared with main, its re-run spent: the block returns no fixes.
     const later = verifying({ fixes: 2, checkFixes: waited.checkFixes, checkReruns: { head, checks: ["hil"] } });
