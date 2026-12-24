@@ -113,19 +113,16 @@ retiring a manual timer; never silently disable a maintainer's reminder.
 
 ## Children
 
-- planned: hardware-evidence-summary
-  title: Define a bounded hardware evidence summary and freshness rules
-  brief: Sections 1, 2 and 4. Read the public Phase 1 record and define a typed, versioned allowlist for reported wiring, host observations, prototype gates, action categories and unit counts. Keep source times and unknowns distinct. Test stale, contradictory, malformed, missing, out-of-order and sensitive inputs with deterministic clocks. No private access, polling, UI or workflow changes in this child.
-  class: class:tooling
+- `specs/425-hardware-evidence-summary/spec.md` (issue #1195; sections 1, 2 and 4: the typed, versioned, allowlisted summary of reported wiring, host observations, prototype gates, action categories and unit counts, its per-source freshness rules and the reader of the public Phase 1 record)
 - planned: hardware-rig-context
   title: Supply dated rig evidence to pipeline stages without opening the serial port
   brief: Section 2. Reuse the read-only HIL probe on the trusted rig host. Carry only the bounded summary into relevant stages, including shell-less planning, review and question checking. Distinguish the host from cloud runners. Test the USB-only QR regression, disconnected and multiple candidates, stale evidence, and later explicit wiring changes. Do not reset, flash, inspect frames or change HIL verdicts.
-  after: hardware-evidence-summary
+  after: specs/425-hardware-evidence-summary/spec.md
   class: class:tooling
 - planned: hardware-order-register
   title: Read private prototype history locally and publish only sanitized engineering state
   brief: Sections 3 and 4. Specify a backward-compatible private register and a trusted read-only projection into the shared summary. Model replacement attempts, package identity, independent fabrication and assembly states, actions, receipts and unavailable evidence. Document a private backup and restore drill. Test synthetic histories, missing access and canary redaction, including errors. No real order data, credentials, cloud sync or supplier access.
-  after: hardware-evidence-summary
+  after: specs/425-hardware-evidence-summary/spec.md
   class: class:tooling
 - planned: hardware-action-reminders
   title: Remind the maintainer of outstanding hardware actions without contacting suppliers
