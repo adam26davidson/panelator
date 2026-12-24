@@ -45,6 +45,8 @@ export interface Config {
   aws?: AwsConfig;
   /** Spec 051 AC-1: the maintainer console; absent means the console is off. */
   console?: ConsoleConfig;
+  /** Spec 428 AC-15: the private register the hardware reminders read; absent means no reminders. */
+  hardware_reminders?: HardwareRemindersConfig;
 }
 
 export interface RankingAgent { label: string; kinds: string[]; max_open: number }
@@ -136,6 +138,29 @@ function loadAws(raw: unknown): AwsConfig | undefined {
   const interval = a.pull_interval_h ?? 24;
   if (typeof interval !== "number" || !Number.isFinite(interval) || interval < 6) throw new Error("config aws pull_interval_h must be a number >= 6");
   return { profile, account_id: a.account_id, region, pull_interval_h: interval };
+}
+
+export interface HardwareRemindersConfig { register_dir: string; zone: string; hour: number }
+
+/** Spec 428 AC-15. Every message names the block and carries no value. */
+function loadHardwareReminders(raw: unknown): HardwareRemindersConfig {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("config hardware_reminders must be a mapping");
+  const h = raw as Record<string, unknown>;
+  if (Object.keys(h).some((k) => !["register_dir", "zone", "hour"].includes(k))) throw new Error("config hardware_reminders has an unknown key");
+  if (typeof h.register_dir !== "string" || h.register_dir.trim() === "") throw new Error("config hardware_reminders register_dir must be a non-empty string");
+  const zone = h.zone ?? "UTC";
+  let zoneOk = typeof zone === "string" && zone !== "";
+  if (zoneOk) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: zone as string });
+    } catch {
+      zoneOk = false;
+    }
+  }
+  if (!zoneOk) throw new Error("config hardware_reminders zone must be a time zone name");
+  const hour = h.hour ?? 9;
+  if (typeof hour !== "number" || !Number.isInteger(hour) || hour < 0 || hour > 23) throw new Error("config hardware_reminders hour must be an integer from 0 to 23");
+  return { register_dir: expandHome(h.register_dir), zone: zone as string, hour };
 }
 
 export const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -240,6 +265,7 @@ export function loadConfig(path: string): Config {
     decide: { base_url: String(decide.base_url ?? ""), key_env: String(decide.key_env ?? "PANELATOR_DECIDE_KEY") },
     credentials: { dir: expandHome(String(cr.dir ?? "~/.config/panelator/credentials")), warn_days: warnDays },
     ...(raw.aws === undefined || raw.aws === null ? {} : { aws: loadAws(raw.aws) }),
+    ...(raw.hardware_reminders === undefined ? {} : { hardware_reminders: loadHardwareReminders(raw.hardware_reminders) }),
     ...(raw.console === undefined || raw.console === null ? {} : { console: loadConsole(raw.console) }),
   };
   if (!Number.isInteger(cfg.reflection_max_issues) || cfg.reflection_max_issues < 1) throw new Error("config reflection_max_issues must be an integer >= 1");
