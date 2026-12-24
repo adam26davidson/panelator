@@ -98,7 +98,7 @@ export function approvedAnswer(party: string, channel: string, repo: string): st
   return `approved (recorded; no channel can reach ${party} yet: a credential that can is a credential request)`;
 }
 
-/** Spec 254 AC-6: the verdict, then the maintainer's whole reply when it has any word after its first. */
+/** Spec 254 AC-6 (a credential done) and spec 419 AC-1 (a first_contact approval): the scheduler's text, then the maintainer's whole reply when it has any word after its first. */
 export function withReply(answer: string, reply: string): string {
   const r = reply.trim();
   return r.split(/\s+/).length > 1 ? `${answer}\n\nThe maintainer's reply: ${r}` : answer;

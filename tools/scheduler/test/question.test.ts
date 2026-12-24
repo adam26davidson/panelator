@@ -144,6 +144,23 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
     expect(out).toEqual({ answer: "approved (recorded; no channel can reach example.org yet: a credential that can is a credential request)", outcome: "approved" });
     expect(await readParties(t.paths)).toEqual([{ party: "example.org", channel: "email", approved_at: "2026-11-20T10:00:00.000Z", question_comment_id: 77, issue: 3 }]);
   });
+  it("a first_contact approval keeps the maintainer's words beside the approval (spec 419 AC-1 to AC-4)", async () => {
+    const t = await setup("x");
+    const EMAIL = "approved (recorded; no channel can reach example.org yet: a credential that can is a credential request)";
+    const MENTION = "approved (recorded; you may mention octo on o/r)";
+    const rec = { issue: 3, question: q(fc), question_comment_id: 77 };
+    const go = (r: typeof rec, text: string) => applyRequestAnswer(t.deps as never, r, text);
+    expect(await go(rec, "no, not yet")).toEqual({ answer: "no, not yet", outcome: "denied" });
+    expect(await go(rec, "maybe later")).toEqual({ answer: "maybe later", outcome: "text" });
+    expect(await readParties(t.paths)).toEqual([]);
+    expect(await go(rec, "approve, but only on issue #7")).toEqual({ answer: `${EMAIL}\n\nThe maintainer's reply: approve, but only on issue #7`, outcome: "approved" });
+    expect(await readParties(t.paths)).toEqual([{ party: "example.org", channel: "email", approved_at: "2026-11-20T10:00:00.000Z", question_comment_id: 77, issue: 3 }]);
+    const mention = { issue: 3, question: q({ ...complete.first_contact, party: "github:octo", channel: "github-mention" }), question_comment_id: 78 };
+    expect(await go(mention, "Yes. Mention them once, in the pull request only.")).toEqual({ answer: `${MENTION}\n\nThe maintainer's reply: Yes. Mention them once, in the pull request only.`, outcome: "approved" });
+    expect(await go(rec, "  ok, go ahead.\nKeep it short.\n")).toEqual({ answer: `${EMAIL}\n\nThe maintainer's reply: ok, go ahead.\nKeep it short.`, outcome: "approved" });
+    expect(await go(rec, "Yes.")).toEqual({ answer: EMAIL, outcome: "approved" });
+    expect(await go(rec, " OK! ")).toEqual({ answer: EMAIL, outcome: "approved" });
+  });
   it("tells the stage it may mention an approved github-mention party (spec 175 AC-4)", async () => {
     const t = await setup("x");
     const ans = async (party: string, channel: string) => applyRequestAnswer(t.deps as never, { issue: 3, question: q({ ...complete.first_contact, party, channel }), question_comment_id: 1 }, "Approve");
