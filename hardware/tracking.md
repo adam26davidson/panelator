@@ -27,9 +27,66 @@ After a physical change, update `rig` and its date from the maintainer's report 
 
 ## Hardware evidence summary
 
-Later parts of the hardware lifecycle exchange one small summary, `panelator-hardware-evidence` version 1 (spec 425), instead of raw records. `summarize` in `tools/hardware-check/src/evidence-summary.ts` makes it, and `tools/hardware-check/src/public-record.ts` reads this directory's `status.yaml` into it. The function builds each field from a fixed list, a calendar day, an instant or a bounded integer, so free text, unknown keys and unlisted words are dropped and counted, never copied. Nothing calls it yet.
+Later parts of the hardware lifecycle exchange one small summary, `panelator-hardware-evidence`, instead of raw records. Version 1 (spec 425) is made by `summarize` and read by `readSummary`; version 2 (spec 427) adds an `order` section and fills `actions` and `units` from the private register, and is made by `summarizeV2` and read by `readSummaryV2`. Each reader accepts its own version only, and a caller without the register gets version 1. `summarize` in `tools/hardware-check/src/evidence-summary.ts` makes it, and `tools/hardware-check/src/public-record.ts` reads this directory's `status.yaml` into it. The function builds each field from a fixed list, a calendar day, an instant or a bounded integer, so free text, unknown keys and unlisted words are dropped and counted, never copied. Only the two commands of the next section call it; the scheduler, the stages and the console do not.
 
 - **Words the record may use.** `connection`: `usb-only`, `external-power`, `disconnected`. `devkit`: `ESP32-S3-N16R8`. `stage`: `design`, `awaiting-manufacturer`, `manufacturing`, `shipped`, `received`, `on-hold`, `cancelled`. Each of the eleven gates under `evidence` (`local_design_checks`, `selected_bom_match`, `placement_preview`, `final_assembly_report`, `j4_four_contacts_and_two_anchors`, `j3_max_220C_10s_process`, `manual_placement_approval`, `receipt`, `fit_and_polarity`, `electrical_validation`, `optical_validation`): `passed`, `confirmed`, `failed`, `pending`, `unconfirmed`, `preliminary-only`, `untested`, `deferred`, `unavailable`. Any other word shows as `unknown` with an issue, and the package's test on this record fails until the lists and the version are extended.
 - **Freshness.** A wiring report (`rig.reported_on`) is current for 30 days; the prototype's `checked_on` for 14 days; a host probe observation for 900 s. A day may be one day ahead of UTC (the reporter's zone) and an observation up to 120 s ahead of the clock; a larger lead is refused. A stale report keeps every value and changes none.
 - **`optical_checks`.** `unavailable` when the report says no panel is attached, at any age; `reported-available` when it says a panel is attached, is current and does not contradict itself; `unknown` otherwise. `reported-available` is a report, not an observation: no host observation changes it.
 - **Version rule.** Any change to the contract (a key, a list member, a bound, a format, a freshness constant) increments `version` in the same pull request, and a reader accepts only the versions it was written for.
+
+## The private order register
+
+Spec 427 gives the private directory one structured file, a reader that turns it into a sanitized part of summary version 2, and a restore drill. The reader opens **`register.yaml` in the directory it is given and nothing else there**: it lists no directory, follows no link and writes nothing. Whatever else the maintainer keeps in the directory (screenshots, exports, correspondence) is never opened or named. The maintainer edits the file by hand; no tool appends to it, reformats it or migrates it. Until the file exists the summary reads `source-missing` and the public record stays the fallback.
+
+**Format.** One YAML document with `schema: panelator-hardware-register` and `version: 1`, and up to six lists. Quote ids, hashes and days so YAML keeps them as strings. Every value below is invented.
+
+```yaml
+schema: panelator-hardware-register
+version: 1
+packages:                       # what was designed: separate from each submission
+  - id: "pkg-a2"
+    revision: "A2"
+    design_commit: "0123456789abcdef0123456789abcdef01234567"
+    gerber_sha256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+attempts:                       # each submission; the current one is derived (below)
+  - id: "try-1"
+    package: "pkg-a2"
+  - id: "try-2"
+    package: "pkg-a2"
+    replaces: "try-1"
+observations:                   # dated states, one entry per look
+  - { attempt: "try-1", aspect: "disposition", state: "cancelled", observed: "2026-12-05" }
+  - { attempt: "try-2", aspect: "fabrication", state: "in-production", observed: "2026-12-20", count: 5 }
+evidence:                       # held, pending or unavailable, per attempt
+  - { attempt: "try-2", kind: "local_package", state: "held", observed: "2026-12-18" }
+actions:                        # only category, owner and state are read
+  - { category: "follow-up", owner: "manufacturer", state: "open", next: "invented note", due_on: "2027-01-05" }
+receipts:                       # boards counted on arrival
+  - { attempt: "try-2", boards: 2 }
+```
+
+**Words.** `aspect`: `disposition`, `batch-label`, `fabrication`, `assembly`, `shipment` (and `payment`, which is skipped: the summary holds no payment state). `state` by aspect: `disposition`: `submitted`, `on-hold`, `under-investigation`, `cancelled`, `completed`; `batch-label`: `awaiting-review`, `in-production`, `shipped`, `delivered`, `cancelled`; `fabrication` and `assembly`: `not-ordered`, `not-started`, `data-preparation`, `review`, `in-production`, `completed`, `on-hold`, `cancelled`; `shipment`: `not-shipped`, `in-transit`, `delivered`, `returned`. Evidence `kind`: `local_package`, `submission_receipt`, `selected_bom`, `placement_preview`, `final_engineering_report`; evidence `state`: `held` (in the maintainer's hands), `pending` (expected, not issued), `unavailable` (cannot be obtained). Action `category`: `follow-up`, `hold`, `investigation`, `placement-review`, `engineering-report-review`, `receipt-check`, `unit-test`, `other`; `owner`: `maintainer`, `manufacturer`, `shipper`; `state`: `open`, `resolved`. `unknown` is never written: leave the entry out. `observed` is a day (`2026-12-20`) or an instant (`2026-12-20T09:30:00Z`); `count` and `boards` are integers 0 to 999.
+
+**Rules.**
+- *Growth.* A key or a list the reader does not name is skipped, unread and uncounted: the order number, the price, the note and the due date belong there. A new key or list needs no new version and breaks no earlier reader; a change to the meaning of a key that is read takes a new `version`, and the reader keeps reading every earlier one.
+- *The current attempt* is the last attempt, in the file's order, that no other attempt replaces. Append the replacement with `replaces`; do not edit the old attempt.
+- *Which observation counts.* For an attempt and aspect, the entry with the latest day, and among entries of that day the one listed last. An older entry appended late replaces nothing newer. A newer entry whose word the reader cannot read shows `unknown`, never the older word. Delete nothing: earlier entries stay as history.
+- *Nothing is inherited.* The current attempt's states, evidence and receipts come only from entries that name it. A cancelled or held attempt keeps the job states last observed for it; a batch label such as `in-production` never fills fabrication or assembly; fabrication and assembly are observed separately.
+- *Package identity.* `package` is `matches-record` or `differs-from-record` only when the attempt's package and the public record's `prototype` both hold a revision, a 40-digit design commit and a 64-digit Gerber hash, and `unknown` otherwise. No hash leaves the register.
+- *Units.* `received` is the sum of `boards` over the current attempt's receipts, `null` with none. A planned or ordered quantity is never read.
+
+**What leaves the register.** Words of the lists above, a revision label, counts (attempts, replaced, fabricated, assembled, received, each bounded) and issue counts. One time leaves it: the age in whole days of the latest observation or evidence of the current attempt, with `current` up to 14 days and `stale` beyond. No date, hash, identifier, order number, payment, shipment detail, due date or free text is carried, in the summary, in a log or in an error. Two conflicts are added to version 1's: `order-package-differs-from-record`, and `order-gate-passed-without-evidence` (a record gate for the package, BOM, placement preview or final assembly report is `passed` while the current attempt holds no such evidence, as after a replacement). A conflict changes no gate.
+
+**Commands.** Both read only; neither is run by CI, the scheduler or a stage.
+- `node tools/hardware-check/src/register-summary.ts --register <dir>` prints the version 2 summary as one line of JSON and exits 0, also when the register is missing, unreadable or malformed (the summary says so). Exit 2 for a usage error or a directory inside this repository (a register in a worktree is one `git add` from being published); exit 1 for any other failure. Messages carry no path.
+- `node tools/hardware-check/src/register-drill.ts --register <dir> --restored <dir>` compares a restored copy with the register and prints five lines: `Register restore drill: local copy only`, a line of counts (compared, matching, differing, missing from the restore, extra in the restore, unsupported), `register: same projection`, `different projection` or `not readable`, `result: restore matches` or `result: restore does not match`, and `off-host protection: not verified by this drill; a copy on the same host is not a backup`. Exit 0 only on a match, 1 otherwise, 2 for a usage error or two directories that are the same or nested.
+
+**Backup and restore drill.**
+1. Stop editing the register.
+2. Make the backup as the real one is made.
+3. Restore it into a new directory outside any repository.
+4. Run the drill with the register directory and the restored directory.
+5. Remove the restored copy.
+6. Note the drill privately (the date and the result line), not here.
+
+Spec 427 approves no off-host destination, cloud sync or supplier access. An off-host copy needs the maintainer's approval through the access process; until then the drill's last line is the register's true state.
