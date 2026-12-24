@@ -7,6 +7,10 @@ marks two units of
 AC-3 (by AC-1) and AC-10 (by AC-3). Spec 250 is built (issue #1006 is
 closed and its step is in `ci.yml` on `main`), so the marks are plain and
 this spec's build carries out the amendments.
+Changed 2026-12-24, on a question of the plan stage after two builds of
+this spec ended on the board check: the tests of AC-3 are in a new file
+outside the HIL workflow's path filter, and the test file of spec 250
+AC-10 is left as it is (AC-3, sections 4 and 5).
 Not a correction of a landed spec (spec 200): spec 250 AC-3 asks only that
 the step print the listed paths, which `main` does; printing them with
 workflow commands stopped is behaviour no landed criterion describes.
@@ -78,8 +82,17 @@ them.
   such file. That the runner carries out no command between the two lines
   is the documented behaviour of `stop-commands`; the tests of AC-3 check
   that every path the step prints lies between them.
+- `tools/hil/test/workflows.test.ts` and every other file under
+  `tools/hil/`. The block of spec 250 AC-10 there keeps running the step
+  as it does today; its tests read `$GITHUB_OUTPUT` and the exit status
+  only, so they hold on the new `run` unchanged (AC-3 says why the new
+  tests are not put there).
+- The HIL workflow, its path filter and `firmware.paths` (spec 291), and
+  the board tests that failed on the earlier builds of this spec (issues
+  #1553 and #1466).
 - Any change to `AGENTS.md`, `package.json`, a `vitest.config` file,
-  the files under agents/ or the scheduler.
+  the files under agents/ or the scheduler's sources. The one file this
+  spec adds under `tools/scheduler/` is the test file of AC-3.
 
 ## 3. Acceptance criteria
 
@@ -125,16 +138,21 @@ says.
   `docs_only=false` to `$GITHUB_OUTPUT` and exits 0, without running git or
   `openssl` and without printing a `::` line.
 
-- AC-3. **The print is tested.** Given `tools/hil/test/workflows.test.ts`,
-  then its block `the decision step's script (spec 250 AC-10)` runs the
-  step as it does today (the `run` with `bash -e -c` in a temporary
-  repository) and also reads the step's standard output. It holds these
-  tests, each named with `spec 417` and its letter here; the block's
-  existing tests are kept as they are but for (a).
+- AC-3. **The print is tested.** Given the new file
+  `tools/scheduler/test/ci-changes-step.test.ts`, then it reads
+  `.github/workflows/ci.yml`, takes the `run` of the step of the job
+  `changes` whose `id` is `docs_only`, and runs it the way the block of
+  spec 250 AC-10 does: with `bash -e -c`, in a temporary repository whose
+  `origin` holds the base commit, with `GITHUB_EVENT_NAME`, `BASE_SHA` and
+  `GITHUB_OUTPUT` set. The helper that does so is the file's own. It
+  returns the step's exit status, what the step wrote to `$GITHUB_OUTPUT`
+  and the step's standard output, and it can put a directory first on
+  `PATH`. The file imports nothing from `tools/hil/`. It holds these
+  tests, each named with `spec 417` and its letter here.
 
-  - (a) The list of files that are not documentation gains four names, so
-    that each is checked alone and beside a documentation file to give
-    `docs_only=false`: `::warning::x`, `::error::x`, `##[warning]x`,
+  - (a) Each of four file names gives `docs_only=false` with exit 0, both
+    when the head adds that file alone and when it adds it beside
+    `specs/001-x/spec.md`: `::warning::x`, `::error::x`, `##[warning]x`,
     and `  ::warning::x` (two leading spaces). No name is an `add-mask`
     command: vitest prints a failing assertion's values to the CI log,
     where the runner would then mask that text in the rest of the log.
@@ -163,36 +181,72 @@ says.
   On `main`'s `ci.yml`, (a) and (c) pass, and (b) and (d) fail: `main`
   prints no `::stop-commands::` line and calls no `openssl`.
 
+  **Why a file of its own.** *(agent's call)* The first version of this
+  criterion added these tests to the block of spec 250 AC-10 in
+  `tools/hil/test/workflows.test.ts`. That path matches `tools/hil/**`,
+  which is in `firmware.paths` of `agents/scheduler.yaml` and in the
+  `pull_request` path filter of `.github/workflows/hil.yml`, so a pull
+  request that changes it is a firmware pull request: every head gets a
+  run on the test board, and the chain waits for the check `hil`. The
+  board run executes the HIL harness and no vitest file, so it checks
+  nothing of this change. The spec was built that way twice (pull request
+  1706, where every review approved and `test` passed on every head), and
+  both chains ended at the fix-loop limit on `hil` failures of board
+  tests the diff does not reach (issues #1553 and #1466, and a relay stub
+  that did not start listening). A test of `ci.yml` needs none of the
+  harness: `tools/scheduler/test/` already holds tests that read `ci.yml`
+  (`workspace-config.test.ts`, `yanked.test.ts`), the scheduler's package
+  has the `yaml` parser the test needs, and the root vitest configuration
+  runs every `tools/**/*.test.ts`. So the tests are in a new file there,
+  the implementation changes no path of `firmware.paths`, and it owes no
+  board run. The cost is a second helper that builds the two temporary
+  repositories, about thirty lines beside the one in spec 250's block.
+  Sharing one helper would mean editing the file under `tools/hil/` and
+  bringing the board run back.
+
 - AC-4. **The marks.** Given
   `specs/250-docs-only-pr-runs-docs-checks-in-ci/spec.md`, then its AC-3
   and AC-10 each carry a plain mark naming this spec, written in this
-  spec's PR, and their earlier text is unchanged.
+  spec's PR, and their earlier text is unchanged. The mark on AC-10 says
+  where the tests of the step's standard output are; the file AC-10 names
+  is not changed.
 
 ## 4. Interfaces and files
 
-The implementation PR edits two files and no other:
+The implementation PR changes one file, adds one, and touches no other:
 
 - `.github/workflows/ci.yml`: the `run` of the step
   `Is the change documentation only?` in the job `changes` (AC-1, AC-2).
   No other job, step or key changes. No new outbound call and no new input
   from GitHub; the token is made on the runner.
-- `tools/hil/test/workflows.test.ts`: the tests of AC-3, in the block
-  `the decision step's script (spec 250 AC-10)`, whose helper also returns
-  the step's standard output and can put a directory first on `PATH`.
+- `tools/scheduler/test/ci-changes-step.test.ts`, new: the tests of AC-3
+  and the helper they run the step with.
 
-Both lie under sensitive paths (.github/ and tools/hil/), so the
+Both lie under sensitive paths (.github/ and tools/scheduler/), so the
 implementation PR gets the security review. It weakens nothing that review
 protects: `pnpm test` and its configuration are unchanged, the required
-check `test` and its gate are unchanged, and the step gains no permission.
+check `test` and its gate are unchanged, the step gains no permission, and
+no source of the scheduler changes. Neither file matches a glob of
+firmware.paths in the scheduler's configuration, which a test keeps equal
+to the path filter of the HIL workflow (spec 291 AC-2), so the pull
+request starts no HIL run and the chain waits for no board check. The
+existing test file under tools/hil/test/ is not changed.
+
+The new file's name does not start with `e2e-` and it is not in the list
+of e2e chain files, so it runs in the suite's part `rest` and in the whole
+suite, by the include pattern for test files under tools/ of the root
+vitest configuration. No list of test files has to gain it.
 
 Tests found by searching for spec 250, for the workflow file's name, and
 for the literals
-`changed paths` and `documentation only`: only the block above runs the
-step, and it reads `$GITHUB_OUTPUT` and the exit status, so no existing
-assertion becomes false. The test `has the changes job's two steps and
-output (spec 250 AC-3)` in the same file still holds as it is. The other
-test files that read or name ci.yml (the workspace configuration test and
-the yanked-crates test of the scheduler, and tests that use its path as a
+`changed paths` and `documentation only`: only the block
+`the decision step's script (spec 250 AC-10)` of the test file under
+tools/hil/test/ runs the step, and it reads `$GITHUB_OUTPUT` and the exit
+status, so no existing assertion becomes false and that file needs no
+change. The test `has the changes job's two steps and output (spec 250
+AC-3)` in the same file still holds as it is. The other test files that
+read or name ci.yml (the workspace configuration test and the
+yanked-crates test of the scheduler, and tests that use its path as a
 sample) assert nothing about this step's `run`.
 
 The spec PR itself adds this file, lists it under `## Children` in the
@@ -202,27 +256,39 @@ delivery-system design, and writes the two marks of the status line on spec
 ## 5. Verification
 
 - **CI's required `test` check** runs `pnpm test`, which runs
-  `tools/hil/test/workflows.test.ts` with the tests of AC-3. The
-  implementation PR changes `.github/`, so it is not documentation only and
-  the whole suite runs on it.
+  `tools/scheduler/test/ci-changes-step.test.ts` with the tests of AC-3
+  and, unchanged, the block of spec 250 AC-10 in
+  `tools/hil/test/workflows.test.ts` against the new `run`. The
+  implementation PR changes `.github/`, so it is not documentation only
+  and the whole suite runs on it, in CI and with `pnpm test:affected`.
 - **The same run, on GitHub's runner.** The implementation PR's own CI run
   is a `pull_request` run, so its `changes` job executes the new
   `::stop-commands::` and resume lines on the real runner, and the gate
   `test` succeeds only when `changes` did. The review reads the required
   check's conclusion.
-- **The implement stage**, once, with AC-3's tests written and `ci.yml`
-  still as on `main`, runs the tests of
-  `tools/hil/test/workflows.test.ts` and reports in the pull request's
-  description that (b) and (d) fail and (a) and (c) pass. The review reads
-  that report as a claim; no criterion rests on it.
+- **No board run.** `test` is the pull request's one required check. The
+  two files of section 4 match no glob of `firmware.paths`
+  (`agents/scheduler.yaml`) or of the path filter of
+  `.github/workflows/hil.yml`, so GitHub starts no `hil` run for the pull
+  request and the scheduler, which asks for the check `hil` only of a
+  pull request whose diff touches `firmware.paths`, waits for none. A
+  `hil` check on the pull request means a file outside section 4 was
+  changed; the fix is to take that change out, not to repair the board
+  run.
+- **The implement stage**, once, with the new test file written and
+  `ci.yml` still as on `main`, runs the tests of
+  `tools/scheduler/test/ci-changes-step.test.ts` and reports in the pull
+  request's description that (b) and (d) fail and (a) and (c) pass. The
+  review reads that report as a claim; no criterion rests on it.
 - **The review, by reading.** The list of changed files it is handed holds
-  exactly the two files of section 4. The diff of `ci.yml` lies inside the
-  `run` of the one step. In the `run` at the pull request's head, the token
-  is assigned by the line AC-1 gives, the check of its form comes before
-  the first line that prints a path, only the `printf` of the paths lies
-  between the stop line and the resume line, and no other line sends
-  `$paths` to the log (the `printf` piped into `grep -q` for the decision
-  prints nothing).
+  exactly the two files of section 4, and so no path under `tools/hil/`.
+  The diff of `ci.yml` lies inside the `run` of the one step. In the `run`
+  at the pull request's head, the token is assigned by the line AC-1
+  gives, the check of its form comes before the first line that prints a
+  path, only the `printf` of the paths lies between the stop line and the
+  resume line, and no other line sends `$paths` to the log (the `printf`
+  piped into `grep -q` for the decision prints nothing). The new test
+  file imports nothing from `tools/hil/`.
 
 ## 6. Open decisions
 
