@@ -233,15 +233,36 @@ describe("AC-7 the cases", () => {
     expect(r.summary.conflicts).not.toContain("reported-usb-observed-absent");
   });
   it("holds no canary", () => {
-    const h = memHistory(JSON.stringify(CANARIES.map((c) => ({ host: c, observed_at: c, serial: c }))));
+    const seed = JSON.stringify(CANARIES.map((c) => ({ host: c, observed_at: c, serial: c })));
     const names = [CANARIES[6]!, ...CANARIES];
-    const { deps } = mk({ record: ok(canaryRecord()), history: h, names, env: { PANELATOR_HIL_PORT: CANARIES[6] } });
-    const r = buildRigContext(deps);
-    const json = JSON.stringify(r.summary);
-    for (const c of CANARIES) {
-      expect(r.text).not.toContain(c);
-      expect(json).not.toContain(c);
-      expect(h.text).not.toContain(c);
+    const env = { PANELATOR_HIL_PORT: CANARIES[6] };
+    const holdsNone = (over: Partial<RigContextDeps> & { names?: string[] }) => {
+      const h = memHistory(seed);
+      const made = mk({ record: ok(canaryRecord()), history: h, ...over });
+      const r = buildRigContext(made.deps);
+      const json = JSON.stringify(r.summary);
+      for (const c of CANARIES) {
+        expect(r.text).not.toContain(c);
+        expect(json).not.toContain(c);
+        expect(h.text).not.toContain(c);
+      }
+      return { ...made, r };
+    };
+    // Device names: without an override the probe lists the canary entries and matches them.
+    const prefixes = [CANARIES[6]!.slice(0, 4)];
+    const one = vi.fn(() => [CANARIES[6]!]);
+    const single = holdsNone({ port: { env: {}, prefixes, list: one, exists: () => true } });
+    expect(one).toHaveBeenCalled();
+    expect(single.r.summary.host_observation.serial).toBe("candidate");
+    const several = holdsNone({ port: { env: {}, prefixes: [""], list: () => names, exists: () => true } });
+    expect(several.r.summary.host_observation.serial).toBe("ambiguous");
+    // The port override: the canary is what observePort reads (port.env), and its findPort branch runs.
+    for (const present of [true, false]) {
+      const exists = vi.fn((_: string) => present);
+      const port = { env, prefixes, list: () => names, exists };
+      const forced = holdsNone({ env, port });
+      expect(exists).toHaveBeenCalledWith(CANARIES[6]);
+      expect(forced.r.summary.host_observation.serial).toBe(present ? "candidate" : "unknown");
     }
   });
 });
