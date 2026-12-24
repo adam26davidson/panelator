@@ -13,7 +13,7 @@ export interface MergeWatchDeps {
   now: () => Date;
   /** The login the App merges as. */
   botLogin: string;
-  /** The issue's class and work class, as the chain's merge step computes them. */
+  /** The issue's class and work class, as the chain's merge step computes them. Rejects with GitHub's `status` on a failed read (spec 422 AC-3). */
   classify: (issue: number) => Promise<{ cls: "feature" | "debt" | "none"; work: "system" | "product" }>;
   emitEvent?: (event: string, payload: Record<string, unknown>) => Promise<void> | void;
   log: (rec: Record<string, unknown>) => void;
@@ -34,8 +34,9 @@ export function issueOfPr(headRef: string, body: string): number | null {
 
 /**
  * Spec 253 AC-5: on a new `main` head, records a `merge` event (`pr_type: "outside"`) for every PR merged by an account
- * other than the App that the store does not hold and no held claim's chain will record. Never throws: a failed call
- * leaves `merge-watch.json` as it was, so the next tick tries again.
+ * other than the App that the store does not hold and no held claim's chain will record. Never throws. When the lookup
+ * of the issue a PR names answers 404 or 410, the merge is recorded with no issue and `merge-watch-issue-missing` is
+ * logged (spec 422 AC-1); any other failed call leaves `merge-watch.json` as it was, so the next tick tries again.
  */
 export async function watchMerges(d: MergeWatchDeps): Promise<number> {
   try {
@@ -55,8 +56,20 @@ export async function watchMerges(d: MergeWatchDeps): Promise<number> {
       if (!pr.merged_at || Date.parse(pr.merged_at) < since || known.has(pr.number) || held.has(pr.head_ref)) continue;
       const info = await d.gh.pullRequest(pr.number);
       if (info.merged_by === d.botLogin) continue;
-      const issue = issueOfPr(pr.head_ref, pr.body);
-      const { cls, work } = issue === null ? { cls: "none" as const, work: "system" as const } : await d.classify(issue);
+      const named = issueOfPr(pr.head_ref, pr.body);
+      let issue = named;
+      let cls: "feature" | "debt" | "none" = "none";
+      let work: "system" | "product" = "system";
+      if (named !== null) {
+        try {
+          ({ cls, work } = await d.classify(named));
+        } catch (e) {
+          const status = (e as { status?: unknown } | null)?.status;
+          if (status !== 404 && status !== 410) throw e;
+          d.log({ kind: "merge-watch-issue-missing", pr: pr.number, issue: named, status });
+          issue = null;
+        }
+      }
       await recordMergeEvent(d.paths, { issue, pr: pr.number, cls, work, pr_type: "outside", merged_by: info.merged_by, at: pr.merged_at });
       known.add(pr.number);
       recorded++;
