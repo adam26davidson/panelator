@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,6 +7,7 @@ import { parseBanner, parseStatus } from "../src/lines.ts";
 import { acquireLock, LockTimeout, type Clock } from "../src/lock.ts";
 import { readLastGood, storeLastGood, cacheDir } from "../src/last-good.ts";
 import { netFilePath } from "../src/net-config.ts";
+import { closeBefore, closeNetConfig, countPath, openBack, openNew, readCount, report, writeCount, type Count, type Loaded } from "../src/soak-count.ts";
 import { findPort } from "../src/port.ts";
 import { fitSummary, completeCheck, summaryOf, CheckError, type CheckApi } from "../src/check.ts";
 import { loadConfig } from "../src/config.ts";
@@ -367,5 +368,79 @@ describe("the link configuration (spec 276 AC-3)", () => {
     ["timeouts_s.link", (c: any) => { delete c.timeouts_s.link; }],
   ])("refuses a bad %s", (field, edit) => {
     expect(withBoard(edit)).toThrow(field);
+  });
+});
+
+describe("the carried count (spec 255 AC-1 to AC-3)", () => {
+  const A = "a".repeat(40);
+  const B = "b".repeat(40);
+  const ok = (over: Partial<Count> = {}): Loaded => ({ state: "ok", count: { sha: A, carried: 2, seen: 1, open: true, ...over } });
+  const missing: Loaded = { state: "missing" };
+  const invalid: Loaded = { state: "invalid" };
+
+  it("reads a missing file, an invalid one and a count, and writes through a rename", () => {
+    const cache = tmp();
+    expect(readCount(cache)).toEqual(missing);
+    writeCount(cache, { sha: A, carried: 0, seen: 0, open: true });
+    expect(readCount(cache)).toEqual({ state: "ok", count: { sha: A, carried: 0, seen: 0, open: true } });
+    expect(readdirSync(cache)).toEqual(["soak-count.json"]);
+    for (const bad of ["not json", "[]", "null", JSON.stringify({ sha: A, carried: -2, seen: 0, open: true }), JSON.stringify({ sha: A, carried: 0, seen: -1, open: true }),
+      JSON.stringify({ sha: A, carried: 0.5, seen: 0, open: true }), JSON.stringify({ sha: 3, carried: 0, seen: 0, open: true }), JSON.stringify({ sha: A, carried: 0, seen: 0 }),
+      JSON.stringify({ sha: A, carried: 0, seen: 0, open: "yes" })]) {
+      writeFileSync(countPath(cache), bad);
+      expect(readCount(cache)).toEqual(invalid);
+    }
+    writeFileSync(countPath(cache), JSON.stringify({ sha: null, carried: -1, seen: 0, open: false }));
+    expect(readCount(cache).state).toBe("ok");
+  });
+
+  it("reports carried plus the board's count for an open count of the line's commit, and moves seen", () => {
+    expect(report(ok(), { sha: A, resets: 3 })).toEqual({ resets: 5, next: { sha: A, carried: 2, seen: 3, open: true } });
+    expect(report(ok(), { sha: A, resets: 1 })).toEqual({ resets: 3, next: null });
+  });
+
+  it("reports -1 for a negative carried or board count, and when the board's count fell below seen", () => {
+    expect(report(ok({ carried: -1 }), { sha: A, resets: 3 }).resets).toBe(-1);
+    expect(report(ok(), { sha: A, resets: -1 }).resets).toBe(-1);
+    expect(report(ok({ seen: 4 }), { sha: A, resets: 3 })).toEqual({ resets: -1, next: { sha: A, carried: -1, seen: 3, open: true } });
+  });
+
+  it("leaves the board's count alone when the count is missing, invalid, closed or of another commit", () => {
+    for (const l of [missing, invalid, ok({ open: false }), ok({ sha: B })]) expect(report(l, { sha: A, resets: 4 })).toEqual({ resets: 4, next: null });
+  });
+
+  it("opens on a new last-good image whatever was there", () => {
+    expect(openNew(B)).toEqual({ sha: B, carried: 0, seen: 0, open: true });
+  });
+
+  it("opens again on a flash-back of the same image, keeping carried", () => {
+    expect(openBack(ok({ open: false, carried: 4, seen: 9 }), A)).toEqual({ sha: A, carried: 4, seen: 0, open: true });
+  });
+
+  it("opens afresh for another commit or a missing file, and with -1 for an invalid one", () => {
+    expect(openBack(ok(), B)).toEqual({ sha: B, carried: 0, seen: 0, open: true });
+    expect(openBack(missing, B)).toEqual({ sha: B, carried: 0, seen: 0, open: true });
+    expect(openBack(invalid, B)).toEqual({ sha: B, carried: -1, seen: 0, open: true });
+  });
+
+  it("closes with the reported count of a matching line, and with -1 for no line or another commit's", () => {
+    expect(closeBefore(ok(), { sha: A, resets: 3 })).toEqual({ sha: A, carried: 5, seen: 1, open: false });
+    expect(closeBefore(ok(), null)).toEqual({ sha: A, carried: -1, seen: 1, open: false });
+    expect(closeBefore(ok(), { sha: B, resets: 0 })).toEqual({ sha: A, carried: -1, seen: 1, open: false });
+    expect(closeBefore(ok({ seen: 4 }), { sha: A, resets: 3 })?.carried).toBe(-1);
+    expect(closeBefore(ok({ carried: -1 }), { sha: A, resets: 3 })?.carried).toBe(-1);
+  });
+
+  it("changes nothing when the count is not open, missing or invalid", () => {
+    for (const l of [missing, invalid, ok({ open: false })]) {
+      expect(closeBefore(l, { sha: A, resets: 3 })).toBeNull();
+      expect(closeNetConfig(l, null)).toBeNull();
+    }
+  });
+
+  it("net-config keeps the count open on a matching line, with seen 0", () => {
+    expect(closeNetConfig(ok(), { sha: A, resets: 3 })).toEqual({ sha: A, carried: 5, seen: 0, open: true });
+    expect(closeNetConfig(ok(), null)).toEqual({ sha: A, carried: -1, seen: 0, open: false });
+    expect(closeNetConfig(ok(), { sha: B, resets: 1 })).toEqual({ sha: A, carried: -1, seen: 0, open: false });
   });
 });
