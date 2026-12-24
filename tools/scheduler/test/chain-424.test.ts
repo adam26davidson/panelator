@@ -95,6 +95,48 @@ describe("spec 424 AC-5: the block returns the fixes the failure spent and keeps
     expect(blocked.state).toMatchObject({ stage: "blocked", fixes: 0, checkFixes: null });
     expect(blocked.state.history).toContain("block: returned 1 fixes");
   });
+  // A fix round that ended: the fix's stage_ok counts one fix and pushes a new head; verify then reads that head.
+  const fixDone = (st: ChainState, h: string): ChainState => ({ ...st, stage: "verify", fixes: st.fixes + 1, pr: { number: 8, head_sha: h } });
+  const rounds = (start: ChainState) => {
+    let s = transition(start, hilFail(["relay-traffic"], { passed: true, tests: [] })).state; // re-run wait on head f
+    s = transition(s, hilFail(["relay-traffic"], { passed: true, tests: [] })).state; // fix 1
+    expect(s.stage).toBe("fix");
+    s = fixDone(s, "e".repeat(40));
+    s = transition(s, pending).state;
+    s = transition(s, hilFail(["relay-traffic"], { passed: true, tests: [] })).state; // re-run wait on head e
+    s = transition(s, hilFail(["relay-traffic"], { passed: true, tests: [] })).state; // fix 2
+    expect(s.stage).toBe("fix");
+    s = fixDone(s, "d".repeat(40));
+    s = transition(s, pending).state;
+    s = transition(s, hilFail(["relay-traffic"])).state; // re-run wait on head d
+    expect(s.checkFixes).toEqual({ check: "hil", tests: ["relay-traffic"], fixes: 2 });
+    return transition(s, hilFail(["relay-traffic"], { tests: ["relay-traffic", "relay-reconnect"] }));
+  };
+  it("AC-8 (e): two charged fixes survive pending checks and the re-run wait, and the shared block returns both", () => {
+    const blocked = rounds(verifying());
+    expect(blocked.state).toMatchObject({ stage: "blocked", fixes: 0, checkFixes: null });
+    expect(blocked.state.history).toContain("block: returned 2 fixes");
+  });
+  it("AC-8 (e): a rescue in effect before the failure keeps rescues and its branch through the block and the resume; two rounds of its budget return to 0", () => {
+    const blocked = rounds(verifying({ fixes: 0, rescues: 1, rescueOn: "issue-1", rescueRun: true, rescueFirstRun: false }));
+    expect(blocked.state).toMatchObject({ stage: "blocked", fixes: 0, rescues: 1, rescueOn: "issue-1", checkFixes: null });
+    expect(blocked.state.history.some((h) => h.includes("rescue spent"))).toBe(false);
+    const resumed = transition(blocked.state, { type: "unblocked", main_sha: "7".repeat(40) } as ChainEvent);
+    expect(resumed.state).toMatchObject({ stage: "verify", rescues: 1, rescueOn: "issue-1", fixes: 0 });
+    expect(types(resumed.actions)).toEqual(["rebase_push", "verify"]);
+    // The unchanged head's allowance stays consumed: the next failure shared with main blocks again without a second re-run.
+    expect(resumed.state.checkReruns).toEqual({ head: "d".repeat(40), checks: ["hil"] });
+  });
+  it("spec/design tracks: the rescue's first run's out-of-scope verdict returns the rescue; a later round's returns fixes only", () => {
+    const fixing = (first: boolean): ChainState => ({ ...verifying({ track: "spec", fixes: 2, specRescues: 1, rescueOn: "spec-1", rescueRun: true, rescueFirstRun: first, pendingFixInput: "A required check failed:\ntest" }), stage: "fix" });
+    const verdict = { type: "stage_ok", stage: "fix", scope: { ok: true }, mainSha: main_sha, outOfScope: { ok: true }, result: { head_sha: head, addressed: [], out_of_scope: { cause: "c", paths: ["x.ts"] } } } as ChainEvent;
+    const first = transition(fixing(true), verdict).state;
+    expect(first).toMatchObject({ stage: "blocked", fixes: 0, specRescues: 0, rescueOn: null });
+    expect(first.history).toContain("block: returned 2 fixes and the rescue spent on main's failure");
+    const later = transition(fixing(false), verdict).state;
+    expect(later).toMatchObject({ stage: "blocked", fixes: 0, specRescues: 1, rescueOn: "spec-1" });
+    expect(later.history).toContain("block: returned 2 fixes");
+  });
   it("keeps an established rescue: rescues, rescueOn unchanged", () => {
     const base = verifying({ fixes: 2, rescues: 1, rescueOn: "issue-1", rescueRun: false, rescueFirstRun: false, checkFixes: { check: "hil", tests: ["a"], fixes: 2 }, checkReruns: { head, checks: ["hil"] } });
     const r = transition(base, hilFail(["a"], { tests: ["a"] }));
@@ -121,9 +163,20 @@ describe("spec 424 AC-5: the block returns the fixes the failure spent and keeps
   });
   it("a head where the attributed required check passed (another check fails) clears it", () => {
     const base = verifying({ fixes: 1, checkFixes: { check: "test", tests: null, fixes: 1 } });
-    const other: ChainEvent = { type: "checks", status: "failed", log: "lint\nx", sensitive: false, at: AT, failedId: 9, failed: ["lint"] };
+    const other: ChainEvent = { type: "checks", status: "failed", log: "lint\nx", sensitive: false, at: AT, failedId: 9, failed: ["lint"], passed: ["test"] };
     expect(transition(base, other).state.checkFixes).toBeNull();
     expect(transition(base, testFail()).state.checkFixes).toEqual({ check: "test", tests: null, fixes: 1 });
+  });
+  it("a check still running while another fails (lint, or HIL) keeps the attribution, and the later shared block returns it", () => {
+    const base = verifying({ fixes: 2, checkFixes: { check: "test", tests: null, fixes: 2 } });
+    const lint: ChainEvent = { type: "checks", status: "failed", log: "lint\nx", sensitive: false, at: AT, failedId: 9, failed: ["lint"], passed: [] };
+    const afterLint = transition(base, lint).state;
+    expect(afterLint.checkFixes).toEqual({ check: "test", tests: null, fixes: 2 });
+    const afterHil = transition(base, hilFail(["a"])).state;
+    expect(afterHil.checkFixes).toEqual({ check: "test", tests: null, fixes: 2 });
+    const waited = transition(afterLint, testFail()).state;
+    expect(waited.checkFixes).toEqual({ check: "test", tests: null, fixes: 2 });
+    expect(transition(waited, testFail(["test"])).state).toMatchObject({ stage: "blocked", fixes: 0, checkFixes: null });
   });
   it("a required-check block returns the check's fixes", () => {
     const base = verifying({ fixes: 1, checkFixes: { check: "test", tests: null, fixes: 1 }, checkReruns: { head, checks: ["test"] } });

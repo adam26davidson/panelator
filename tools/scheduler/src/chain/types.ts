@@ -262,6 +262,8 @@ export type ChainEvent =
       failed?: string[]; step?: string | null;
       /** Spec 405 AC-1: the id of the HIL check run behind a HIL failure; the machine keeps it as `hilJudged`. */
       hilRun?: number;
+      /** Spec 424 AC-5: on a failed result, the checks that completed and passed on this head (a pending check is not among them). */
+      passed?: string[];
       /** Spec 424 AC-1: on the issue track, a counted HIL failure's failed test names, and main's latest applicable HIL result; `mainSha` is origin/main when it was read. */
       hilTests?: string[];
       mainHil?: { run_id: number; sha: string; passed: boolean; tests: string[]; mainSha?: string };

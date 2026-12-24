@@ -1231,7 +1231,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       const cf = state.checkFixes;
       if (cf) {
         const cleared = cf.tests === null
-          ? hilFailed || (event.failed !== undefined && !event.failed.includes(cf.check))
+          ? (event.passed ?? []).includes(cf.check)
           : hilFailed && name === cf.check && (event.hilTests ?? []).length > 0 && !(event.hilTests ?? []).some((t) => cf.tests!.includes(t));
         if (cleared) failed = { ...failed, checkFixes: null };
       }

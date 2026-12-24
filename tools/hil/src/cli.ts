@@ -93,7 +93,7 @@ function markCompleted(path: string, id: number, name: string, sha: string): voi
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Spec 424 AC-4: the producing workflow run's URL, or undefined when any of the three variables is unset. */
-function runUrl(env: CliDeps["env"]): string | undefined {
+export function runUrl(env: CliDeps["env"]): string | undefined {
   const { GITHUB_SERVER_URL: server, GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run } = env;
   return server && repo && run ? `${server}/${repo}/actions/runs/${run}` : undefined;
 }

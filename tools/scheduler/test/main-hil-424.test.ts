@@ -51,6 +51,13 @@ describe("spec 424 AC-1: main's latest applicable HIL result", () => {
     const queued = run(11, { status: "queued", conclusion: null, run_attempt: 2 });
     expect(await readMainHil(world([a, queued], { [a.head_sha]: [check(1, 10, "pass", [["t", "pass"]])] }), cfg)).toBeNull();
   });
+  it("a soak or a differently named dispatch being re-run does not replace the applicable result", async () => {
+    const a = run(10, { updated_at: "2026-12-14T01:00:00Z" });
+    const soak = run(11, { event: "workflow_dispatch", status: "in_progress", conclusion: null, run_attempt: 2, updated_at: "2026-12-14T05:00:00Z" });
+    const named = run(12, { event: "workflow_dispatch", status: "queued", conclusion: null, run_attempt: 2, updated_at: "2026-12-14T06:00:00Z" });
+    const w = world([a, soak, named], { [a.head_sha]: [check(1, 10, "fail", [["relay-traffic", "fail"]])], [soak.head_sha]: [check(2, 11, "pass", [["s", "pass"]], "soak")] });
+    expect(await readMainHil(w, cfg)).toMatchObject({ run_id: 10, passed: false, tests: ["relay-traffic"] });
+  });
   it("a re-run attempt of an older run does not hide a newer completed result", async () => {
     const a = run(10, { status: "in_progress", conclusion: null, run_attempt: 2, updated_at: "2026-12-14T01:00:00Z" }), b = run(11, { updated_at: "2026-12-14T05:00:00Z" });
     const w = world([a, b], { [b.head_sha]: [check(2, 11, "pass", [["t", "pass"]])] });

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { main, type CliDeps } from "../src/cli.ts";
+import { main, runUrl, type CliDeps } from "../src/cli.ts";
 import { schemaErrors, type HilResult } from "../src/result.ts";
 import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, okRequests, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
@@ -92,6 +92,10 @@ describe("the check run (AC-10)", () => {
       await main(["start", ...t.flags], t.deps);
       expect(t.reqs[0]!.body).not.toHaveProperty("details_url");
     }
+    // GITHUB_REPOSITORY is also the API's repository, so the check cannot be posted without it; the URL is still omitted.
+    const env = { GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "77" };
+    expect(runUrl(env)).toBe("https://github.com/o/r/actions/runs/77");
+    for (const unset of Object.keys(env)) expect(runUrl({ ...env, [unset]: undefined })).toBeUndefined();
   });
 
   it("creates it in_progress, then completes it success with exactly the result JSON on a pass", async () => {

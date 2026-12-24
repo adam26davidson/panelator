@@ -19,15 +19,22 @@ export async function readMainHil(gh: Pick<GitHubClient, "workflowRuns" | "check
     .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id || b.run_attempt - a.run_attempt);
   const checks = new Map<string, HilCheckRun[]>();
   for (const run of runs) {
-    // A run being re-run shows at its newest attempt, queued or in progress; its previous completed attempt is the
-    // applicable result and is not readable here, so main is unknown rather than an older run's result.
-    if (run.status !== "completed") {
-      if (run.run_attempt > 1) return null;
-      continue;
-    }
+    if (run.status !== "completed" && run.run_attempt === 1) continue;
     if (!checks.has(run.head_sha)) checks.set(run.head_sha, await gh.checkRunsNamed(run.head_sha, cfg.hil_check));
     const mine = checks.get(run.head_sha)!.filter((c) => c.status === "completed" && ownedBy(c, run)).sort((a, b) => b.id - a.id);
     const check = mine[0];
+    if (run.status !== "completed") {
+      // A run being re-run shows at its newest attempt, queued or in progress. Its earlier attempt's completed check is
+      // still on its SHA and owned by the run id: a soak or a dispatch with no check of the HIL name is skipped as a
+      // completed one is; an applicable run being re-run makes main unknown rather than an older run's result.
+      if (!check) {
+        if (run.event === "workflow_dispatch") continue;
+        return null;
+      }
+      const earlier = parseHil(check.output_text);
+      if (earlier.ok && earlier.result.kind === "soak") continue;
+      return null;
+    }
     if (!check) {
       if (run.event === "workflow_dispatch") continue;
       return null;

@@ -2506,8 +2506,10 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     // Spec 361 AC-3: the six-hour bound prints the pending list, so it names the refusal.
     if (error !== null) refused = ` (its last result needs a re-run of workflow run ${run_id}, which was refused: ${error.split("\n")[0]})`;
   }
+  // Spec 424 AC-5: the checks that completed and passed, so a still-running check is never taken for a passed one.
+  const passed = summary.runs.filter((r) => r.status === "completed" && r.conclusion === "success").map((r) => r.name);
   if (summary.status !== "failed" && gate?.hil === "failed") {
-    const hilFailed = { type: "checks" as const, status: "failed" as const, log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id };
+    const hilFailed = { type: "checks" as const, status: "failed" as const, log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id, passed };
     if (claim.state.track !== "issue") return hilFailed;
     // Spec 424 AC-1: the PR's failed tests, and main's latest applicable HIL result unless the label or an unreadable label exempts the issue.
     const withTests = { ...hilFailed, hilTests: gate.testNames ?? [] };
@@ -2534,7 +2536,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const log = await deps.gh.jobLogExcerpt(readId).catch(() => `(no log for ${culprit?.name ?? first.name})`);
     // Spec 229 AC-1: a failed read of the job never fails verify.
     const step = await deps.gh.failedStep(readId).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: readId, error: e.message }); return null; });
-    const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step };
+    const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step, passed };
     // Spec 404 AC-1: the chain of an issue labelled stops-pipeline is never compared with main; unknown labels never block.
     if (claim.state.track === "issue" && !(await mainComparable(deps, claim))) return failed;
     return { ...failed, main: await mainChecks(deps, claim.issue) };

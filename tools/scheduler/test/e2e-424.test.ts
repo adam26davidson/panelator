@@ -7,6 +7,8 @@ import type { Claim } from "../src/state/claims.ts";
 import { commitIn, ghRoutes, head, plan, setup, at } from "./helpers/driver-harness.ts";
 import { HIL_WORKFLOW, hilRoutes } from "./helpers/firmware.ts";
 import { hilRun } from "./helpers/hil.ts";
+import { readHilReads } from "../src/firmware/hil.ts";
+import type { Route } from "./helpers/mock-github.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { spec } from "./helpers/driver-harness.ts";
 
@@ -14,12 +16,15 @@ const MAIN_SHA = "c".repeat(40);
 const firmware = { "firmware/main/x.c": "x\n", [HIL_WORKFLOW]: "name: hil\n" };
 const tests = (...failed: string[]) => failed.map((name) => ({ name, status: "fail" as const, duration_ms: 1, message: "x" }));
 
-async function world(mainRun: { fail: string[] } | { pass: true } | null, labels: string[] = []) {
+async function world(mainRun: { fail: string[] } | { pass: true } | null, labels: string[] | "fails" = []) {
   const runs: HilCheckRun[] = [];
   const byHead: Record<string, HilCheckRun[]> = {};
   const w = await setup(
     () => ({}),
-    (sha) => [...hilRoutes((h) => byHead[h] ?? runs), ...ghRoutes(sha, { issueLabels: labels })],
+    (sha) => [
+      ...(labels === "fails" ? [{ method: "GET", path: /^\/repos\/o\/r\/issues\/7$/, reply: () => ({ status: 500, body: { message: "boom" } }) } as Route] : []),
+      ...hilRoutes((h) => byHead[h] ?? runs), ...ghRoutes(sha, { issueLabels: labels === "fails" ? [] : labels }),
+    ],
     (_pair, wt) => { commitIn(wt, firmware); git(wt, "push", "-q", "origin", "HEAD:refs/heads/issue-7"); },
     withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md"),
   );
@@ -41,7 +46,7 @@ const once = async (w: W, claim: Claim = w.claim) => (await step(w.deps, claim))
 const fail = (id: number, runId: number, ...names: string[]) => hilRun(id, "fail", { run_id: runId, tests: tests(...names) });
 
 describe("spec 424 AC-8: a HIL failure is re-run once before a fix or a block on main", () => {
-  it("(a) blocks on main's shared failure after the re-run, runs no fix, and re-runs main's run once (the resume is the loop's, loop-6.test.ts)", async () => {
+  it("(a) blocks on main's shared failure after the re-run, runs no fix, re-runs main's run once, and after the resume reaches review with hil green", async () => {
     const w = await world({ fail: ["relay-traffic", "relay-reconnect"] });
     w.runs.push(fail(11, 611, "relay-traffic"));
     let c = await once(w);
@@ -58,7 +63,46 @@ describe("spec 424 AC-8: a HIL failure is re-run once before a fix or a block on
     expect(rec!.condition).toMatchObject({ kind: "main_green", check: "hil", tests: ["relay-traffic"], main_run: 500, run_sha: MAIN_SHA });
     expect(w.rerun.mock.calls.map((m) => m[0])).toEqual([611, 500]);
     expect(readFileSync(w.paths.findingsQueue, "utf8").trim().split("\n")).toHaveLength(1);
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "main-retest", check: "hil", run_id: 500 }));
+    // Main's run passes and the loop's condition test resumes the issue (loop-6.test.ts); with `hil` green it reaches review.
+    w.byHead[MAIN_SHA] = [{ ...hilRun(901, "pass", { kind: "main", run_id: 500 }), details_url: "https://github.com/o/r/actions/runs/500" } as HilCheckRun];
+    c = await once(w, { ...c, pendingEvent: { type: "unblocked", main_sha: git(w.pair.repo, "rev-parse", "main").trim() } });
+    expect(c.state.stage).toBe("verify");
+    for (let i = 0; i < 4 && c.state.stage === "verify"; i++) {
+      if (i === 1) w.runs.push(hilRun(13, "pass"));
+      c = await once(w, c);
+    }
+    expect(c.state.stage).toBe("review");
+    expect(c.state.fixes).toBe(0);
   }, 120_000);
+
+  it("AC-3: a refused re-run of main's HIL run is logged and the block still stands", async () => {
+    const w = await world({ fail: ["relay-traffic"] });
+    w.rerun.mockImplementation(async (id: number) => { if (id === 500) throw Object.assign(new Error("forbidden"), { status: 403 }); });
+    w.runs.push(fail(11, 611, "relay-traffic"));
+    let c = await once(w);
+    c = await once(w, c);
+    w.runs.push(fail(12, 612, "relay-traffic"));
+    c = await once(w, c);
+    expect(c.state.stage).toBe("blocked");
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "main-retest-refused", check: "hil", run_id: 500 }));
+  }, 120_000);
+
+  it("AC-1: unreadable labels and a failed read of main's HIL result leave the event without mainHil: re-run, then the fix", async () => {
+    for (const kind of ["labels", "read"] as const) {
+      const w = await world({ fail: ["relay-traffic"] }, kind === "labels" ? "fails" : []);
+      if (kind === "read") vi.spyOn(w.deps.gh, "workflowRuns").mockRejectedValue(new Error("boom"));
+      w.runs.push(fail(11, 611, "relay-traffic"));
+      let c = await once(w);
+      c = await once(w, c);
+      w.runs.push(fail(12, 612, "relay-traffic"));
+      c = await once(w, c);
+      expect(c.state.stage).toBe("fix");
+      expect(await listBlocked(w.paths)).toEqual([]);
+      if (kind === "labels") expect(w.logs).toContainEqual(expect.objectContaining({ kind: "issue-labels-unknown", issue: 7 }));
+      else expect(w.logs).toContainEqual({ kind: "main-hil-unknown", issue: 7, error: "boom" });
+    }
+  }, 240_000);
 
   it("(b) the re-run passing reaches review with no block and no fix", async () => {
     const w = await world({ fail: ["relay-traffic"] });
@@ -114,6 +158,25 @@ describe("spec 424 AC-8: a HIL failure is re-run once before a fix or a block on
     expect(c.state.stage).toBe("verify");
     w.runs.push(invalid(12, "https://github.com/o/r/actions/runs/778"));
     expect((await once(w, c)).state.stage).toBe("fix");
+  }, 120_000);
+
+  it("(i) a refused judged re-run is asked again, the accepted one persists rerun_at and is not sent twice, and a fresh pass reaches review", async () => {
+    const w = await world(null);
+    let refusals = 1;
+    w.rerun.mockImplementation(async () => { if (refusals-- > 0) throw Object.assign(new Error("conflict"), { status: 409 }); });
+    w.runs.push({ ...hilRun(11, "fail"), output_text: "{}", details_url: "https://github.com/o/r/actions/runs/777" });
+    let c = await once(w);
+    c = await once(w, c);
+    expect(w.rerun.mock.calls.map((m) => m[0])).toEqual([777]);
+    expect((await readHilReads(w.paths)).find((e) => e.check_run_id === 11)?.rerun_at).toBeUndefined();
+    c = await once(w, c);
+    expect(w.rerun.mock.calls.map((m) => m[0])).toEqual([777, 777]);
+    expect((await readHilReads(w.paths)).find((e) => e.check_run_id === 11)?.rerun_at).toEqual(expect.any(String));
+    c = await once(w, c);
+    expect(w.rerun).toHaveBeenCalledTimes(2);
+    expect(c.state.stage).toBe("verify");
+    w.runs.push(hilRun(12, "pass"));
+    expect((await once(w, c)).state.stage).toBe("review");
   }, 120_000);
 
   it("(i) an invalid result with no details_url stays pending with the logged reason, and no run is guessed", async () => {
