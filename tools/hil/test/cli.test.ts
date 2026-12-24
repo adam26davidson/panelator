@@ -12,11 +12,11 @@ vi.mock("../src/portal.ts", async (orig) => ({ ...(await orig<typeof import("../
 
 interface Req { method: string; url: string; body: any; auth: string | null }
 
-function setup(scripts: string[][], env: Record<string, string> = {}) {
+function setup(scripts: string[][], env: Record<string, string> = {}, passive: string[][] = []) {
   const dir = mkdtempSync(join(tmpdir(), "hil-cli-"));
   const clock = new FakeClock();
   const flasher = new FakeFlasher();
-  const serial = new FakeSerial(clock, scripts);
+  const serial = new FakeSerial(clock, scripts, passive, flasher.order);
   serial.frame = portalFrame();
   serial.assetDumps = 2;
   const reqs: Req[] = [];
@@ -142,7 +142,7 @@ describe("the check run (AC-10)", () => {
   });
 
   it("a soak run is kind soak and flashes nothing; --check-name renames the check", async () => {
-    const t = setup([[status(MAIN_SHA)]], { GITHUB_EVENT_NAME: "schedule" });
+    const t = setup([], { GITHUB_EVENT_NAME: "schedule" }, [[status(MAIN_SHA)]]);
     await main(["start", ...t.flags, "--check-name", "hil-x"], t.deps);
     expect(t.reqs[0]!.body.name).toBe("hil-x");
     expect(await main(["run", ...t.flags], t.deps)).toBe(0);
@@ -151,7 +151,7 @@ describe("the check run (AC-10)", () => {
   });
 
   it("--build-failed posts one failed 'build' test naming the run's URL", async () => {
-    const t = setup([[status(MAIN_SHA)]]);
+    const t = setup([], {}, [[status(MAIN_SHA)]]);
     await main(["start", ...t.flags], t.deps);
     expect(await main(["run", ...t.flags, "--build-failed"], t.deps)).toBe(1);
     const r = JSON.parse(t.reqs[1]!.body.output.text) as HilResult;

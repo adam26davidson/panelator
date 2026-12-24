@@ -256,14 +256,14 @@ describe("the log of a flash back (spec 262)", () => {
     expect(res.log).not.toContain("was flashed back");
   });
   it("leaves a soak run's log without a marker", async () => {
-    const r = rig([[status(MAIN_SHA, 700)]]);
+    const r = rig([], { passive: [[status(MAIN_SHA, 700)]] });
     expect((await runHil(input({ kind: "soak", buildDir: null }), r.deps)).log).not.toContain("--- hil:");
   });
 });
 
 describe("a soak run (AC-15)", () => {
   it("reads a status line without flashing, resetting or querying", async () => {
-    const r = rig([[status(MAIN_SHA, 700)]]);
+    const r = rig([], { passive: [[status(MAIN_SHA, 700)]] });
     const res = await runHil(input({ kind: "soak", buildDir: null }), r.deps);
     expect(res).toMatchObject({ outcome: "pass", kind: "soak", board: { status: "ok", firmware_sha: MAIN_SHA, uptime_s: 700 } });
     expect(res.tests).toMatchObject([{ name: "status-line", status: "pass" }]);
@@ -271,7 +271,7 @@ describe("a soak run (AC-15)", () => {
     expect(r.serial.opens).toEqual([{ port: BOARD, options: { reset: false } }]);
   });
   it("fails, board ok, other fields null, without a status line in 20 s; never bricked", async () => {
-    const r = rig([["noise"]]);
+    const r = rig([], { passive: [["noise"]] });
     const res = await runHil(input({ kind: "soak", buildDir: null }), r.deps);
     expect(res).toMatchObject({ outcome: "fail", board: { status: "ok", firmware_sha: null, uptime_s: null, resets: null } });
     expect(res.tests).toMatchObject([{ name: "status-line", status: "fail" }]);
@@ -287,7 +287,7 @@ describe("a soak run (AC-15)", () => {
 
 describe("the other results", () => {
   it("a failed build reads the board like a soak run and posts one failed test naming the run", async () => {
-    const r = rig([[status(MAIN_SHA)]]);
+    const r = rig([], { passive: [[status(MAIN_SHA)]] });
     const res = await runHil(input({ buildDir: null, buildFailed: { runUrl: "https://github.com/o/r/actions/runs/9" } }), r.deps);
     expect(res).toMatchObject({ outcome: "fail", board: { status: "ok", firmware_sha: MAIN_SHA } });
     expect(res.tests).toHaveLength(1);

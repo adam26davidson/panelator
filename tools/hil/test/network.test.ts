@@ -401,7 +401,7 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
   });
 
   it("reads the file only to redact on a soak run, writing nothing", async () => {
-    const r = rig([[netStatus(SHA, 5), `E (9) transport_ws: Error connecting to host ${NET.host}:8443`]]);
+    const r = rig([], { passive: [[netStatus(SHA, 5), `E (9) transport_ws: Error connecting to host ${NET.host}:8443`]] });
     const result = await runHil({ kind: "soak", sha: SHA, runId: 9, buildDir: null }, r.deps);
     expect(result.outcome).toBe("pass");
     expect(r.flasher.calls).toEqual([]);
