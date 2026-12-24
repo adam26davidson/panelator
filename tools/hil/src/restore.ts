@@ -49,3 +49,18 @@ export async function flashAndAwaitBanner(
 export async function restoreLastGood(hw: Hardware, port: string, lastGood: LastGood, log: Log, readStatus: boolean): Promise<RestoreResult> {
   return flashAndAwaitBanner(hw, port, lastGood, log, readStatus);
 }
+
+/**
+ * The before read of spec 255 AC-3: opens the port without resetting the board and waits for one status line, at most
+ * `timeouts_s.soak` seconds; null when none arrived. Its console goes to a log of its own.
+ */
+export async function readBefore(hw: Hardware, port: string, sha: string): Promise<Status | null> {
+  const session = await hw.serial.open(port, { reset: false });
+  try {
+    const board = new LiveBoard(session, hw.clock, new Log(), sha, hw.config);
+    const line = await board.waitForLine(STATUS_PATTERN, hw.config.timeouts_s.soak * 1000);
+    return line === null ? null : parseStatus(line);
+  } finally {
+    await session.close();
+  }
+}

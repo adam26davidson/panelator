@@ -79,7 +79,8 @@ describe("a flashing run (AC-12)", () => {
       ],
     });
     expect(r.flasher.calls.filter((c) => c.startsWith("flash"))).toHaveLength(1);
-    expect(r.serial.opens[0]).toEqual({ port: BOARD, options: { reset: true } });
+    expect(r.serial.opens.slice(0, 2)).toEqual([{ port: BOARD, options: { reset: false } }, { port: BOARD, options: { reset: true } }]);
+    expect(res.before).toEqual({ firmware_sha: null, resets: null });
     expect(res.log).toContain("ESP-ROM:esp32s3-20210327");
     expect(readLastGood(r.cache)).toBeNull();
     expect(r.written).toHaveLength(1);

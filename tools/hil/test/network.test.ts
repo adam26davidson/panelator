@@ -392,7 +392,7 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
   it.each([
     ["the flash fails", (r: ReturnType<typeof rig>) => { r.flasher.flashes = [false]; }],
     ["the flasher throws", (r: ReturnType<typeof rig>) => { r.flasher.throwOnFlash = true; }],
-    ["the serial port fails", (r: ReturnType<typeof rig>) => { r.deps.serial = { open: async () => { throw new Error("busy"); } }; }],
+    ["the serial port fails", (r: ReturnType<typeof rig>) => { const real = r.deps.serial; r.deps.serial = { open: async (port, o) => { if (!o.reset) return real.open(port, o); throw new Error("busy"); } }; }],
   ])("removes the run's directory and stops the stubs when %s", async (_name, break_) => {
     const r = rig([bootLines(SHA)]);
     break_(r);
