@@ -267,7 +267,7 @@ reused, not written again.
 
 **The test**
 
-- AC-6. **`portal-screen`, after spec 235's six tests.** It starts from
+- AC-6. Amended by [438-button-wipe-stack](../438-button-wipe-stack/spec.md) AC-4: the test also fails when the reset line's stack_min is absent or under 1024. **`portal-screen`, after spec 235's six tests.** It starts from
   `reset-button` and is skipped with a message, doing nothing to the board,
   when that test did not pass or when the run has no relay rig. Otherwise:
   - (a) The harness first waits for the `net config=` line of the boot that
