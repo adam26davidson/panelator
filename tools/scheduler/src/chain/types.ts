@@ -24,7 +24,8 @@ export type ChainStage =
 
 /** Spec 060 AC-4: what a blocked chain waits for on origin/main. */
 export type BlockCondition =
-  | { kind: "main_green"; check: string; main_sha: string }
+  /** Spec 424 AC-3: a record with `tests` is a HIL block: `main_run` is the failing run, `run_sha` the commit it tested; `main_sha` is origin/main when the block began. */
+  | { kind: "main_green"; check: string; main_sha: string; tests?: string[]; main_run?: number; run_sha?: string }
   /** Spec 125 AC-1: `source` says who named the paths; a record without it is a fix verdict's. */
   | { kind: "paths"; paths: string[]; main_sha: string; source?: "fix" | "gate" }
   /** Spec 070 AC-5: the test board is bricked or absent. */
@@ -176,6 +177,10 @@ export interface ChainState {
   checksRerun: boolean;
   /** Spec 060 AC-3: the PR head whose failed check was re-run once; a new head clears it. */
   checkRerun: string | null;
+  /** Spec 424 AC-4: the issue track's one re-run per failed check per head; absent in a claim written before the spec (none recorded). */
+  checkReruns?: { head: string; checks: string[] } | null;
+  /** Spec 424 AC-5: the fixes charged to the current budget for one failed check; a block on main for that check returns them. */
+  checkFixes?: { check: string; tests: string[] | null; fixes: number } | null;
   /** Spec 405 AC-1: the id of the HIL check run the chain last counted as failed; absent in a claim written before the spec (no judged result). */
   hilJudged?: number | null;
   /** Spec 398 AC-3: main's head whose run was re-run for a stale result (null: none asked, or only waiting), and when the wait began. */
@@ -257,6 +262,9 @@ export type ChainEvent =
       failed?: string[]; step?: string | null;
       /** Spec 405 AC-1: the id of the HIL check run behind a HIL failure; the machine keeps it as `hilJudged`. */
       hilRun?: number;
+      /** Spec 424 AC-1: on the issue track, a counted HIL failure's failed test names, and main's latest applicable HIL result; `mainSha` is origin/main when it was read. */
+      hilTests?: string[];
+      mainHil?: { run_id: number; sha: string; passed: boolean; tests: string[]; mainSha?: string };
       /** Spec 097 AC-1: on a pending result with no run for a required check, GitHub reports the PR not mergeable (`mergeable: false`). */
       conflicts?: boolean;
       /** Spec 070 AC-3, AC-5: the board gate stops the chain; the rest of the event is not read. */
@@ -324,7 +332,7 @@ export type Action =
   | { type: "rerun_checks"; sha: string }
   /** Spec 060: re-request one failed check run, and the block and resume of a chain waiting on main. */
   | { type: "rerun_check"; id: number }
-  | { type: "retest_main"; check: string; sha: string }
+  | { type: "retest_main"; check: string; sha: string; run_id?: number }
   | { type: "block"; condition: BlockCondition; /** Spec 229 AC-2: the fix verdict's cause, recorded on block.started. */ cause?: string }
   | { type: "rebase_push" }
   /** Spec 406 AC-4: dispatch the entry's run of the hil workflow on the PR's branch; the claim is written first. */
