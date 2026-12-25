@@ -118,12 +118,31 @@ def scene_path(conformance, name, scenes=None):
     return mine if os.path.exists(mine) else suite
 
 
+def check_sizes(name, scene):
+    """Refuse a panel, asset or placement size outside the ranges of docs/widget-abi.md (spec 452)."""
+
+    def check(field, value, high):
+        if type(value) is not int or not 1 <= value <= high:
+            sys.exit(f"scene {name}: {field}: {json.dumps(value)} is not an integer from 1 to {high}")
+
+    check("panel.width", scene["panel"]["width"], 16384)
+    check("panel.height", scene["panel"]["height"], 16384)
+    for i, asset in enumerate(scene["assets"]):
+        check(f"assets[{i}].width", asset["width"], 4096)
+        check(f"assets[{i}].height", asset["height"], 4096)
+        check(f"assets[{i}].frames", asset["frames"], 2147483647 // (asset["width"] * asset["height"] * 3))
+    for i, p in enumerate(scene["placements"]):
+        check(f"placements[{i}].width", p["width"], 4096)
+        check(f"placements[{i}].height", p["height"], 4096)
+
+
 def scene_tables(out, conformance, name, symbol, modules, scenes=None):
     text = read(scene_path(conformance, name, scenes)).decode("utf-8")
     deep = deep_placement(text)
     if deep is not None:
         sys.exit(f"scene {name}, placement {deep}: config: {TOO_DEEP}")
     scene = json.loads(text)
+    check_sizes(name, scene)
     assets = []
     for i, asset in enumerate(scene["assets"]):
         data = read(os.path.join(conformance, "assets", asset["file"]))
