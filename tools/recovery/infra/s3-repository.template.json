@@ -1,0 +1,575 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Inactive plan (spec 456): a private versioned bucket for the recovery repository and three roles. Applied by nothing in the repository; nothing here is a decision.",
+  "Parameters": {
+    "DeliveryAccountId": {
+      "Type": "String",
+      "AllowedPattern": "[0-9]{12}",
+      "Description": "The account this stack may be made in; in any other account it creates nothing."
+    },
+    "BucketName": {
+      "Type": "String",
+      "Description": "The bucket's name."
+    },
+    "WriterPrincipalArn": {
+      "Type": "String",
+      "Description": "The one principal that may assume the writer role."
+    },
+    "RecoveryPrincipalArn": {
+      "Type": "String",
+      "Description": "The one principal that may assume the recovery role."
+    },
+    "MaintenancePrincipalArn": {
+      "Type": "String",
+      "Description": "The one principal that may assume the maintenance role."
+    },
+    "Protection": {
+      "Type": "String",
+      "AllowedValues": [
+        "versioned",
+        "locked-governance",
+        "locked-compliance"
+      ],
+      "Description": "Versioning alone, or versioning with a default Object Lock retention in governance or compliance mode."
+    },
+    "LockDays": {
+      "Type": "Number",
+      "MinValue": 1,
+      "MaxValue": 36500,
+      "Description": "Default retention in days; read only when Protection is locked. Give any value with versioned."
+    }
+  },
+  "Conditions": {
+    "InDeliveryAccount": {
+      "Fn::Equals": [
+        {
+          "Ref": "AWS::AccountId"
+        },
+        {
+          "Ref": "DeliveryAccountId"
+        }
+      ]
+    },
+    "IsLocked": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "Protection"
+            },
+            "versioned"
+          ]
+        }
+      ]
+    },
+    "IsCompliance": {
+      "Fn::Equals": [
+        {
+          "Ref": "Protection"
+        },
+        "locked-compliance"
+      ]
+    }
+  },
+  "Resources": {
+    "RepositoryBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Condition": "InDeliveryAccount",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BucketName": {
+          "Ref": "BucketName"
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "AbortIncompleteMultipartUploads",
+              "Status": "Enabled",
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 7
+              }
+            }
+          ]
+        },
+        "ObjectLockEnabled": {
+          "Fn::If": [
+            "IsLocked",
+            true,
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "ObjectLockConfiguration": {
+          "Fn::If": [
+            "IsLocked",
+            {
+              "ObjectLockEnabled": "Enabled",
+              "Rule": {
+                "DefaultRetention": {
+                  "Mode": {
+                    "Fn::If": [
+                      "IsCompliance",
+                      "COMPLIANCE",
+                      "GOVERNANCE"
+                    ]
+                  },
+                  "Days": {
+                    "Ref": "LockDays"
+                  }
+                }
+              }
+            },
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        }
+      }
+    },
+    "RepositoryBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Condition": "InDeliveryAccount",
+      "Properties": {
+        "Bucket": {
+          "Ref": "RepositoryBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "RepositoryBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "RepositoryBucket",
+                          "Arn"
+                        ]
+                      },
+                      "/*"
+                    ]
+                  ]
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            },
+            {
+              "Sid": "DenyVersionRemovalExceptMaintenance",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:DeleteObjectVersion",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    {
+                      "Fn::GetAtt": [
+                        "RepositoryBucket",
+                        "Arn"
+                      ]
+                    },
+                    "/*"
+                  ]
+                ]
+              },
+              "Condition": {
+                "ArnNotEquals": {
+                  "aws:PrincipalArn": {
+                    "Fn::GetAtt": [
+                      "MaintenanceRole",
+                      "Arn"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "Sid": "DenyDestructiveActionsToRoutineRoles",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": [
+                  {
+                    "Fn::GetAtt": [
+                      "WriterRole",
+                      "Arn"
+                    ]
+                  },
+                  {
+                    "Fn::GetAtt": [
+                      "RecoveryRole",
+                      "Arn"
+                    ]
+                  },
+                  {
+                    "Fn::GetAtt": [
+                      "MaintenanceRole",
+                      "Arn"
+                    ]
+                  }
+                ]
+              },
+              "Action": [
+                "s3:DeleteObject",
+                "s3:DeleteBucket",
+                "s3:PutBucketVersioning",
+                "s3:PutLifecycleConfiguration",
+                "s3:PutBucketPolicy",
+                "s3:DeleteBucketPolicy",
+                "s3:PutBucketObjectLockConfiguration",
+                "s3:PutObjectRetention",
+                "s3:PutObjectLegalHold",
+                "s3:BypassGovernanceRetention",
+                "s3:PutReplicationConfiguration",
+                "s3:PutEncryptionConfiguration",
+                "s3:PutBucketPublicAccessBlock",
+                "s3:PutBucketAcl",
+                "s3:PutObjectAcl"
+              ],
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "RepositoryBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Join": [
+                    "",
+                    [
+                      {
+                        "Fn::GetAtt": [
+                          "RepositoryBucket",
+                          "Arn"
+                        ]
+                      },
+                      "/*"
+                    ]
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "WriterRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "InDeliveryAccount",
+      "Properties": {
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Ref": "WriterPrincipalArn"
+                }
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "WriterInline",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "AddMirroredKeys",
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": [
+                    {
+                      "Fn::Join": [
+                        "",
+                        [
+                          {
+                            "Fn::GetAtt": [
+                              "RepositoryBucket",
+                              "Arn"
+                            ]
+                          },
+                          "/config"
+                        ]
+                      ]
+                    },
+                    {
+                      "Fn::Join": [
+                        "",
+                        [
+                          {
+                            "Fn::GetAtt": [
+                              "RepositoryBucket",
+                              "Arn"
+                            ]
+                          },
+                          "/keys/????????????????????????????????????????????????????????????????"
+                        ]
+                      ]
+                    },
+                    {
+                      "Fn::Join": [
+                        "",
+                        [
+                          {
+                            "Fn::GetAtt": [
+                              "RepositoryBucket",
+                              "Arn"
+                            ]
+                          },
+                          "/data/??/????????????????????????????????????????????????????????????????"
+                        ]
+                      ]
+                    },
+                    {
+                      "Fn::Join": [
+                        "",
+                        [
+                          {
+                            "Fn::GetAtt": [
+                              "RepositoryBucket",
+                              "Arn"
+                            ]
+                          },
+                          "/index/????????????????????????????????????????????????????????????????"
+                        ]
+                      ]
+                    },
+                    {
+                      "Fn::Join": [
+                        "",
+                        [
+                          {
+                            "Fn::GetAtt": [
+                              "RepositoryBucket",
+                              "Arn"
+                            ]
+                          },
+                          "/snapshots/????????????????????????????????????????????????????????????????"
+                        ]
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Sid": "ListBucket",
+                  "Effect": "Allow",
+                  "Action": "s3:ListBucket",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "RepositoryBucket",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "RecoveryRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "InDeliveryAccount",
+      "Properties": {
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Ref": "RecoveryPrincipalArn"
+                }
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "RecoveryInline",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ListVersions",
+                  "Effect": "Allow",
+                  "Action": "s3:ListBucketVersions",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "RepositoryBucket",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "ReadVersions",
+                  "Effect": "Allow",
+                  "Action": "s3:GetObjectVersion",
+                  "Resource": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        {
+                          "Fn::GetAtt": [
+                            "RepositoryBucket",
+                            "Arn"
+                          ]
+                        },
+                        "/*"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "MaintenanceRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "InDeliveryAccount",
+      "Properties": {
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Ref": "MaintenancePrincipalArn"
+                }
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "MaintenanceInline",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ListVersions",
+                  "Effect": "Allow",
+                  "Action": "s3:ListBucketVersions",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "RepositoryBucket",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "RemoveVersions",
+                  "Effect": "Allow",
+                  "Action": "s3:DeleteObjectVersion",
+                  "Resource": {
+                    "Fn::Join": [
+                      "",
+                      [
+                        {
+                          "Fn::GetAtt": [
+                            "RepositoryBucket",
+                            "Arn"
+                          ]
+                        },
+                        "/*"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": {
+      "Condition": "InDeliveryAccount",
+      "Value": {
+        "Ref": "RepositoryBucket"
+      }
+    },
+    "WriterRoleArn": {
+      "Condition": "InDeliveryAccount",
+      "Value": {
+        "Fn::GetAtt": [
+          "WriterRole",
+          "Arn"
+        ]
+      }
+    },
+    "RecoveryRoleArn": {
+      "Condition": "InDeliveryAccount",
+      "Value": {
+        "Fn::GetAtt": [
+          "RecoveryRole",
+          "Arn"
+        ]
+      }
+    },
+    "MaintenanceRoleArn": {
+      "Condition": "InDeliveryAccount",
+      "Value": {
+        "Fn::GetAtt": [
+          "MaintenanceRole",
+          "Arn"
+        ]
+      }
+    }
+  }
+}
