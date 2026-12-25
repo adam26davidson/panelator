@@ -381,7 +381,7 @@ Changed or added by the implementation:
 - `AGENTS.md`: the section of AC-8.
 
 On the pipeline host, outside the repository: the Cargo home's
-`config.toml` of AC-6, deleted by the implement stage. It is in no diff.
+config.toml (~/.cargo/config.toml) of AC-6, deleted by the implement stage. It is in no diff.
 
 Sensitive paths: tools/scheduler/ and AGENTS.md are on the list, so the
 implementation's pull request gets the security review. No other sensitive
