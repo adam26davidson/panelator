@@ -115,7 +115,7 @@ design itself as the parent. The result is the same: a design under
      named.
   5. The result does not depend on the order of the list.
   The function is pure: it reads no file and runs no command itself.
-- AC-2. **The scope gate before the merge.** Given a spec-track PR whose
+- AC-2. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-12: for a stacked head the changed files are those of its own patch and the base text is the file at the head it was stacked on. **The scope gate before the merge.** Given a spec-track PR whose
   spec path has no `spec.md` in the worktree and whose directory holds a
   `README.md` there, when the driver judges the PR's scope (`specTrackScope`),
   then the parent it gives the spec-scope gate is the `Parent:` line of the
