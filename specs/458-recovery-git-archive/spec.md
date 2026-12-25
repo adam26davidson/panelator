@@ -133,6 +133,13 @@ entry selected (0 is no refusal), and the refs not selected counted under
 `heads`, `tags`, `remotes`, `stash`, `notes` and `other`. No default list
 exists: a caller that names nothing archives nothing. Tests hold each case.
 
+*(agent's call)* Selection is by ref name, not target object type: a tag to a
+tree or blob, directly or through annotated tags, remains eligible. A valid
+allow list consisting only of wildcards that match nothing succeeds here with
+an empty selection and a count of zero for each wildcard; this is distinct
+from `allow-empty`, and from AC-3's refusal to capture an empty selection.
+Tests hold both distinctions and the eligibility of those tag targets.
+
 ### Git: the method
 
 AC-3. **`git-bundle`.** Given `gitBundle(binding)` in
@@ -162,12 +169,20 @@ All four are in the method's `files`; `counts` holds `files` and `bytes`.
 dataset fails, staging nothing, with `source-missing` or `source-denied` when
 the source is absent or unreadable, and with `snapshot-invalid` when there is
 not exactly one source, git cannot be started, the source is no git
-repository, `selectRefs` refuses, or AC-4 says so. Before git writes, the
-method reserves from the stage the size git reports for the source's object
-store, loose and packed, plus one tenth; a budget that does not hold it fails
-the run with `scratch-limit` as spec 449 AC-12 says, and a bundle that ends
-larger than its reservation is removed and fails the dataset with
-`snapshot-invalid`.
+repository, `selectRefs` refuses or selects zero refs, or AC-4 says so. Before
+git writes, the method reserves from the stage the size git reports for the
+source's object store, loose and packed, plus one tenth; a budget that does
+not hold it fails the run with `scratch-limit` as spec 449 AC-12 says, and a
+bundle that ends larger than its reservation is removed and fails the dataset
+with `snapshot-invalid`.
+
+*(agent's call)* An entirely empty selection is not an archive: stock git
+cannot create an empty bundle. With a valid wildcard-only allow list that
+matches no ref, construction of the method succeeds, but `run` fails with
+`snapshot-invalid` before requesting bundle creation and stages no file. A
+test holds this alongside `selectRefs` succeeding with the same allow list
+and returning zero matches. Nonempty selections containing only tree- or
+blob-targeting tags are not rejected for lacking a commit (AC-9).
 
 AC-4. **A complete bundle of one moment.** Given a run of AC-3, then:
 
@@ -261,10 +276,21 @@ counts is not in the archive; and each archived ref with its object. Its lines
 that begin with `$ ` are commands which, run in order by a POSIX shell in the
 directory that holds the file, check the bundle's SHA-256 with `sha256sum`,
 make the bare repository `restored/repository.git` with every archived ref
-under its own name, check it with `git fsck`, and check out into
-`restored/work` the commit of `head.ref` when that ref is archived, else of
-the first archived ref. Two archives of an unchanged source write the same
+under its own name, and check it with `git fsck`. After that verification,
+they check out into `restored/work` the commit to which `head.ref` peels when
+that ref is archived and peels to a commit; otherwise they use the first
+archived ref in byte order of name that peels to a commit. Peeling follows
+annotated tags recursively, as git's `^{commit}` does. When no archived ref
+peels to a commit, the commands succeed with the verified bare repository
+alone, create no `restored/work`, and attempt no checkout. The text states
+that this archive has no commit to check out, rather than describing it as a
+failed restore. Two archives of an unchanged source write the same
 `RESTORE.txt`.
+
+*(agent's call)* A valid tree or blob tag is recoverable Git data even when
+it cannot supply a working tree. Keep every selected ref and its original
+object id; choose a checkout commit without rejecting or dropping non-commit
+refs. Bare-only restoration is sufficient when there is no commit.
 
 **Clean clone.** A test copies the four files into an empty directory, runs
 those lines there with `GIT_ENV`, the host's `PATH` and an empty `HOME`, and
@@ -272,6 +298,17 @@ finds: every command exits 0; the restored refs are exactly `refs`; and the
 files of `restored/work` are, by path and bytes, the files the fixture
 committed. With one byte of the bundle changed the first command exits
 non-zero.
+
+**Non-commit tags.** A fixture whose `HEAD` is not archived selects
+`refs/tags/a-tree` (a tree) and `refs/tags/b-commit` (a commit). Capture
+succeeds; running the restore commands as above succeeds, retains both refs
+with their exact object ids, and checks out `b-commit` rather than attempting
+to check out `a-tree`. Cases cover both direct tags and annotated tags that
+peel to those targets, including a nested annotated tag. A second fixture
+selects only tags to trees and blobs, covering direct and annotated tags:
+capture and every restore command succeed, `git fsck` passes, the restored
+refs and object types match, and `restored/work` does not exist. AC-10's
+restore also returns `verified` with the exact refs for both fixtures.
 
 AC-10. **`restoreGitArchive`.** Given `restoreGitArchive(deps, request)` in
 `src/git-restore.ts`, with `deps` `{ fs, runner, path }` (`fs` a `CaptureFs`)
@@ -295,7 +332,9 @@ returns `{ status, codes, refs }`:
   version, bundle_sha256, refs, git_version }`) is written last through `fs`.
   A target without that file is no restored repository. No working tree is
   made and no hook runs: a test plants a hook in a template directory the
-  environment does not name and finds it not run.
+  environment does not name and finds it not run. Verification does not
+  require any ref to peel to a commit: the tree- and blob-only archive of
+  AC-9 is verified in the same way, without creating a working tree.
 
 **Missing prerequisites**, both readings: a bundle a test makes of a range
 that leaves out its first commit, with a document that describes it, is
@@ -310,8 +349,8 @@ capture and `methods: { "git-bundle": gitBundle(binding) }`, on the test-only
 backend of spec 449 and on the pinned Restic where the suite has it, then the
 set is stored, `restoreSet` returns `verified`, the manifest lists the four
 files, and `restoreGitArchive` on the restored dataset's directory returns
-`verified`. With a source that fails AC-4 the run stores nothing (spec 449
-AC-10).
+`verified`. With a source that fails AC-4, or a valid wildcard-only allow
+list that selects zero refs (AC-3), the run stores nothing (spec 449 AC-10).
 
 ### Hosting: the adapter
 
@@ -576,7 +615,10 @@ holds. (The search for `spec 449` and `AC-3` finds only the last two files.) The
 in `tools/recovery/test/absence.test.ts` read only their own phrases and hold;
 its test of spec 449 AC-21 counts the new files among those the earlier files
 may not import, which AC-22 keeps true. No other test asserts what this spec
-changes.
+changes. Searches for the Git archive helpers and restore text found no
+existing implementation test for the zero-selection or non-commit-tag cases;
+AC-2, AC-3, AC-9 to AC-11 require new tests under the test directory listed
+above, not changes to an existing assertion.
 
 ## 5. Design notes (agent's calls)
 

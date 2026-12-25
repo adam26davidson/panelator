@@ -406,7 +406,7 @@ cores.
   its output: when it passes, kind 1's rule applies to it; when it fails,
   the stage reports the criterion as not met, with both outputs.
 
-- AC-9. **A tested function builds the vitest command.** Given
+- AC-9. Amended by [460-one-whole-suite-per-host](../460-one-whole-suite-per-host/spec.md) AC-3: full mode returns the gated root test command while other modes and environment copying remain unchanged. **A tested function builds the vitest command.** Given
   `tools/test-affected/src/command.ts`, then it exports
   `vitestRun(selection: Selection, env: NodeJS.ProcessEnv)`, which returns
   `{ cmd: string; args: string[]; env: NodeJS.ProcessEnv }` or `undefined`,

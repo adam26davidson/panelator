@@ -113,7 +113,7 @@ it.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The scripts.** Given the root `package.json`, then it has a script
+- AC-1. Amended by [460-one-whole-suite-per-host](../460-one-whole-suite-per-host/spec.md) AC-3: the root test script uses the gated whole-suite launcher instead of bare Vitest. **The scripts.** Given the root `package.json`, then it has a script
   `test:affected` whose value is exactly `node tools/test-affected/src/cli.ts`.
   Its `test` script is exactly `vitest run`, and its `test:docs` script is as on
   `main`. Given `tools/test-affected/package.json`, then the package is named
@@ -162,7 +162,7 @@ it.
 - AC-5. **A documentation-only diff.** Given changed paths that are all under
   the `docs` rule (at least one), then the script runs exactly what
   `pnpm test:docs` runs and nothing else, and prints the mode `docs`.
-- AC-6. **The whole suite.** Given at least one path under the `shared` or
+- AC-6. Amended by [460-one-whole-suite-per-host](../460-one-whole-suite-per-host/spec.md) AC-3: full mode invokes the gated root test script with PANELATOR_TEST_PART removed. **The whole suite.** Given at least one path under the `shared` or
   `other` rule, then the script runs `vitest run` with no file filter and
   with `PANELATOR_TEST_PART` removed from its environment, which is what
   `pnpm test` runs. It also runs the package checks that the `related` and
@@ -279,7 +279,7 @@ it.
   `--dry-run` in a temporary directory that is not a git repository and finds
   the mode `full` with a reason naming the git error and exit 0. It runs the
   CLI with an unknown argument and finds exit 2.
-- AC-16. **A test holds the wiring in step.** Given
+- AC-16. Amended by [460-one-whole-suite-per-host](../460-one-whole-suite-per-host/spec.md) AC-3: the root test-script assertion expects the gated whole-suite launcher. **A test holds the wiring in step.** Given
   `tools/test-affected/test/wiring.test.ts`, then it checks, reading the files
   from the repository root:
   1. the root `test` script is exactly `vitest run`, and `test:affected` is
