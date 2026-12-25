@@ -34,10 +34,54 @@ export const Icon: Record<
   | "question"
   | "chart"
   | "github"
-  | "clock",
+  | "clock"
+  | "alert"
+  | "chip"
+  | "more"
+  | "ring"
+  | "slash"
+  | "dash"
+  | "dot",
   I
 > = {
   chevron: (s) => svg(<path d="m9 6 6 6-6 6" />, s),
+  alert: (s) =>
+    svg(
+      <>
+        <path d="M12 3 2 20h20L12 3z" />
+        <path d="M12 10v4" />
+        <path d="M12 17v.5" />
+      </>,
+      s,
+    ),
+  chip: (s) =>
+    svg(
+      <>
+        <rect x="7" y="7" width="10" height="10" rx="1.5" />
+        <path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" />
+      </>,
+      s,
+    ),
+  more: (s) =>
+    svg(
+      <>
+        <path d="M5 12h.01" />
+        <path d="M12 12h.01" />
+        <path d="M19 12h.01" />
+      </>,
+      s,
+    ),
+  ring: (s) => svg(<circle cx="12" cy="12" r="8" />, s),
+  slash: (s) =>
+    svg(
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="m6.5 17.5 11-11" />
+      </>,
+      s,
+    ),
+  dash: (s) => svg(<path d="M6 12h12" />, s),
+  dot: (s) => svg(<circle cx="12" cy="12" r="5" fill="currentColor" />, s),
   external: (s) =>
     svg(
       <>
