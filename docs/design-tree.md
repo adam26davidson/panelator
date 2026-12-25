@@ -486,8 +486,9 @@ from main"; "Allow stacking, but every review after a stacked update is a
 full review"; "No stacking: only let a documentation-only pull request take
 the hold ahead of a head whose verify has not started". **Decision:** the
 first option: stacking is allowed, a review after a stacked update is told
-that the head moved through the scheduler's merge of `main` and the holder's
-pull request and is scoped when the patch is unchanged, and the scope gate,
+that the head moved through the scheduler's merge of the head ahead of it,
+which is `main` plus pull requests that are approved and not yet merged (the
+holder's and any stacked before it), and is scoped when the patch is unchanged, and the scope gate,
 the sensitivity decision and the review input read a stacked head's own
 patch against the head it was stacked on, with the files read again against
 `main` before the merge as the guard (maintainer answer, question
