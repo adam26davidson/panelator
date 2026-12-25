@@ -132,6 +132,12 @@ setTimeout(() => {}, 100_000);
     expect(r.code).toBe(1);
     expect(r.message.split("\n")[0]).toContain("could not be started");
   }, 30_000);
+
+  it("a command that spawn refuses at once resolves", async () => {
+    const r = await runCommand(process.execPath, ["-e", ""], { ...base, env: { BAD: "a\0b" } });
+    expect(r.code).toBe(1);
+    expect(r.message.split("\n")[0]).toContain("could not be started");
+  }, 30_000);
 });
 
 describe("the web package (spec 112)", () => {

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -166,7 +166,19 @@ export function runCommand(command: string, args: string[], options: Options): P
   const shown = [command, ...args].join(" ");
   const secs = () => Math.round((Date.now() - started) / 1000);
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd: options.cwd, env: options.env });
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(command, args, { cwd: options.cwd, env: options.env });
+    } catch (e) {
+      // spawn throws at once for some failures (ENOEXEC, an environment value with a NUL byte).
+      const why = e instanceof Error ? e.message : String(e);
+      resolve({
+        code: 1,
+        out: "\n",
+        message: [`${shown}: could not be started: ${why}`, section("stdout", ""), section("stderr", "")].join("\n"),
+      });
+      return;
+    }
     const chunks: Record<"stdout" | "stderr", Buffer[]> = { stdout: [], stderr: [] };
     const bytes = { stdout: 0, stderr: 0 };
     let settled = false;
