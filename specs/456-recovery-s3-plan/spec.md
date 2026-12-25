@@ -1,7 +1,7 @@
 # 456. An inactive plan for private S3 storage of the recovery repository: definitions, least-privilege roles, version recovery, Object Lock options, an offline cost model and a preflight checklist
 
 Status: written 2026-12-25 from the data-protection-and-recovery design for
-issue #1211 (its planned child `recovery-s3-plan`). Marks no earlier spec.
+issue #1211 (its planned child `recovery-s3-plan`). Marks spec 431 AC-8 (the importers of `readFileSync`).
 Class: tooling. Domain: automation.
 Parent: docs/designs/data-protection-and-recovery.md
 Derives from: [data protection and recovery](../../docs/designs/data-protection-and-recovery.md)
@@ -32,8 +32,9 @@ remote copy, and builds and tests the plan without touching AWS:
 
 1. **How the repository reaches S3** *(agent's call, section 5)*: the bucket is
    a one-way mirror of the local repository directory. Every repository file
-   but a lock is immutable and named by its content, so the mirror only ever
-   adds keys. Two pure functions define it: which keys to upload, in which
+   but a lock is immutable and named by its content (an interrupted store may
+   also leave a temporary file, which is never uploaded), so the mirror only
+   ever adds keys. Two pure functions define it: which keys to upload, in which
    order, and which object versions make up the repository as it stood at a
    time.
 2. **Inactive infrastructure definitions**: one CloudFormation template for
@@ -98,14 +99,19 @@ AC-1. **Which keys are mirrored, and in which order.** Given
 
 - `keyClass(key)`: `config` for exactly `config`; `key` for `keys/H`; `data`
   for `data/hh/H` where `hh` is the first two characters of `H`; `index` for
-  `index/H`; `snapshot` for `snapshots/H`; `lock` for `locks/H`; otherwise
-  `unknown`;
+  `index/H`; `snapshot` for `snapshots/H`; `lock` for `locks/H`; `temporary` for
+  any name of the classes `config`, `key`, `data`, `index`, `snapshot` or
+  `lock` followed by `-tmp-` and one or more letters or digits (the name
+  under which the engine's local backend writes a file until it renames it,
+  left behind when a store is killed); otherwise `unknown`;
 - `mirrorPlan(local, remote)`, where each argument is a list of `{ key,
-  size }`: it returns `{ outcome, uploads, skipped_locks, conflicts, unknown,
+  size }`: it returns `{ outcome, uploads, skipped_locks, skipped_temporary, conflicts, unknown,
   remote_only }`. `uploads` holds every local entry whose class is none of
-  `lock` and `unknown` and whose key is absent from `remote`, ordered by class
+  `lock`, `temporary` and `unknown` and whose key is absent from `remote`, ordered by class
   as `config`, `key`, `data`, `index`, `snapshot` and by key within a class.
   `conflicts` counts keys present on both sides with different sizes,
+  `skipped_locks` and `skipped_temporary` count local keys of those classes,
+  neither is uploaded and neither makes the outcome anything but `ok`,
   `unknown` counts local keys of class `unknown`, `remote_only` counts remote
   keys absent locally. `outcome` is `conflict` when `conflicts` is not 0,
   `unknown-key` when `unknown` is not 0 (a conflict wins), and then `uploads`
@@ -114,7 +120,8 @@ AC-1. **Which keys are mirrored, and in which order.** Given
 
 Tests hold each class with a near miss (a `data` key whose directory is not
 its first two characters, a 63-character name, an upper-case name, a nested
-`locks/x/H`), the order, each outcome, and that a second plan made after the
+`locks/x/H`, a `-tmp-` name with an empty suffix or a symbol in it), a
+temporary file beside valid keys that is skipped and counted, the order, each outcome, and that a second plan made after the
 first plan's uploads are added to `remote` has no uploads.
 
 AC-2. **Which versions are the repository at a time.** Given
@@ -126,7 +133,7 @@ AC-2. **Which versions are the repository at a time.** Given
   `YYYY-MM-DDTHH:MM:SSZ`: for every key of a class other than `lock` and
   `unknown` it takes the first entry in listing order whose `last_modified` is
   not after `at`; when that entry is a delete marker the key is counted in
-  `dropped` and not selected. It returns `{ selected, skipped_locks, dropped,
+  `dropped` and not selected. A key of class `temporary` is treated as `unknown`. It returns `{ selected, skipped_locks, dropped,
   unknown }` with `selected` a list of `{ key, version_id }` in the order of
   AC-1;
 - `unexpectedVersions(listing)`: counts of keys by code, `overwritten` (more
@@ -291,6 +298,15 @@ different synthetic sets, then:
   the plan made then counts it in `skipped_locks`, uploads no key of class
   `lock`, and the bucket holds none; after `clearStaleLocks()` and a new store
   the next plan is `ok`. The stale lock needed no remote action;
+- **a store killed during a file write:** after a store whose kill lands
+  while a `data` file is being written, or, where the wrapper cannot land
+  there, after the test places `data/hh/H-tmp-123456` in the repository
+  directory beside a completed store, the plan counts the file in
+  `skipped_temporary`, is `ok` and uploads no key of class `temporary`; the
+  bucket never holds one; after `clearStaleLocks()` and a new store the plan
+  is `ok` and the repository fetched at the clock's time verifies. The
+  leftover file needed no remote action and no permission, and the engine
+  has no operation that removes it, so it stays in the directory unmirrored;
 - **failed runs:** for every `n` from 0 to the length of the second store's
   uploads, a bucket that received only the first `n` of them, in plan order,
   yields by `selectVersions` at the clock's time, fetched as the recovery
@@ -448,9 +464,12 @@ Given a result of AC-14, then:
   and the cap is not 0), `over-cap-within-horizon` (some but not all months
   fit), `prices-stale` (`price_age_days`, counted from `price_date` to `now`,
   exceeds `max_age_days`) and `basis-synthetic`;
-- no file this spec adds imports from the scheduler's sources, names
+- no file this spec adds under `tools/recovery/src/` or
+  `tools/recovery/infra/`, and neither `tools/recovery/s3-options.yaml` nor
+  `tools/recovery/s3-prices.yaml`, imports from the scheduler's sources, names
   `reserveSpend`, `setParameter` or `aws_cap_usd` outside a comment, or reads
-  the scheduler's state.
+  the scheduler's state (the test files, which hold these names as search
+  literals, are outside the search).
 
 Tests hold, with the inputs of AC-14 and `basis` `measured`: `committed_usd` 2
 and `cap_usd` 5 give `fits` true and `months_within_cap` 2; `cap_usd` 4.5
@@ -551,6 +570,8 @@ Changed:
 - `tools/recovery/test/absence.test.ts`: the test of AC-18 and the longer list
   of earlier source files;
 - `tools/recovery/test/engine-files.test.ts`: the longer list (AC-18);
+- `tools/recovery/test/scan.test.ts`: the import test of spec 431 AC-8 allows
+  `readFileSync` also in `tools/recovery/src/s3-plan.ts` (AC-17);
 - `tools/README.md`: the entry (AC-18).
 
 Not changed, and written here without backticks for that reason: the engine's
@@ -561,10 +582,10 @@ dependency), the scheduler's sources (among them its AWS code and the console's
 stack), agents/, every workflow under .github/, the root package.json and the
 list of sensitive paths.
 
-Tests that pin what this spec changes: this spec amends no criterion. The
-searches for the names of the two changed test files' subjects find
-`tools/recovery/test/engine-files.test.ts` and
-`tools/recovery/test/absence.test.ts`, which take every source file not in
+Tests that pin what this spec changes: this spec amends spec 431 AC-8, which gains one more importer of `readFileSync` and is marked in this PR. The
+searches for the names of the three changed test files' subjects find
+`tools/recovery/test/engine-files.test.ts`,
+`tools/recovery/test/absence.test.ts` and `tools/recovery/test/scan.test.ts`, which take every source file not in
 their lists to be an engine file of spec 449 and would hold the command of
 AC-17 to that spec's import rules; both change as above. The other tests that
 read every source file of the package (the dummy-key search and the
@@ -599,6 +620,12 @@ only their own phrases.
   snapshot: an index names only data already there, a snapshot only what an
   index names. So a mirror cut anywhere leaves a repository that verifies, and
   a failed run needs no cleanup right.
+- **A leftover temporary file is skipped, not removed.** The engine's local
+  backend writes each file under `<name>-tmp-<letters or digits>` and renames
+  it, so a killed store can leave one. Its name is not a repository file, so
+  it is never mirrored and never makes a plan `unknown-key`; it is counted so
+  the operator sees it. Removing it is a local matter the engine does not
+  offer, and the remote copy needs nothing.
 - **No expiry rule at all.** A mirror that only adds makes no noncurrent
   version, so there is nothing for an age rule to remove in ordinary use, and
   after an incident an age rule would remove the good versions on a timer
