@@ -121,6 +121,19 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
     expect((await once(w)).state.pendingFixInput).toContain("HIL result invalid: ");
   }, 60_000);
 
+  it("a long console does not hide the failed test in the history entry (spec 453 AC-6)", async () => {
+    const w = await world(firmware);
+    const log = Array.from({ length: 300 }, (_, i) => `console line number ${String(i).padStart(4, "0")} padding`).concat("last console line").join("\n");
+    w.runs.push(hilRun(11, "fail", { log }));
+    const failed = await once(w);
+    expect(failed.state.stage).toBe("fix");
+    const entry = failed.state.history.at(-1) as string;
+    expect(entry.startsWith("A required check failed:\nhil\npush-screen: no frame seen\n[… ")).toBe(true);
+    expect(entry.endsWith("last console line")).toBe(true);
+    expect(entry.length).toBeLessThanOrEqual(4000);
+    expect(failed.state.pendingFixInput).toBe(`A required check failed:\nhil\npush-screen: no frame seen\n${log.split("\n").slice(-200).join("\n")}`);
+  }, 60_000);
+
   it("blocks with a finding when the head has no HIL workflow", async () => {
     const w = await world({ "firmware/main/x.c": "x\n" });
     expect((await once(w)).state.stage).toBe("blocked");
@@ -245,6 +258,20 @@ describe("the board gate in verify (spec 070 AC-2, AC-3, AC-5, AC-6)", () => {
       expect(claim.state.pendingFixInput).toContain(
         "hil\nthe rig's link was degraded in 4 runs of this head; the failures below are not known to be the diff's\nrelay-traffic: link degraded: rx rose by 66\nserial tail",
       );
+    }, 120_000);
+
+    it("the history entry names the failed test before the omission line (spec 453 AC-6)", async () => {
+      const w = await world(firmware);
+      let claim = await once(w);
+      const log = Array.from({ length: 300 }, (_, i) => `console line number ${String(i).padStart(4, "0")} padding`).concat("last console line").join("\n");
+      for (const id of [11, 12, 13, 14]) {
+        w.runs.push(hilRun(id, "rig", { run_id: 600 + id, log, link: { samples: 30, bytes_sent: 5000, bytes_retrans: 900, rtt_ms_max: 700, host: "wifi", rssi: -70 } }));
+        claim = await once(w, claim);
+      }
+      expect(claim.state.stage).toBe("fix");
+      const entry = claim.state.history.at(-1) as string;
+      expect(entry.startsWith("A required check failed:\nhil\nthe rig's link was degraded in 4 runs of this head; the failures below are not known to be the diff's\nrelay-traffic: link degraded: rx rose by 66\n[… ")).toBe(true);
+      expect(entry.endsWith("last console line")).toBe(true);
     }, 120_000);
 
     it("logs a refused re-run as hil-rerun-error and waits", async () => {
