@@ -25,7 +25,7 @@ export function hostKind(declared: boolean, env: Record<string, string | undefin
 }
 
 type Serial = (typeof SERIAL_STATES)[number];
-interface Entry { host: "rig-host"; observed_at: string; serial: Serial }
+export interface Entry { host: "rig-host"; observed_at: string; serial: Serial }
 
 export interface RigContextDeps {
   now: Date;
@@ -36,7 +36,7 @@ export interface RigContextDeps {
   history?: { read(): string | null; write(text: string): void };
 }
 
-function parseHistory(text: string | null): Entry[] {
+export function parseHistory(text: string | null): Entry[] {
   try {
     if (text === null || Buffer.byteLength(text, "utf8") > HISTORY_MAX_BYTES) return [];
     const v: unknown = JSON.parse(text);
@@ -57,7 +57,7 @@ function parseHistory(text: string | null): Entry[] {
   }
 }
 
-function keep(entries: Entry[], nowMs: number): Entry[] {
+export function keep(entries: Entry[], nowMs: number): Entry[] {
   const ok = entries
     .filter((e) => Date.parse(e.observed_at) - nowMs <= FUTURE_MS)
     .map((e, i) => ({ e, t: Date.parse(e.observed_at), i }))
@@ -72,7 +72,8 @@ function keep(entries: Entry[], nowMs: number): Entry[] {
   return ok.filter((x) => chosen.has(x.i)).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.e);
 }
 
-export function buildRigContext(deps: RigContextDeps): { summary: HardwareEvidenceSummary; text: string } {
+/** The host observations of one run (spec 426 AC-5): on a rig host one read-only observation is added and the kept history written; elsewhere nothing is probed or written. */
+export function observeHost(deps: Pick<RigContextDeps, "now" | "declared" | "env" | "port" | "history">): { host: unknown[]; kept: Entry[] } {
   const kind = hostKind(deps.declared, deps.env);
   const at = deps.now.toISOString();
   let history: Entry[] = [];
@@ -82,6 +83,7 @@ export function buildRigContext(deps: RigContextDeps): { summary: HardwareEviden
     history = [];
   }
   let host: unknown[];
+  let kept: Entry[];
   if (kind === "rig-host") {
     let serial: Serial = "unknown";
     try {
@@ -89,7 +91,7 @@ export function buildRigContext(deps: RigContextDeps): { summary: HardwareEviden
     } catch {
       serial = "unknown";
     }
-    const kept = keep([...history, { host: "rig-host", observed_at: at, serial }], deps.now.getTime());
+    kept = keep([...history, { host: "rig-host", observed_at: at, serial }], deps.now.getTime());
     host = kept;
     if (deps.history) {
       try {
@@ -99,9 +101,14 @@ export function buildRigContext(deps: RigContextDeps): { summary: HardwareEviden
       }
     }
   } else {
-    const kept = keep(history, deps.now.getTime());
+    kept = keep(history, deps.now.getTime());
     host = kind === "cloud-runner" ? [...kept, { host: "cloud-runner", observed_at: at, serial: "unknown" }] : kept;
   }
+  return { host, kept };
+}
+
+export function buildRigContext(deps: RigContextDeps): { summary: HardwareEvidenceSummary; text: string } {
+  const { host } = observeHost(deps);
   const summary = summarize({ now: deps.now, record: deps.record, host_observations: host });
   return { summary, text: renderRigContext(summary) };
 }
@@ -153,7 +160,7 @@ export function runCommand(argv: string[], io: CommandIo): number {
   }
 }
 
-function fileHistory(file: string) {
+export function fileHistory(file: string) {
   return {
     read(): string | null {
       try {
@@ -172,6 +179,16 @@ function fileHistory(file: string) {
         try { unlinkSync(tmp); } catch { /* ignore */ }
       }
     },
+  };
+}
+
+/** The read-only port dependencies the command uses (spec 446 AC-2): a directory listing, never an open device. */
+export function realPortDeps(env: Record<string, string | undefined>): PortDeps {
+  return {
+    env,
+    prefixes: loadConfig().port_prefixes,
+    list: () => readdirSync("/dev/serial/by-id"),
+    exists: (file) => /^\/dev\/tty(?:USB|ACM)\d+$/.test(realpathSync(file)) && statSync(file).isCharacterDevice(),
   };
 }
 

@@ -8,8 +8,26 @@ import {
   blockedFive,
   blockedNone,
   blockedThree,
+  CANARY,
   emptySnapshot,
+  evidenceDoc,
   fixAfterRedVerify,
+  hw,
+  hwAccepted,
+  hwAmbiguous,
+  hwBoardAbsent,
+  hwConflicting,
+  hwDamaged,
+  hwLargest,
+  hwMalformedRegister,
+  hwMissingRegister,
+  hwNoHardware,
+  hwNoRegister,
+  hwNotRigHost,
+  hwReaderFailed,
+  hwReaderFailedNothing,
+  hwReplacement,
+  hwUsbOnly,
   implementFailed,
   implementPending,
   LONG_PATH,
@@ -18,7 +36,7 @@ import {
   oneStage,
   snapshot,
 } from "./fixtures.ts";
-import { makeNet, mount } from "./harness.tsx";
+import { makeNet, makeNet as makeNetBase, mount } from "./harness.tsx";
 
 afterEach(cleanup);
 
@@ -37,9 +55,19 @@ const SCREENS = [
   { path: "/actions", title: "Actions", empty: /No actions yet/, data: /Set slots to 2/ },
   { path: "/agents", title: "Agents", empty: /No standing agents/, data: /findings-filer/ },
   { path: "/parameters", title: "Parameters", empty: /No parameters/, data: /aws_cap_usd/ },
+  {
+    path: "/hardware",
+    title: "Hardware",
+    empty: /No hardware evidence has been read/,
+    data: /Serial work/,
+    base: hwUsbOnly,
+  },
 ];
+const UNDER_MORE = ["Agents", "Parameters", "Hardware"];
 
-describe.each(SCREENS)("$title: every state", ({ path, title, empty, data }) => {
+describe.each(SCREENS)("$title: every state", ({ path, title, empty, data, base }) => {
+  const makeNet = (o: Parameters<typeof makeNetBase>[0] = {}) =>
+    makeNetBase({ ...(base ? { snapshot: base } : {}), ...o });
   it("default shows the data", async () => {
     mount(path, makeNet());
     await heading(title);
@@ -76,7 +104,7 @@ describe.each(SCREENS)("$title: every state", ({ path, title, empty, data }) => 
     expect(screen.getByText(`After sign-in you return to ${title}.`)).toBeTruthy();
   });
   it("empty explains itself", async () => {
-    mount(path, makeNet({ snapshot: emptySnapshot }));
+    mount(path, makeNetBase({ snapshot: emptySnapshot }));
     expect(await screen.findByText(empty)).toBeTruthy();
   });
   it("no snapshot yet says so in place of the content (spec 221 AC-6)", async () => {
@@ -100,7 +128,8 @@ describe.each(SCREENS)("$title: every state", ({ path, title, empty, data }) => 
     expect(container.querySelectorAll("input, select, textarea")).toHaveLength(0);
     // The only buttons are the account's: nothing that posts a change is shown.
     const buttons = screen.queryAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
-    expect(new Set(buttons)).toEqual(new Set(["Account: @maintainer", "Sign out"]));
+    const more = UNDER_MORE.includes(title) ? `More: ${title}, current screen` : "More screens";
+    expect(new Set(buttons)).toEqual(new Set(["Account: @maintainer", "Sign out", more]));
   });
 });
 
@@ -167,7 +196,10 @@ describe("shell and navigation", () => {
       expect(l.getAttribute("aria-current")).toBe("page");
       expect(within(l).getByText("2")).toBeTruthy();
     }
-    for (const nav of screen.getAllByRole("navigation")) expect(within(nav).getAllByRole("link")).toHaveLength(6);
+    expect(within(screen.getByRole("navigation", { name: "Console" })).getAllByRole("link")).toHaveLength(7);
+    const tabs = within(screen.getByRole("navigation", { name: "Console tabs" }));
+    expect(tabs.getAllByRole("link")).toHaveLength(4);
+    expect(tabs.getByRole("button", { name: "More screens" })).toBeTruthy();
     expect(screen.getAllByRole("link", { name: /^Home/ })[0].getAttribute("aria-current")).toBeNull();
   });
   it("navigates between screens", async () => {
@@ -594,5 +626,395 @@ describe("Home: Blocked PRs (spec 314)", () => {
     mount("/", makeNet({ snapshot: blockedThree, ageS: 600 }));
     expect(await screen.findByText(/Stale · 10 min old/)).toBeTruthy();
     expect(entries()).toHaveLength(3);
+  });
+});
+
+describe("the seven destinations (spec 446 AC-7)", () => {
+  it("the rail has seven links in order and the tab bar four links and More, whose sheet holds the other three", async () => {
+    mount("/hardware", makeNet({ snapshot: hwUsbOnly }));
+    await heading("Hardware");
+    const rail = within(screen.getByRole("navigation", { name: "Console" })).getAllByRole("link");
+    expect(rail.map((l) => l.textContent?.replace(/^\d+|\d+$/g, ""))).toEqual([
+      "Home",
+      "Questions",
+      "History",
+      "Actions",
+      "Agents",
+      "Parameters",
+      "Hardware",
+    ]);
+    expect(rail[6]?.getAttribute("aria-current")).toBe("page");
+    const tabs = within(screen.getByRole("navigation", { name: "Console tabs" }));
+    expect(tabs.getAllByRole("link").map((l) => l.textContent?.replace(/^\d+|\d+$/g, ""))).toEqual([
+      "Home",
+      "Questions",
+      "History",
+      "Actions",
+    ]);
+    const more = tabs.getByRole("button", { name: "More: Hardware, current screen" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("link", { name: "Agents", hidden: false })).not.toBeNull(); // the rail's own
+    fireEvent.click(more);
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    const sheet = document.getElementById("hw-more-sheet") as HTMLElement;
+    expect(
+      within(sheet)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Agents", "Parameters", "Hardware"]);
+    expect(within(sheet).getByRole("link", { name: "Hardware" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.getElementById("hw-more-sheet")).toBeNull();
+    expect(document.activeElement).toBe(more);
+    fireEvent.click(more);
+    fireEvent.pointerDown(document.body);
+    expect(document.getElementById("hw-more-sheet")).toBeNull();
+  });
+  it("choosing an entry of the sheet opens that screen and closes the sheet", async () => {
+    mount("/", makeNet({ snapshot: hwUsbOnly }));
+    await heading("Home");
+    const tabs = within(screen.getByRole("navigation", { name: "Console tabs" }));
+    fireEvent.click(tabs.getByRole("button", { name: "More screens" }));
+    fireEvent.click(
+      within(document.getElementById("hw-more-sheet") as HTMLElement).getByRole("link", { name: "Hardware" }),
+    );
+    await heading("Hardware");
+    expect(document.getElementById("hw-more-sheet")).toBeNull();
+  });
+});
+
+const open = async (s: ConsoleState, ageS?: number) => {
+  const r = mount("/hardware", makeNet({ snapshot: s, ...(ageS ? { ageS } : {}) }));
+  await heading("Hardware");
+  return r;
+};
+const text = () => document.body.textContent ?? "";
+
+describe("Hardware: the rig today (AC-9, AC-10)", () => {
+  it("USB only: the positive first line, optical unavailable with its reason, and the limits", async () => {
+    await open(hwUsbOnly);
+    expect(text()).toContain("A serial candidate is present on the rig host");
+    expect(text()).toContain("Why: the reported wiring is USB only, with no panel.");
+    expect(text()).toContain("A green HIL run on this wiring is no optical result.");
+    expect(text()).toContain(
+      "do not establish the board's identity, the carrier, the ribbon, the panel, external power or optical output",
+    );
+    expect(text()).toContain("Only the HIL workflow opens, resets or flashes the board");
+    expect(text()).toContain("changes only by the maintainer's report");
+    expect(text()).not.toMatch(/\b(lit|was seen|panel is on)\b/);
+  });
+  it("shows reported wiring and the host observation as two labelled groups", async () => {
+    await open(hwUsbOnly);
+    const rep = screen.getByRole("group", { name: "Reported wiring" });
+    const obs = screen.getByRole("group", { name: "Observed on the rig host" });
+    expect(within(rep).getByText("A report")).toBeTruthy();
+    expect(within(obs).getByText("An observation")).toBeTruthy();
+    expect(within(rep).getByText("USB only")).toBeTruthy();
+    expect(within(obs).getByText("Candidate")).toBeTruthy();
+  });
+  it("the board absent after a candidate: not established, the conflict and the last candidate", async () => {
+    await open(hwBoardAbsent);
+    expect(text()).toContain("Not established");
+    expect(text()).toContain("Why: the evidence is in conflict (see below).");
+    expect(text()).toContain("The report says the devkit is on USB, but the rig host sees no serial candidate.");
+    expect(
+      within(screen.getByRole("group", { name: "Observed on the rig host" })).getByText("Last candidate"),
+    ).toBeTruthy();
+  });
+  it("an ambiguous candidate is not established", async () => {
+    await open(hwAmbiguous);
+    expect(text()).toContain("the rig host sees more than one serial candidate and chooses none.");
+  });
+  it("a host that is not the rig host has no observation and is not established", async () => {
+    await open(hwNotRigHost);
+    expect(text()).toContain("the rig host could not tell whether a serial candidate is present.");
+    expect(text()).toContain("no observation kept");
+  });
+  it("optical is reported possible only for a current report with a panel, as a report", async () => {
+    const w = {
+      ...((evidenceDoc().summary as Record<string, unknown>).reported_wiring as object),
+      connection: "external-power",
+      panel_attached: true,
+      carrier_attached: true,
+      optical_checks: "reported-available",
+    };
+    await open(hw(evidenceDoc({ reported_wiring: w })));
+    expect(text()).toContain("Reported possible by the maintainer; a report, not an observation");
+  });
+  it("each conflict is listed in the section it concerns", async () => {
+    await open(hwConflicting);
+    const section = (name: string) => within(screen.getByRole("region", { name }));
+    expect(
+      section("The rig today").getByText(/The report says USB only and also names a carrier or a panel as attached/),
+    ).toBeTruthy();
+    expect(
+      section("Order").getByText(/The ordered package differs from the package in the public record/),
+    ).toBeTruthy();
+    expect(
+      section("Units and acceptance").getByText(/The acceptance is older than the newest unit evidence/),
+    ).toBeTruthy();
+    expect(text()).toContain("Why: the evidence is in conflict (see below).");
+  });
+});
+
+describe("Hardware: no false success (AC-11)", () => {
+  it("an unavailable section shows its heading, the reason and none of its checks or counts", async () => {
+    await open(hwNoRegister);
+    for (const t of ["Actions", "Order", "Supplier checks", "Units and acceptance"]) {
+      const sec = screen.getByRole("region", { name: t });
+      expect(within(sec).getByText("Unavailable")).toBeTruthy();
+      expect(within(sec).getByText("Nothing reads this source on this host yet.")).toBeTruthy();
+      expect(sec.querySelector("li, table, dl")).toBeNull();
+    }
+    expect(screen.getByRole("region", { name: "Prototype" }).querySelector("li")).toBeTruthy();
+  });
+  it("tells a missing from a malformed register", async () => {
+    await open(hwMissingRegister);
+    expect(text()).toContain("The source is missing.");
+    cleanup();
+    await open(hwMalformedRegister);
+    expect(text()).toContain("The source is malformed, so nothing of it is shown.");
+  });
+  it("the success mark belongs to passed and met only, and a tally counts what is shown", async () => {
+    const { container } = await open(hwUsbOnly);
+    const ok = [...container.querySelectorAll(".hw-st.ok")].map((e) => e.textContent);
+    expect(ok.length).toBeGreaterThan(0);
+    for (const t of ok) expect(t).toMatch(/^(Passed|Met)$/);
+    for (const w of ["Preliminary only", "Pending", "Untested", "Open", "Unknown"])
+      for (const e of [...container.querySelectorAll(".hw-st")].filter((x) => x.textContent === w))
+        expect(e.className).not.toContain("ok");
+    expect(text()).toContain("2 of 11 gates passed");
+    expect(text()).toContain("3 of 9 checks met");
+    expect(text()).not.toMatch(/all good|\bready\b/i);
+  });
+  it("a null count reads not recorded, never 0", async () => {
+    await open(hwUsbOnly);
+    const sec = screen.getByRole("region", { name: "Units and acceptance" });
+    expect(within(sec).getAllByText("not recorded").length).toBeGreaterThanOrEqual(4);
+  });
+  it("a snapshot without hardware says nothing has been read and shows no section", async () => {
+    await open(hwNoHardware);
+    expect(text()).toContain("No hardware evidence has been read");
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+  it("a failed read with nothing kept says the reader failed, when and why", async () => {
+    await open(hwReaderFailedNothing);
+    expect(text()).toContain("The hardware reader failed and no evidence is kept");
+    expect(text()).toContain("the reader could not be started");
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+  it("accepted reads accepted only with every gate met, and shows the evidence after acceptance", async () => {
+    await open(hwAccepted);
+    expect(text()).toContain("11 of 11 gates passed");
+    expect(text()).toContain("9 of 9 readiness gates met");
+    expect(
+      within(screen.getByRole("region", { name: "Units and acceptance" })).getAllByText("Accepted").length,
+    ).toBeGreaterThan(0);
+    expect(text()).toContain("Evidence after acceptance.");
+    cleanup();
+    await open(hwUsbOnly);
+    expect(screen.queryByText("Accepted")).toBeNull();
+  });
+});
+
+describe("Hardware: old evidence (AC-12)", () => {
+  it("a failed read keeps the evidence under a notice with the reason, ages as of its time, and serial work not established", async () => {
+    await open(hwReaderFailed);
+    expect(text()).toContain("The hardware reader failed; this evidence is old");
+    expect(text()).toContain("the reader did not finish within 10 seconds");
+    expect(text()).toMatch(/10 days, as of /);
+    expect(text()).toContain("Why: the evidence is old: the last read failed");
+    expect(text()).not.toContain("A serial candidate is present on the rig host");
+    expect(screen.getByRole("region", { name: "Prototype" })).toBeTruthy();
+  });
+  it("evidence more than 30 minutes older than the snapshot is old", async () => {
+    const e = evidenceDoc();
+    (e.summary as Record<string, unknown>).generated_at = "2026-11-22T09:00:00.000Z";
+    await open(hw(e));
+    expect(text()).toContain("This evidence is old");
+    expect(text()).toContain("more than 30 minutes before the snapshot");
+  });
+  it("evidence later than the snapshot is shown and not treated as fresh", async () => {
+    const e = evidenceDoc();
+    (e.summary as Record<string, unknown>).generated_at = "2026-11-22T11:30:00.000Z";
+    await open(hw(e));
+    expect(text()).toContain("which is later than the snapshot that carries it");
+    expect(text()).not.toContain("A serial candidate is present on the rig host");
+  });
+  it("a stale snapshot shows the stale banner and the same rule", async () => {
+    await open(hwUsbOnly, 600);
+    expect(screen.getByText(/This snapshot is 10 minutes old/)).toBeTruthy();
+    expect(text()).toContain("This evidence is old");
+    expect(text()).not.toContain("A serial candidate is present on the rig host");
+  });
+});
+
+describe("Hardware: the sections (AC-13)", () => {
+  it("come in the order of the design", async () => {
+    await open(hwUsbOnly);
+    const heads = [...document.querySelectorAll("main h2")].map((h) => h.textContent);
+    expect(heads).toEqual([
+      "The rig today",
+      "Prototype",
+      "Order",
+      "Actions",
+      "Supplier checks",
+      "Units and acceptance",
+      "History",
+    ]);
+  });
+  it("prototype: revision, stage and the eleven gates", async () => {
+    await open(hwUsbOnly);
+    const sec = within(screen.getByRole("region", { name: "Prototype" }));
+    expect(sec.getByText("A2")).toBeTruthy();
+    expect(sec.getByText("Awaiting the manufacturer")).toBeTruthy();
+    expect(sec.getAllByRole("listitem")).toHaveLength(11);
+  });
+  it("order: five separately labelled states, the manufacturer's label, and the replacement note", async () => {
+    await open(hwReplacement);
+    const sec = within(screen.getByRole("region", { name: "Order" }));
+    for (const k of ["Disposition", "Manufacturer's label", "Fabrication", "Assembly", "Shipment"])
+      expect(sec.getByText(k)).toBeTruthy();
+    expect(sec.getByText("The current attempt replaces an earlier one and inherits no approval from it.")).toBeTruthy();
+    expect(sec.getAllByRole("listitem")).toHaveLength(5);
+  });
+  it("order: a null current attempt reads no current attempt", async () => {
+    const o = { ...((evidenceDoc().summary as Record<string, unknown>).order as object), current: null };
+    await open(hw(evidenceDoc({ order: o })));
+    expect(text()).toContain("No current attempt");
+  });
+  it("actions: open before resolved, overdue first, the overdue days, and the resolved ones behind a disclosure", async () => {
+    await open(hwReplacement);
+    const sec = screen.getByRole("region", { name: "Actions" });
+    expect(within(sec).getByText(/A reminder is not permission to act/)).toBeTruthy();
+    const rows = within(sec).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("Overdue by 4 days");
+    expect(rows[0]?.textContent).toContain("Earlier attempt");
+    const toggle = within(sec).getByRole("button", { name: /Show 1 resolved action/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(within(sec).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(sec).getByRole("button", { name: /Hide 1 resolved action/ })).toBe(toggle);
+  });
+  it("supplier checks: nine checks with their reasons in words", async () => {
+    await open(hwUsbOnly);
+    const sec = within(screen.getByRole("region", { name: "Supplier checks" }));
+    expect(sec.getByLabelText("The nine checks").querySelectorAll("li")).toHaveLength(9);
+    expect(sec.getAllByText(/Open because only a preview is held, not the final report\./).length).toBe(6);
+  });
+  it("units: the check matrix is a real table of seven rows by six states", async () => {
+    await open(hwAccepted);
+    const table = within(screen.getByRole("region", { name: "Units and acceptance" })).getByRole("table");
+    expect(within(table).getAllByRole("columnheader")).toHaveLength(7);
+    expect(within(table).getAllByRole("rowheader")).toHaveLength(7);
+    expect(table.querySelectorAll("tbody td")).toHaveLength(42);
+  });
+  it("history: runs of equal states are one row with first and last instant and count", async () => {
+    await open(hwBoardAbsent);
+    const rows = within(screen.getByRole("region", { name: "History" })).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain("Absent");
+    expect(rows[0]?.textContent).toContain("2 observations");
+    expect(rows[1]?.textContent).toContain("Candidate");
+    expect(text()).toContain("An earlier attempt's records stay in the register and count for nothing here.");
+  });
+  it("reader notes: the issues as section, note and count, only when there are any", async () => {
+    await open(hwLargest);
+    const sec = within(screen.getByRole("region", { name: "Reader notes" }));
+    expect(sec.getByText("Public record")).toBeTruthy();
+    expect(sec.getByText("999")).toBeTruthy();
+    cleanup();
+    await open(hwUsbOnly);
+    expect(screen.queryByRole("region", { name: "Reader notes" })).toBeNull();
+  });
+  it("the largest document renders every action row, every observation run and every conflict", async () => {
+    await open(hwLargest);
+    expect(text()).toContain("More actions exist in the register than the 16 shown here.");
+    for (const c of [
+      /More units are counted than were fabricated/,
+      /A supplier check is open for a gate that is recorded as passed/,
+    ])
+      expect(text()).toMatch(c);
+    expect(document.querySelectorAll("main .c-flag, main .hw-flag[role='note']").length).toBeGreaterThanOrEqual(18);
+  });
+});
+
+describe("Hardware: fixed words only (AC-8)", () => {
+  it("shows none of the unlisted strings, extra keys or canaries of a damaged snapshot, and does not fail", async () => {
+    await open(hwDamaged);
+    expect(text()).not.toContain(CANARY);
+    expect(text()).toContain("Not recognised");
+    expect(text()).not.toContain("extra_");
+  });
+  it("an evidence of the wrong type, or an array for an object, does not fail", async () => {
+    for (const evidence of [
+      [],
+      "x",
+      5,
+      { summary: [] },
+      { summary: { reported_wiring: 7, conflicts: "x", issues: {} }, observations: "y" },
+    ]) {
+      cleanup();
+      mount(
+        "/hardware",
+        makeNet({ snapshot: { ...hwUsbOnly, hardware: { read: [], evidence } } as unknown as ConsoleState }),
+      );
+      await heading("Hardware");
+    }
+  });
+});
+
+describe("Hardware: no control, no private matter (AC-15)", () => {
+  it("has no form or input, no button but the disclosure, and only the navigation and the two GitHub links", async () => {
+    const { container } = await open(hwReplacement);
+    expect(container.querySelectorAll("form, input, select, textarea")).toHaveLength(0);
+    const main = container.querySelector("main") as HTMLElement;
+    const buttons = [...main.querySelectorAll("button")].map((b) => b.getAttribute("aria-label") ?? b.textContent);
+    expect(buttons.filter((b) => !/^Account:/.test(b ?? "")).every((b) => /resolved action/.test(b ?? ""))).toBe(true);
+    const links = [...main.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(links).toEqual([
+      "https://github.com/adam26davidson/panelator/blob/main/hardware/status.yaml",
+      "https://github.com/adam26davidson/panelator/blob/main/hardware/tracking.md",
+    ]);
+    for (const a of main.querySelectorAll("a")) {
+      expect(a.getAttribute("target")).toBe("_blank");
+      expect(a.getAttribute("rel")).toBe("noreferrer");
+    }
+  });
+  it("makes no request but GET /state", async () => {
+    const net = makeNet({ snapshot: hwUsbOnly });
+    const seen: string[] = [];
+    const f = net.fetch;
+    net.fetch = (url, init) => {
+      seen.push(`${init?.method ?? "GET"} ${url}`);
+      return f(url, init);
+    };
+    mount("/hardware", net);
+    await heading("Hardware");
+    expect(new Set(seen)).toEqual(new Set(["GET /state"]));
+    expect(net.posts).toEqual([]);
+  });
+  it("renders each fixture without failing", async () => {
+    for (const s of [
+      hwUsbOnly,
+      hwBoardAbsent,
+      hwAmbiguous,
+      hwNotRigHost,
+      hwReaderFailed,
+      hwReaderFailedNothing,
+      hwConflicting,
+      hwReplacement,
+      hwNoRegister,
+      hwMissingRegister,
+      hwMalformedRegister,
+      hwNoHardware,
+      hwLargest,
+      hwAccepted,
+    ]) {
+      cleanup();
+      await open(s);
+    }
   });
 });

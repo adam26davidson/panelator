@@ -471,7 +471,7 @@ const scheduler: Scheduler = new Scheduler({
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
   refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
-  aws: awsContext, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
+  aws: awsContext, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, hardwareConsoleEvidence: { start: startReminderChild, node: process.execPath, env: Object.fromEntries((['PATH', 'HOME', 'PANELATOR_HIL_PORT', 'GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT'] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
   host, probeHost: hostProbe, probeHarness: harnessProbe,
   quotaProbe: () => startQuotaProbe({ paths, adapter: adapterFor("claude"), parameters, log: (rec) => serviceLog.write(rec), now: () => new Date() }),

@@ -1,9 +1,9 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useConsole } from "../../app/ConsoleProvider.tsx";
 import { Icon } from "../../shared/ui/Icon.tsx";
 
-export type ScreenName = "home" | "questions" | "history" | "actions" | "agents" | "parameters";
+export type ScreenName = "home" | "questions" | "history" | "actions" | "agents" | "parameters" | "hardware";
 
 export const SCREENS: { id: ScreenName; label: string; short: string; to: string }[] = [
   { id: "home", label: "Home", short: "Home", to: "/" },
@@ -12,7 +12,12 @@ export const SCREENS: { id: ScreenName; label: string; short: string; to: string
   { id: "actions", label: "Actions", short: "Actions", to: "/actions" },
   { id: "agents", label: "Agents", short: "Agents", to: "/agents" },
   { id: "parameters", label: "Parameters", short: "Params", to: "/parameters" },
+  { id: "hardware", label: "Hardware", short: "Hardware", to: "/hardware" },
 ];
+
+/** Below 720px the first four are tabs and the rest sit under More (spec 446 flow.md, "Navigation"). */
+const TABS = SCREENS.slice(0, 4);
+const UNDER_MORE = SCREENS.slice(4);
 
 const ICON: Record<ScreenName, (s?: number) => ReactNode> = {
   home: Icon.home,
@@ -21,6 +26,7 @@ const ICON: Record<ScreenName, (s?: number) => ReactNode> = {
   actions: Icon.list,
   agents: Icon.bot,
   parameters: Icon.sliders,
+  hardware: Icon.chip,
 };
 
 function useOpenQuestions(): number {
@@ -28,7 +34,7 @@ function useOpenQuestions(): number {
   return view.status === "ready" ? view.snapshot.questions.filter((q) => q.status !== "answered").length : 0;
 }
 
-/** The side rail from 720px: the six screens, the open-question count, and at its foot the login and Sign out. */
+/** The side rail from 720px: the seven screens, the open-question count, and at its foot the login and Sign out. */
 export function Rail({ login }: { login: string }) {
   const { logout } = useConsole();
   const navigate = useNavigate();
@@ -68,12 +74,36 @@ export function Rail({ login }: { login: string }) {
   );
 }
 
-/** The bottom tab bar below 720px: six tabs, the open-question count on Questions. */
+/** The bottom tab bar below 720px: four tabs and More, whose sheet holds the other three; the open-question count stays on Questions. */
 export function TabBar() {
   const open = useOpenQuestions();
+  const path = useRouterState({ select: (r) => r.location.pathname });
+  const [sheet, setSheet] = useState(false);
+  const more = useRef<HTMLButtonElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  const here = UNDER_MORE.find((s) => s.to === path);
+  useEffect(() => setSheet(false), [path]);
+  useEffect(() => {
+    if (!sheet) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSheet(false);
+        more.current?.focus();
+      }
+    };
+    const press = (e: Event) => {
+      if (bar.current && !bar.current.contains(e.target as Node)) setSheet(false);
+    };
+    document.addEventListener("keydown", key);
+    document.addEventListener("pointerdown", press);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", press);
+    };
+  }, [sheet]);
   return (
-    <nav className="c-tabs" aria-label="Console tabs">
-      {SCREENS.map((s) => (
+    <nav className="c-tabs" aria-label="Console tabs" ref={bar}>
+      {TABS.map((s) => (
         <Link
           key={s.id}
           className="c-tab"
@@ -88,6 +118,34 @@ export function TabBar() {
           {s.short}
         </Link>
       ))}
+      <button
+        type="button"
+        ref={more}
+        className={`c-tab hw-more${here ? " current" : ""}`}
+        aria-expanded={sheet}
+        aria-controls="hw-more-sheet"
+        aria-label={here ? `More: ${here.label}, current screen` : "More screens"}
+        onClick={() => setSheet(!sheet)}
+      >
+        <span className="c-tab-icon">{Icon.more(22)}</span>
+        More
+      </button>
+      {sheet ? (
+        <div className="hw-sheet" id="hw-more-sheet">
+          {UNDER_MORE.map((s) => (
+            <Link
+              key={s.id}
+              to={s.to}
+              activeOptions={{ exact: true }}
+              activeProps={{ "aria-current": "page" }}
+              onClick={() => setSheet(false)}
+            >
+              {ICON[s.id](22)}
+              {s.label}
+            </Link>
+          ))}
+        </div>
+      ) : null}
     </nav>
   );
 }
