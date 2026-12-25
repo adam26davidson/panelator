@@ -183,7 +183,7 @@ export const provisioning = (sha: string) => ({
     closed(), "panelator setup screen=none",
   ],
   relayReset: [
-    "panelator reset source=relay nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY2}`, screenNone,
+    "panelator reset source=relay nvs=ok storage=ok stack_min=1536", banner(sha), `panelator identity state=created key=${KEY2}`, screenNone,
     "panelator net config=missing", "panelator portal state=up ssid=panelator-a1b2", setupStatus(sha, 5, "portal", "live"),
   ],
   claimed: [
@@ -194,13 +194,13 @@ export const provisioning = (sha: string) => ({
   ],
   button: [
     "panelator button state=held", "panelator button state=released held_ms=3010", setupStatus(sha, 28, "none"),
-    "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY}`, screenNone,
+    "panelator button state=held", "panelator reset source=button nvs=ok storage=ok stack_min=1536", banner(sha), `panelator identity state=created key=${KEY}`, screenNone,
     "panelator tz source=boot state=none zone=- utc_offset_s=0", "panelator portal state=up ssid=panelator-a1b2", "reboot", banner(sha), netLine(),
   ],
   /** The boot after reset-button's write-back, the hold of portal-screen and the portal it brings up (spec 280 AC-6). */
   portal: [
     banner(sha), `panelator identity state=loaded key=${KEY}`, netLine(),
-    "panelator button state=held", "panelator reset source=button nvs=ok storage=ok", banner(sha), `panelator identity state=created key=${KEY2}`, screenNone,
+    "panelator button state=held", "panelator reset source=button nvs=ok storage=ok stack_min=1536", banner(sha), `panelator identity state=created key=${KEY2}`, screenNone,
     "panelator net config=missing", "panelator portal state=up ssid=panelator-a1b2",
     "panelator portal-diag heap internal=90000 dma=80000 largest=30000", setupStatus(sha, 29, "portal", "live"),
     "panelator portal-diag heap internal=89000 dma=79000 largest=29000", "reboot",

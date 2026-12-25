@@ -710,14 +710,30 @@ static void test_every_formatter(void) {
   EXPECT_REFUSED(pc_format_setup_screen(buf, size, NULL));
   EXPECT_LINE("panelator button state=held", pc_format_button_held(buf, size));
   EXPECT_LINE("panelator button state=released held_ms=3012", pc_format_button_released(buf, size, 3012));
-  EXPECT_LINE("panelator reset source=relay nvs=ok storage=ok", pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_RESET_STORAGE_OK));
-  EXPECT_LINE("panelator reset source=button nvs=failed storage=failed",
-              pc_format_reset(buf, size, PC_RESET_BUTTON, false, PC_RESET_STORAGE_FAILED));
-  EXPECT_LINE("panelator reset source=relay nvs=ok storage=none", pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_RESET_STORAGE_NONE));
+  EXPECT_LINE("panelator reset source=relay nvs=ok storage=ok stack_min=1536",
+              pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_RESET_STORAGE_OK, 1536U));
+  EXPECT_LINE("panelator reset source=button nvs=failed storage=failed stack_min=0",
+              pc_format_reset(buf, size, PC_RESET_BUTTON, false, PC_RESET_STORAGE_FAILED, 0U));
+  EXPECT_LINE("panelator reset source=relay nvs=ok storage=none stack_min=7",
+              pc_format_reset(buf, size, PC_RESET_RELAY, true, PC_RESET_STORAGE_NONE, 7U));
   // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
-  EXPECT_REFUSED(pc_format_reset(buf, size, (pc_reset_source_t)3, true, PC_RESET_STORAGE_OK));
+  EXPECT_REFUSED(pc_format_reset(buf, size, (pc_reset_source_t)3, true, PC_RESET_STORAGE_OK, 0U));
   // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
-  EXPECT_REFUSED(pc_format_reset(buf, size, PC_RESET_RELAY, true, (pc_reset_storage_t)3));
+  EXPECT_REFUSED(pc_format_reset(buf, size, PC_RESET_RELAY, true, (pc_reset_storage_t)3, 0U));
+}
+
+static void test_the_button_and_reset_lines_fit_pc_reset_line_max(void) {
+  char buf[PC_RESET_LINE_MAX];
+  const int held = pc_format_button_held(buf, sizeof buf);
+  TEST_ASSERT_GREATER_THAN_INT(0, held);
+  TEST_ASSERT_LESS_THAN_INT((int)PC_RESET_LINE_MAX, held);
+  const int released = pc_format_button_released(buf, sizeof buf, UINT32_MAX);
+  TEST_ASSERT_GREATER_THAN_INT(0, released);
+  TEST_ASSERT_LESS_THAN_INT((int)PC_RESET_LINE_MAX, released);
+  const int reset = pc_format_reset(buf, sizeof buf, PC_RESET_BUTTON, false, PC_RESET_STORAGE_FAILED, UINT32_MAX);
+  TEST_ASSERT_GREATER_THAN_INT(0, reset);
+  TEST_ASSERT_LESS_THAN_INT((int)PC_RESET_LINE_MAX, reset);
+  TEST_ASSERT_EQUAL_STRING("panelator reset source=button nvs=failed storage=failed stack_min=4294967295", buf);
 }
 
 static void test_fingerprint_is_the_first_16_hex_of_the_sha256(void) {
@@ -785,6 +801,7 @@ int main(void) {
   RUN_TEST(test_filler_rate_in_force);
   RUN_TEST(test_trust_in_the_net_line);
   RUN_TEST(test_every_formatter);
+  RUN_TEST(test_the_button_and_reset_lines_fit_pc_reset_line_max);
   RUN_TEST(test_fingerprint_is_the_first_16_hex_of_the_sha256);
   return UNITY_END();
 }

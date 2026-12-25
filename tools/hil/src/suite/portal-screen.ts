@@ -13,7 +13,7 @@ import { readQr } from "../qr.ts";
 import { lineIndex } from "./find.ts";
 import type { HilTest, TestOutcome } from "./index.ts";
 import { recordOutcome } from "./network.ts";
-import { bootAfter, check, expectRead, Failed, failure, resetButtonBoot, results, statusWhere } from "./provisioning.ts";
+import { bootAfter, check, checkWipeStack, expectRead, Failed, failure, resetButtonBoot, results, statusWhere } from "./provisioning.ts";
 
 const QR = /^WIFI:T:WPA;S:([^;]+);P:([^;]*);;$/;
 const CROCKFORD8 = /^[0-9A-HJKMNP-TV-Z]{8}$/;
@@ -185,6 +185,8 @@ export async function reachPortal(
     observed("hold", board.lines()[long.at]!);
     const reset = await expectRead(board, /panelator reset /, parseReset, (r) => r.source === "button" && r.nvs === "ok" && r.storage === "ok", long.at + 1, timeouts_s.reset, "reset source=button nvs=ok storage=ok line");
     observed("hold", board.lines()[reset.at]!);
+    // portal-screen (fromResetButton) alone holds the wipe's stack margin (spec 438 AC-4); portal-join does not.
+    if (fromResetButton) checkWipeStack((reset.value as { stack_min: number | null }).stack_min);
     return { long, reset };
   }, entered);
   const { long, reset } = held;

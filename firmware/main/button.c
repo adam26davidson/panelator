@@ -29,7 +29,7 @@ static void button_task(void* arg) {
   (void)arg;
   pc_button_t button;
   pc_button_init(&button);
-  char line[PC_LINE_MAX];
+  char line[PC_RESET_LINE_MAX];
   TickType_t last = xTaskGetTickCount();
   for (;;) {
     vTaskDelayUntil(&last, pdMS_TO_TICKS(PERIOD_MS));
