@@ -51,6 +51,14 @@ describe("claims", () => {
     expect(await readClaim(p, 7)).toEqual(c);
     await expect(writeClaim(p, { ...c, state: { ...c.state, mainUpdate: { ...c.state.mainUpdate, main_sha: "invalid" } } })).rejects.toThrow("invalid claim");
   });
+  it("round-trips hilUnconfirmed and refuses a malformed one (spec 440 AC-5)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const c: Claim = { issue: 7, state: { ...initialChainState(7), hilUnconfirmed: { head: "a".repeat(40), runs: [["x"], ["y"]] } }, worktree: "/w/7", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    await writeClaim(p, c);
+    expect((await readClaim(p, 7))!.state.hilUnconfirmed).toEqual({ head: "a".repeat(40), runs: [["x"], ["y"]] });
+    await expect(writeClaim(p, { ...c, state: { ...c.state, hilUnconfirmed: { head: "a", runs: "x" } as never } })).rejects.toThrow("invalid claim");
+  });
   it("round-trips mergeHold and mergeQueued (spec 439); an old claim loads without them; a malformed one is refused", async () => {
     const p = fresh();
     await ensureStateDirs(p);
