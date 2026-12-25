@@ -7,6 +7,7 @@ import { custodyPath, renderChecklist } from "../src/custody-register.ts";
 import { dataset, excluded, fixtureCatalog, mainRegister } from "./helpers.ts";
 
 const CANARY = "CANARY-7f3a91";
+const LOW = CANARY.toLowerCase();
 function run(argv: string[], files: Record<string, string>): { code: number; out: string; err: string; reads: string[] } {
   let out = "", err = "";
   const reads: string[] = [];
@@ -94,13 +95,13 @@ describe("spec 447 AC-4: the command", () => {
       ...(method === "recover" ? { copies: 1, lost: `Lost ${CANARY}.`, procedures: { establish: step("a"), verify: step("a"), rotate: step("a"), lost: step("a") } } : { procedures: { reissue: step("a") } }),
     });
     const catalog = fixtureCatalog([
-      excluded("s-one", [["alpha", "one"]], { privacy: "secret", exclusion: "secret-reissue" }),
-      excluded("s-two", [["alpha", "two"]], { privacy: "secret", exclusion: "secret-independent-recovery" }),
-      dataset("plain", [["alpha", "plain"]]),
+      excluded(`s-one-${LOW}`, [["alpha", "one"]], { privacy: "secret", exclusion: "secret-reissue" }),
+      excluded(`s-two-${LOW}`, [["alpha", "two"]], { privacy: "secret", exclusion: "secret-independent-recovery" }),
+      dataset(`plain-${LOW}`, [["alpha", "plain"]], { validation: `Compare ${CANARY}.` }),
     ]);
-    const good = { version: 1, classes: [cls("a", "reissue", ["s-one"]), cls("b", "reissue", ["s-two"])] };
+    const good = { version: 1, classes: [cls("a", "reissue", [`s-one-${LOW}`]), cls("b", "reissue", [`s-two-${LOW}`])] };
     const all = { version: 1, classes: [
-      { ...cls("a", "recover", ["s-one", "unk", "plain"]) }, { ...cls("b", "reissue", ["s-one"]) },
+      { ...cls("a", "recover", [`s-one-${LOW}`, `unk-${LOW}`, `plain-${LOW}`]) }, { ...cls("b", "reissue", [`s-one-${LOW}`]) },
     ] };
     const bad = { version: 1, classes: [{ ...cls("a", "reissue", []), [CANARY]: 1 }] };
     const paths = { r: `/${CANARY}/r.yaml`, c: `/${CANARY}/c.yaml` };
@@ -112,6 +113,7 @@ describe("spec 447 AC-4: the command", () => {
     runs.forEach(([r, c], i) => {
       const x = run(["--custody", paths.r, "--catalog", paths.c], { [paths.r]: r, [paths.c]: c });
       expect(x.out + x.err, `run ${i}`).not.toContain(CANARY);
+      expect((x.out + x.err).toLowerCase(), `run ${i} ids`).not.toContain(LOW);
       if (i === 0) conformant = x.code === 0;
       if (i === 1) for (const code of JSON.parse(x.out).problems) codes.add(code);
     });

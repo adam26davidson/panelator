@@ -142,9 +142,16 @@ describe("spec 447 AC-5: the checklist", () => {
   const reg = mainRegister();
   const out = renderChecklist(reg);
   it("holds the head verbatim", () => {
-    expect(CHECKLIST_HEAD).toHaveLength(5);
-    for (const s of CHECKLIST_HEAD) expect(out).toContain(s + "\n");
-    expect(out.indexOf(CHECKLIST_HEAD[0]!)).toBeLessThan(out.indexOf("## backup-repository-key"));
+    const head = [
+      "Recovery material is never placed in version control, agent inputs, CI, metrics, the console, logs or the archive it unlocks.",
+      "Every holding is independent of the laptop and of the delivery AWS account.",
+      "This checklist records no arrangement and approves none: recovery-key arrangements need the maintainer's explicit approval.",
+      "Live access to a key goes through the scheduler's credential store and wrappers, requested as a credential request.",
+      "Keep a printed copy with each holding: the checklist must be readable without the laptop.",
+    ];
+    expect([...CHECKLIST_HEAD]).toEqual(head);
+    for (const s of head) expect(out).toContain(s + "\n");
+    expect(out.indexOf(head[0]!)).toBeLessThan(out.indexOf("## backup-repository-key"));
   });
   it("holds every class id and step text, numbered, with a box", () => {
     for (const c of reg.classes) {

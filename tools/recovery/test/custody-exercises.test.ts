@@ -1,7 +1,7 @@
 // Spec 447 AC-8 to AC-11: recovery, a lost key, a staged rotation and redaction, with dummy keys only.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { describeKeyed, keyedOutcome, type KeyedResult } from "../src/key-binding.ts";
 import { renderChecklist } from "../src/custody-register.ts";
@@ -16,7 +16,14 @@ const newKey = (): string => { const k = generateDummyKey(); generated.push(k); 
 const results: KeyedResult[] = [];
 const errors: string[] = [];
 const runner = (store: DummyKeyStore): DummyRunner => new DummyRunner({ store, binding: BINDING, name: "backup-repository-key", commandDir: FIXTURES });
-const call = (store: DummyKeyStore, args: string[]): KeyedResult => { const r = runner(store).run(args); results.push(r); return r; };
+let recordCount = 0;
+/** Every call writes the fixture tool's argument record beside the store's directory, so that AC-11's record audit has records to read. */
+const call = (store: DummyKeyStore, args: string[]): KeyedResult => {
+  const withRecord = args.includes("--record") ? args : [...args, "--record", join(dirname(store.dir), `call-${recordCount++}.rec.json`)];
+  const r = runner(store).run(withRecord);
+  results.push(r);
+  return r;
+};
 const store = (dir: string, key?: string): DummyKeyStore => { const s = new DummyKeyStore(dir); if (key) s.set(key); return s; };
 
 function listing(dir: string, base = dir, out: Array<[string, string]> = []): Array<[string, string]> {
@@ -33,7 +40,7 @@ const files = (dir: string, out: string[] = []): string[] => {
 };
 
 /** AC-11: a generated key is only in a store's or a holding's key file; and no outcome, description, error or record holds one. */
-function audit(root: string): void {
+function audit(root: string, minRecords = 0): void {
   const homes = /\/(store[^/]*|holding[^/]*)\/key$/;
   for (const f of files(root)) {
     const text = readFileSync(f, "utf8");
@@ -41,7 +48,9 @@ function audit(root: string): void {
   }
   for (const r of results) for (const text of [keyedOutcome(r), describeKeyed(r)]) for (const k of generated) expect(text).not.toContain(k);
   for (const m of errors) for (const k of generated) expect(m).not.toContain(k);
-  for (const f of files(root)) if (f.endsWith(".rec.json")) for (const k of generated) expect(readFileSync(f, "utf8")).not.toContain(k);
+  const records = files(root).filter((f) => f.endsWith(".rec.json"));
+  expect(records.length).toBeGreaterThanOrEqual(minRecords);
+  for (const f of records) for (const k of generated) expect(readFileSync(f, "utf8")).not.toContain(k);
 }
 function refusals(root: string): void {
   const s = store(join(root, "store-refusals"), newKey());
@@ -90,7 +99,7 @@ describe("spec 447 AC-8: recovery with the laptop gone", () => {
     const env = call(rs, ["env"]);
     expect(JSON.parse(env.stdout).env).toEqual(["DUMMY_REPO_KEY"]);
     refusals(l.root);
-    audit(l.root);
+    audit(l.root, 2);
     expect(readFileSync(join(l.holding, "checklist.txt"), "utf8")).toBe(renderChecklist(mainRegister()));
   }, T);
 });
