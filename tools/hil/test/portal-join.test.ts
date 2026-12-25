@@ -76,7 +76,7 @@ const heapAfterOpening = (lines: string[], extra: string[]): string[] => {
 
 describe("portal-join (spec 294 AC-6)", () => {
   it("runs after portal-screen, before the end-to-end test", () => {
-    expect(suite.slice(-3).map((t) => t.name)).toEqual(["portal-screen", "portal-join", "provision-claim-push"]);
+    expect(suite.slice(-4, -1).map((t) => t.name)).toEqual(["portal-screen", "portal-join", "provision-claim-push"]);
   });
 
   it("passes with the join, both requests and the board's side, and writes the network back", async () => {

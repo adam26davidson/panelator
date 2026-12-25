@@ -122,3 +122,34 @@ describe("the panel's clock choice and minimum refresh (spec 312 AC-4)", () => {
     expect(entry("config PANELATOR_PANEL_MIN_REFRESH_HZ").match(/^\s+default .*$/gm)?.map((l) => l.trim())).toEqual(["default 75"]);
   });
 });
+
+describe("internal RAM with WiFi up (spec 444 AC-1, AC-5)", () => {
+  const header = () => read("firmware/main/tasks.h");
+  it("puts the stacks of status, dns and dump in PSRAM and no other, with the field in every image", () => {
+    const text = header();
+    const entries = [...text.matchAll(/\[TASK_(\w+)\] = \{[^\n]*\}/g)];
+    expect(entries.map((e) => e[1])).toEqual(["STATUS", "RENDER", "PRESENT", "RELAY", "DNS", "BUTTON", "DUMP"]);
+    expect(entries.filter((e) => e[0].includes(".psram_stack = true")).map((e) => e[1])).toEqual(["STATUS", "DNS", "DUMP"]);
+    const decl = text.indexOf("bool psram_stack;");
+    expect(decl).toBeGreaterThan(0);
+    const before = text.slice(0, decl);
+    const opens = (before.match(/^#if\b/gm) ?? []).length;
+    const closes = (before.match(/^#endif\b/gm) ?? []).length;
+    expect(opens - closes).toBe(0);
+  });
+  it("ends a task with a PSRAM stack by task_delete, called by the task that ran the portal", () => {
+    expect(header()).toMatch(/void task_delete\(const task_spec_t\* spec, TaskHandle_t handle\);/);
+    expect(read("firmware/main/tasks.c")).toContain("vTaskDeleteWithCaps(");
+    expect(filesMatching(/vTaskDeleteWithCaps\(/)).toEqual(["firmware/main/tasks.c"]);
+    const portal = read("firmware/main/provisioning/portal.c");
+    expect(portal).not.toContain("vTaskDelete");
+    expect(portal).toContain("task_delete(&k_tasks[TASK_DNS],");
+    expect(portal).not.toMatch(/task_create\(&k_tasks\[TASK_DNS\], dns_task, NULL, NULL\)/);
+  });
+  it("gives the status line its own bound and leaves PC_LINE_MAX alone", () => {
+    const core = read("firmware/components/panelator_core/include/panelator_core.h");
+    expect(core).toMatch(/^#define PC_LINE_MAX 912U$/m);
+    expect(core).toMatch(/^#define PC_STATUS_LINE_MAX 960U$/m);
+    expect(read("firmware/main/main.c")).toMatch(/static void status_task[\s\S]*?char line\[PC_STATUS_LINE_MAX\];/);
+  });
+});
