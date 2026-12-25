@@ -2388,6 +2388,82 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
         expect(existsSync(join(paths.root, "merges.jsonl"))).toBe(false);
       }
     }, 60_000);
+
+    describe("which design the split is read from (spec 463 AC-6)", () => {
+      const bullet = (slug: string, extra = "", issue = "") => `- planned: ${slug}\n  title: ${slug.toUpperCase()}\n  brief: Part ${slug}.\n${issue}${extra}`;
+      const first = (after = "") => `Parent: docs/product-spec.md\n\n## Children\n\n${bullet("f1", after)}${bullet("f2")}${bullet("f3")}`;
+      const buildBefore = `Parent: docs/delivery-system-design.md\n\n## Children\n\n${bullet("a", "", "  issue: #7\n")}${bullet("b", "  after: a\n")}`;
+      const buildAfter = `Parent: docs/delivery-system-design.md\n\n## Children\n\n${bullet("a1")}${bullet("a2")}${bullet("b", "  after: a1, a2\n")}`;
+      const top = (line: string) => `# Top\n\n## Children\n\n- ${line}\n`;
+      const readme = "This spec was split: see docs/designs/build.md (a1, a2).\n";
+      const base = {
+        ...withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md"),
+        "docs/designs/a-first.md": first(), "docs/designs/build.md": buildBefore,
+        "docs/product-spec.md": top("product one"), "docs/delivery-system-design.md": top("delivery one"),
+      };
+      const shapeOf446 = (topFile: string): Record<string, string> => ({
+        "docs/designs/a-first.md": first("  after: f2\n"), "docs/designs/build.md": buildAfter, "specs/011-split/README.md": readme,
+        [topFile]: top("changed line"),
+      });
+      const scopeOf = async (files: Record<string, string>) => {
+        let wt = "";
+        const edit = (run: StageRun) => ({ verdict: "revised", spec_path: "specs/011-split/spec.md", pr_number: 12, head_sha: commitIn(run.worktree, files, "spec work: a flat split") });
+        const env = await setup(() => ({ spec: [edit], fix: [] }), (sha) => ghRoutes(sha, { issueBody: "Spec: specs/011-split/spec.md", prs: { 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } } }), (_p, w) => { wt = w; }, base);
+        const sc = at(env.claim, { stage: "spec", track: "spec", specMode: "write" });
+        await writeClaim(env.paths, sc);
+        const r = await step(env.deps, sc);
+        // A refused scope leaves its violations in the input the fix stage will get.
+        const refused = r.claim.state.pendingFixInput ?? "";
+        return { ...r, refused };
+      };
+      const mergeOf = async (files: Record<string, string>) => {
+        const prepare = (pair: ReturnType<typeof repoPair>, w: string) => {
+          git(w, "checkout", "-q", "-b", "spec-7");
+          commitIn(w, files, "spec work");
+          git(w, "push", "-q", "-u", "origin", "spec-7");
+          landSplit = () => {
+            commitIn(pair.repo, files, "spec PR (squash)");
+            git(pair.repo, "push", "-q", "origin", "main");
+          };
+        };
+        const env = await setup(() => ({ spec: [] }), route, prepare, base);
+        const c = at(env.claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: env.sha } });
+        await writeClaim(env.paths, c);
+        return { ...env, r: await step(env.deps, c) };
+      };
+
+      it("reads the design that gained the children, not the first design in the diff (spec 463, the shape of issue #446)", async () => {
+        const files = shapeOf446("docs/delivery-system-design.md");
+        const sr = await scopeOf(files);
+        expect(sr.claim.state.stage).not.toBe("fix");
+        expect(sr.claim.state.scopeViolations ?? 0).toBe(0);
+        expect(`${sr.refused}\n${sr.claim.state.history.join("\n")}`).not.toMatch(/outside|no Parent line|not a design/);
+        const { r, gh, paths } = await mergeOf(files);
+        expect(r.status).toBe("ended");
+        expect(await readClaim(paths, 7)).toBeNull();
+        const w = writes(gh);
+        expect(w.indexOf("POST /repos/o/r/issues/7/comments")).toBeLessThan(w.indexOf("PATCH /repos/o/r/issues/7"));
+        const comment = JSON.stringify(gh.calls.find((x) => x.url === "/repos/o/r/issues/7/comments")?.body);
+        expect(comment).toContain("docs/designs/build.md");
+        expect(comment).not.toContain("docs/designs/a-first.md");
+      }, 60_000);
+
+      it("refuses a change to the Children section of the other top design (spec 463)", async () => {
+        const sr = await scopeOf(shapeOf446("docs/product-spec.md"));
+        expect(sr.refused).toContain("docs/product-spec.md: outside spec PR scope");
+      }, 60_000);
+
+      it("is no split when no design gained two children: the scope says so and the merge reruns the spec stage (spec 463 AC-3)", async () => {
+        const files = { "docs/designs/a-first.md": first("  after: f2\n"), "specs/011-split/README.md": "pointer\n" };
+        const sr = await scopeOf(files);
+        const input = sr.refused;
+        expect(input).toContain("specs/011-split/README.md: a split whose diff has no design under docs/designs/ that gains two children");
+        expect(input).not.toMatch(/no Parent line/);
+        const { r, paths } = await mergeOf(files);
+        expect(r.claim.state).toMatchObject({ stage: "spec", specMode: "write" });
+        expect(existsSync(join(paths.root, "merges.jsonl"))).toBe(false);
+      }, 60_000);
+    });
   });
 
   it("starts the design stage, not a park, when the UI-design gate fails after the spec merge (spec 029 AC-1)", async () => {
