@@ -163,8 +163,8 @@ static void status_task(void* arg) {
         .free_heap = (uint32_t)esp_get_free_heap_size(),
         .free_psram = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
         .free_internal = internal_less_rtc(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_RTCRAM)),
-        .min_internal = internal_less_rtc(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-                                          heap_caps_get_minimum_free_size(MALLOC_CAP_RTCRAM)),
+        .min_internal =
+            internal_less_rtc(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_minimum_free_size(MALLOC_CAP_RTCRAM)),
         .frames = render.frames,
         .late = render.late,
         .window_frames = render.window_frames,
