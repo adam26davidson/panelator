@@ -45,6 +45,25 @@ pub fn is_well_formed(data: &[u8]) -> bool {
     check(data).is_some()
 }
 
+/// Whether `data` is a filler frame (spec 470): one definite-length CBOR byte string and nothing
+/// else, the head complete and its length equal to the bytes that follow it. The head need not be
+/// the shortest one.
+#[must_use]
+pub fn is_filler_frame(data: &[u8]) -> bool {
+    let Some(&first) = data.first() else {
+        return false;
+    };
+    let (major, ai) = (first >> 5, first & 0x1f);
+    if major != 2 || ai > 27 {
+        return false;
+    }
+    let mut pos = 1;
+    let Some(len) = read_arg(data, &mut pos, ai) else {
+        return false;
+    };
+    u64::try_from(data.len() - pos).is_ok_and(|rest| rest == len)
+}
+
 fn read_arg(data: &[u8], pos: &mut usize, ai: u8) -> Option<u64> {
     let width = match ai {
         0..=23 => return Some(u64::from(ai)),
@@ -376,6 +395,28 @@ mod tests {
             assert_eq!(f.len(), size + head, "{size}");
             assert_eq!(f[0] >> 5, 2);
             assert!(is_well_formed(&f), "{size}");
+        }
+    }
+
+    #[test]
+    fn filler_frame_check_accepts_one_definite_byte_string_only() {
+        for f in [filler_frame(0), filler_frame(64), filler_frame(300)] {
+            assert!(is_filler_frame(&f));
+        }
+        assert!(is_filler_frame(&hex("580100")));
+        let hello = panelator_wire::encode(&panelator_wire::BoardMessage::Hello(
+            panelator_wire::Hello {
+                assets: None,
+                firmware_version: "0.4.1".into(),
+                panel: panelator_wire::Panel {
+                    width: 64,
+                    height: 32,
+                },
+            },
+        ));
+        assert!(!is_filler_frame(&hello));
+        for bad in ["", "5f41 00ff", "410000", "4200", "58", "6161", "a0"] {
+            assert!(!is_filler_frame(&hex(&bad.replace(' ', ""))), "{bad}");
         }
     }
 }
