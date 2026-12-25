@@ -21,6 +21,8 @@ Run them with `pnpm -F @panelator/web <script>`. `pnpm test` at the repository r
 | `build-storybook` ✓                         | the Storybook catalogue into `storybook-static/`; `storybook` serves it                                                                                                  |
 | `e2e` ✓                                     | Playwright against the production build, in the three viewports (mobile, tablet, desktop), on a free port; it also runs the four golden scenes of the engine in Chromium |
 
+A failing check shows how its script ended and the end of standard output and of standard error, and a script that reaches its limit has every process it started stopped (`checks-run.ts`, spec 467).
+
 A new kind of check is a new script with its own test in `checks.test.ts`.
 
 `dev`, `build`, `build-storybook` and `e2e` first build the three spike modules (`sdk/rust/build-widgets.sh`, through
