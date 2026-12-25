@@ -193,7 +193,7 @@ transition whose event is `chain_error` or whose target is `waiting` or
   `merge` for the issue of `r1` and `r2`, then `cost_per_merged_issue_usd`
   for that bucket is 0.69, not 1.38, and the issue's timeline shows
   `total_cost_usd` 0.69.
-- AC-4. **A chain's spec and design merges are recorded.** Given the chain's
+- AC-4. Amended by [454-children-of-a-split-ranked-item-take-its-place](../454-children-of-a-split-ranked-item-take-its-place/spec.md) AC-5: the record of a split's merge, in the event and in the `merges.jsonl` line, also carries `split_into`. **A chain's spec and design merges are recorded.** Given the chain's
   merge step merges a PR on the spec or design track (or finds it already
   merged), then besides the standing `merge` event sent today it records one
   `merge` event in the store, with `issue` the claim's issue and payload
