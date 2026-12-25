@@ -202,7 +202,10 @@ it.
 - AC-11. **A dry run.** Given `pnpm test:affected --dry-run`, then the script
   prints the selection of AC-9 (with AC-10's fallback), runs nothing, and
   exits 0.
-- AC-12. **`AGENTS.md`.** Given `AGENTS.md`, then two things change in the
+- AC-12. Amended by [464-whole-run-fits-the-command-limit](../464-whole-run-fits-the-command-limit/spec.md) AC-3: a paragraph on the
+  command's time limit follows the new paragraph in `AGENTS.md`, and a run the
+  harness moves to the background goes on there.
+  **`AGENTS.md`.** Given `AGENTS.md`, then two things change in the
   paragraph that begins "A diff that is documentation only runs
   `pnpm test:docs`".
   - Its last sentence, "Any other diff, or any doubt, runs `pnpm test`.",
@@ -228,7 +231,10 @@ it.
 
   The first paragraph's sentence "run `pnpm test` from the repo root before
   claiming any task done" is unchanged. Nothing else in `AGENTS.md` changes.
-- AC-13. **The implement and fix prompts.** Given
+- AC-13. Amended by [464-whole-run-fits-the-command-limit](../464-whole-run-fits-the-command-limit/spec.md) AC-2: each prompt gains a
+  paragraph that gives the foreground call an explicit limit and says what to
+  do when the harness moves the run to the background.
+  **The implement and fix prompts.** Given
   `agents/stages/implement.md`, then the sentence "Run `pnpm test` from the
   repo root (`pnpm test:docs` for a diff that is documentation only, as
   `AGENTS.md` defines it) before you finish." reads, whitespace aside, "Run
