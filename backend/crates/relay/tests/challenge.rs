@@ -314,3 +314,109 @@ async fn without_challenge_the_stub_is_as_before() {
     rig.event("push").await;
     rig.stop();
 }
+
+fn filler_pair() -> [Vec<u8>; 2] {
+    [
+        panelator_relay::cbor::filler_frame(64).to_vec(),
+        vec![0x58, 0x01, 0x00],
+    ]
+}
+
+#[tokio::test]
+async fn filler_before_a_valid_auth_is_passed_over() {
+    let followup = Some(Followup::ClaimCode("ABCD-2345".into()));
+    let mut rig = rig(Some(challenge(followup, Duration::from_secs(10))), false).await;
+    let board = Board::new();
+    let (mut ws, nonce) = hello_and_challenge(&mut rig).await;
+    for f in filler_pair() {
+        ws.send(Message::Binary(f.into())).await.unwrap();
+    }
+    ws.send(Message::Binary(board.auth(&nonce, false).into()))
+        .await
+        .unwrap();
+    let auth = rig.event("auth").await;
+    assert_eq!(auth["valid"], true);
+    assert_eq!(auth["key_sha256"], board.key_sha256());
+    let BackendMessage::ClaimCode(c) = next_message(&mut ws).await else {
+        panic!("expected claim_code")
+    };
+    assert_eq!(c.code, "ABCD-2345");
+    assert_eq!(rig.event("sent").await["type"], "claim_code");
+    rig.stop();
+}
+
+#[tokio::test]
+async fn filler_before_a_bad_auth_is_passed_over_and_the_auth_closes_4003() {
+    let mut rig = rig(Some(challenge(None, Duration::from_secs(10))), false).await;
+    let board = Board::new();
+    let (mut ws, nonce) = hello_and_challenge(&mut rig).await;
+    for f in filler_pair() {
+        ws.send(Message::Binary(f.into())).await.unwrap();
+    }
+    ws.send(Message::Binary(board.auth(&nonce, true).into()))
+        .await
+        .unwrap();
+    assert_eq!(rig.event("auth").await["valid"], false);
+    assert_eq!(close_code(&mut ws).await.0, 4003);
+    let d = rig.event("disconnected").await;
+    assert_eq!(d["received"], 4);
+    rig.stop();
+}
+
+#[tokio::test]
+async fn filler_alone_does_not_extend_the_time_for_the_auth() {
+    let mut rig = rig(Some(challenge(None, Duration::from_millis(500))), false).await;
+    let start = std::time::Instant::now();
+    let (mut ws, _) = hello_and_challenge(&mut rig).await;
+    let filler = panelator_relay::cbor::filler_frame(64).to_vec();
+    let _ = ws.send(Message::Binary(filler.clone().into())).await;
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
+    let code = timeout(Duration::from_secs(5), async {
+        loop {
+            tokio::select! {
+                m = ws.next() => match m {
+                    Some(Ok(Message::Close(Some(f)))) => return u16::from(f.code),
+                    Some(Ok(_)) => {}
+                    other => panic!("{other:?}"),
+                },
+                _ = tick.tick() => {
+                    let _ = ws.send(Message::Binary(filler.clone().into())).await;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(code, 1008);
+    assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
+    let d = rig.event("disconnected").await;
+    assert_ne!(d["reason"], "timeout");
+    assert_eq!(d["reason"], "auth_failed");
+    assert!(d["received"].as_u64().unwrap() >= 2, "{d}");
+    rig.stop();
+    while let Some(e) = rig.events.recv().await {
+        assert_ne!(e["event"], "auth", "{e}");
+    }
+}
+
+#[tokio::test]
+async fn a_frame_that_is_not_filler_nor_auth_closes_with_1008() {
+    for frame in [
+        vec![0x5f, 0x41, 0x00, 0xff],
+        vec![0x41, 0x00, 0x00],
+        vec![0x61, 0x61],
+    ] {
+        let mut rig = rig(Some(challenge(None, Duration::from_secs(10))), false).await;
+        let (mut ws, _) = hello_and_challenge(&mut rig).await;
+        ws.send(Message::Binary(frame.clone().into()))
+            .await
+            .unwrap();
+        assert_eq!(close_code(&mut ws).await.0, 1008, "{frame:02x?}");
+        rig.event("disconnected").await;
+        rig.stop();
+        while let Some(e) = rig.events.recv().await {
+            assert_ne!(e["event"], "auth", "{e}");
+        }
+    }
+}
