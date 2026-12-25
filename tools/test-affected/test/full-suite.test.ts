@@ -72,6 +72,21 @@ describe("full-suite launcher (spec 460 AC-3, AC-4, AC-5)", () => {
     expect(child.argv.join(" ")).not.toMatch(/full-suite|launch\.ts|cli-standin/);
   });
 
+  it.runIf(linux)("an unset part (the variable absent) takes the gate: it waits for a holder and runs the stand-in after release", { timeout: T }, async () => {
+    const name = uniqueName();
+    const holder = new Proc("gate-holder.ts", [name]);
+    await holder.seen(/ENTERED/);
+    const p = launcher(name, [], { PANELATOR_TEST_PART: undefined, STANDIN: "exit" });
+    await p.seen(/waiting/, "err");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(p.out).not.toContain("CLI ");
+    holder.release();
+    await holder.exited;
+    expect((await p.exited).code).toBe(0);
+    expect(p.out).toContain("CLI ");
+    expect(p.err).toMatch(/admitted after waiting/);
+  });
+
   it.runIf(linux)("a nonempty part skips the gate and keeps the variable", { timeout: T }, async () => {
     const name = uniqueName();
     const holder = new Proc("gate-holder.ts", [name]);
