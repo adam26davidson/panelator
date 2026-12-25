@@ -53,7 +53,7 @@ criterion requires the input to name both heads and the comparison main.
 
 ## 3. Acceptance criteria
 
-AC-1. **The input identifies the review tree.** Given a non-conversation
+AC-1. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-9: for a stacked head the comparison line names the head it was stacked on. **The input identifies the review tree.** Given a non-conversation
 review run with a bound PR, when preparation is complete and the driver
 builds its input, then the optional stage-input string `review_tree` is set
 to a readable context block naming all three full 40-character commit IDs,
@@ -67,7 +67,7 @@ any harness starts, through the existing `pr diff: <error>` preparation-failure
 path, rather than starting with missing or invented context. Other stages and
 conversation turns receive no `review_tree` field.
 
-AC-2. **A fresh review explains why the heads can differ.** Given the
+AC-2. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-9: for a stacked head preparation makes no rebase and no merge. **A fresh review explains why the heads can differ.** Given the
 stage prompt, when rendered for AC-1's run, then a `{{review_tree}}` block
 appears before the `Pull request:` line, leaving the description immediately
 after that line. It states whether this preparation made an unpushed rebase,

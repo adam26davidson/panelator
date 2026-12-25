@@ -143,7 +143,7 @@ the commit `git merge-base <main's head> <the PR's head>` prints.
   spec 070 AC-3's block (`{ block: "workflow", path, files, main_sha }`) and
   the chain blocks with the condition, finding and comment of spec 070 AC-3
   as amended by spec 125 AC-1, unchanged.
-- AC-3. **The branch is behind the workflow: rebased, not blocked** (amending
+- AC-3. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-8: for a stacked head the head it was stacked on takes the merge base's place. **The branch is behind the workflow: rebased, not blocked** (amending
   spec 070 AC-3, which blocked every head without the file). Given the PR's
   head lacks the workflow, main's head has it and the merge base lacks it,
   then:

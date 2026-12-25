@@ -176,7 +176,7 @@ kinds, fields and placeholders are as given.
   H on its next step and takes the existing `head_moved` route, with full
   reviews; one stopped before the push starts again from H.
 
-- **AC-3. A documentation-only pull request is not updated when main brought
+- **AC-3. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-11: for a stacked head the paths the pull request changes are those of its own patch. A documentation-only pull request is not updated when main brought
   in only product code.** Given AC-1 finds that M is not contained in H, when
   every path the pull request changes (its diff against the merge base of H
   and M) meets the definition of a documentation-only diff in AGENTS.md (it

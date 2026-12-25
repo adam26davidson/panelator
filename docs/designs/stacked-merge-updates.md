@@ -221,7 +221,7 @@ added, moved or reclassified.
 
 | Part | Child |
 | --- | --- |
-| Sections 2 and 5: the `stack` record and the own patch | `stacked-head-own-patch` |
+| Sections 2 and 5: the `stack` record and the own patch | `specs/473-stacked-head-own-patch/spec.md` |
 | Section 6: the reviews' context and mode | `review-after-stacked-update` |
 | Section 7: undoing a broken stack | `broken-stack-restores-approved-head` |
 | Sections 3, 4 and 8: the test, stacking, the hold, slots, records | `waiting-chain-stacks-on-holder` |
@@ -231,23 +231,7 @@ sub-design of this one.
 
 ## Children
 
-- planned: stacked-head-own-patch
-  title: For a stacked head the scheduler reads the pull request's own patch against the head it was stacked on
-  brief: Sections 2 and 5 of this design. The chain state and `schemas/scheduler/claim.json` gain the
-    `stack` record of section 2 (a claim without it loads as not stacked, and it counts only for the
-    bound pull request and head). One function gives the own patch of the bound head, and every
-    reading of what the pull request changes goes through it: the scope gate, the decision that a
-    diff is sensitive, the documentation-only test, the firmware and board gates, the lists of added
-    files and lines, the file list and diff of the review input (where the list comes from GitHub's
-    files of a pull request, a stacked head takes it from git), and the sentence of the review prompt
-    that names the diff. For a head that is not stacked each reading is as on `main` today, held by
-    the existing tests. The scope gate writes `judged_paths`. The review's unpushed rebase is skipped
-    for a stacked head, and a board run the own patch does not need is not waited for. Tests set the
-    record on a claim by hand, since nothing creates one yet. The spec cites the maintainer's answer
-    to question #8076934194 for the change to what the gates read, marks the criteria of the specs
-    that define each reading, and leaves the reviews' `main_update` text, the undoing of a stack and
-    its creation to its siblings.
-  class: class:tooling
+- `specs/473-stacked-head-own-patch/spec.md` (issue #1895)
 - planned: review-after-stacked-update
   title: The reviews after a stacked update are told how the head moved and are scoped as after an update from main
   brief: Section 6 of this design. For a claim whose `stack` names the bound head, both review passes
@@ -259,7 +243,7 @@ sub-design of this one.
     paragraph of `agents/stages/review.md` says what a stacked update is. The spec marks spec 403
     AC-7 to AC-9. Tests set the record by hand. It leaves what the gates read, the undoing of a
     stack and its creation to its siblings.
-  after: stacked-head-own-patch
+  after: specs/473-stacked-head-own-patch/spec.md
   class: class:tooling
 - planned: broken-stack-restores-approved-head
   title: A broken stack is undone: the branch returns to the approved head with its approvals, in its place in the order
@@ -271,7 +255,7 @@ sub-design of this one.
     head never enters a fix stage. Approvals are restored only to the head they were given for. The
     spec marks spec 439 AC-5 and spec 352 AC-5. Tests build a stacked claim and branch by hand. It
     leaves the event of section 8 and the creation of a stack to `waiting-chain-stacks-on-holder`.
-  after: stacked-head-own-patch
+  after: specs/473-stacked-head-own-patch/spec.md
   class: class:tooling
 - planned: waiting-chain-stacks-on-holder
   title: A chain that waits behind the merge hold is stacked on the head ahead of it and merges when main holds that head's tree
@@ -287,5 +271,5 @@ sub-design of this one.
     input. The spec marks spec 403 AC-1 and AC-11 and spec 439 AC-2, AC-3, AC-6 and AC-9, with
     end-to-end tests of a train of two that merges with no `merge.main_update`, of a holder that
     fails, and of a `main` moved by hand.
-  after: stacked-head-own-patch, review-after-stacked-update, broken-stack-restores-approved-head
+  after: specs/473-stacked-head-own-patch/spec.md, review-after-stacked-update, broken-stack-restores-approved-head
   class: class:tooling

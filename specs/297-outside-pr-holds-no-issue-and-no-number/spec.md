@@ -149,7 +149,7 @@ spec 168 tell the maintainer and an interactive session.
   file list cannot be read, then the error propagates as today, so a spec
   run is still postponed as spec 065 AC-1 says. Given no open pull request
   is counted, then both return an empty list.
-- AC-2. **Only a counted pull request on a branch of this repository keeps
+- AC-2. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-7: the files of a pull request that a claim binds as stacked are read from git as its own patch. **Only a counted pull request on a branch of this repository keeps
   its issue off the shortlist while the board is held** (amending spec 070
   AC-5, which said "an issue that has an open firmware PR" without saying
   whose). Given `board.json` is `bricked` or `absent`, `firmware.paths` is
@@ -172,7 +172,7 @@ spec 168 tell the maintainer and an interactive session.
   A counted PR that changes no firmware path holds nothing, as today. Given
   the board is `ok` or `unknown`, then `firmwareHold` returns `undefined`
   and lists nothing, as today.
-- AC-3. **Only a counted pull request holds a number** (amending spec 065
+- AC-3. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-7: the files added by a pull request that a claim binds as stacked are read from git as its own patch. **Only a counted pull request holds a number** (amending spec 065
   section 3, whose holders included the numbered paths added "by any open
   pull request of the repository"). The holders of a number are the
   numbered paths on `origin/main`, the numbered paths a counted pull

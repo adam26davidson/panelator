@@ -216,7 +216,7 @@ AC-10 second sentence, AC-13)
   bound hit with the fix stage as the stuck stage and the escalation as input
   (a rescue fix, and the path continues as in AC-2 to AC-5). Given any other
   kind, the question goes to the question check (AC-12).
-- AC-9. **Security findings go to the fix loop.** Given a diff touching a
+- AC-9. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-5: for a stacked head the diff is the pull request's own patch against the head it was stacked on. **Security findings go to the fix loop.** Given a diff touching a
   sensitive path, then review runs twice in sequence: the normal review
   (the domain profile, or the `spec` profile on a spec PR), and, after its
   approval, the review with the `security` profile. The security review does
@@ -248,7 +248,7 @@ AC-10 second sentence, AC-13)
     editorial and tracking parts: the delivery design's section 11 table, its
     section 12, and the `## Children` section of either top design. These
     change with the reviewed PR alone.
-  - **A citation counts only if the scheduler verifies it.** Amended by [254-cited-answer-shows-reply-as-it-stands](../254-cited-answer-shows-reply-as-it-stands/spec.md) AC-1: a verified id's line also shows its reply comment as it stands when only the maintainer has edited it, and which ids are verified is unchanged. A citation has
+  - **A citation counts only if the scheduler verifies it.** Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-6: for a stacked head the ids the diff cites are those of the lines its own patch adds. Amended by [254-cited-answer-shows-reply-as-it-stands](../254-cited-answer-shows-reply-as-it-stands/spec.md) AC-1: a verified id's line also shows its reply comment as it stands when only the maintainer has edited it, and which ids are verified is unchanged. A citation has
     the form `(maintainer answer, question #<question comment id>)`. Before
     any review, the scheduler checks every id the diff cites: it is verified
     when `questions/log.jsonl` has an `answered` entry with that question
@@ -539,7 +539,7 @@ AC-10 second sentence, AC-13)
   answer to a newer question (AC-10); it plans no change to the charter, to
   a protected decision without a verified answer, or to how either is
   enforced (AC-10).
-- AC-22. **The spec PR's own diff is gated.** Given a spec stage `revised`
+- AC-22. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-4: for a stacked head the diff the gate judges is the pull request's own patch against the head it was stacked on. **The spec PR's own diff is gated.** Given a spec stage `revised`
   result, or a fix on a spec PR, then the scheduler checks the PR's diff
   against AC-21's scope. A violation is handled like implement's: one fix with
   the violations as input, then the spec-track rule of AC-5. Given a spec PR

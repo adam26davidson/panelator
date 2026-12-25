@@ -170,7 +170,7 @@ the `--tools` value of AC-1 from one constant, used for the stages and for
 conversation turns alike. The standing agent's `--tools Read,Glob,Grep` in
 the runner is unchanged.
 
-AC-4. **Every review is given the pull request's diff as a file.** Given a
+AC-4. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-9: for a stacked head the diff is the pull request's own patch against the head it was stacked on. **Every review is given the pull request's diff as a file.** Given a
 run of the review stage for a pull request that is not a conversation turn
 (a first review or a re-review, the issue's profile or the security profile,
 a fresh run, a resumed run or a run resumed after a usage limit), when the
@@ -185,7 +185,7 @@ the diff's merge base and line numbers must be the worktree's. A pull request
 with no changes gets an empty file. The diff is not copied into `input.json`
 or the prompt.
 
-AC-5. **The prompt lists the changed files and names the file.** Given the
+AC-5. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-10: for a stacked head the list is that of the own patch and the prompt names the head it was stacked on. **The prompt lists the changed files and names the file.** Given the
 same run with a fresh prompt (the stage prompt, not a reply), then the
 prompt holds, between the pull request's description (with the text about it)
 and the CI summary, the output of

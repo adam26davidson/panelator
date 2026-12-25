@@ -64,7 +64,7 @@ rebase that changes none of them does not make the runs obsolete.
   `interp`, whose scene is `spike` and which has no budget, or two entries
   with the same check name, make the result invalid. The field is refused in
   the result of every other stage, and on the spec and design tracks.
-- AC-2. **When the request is not honoured.** Given a valid result with
+- AC-2. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-8: for a stacked head the diff is the pull request's own patch. **When the request is not honoured.** Given a valid result with
   `board_runs`, when the configuration has no `firmware` block, or the pull
   request's diff touches no path of `firmware.paths`, or the pull request has
   already had four board waits (AC-8), then the scheduler dispatches nothing,
