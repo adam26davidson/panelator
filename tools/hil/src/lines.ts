@@ -52,6 +52,9 @@ export interface Status {
   /** The relay task's longest send and longest receive step since the line before (spec 356 AC-3), read by name; absent in an older image's line. */
   relay_send_us_max?: number;
   relay_read_us_max?: number;
+  /** The free internal RAM and its low-water mark since boot (spec 444 AC-2), read by name; absent in an older image's line. */
+  free_internal?: number;
+  min_internal?: number;
 }
 
 export type SetupScreen = "none" | "portal" | "code" | "claimed" | "reset";
@@ -89,6 +92,14 @@ export function parseBanner(line: string): Banner | null {
 }
 
 export function parseStatus(line: string): Status | null {
+  const status = parseStatusFields(line);
+  if (status === null) return null;
+  // Spec 444 AC-2: both fields or neither, read by name whatever else the line holds.
+  const internal = /\sfree_internal=(\d+) min_internal=(\d+)(?=\s|$)/.exec(line.replace(/\r$/, ""));
+  return internal ? { ...status, free_internal: Number(internal[1]), min_internal: Number(internal[2]) } : status;
+}
+
+function parseStatusFields(line: string): Status | null {
   const text = line.replace(/\r$/, "");
   const m = STATUS.exec(text);
   if (!m) return null;

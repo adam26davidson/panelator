@@ -55,6 +55,7 @@ static SemaphoreHandle_t s_dns_exited;
 static StaticSemaphore_t s_dns_ready_memory;
 static SemaphoreHandle_t s_dns_ready; /* given once the socket is bound, or has failed */
 static atomic_bool s_dns_bound;
+static TaskHandle_t s_dns_handle; /* kept so that the task that ran the portal deletes the DNS task (spec 444 AC-5) */
 static char s_line[PC_LINE_MAX];
 
 static void print(int length) {
@@ -95,7 +96,16 @@ static void dns_task(void* arg) {
     (void)close(sock);
   }
   (void)xSemaphoreGive(s_dns_exited);
-  vTaskDelete(NULL);
+  /* Never returns and never deletes itself: the task that took s_dns_exited deletes this one by its handle. */
+  for (;;) {
+    vTaskSuspend(NULL);
+  }
+}
+
+/* Called once s_dns_exited has been taken: frees the DNS task's stack and control block. */
+static void dns_delete(void) {
+  task_delete(&k_tasks[TASK_DNS], s_dns_handle);
+  s_dns_handle = NULL;
 }
 
 /* True once the DNS task's socket is bound (spec 235 AC-6): a task that could not bind has exited by then. */
@@ -104,12 +114,13 @@ static bool dns_start(void) {
   s_dns_ready = xSemaphoreCreateBinaryStatic(&s_dns_ready_memory);
   atomic_store(&s_dns_stop, false);
   atomic_store(&s_dns_bound, false);
-  if (!task_create(&k_tasks[TASK_DNS], dns_task, NULL, NULL)) {
+  if (!task_create(&k_tasks[TASK_DNS], dns_task, NULL, &s_dns_handle)) {
     return false;
   }
   (void)xSemaphoreTake(s_dns_ready, portMAX_DELAY);
   if (!atomic_load(&s_dns_bound)) {
     (void)xSemaphoreTake(s_dns_exited, portMAX_DELAY);
+    dns_delete();
     return false;
   }
   return true;
@@ -118,6 +129,7 @@ static bool dns_start(void) {
 static void dns_stop(void) {
   atomic_store(&s_dns_stop, true);
   (void)xSemaphoreTake(s_dns_exited, portMAX_DELAY);
+  dns_delete();
 }
 
 static pc_page_t page_for(const pc_form_t* form, const char* message, bool done) {
