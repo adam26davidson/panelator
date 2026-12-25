@@ -64,11 +64,16 @@ sources:
       consoleAutoDeploy: scheduler-approvals
       costCorrections: scheduler-spend
       mergeWatch: scheduler-work-state
+      recoveryHold: scheduler-recovery-hold
 classifications:
   scheduler-events:
     privacy: internal
     treatment: protect
   scheduler-events-index:
+    privacy: internal
+    treatment: exclude
+    exclusion: rebuildable
+  scheduler-recovery-hold:
     privacy: internal
     treatment: exclude
     exclusion: rebuildable

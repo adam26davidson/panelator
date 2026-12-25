@@ -112,3 +112,19 @@ describe("spec 449 AC-21: nothing calls the engine, and the entry says what it i
     }
   });
 });
+
+describe("spec 457 AC-15: the entry says what the checkpoint, the method, the hold and the reconciliation are", () => {
+  it("holds the three phrases, each before the sentence on CI's typecheck", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    const ci = entry.indexOf("CI's `node-e2e` job runs");
+    expect(ci).toBeGreaterThan(0);
+    for (const phrase of ["is called by nothing", "is held until an operator removes", "releases nothing"]) {
+      const i = entry.indexOf(phrase, entry.indexOf("spec 457"));
+      expect(i, phrase).toBeGreaterThan(0);
+      expect(i, phrase).toBeLessThan(ci);
+    }
+    expect(entry).toContain("copies from such an export and never from the live files");
+  });
+});

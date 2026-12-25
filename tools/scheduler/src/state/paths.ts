@@ -90,6 +90,8 @@ export interface StatePaths {
   costCorrections: string;
   /** Spec 253 AC-5: the `main` head and start time of the outside-merge watch. */
   mergeWatch: string;
+  /** Spec 457 AC-8: the recovery hold; a scheduler does nothing while it exists. */
+  recoveryHold: string;
 }
 
 export function statePaths(root: string): StatePaths {
@@ -153,6 +155,7 @@ export function statePaths(root: string): StatePaths {
     consoleAutoDeploy: join(root, "console", "auto-deploy.json"),
     costCorrections: join(root, "cost-corrections.json"),
     mergeWatch: join(root, "merge-watch.json"),
+    recoveryHold: join(root, "recovery-hold.json"),
   };
 }
 

@@ -56,6 +56,7 @@ import {emit} from '../src/standing/events.ts';
 import {loadMetricDefinitions,assertReadOnlySelect} from '../src/metrics/definitions.ts';
 import {computeMetrics,historyRange,recordSnapshot,weekStart} from '../src/metrics/compute.ts';
 import {formatReport} from '../src/metrics/format.ts';
+import {holdExit} from '../src/recovery/hold.ts';
 import {openIndex} from '../src/events/index.ts';
 
 const args = process.argv.slice(2);
@@ -66,6 +67,9 @@ const has = (name: string) => args.includes(name);
 const agentsRoot = flag("--agents-dir") ?? agentsDir;
 const cfg = loadConfig(flag("--config") ?? defaultConfigPath);
 const paths = statePaths(cfg.state_dir);
+// Spec 457 AC-9: a recovery hold refuses every command, before anything is created or reaches the network.
+const hold = holdExit(paths);
+if (hold) { console.error(hold.line); process.exit(hold.code); }
 await ensureStateDirs(paths);
 const serviceLog = new ServiceLog(paths.serviceLog);
 const binDir = dirname(fileURLToPath(import.meta.url));
