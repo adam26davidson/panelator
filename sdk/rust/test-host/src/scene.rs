@@ -27,9 +27,39 @@ struct PanelDef {
 struct AssetDef {
     name: String,
     file: String,
+    #[serde(deserialize_with = "asset_size_field")]
     width: u64,
+    #[serde(deserialize_with = "asset_size_field")]
     height: u64,
+    #[serde(deserialize_with = "asset_size_field")]
     frames: u64,
+}
+
+/// Preserve integers that fit u64; hold larger parser-provided numbers above every asset bound.
+/// Smaller floats still get the parser's u64 type error, including `4096.0` and `1e3`.
+fn asset_size_field<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    struct Size;
+    impl Visitor<'_> for Size {
+        type Value = u64;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("u64")
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<u64, E> {
+            Ok(value)
+        }
+
+        fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<u64, E> {
+            // 2^64 is exactly representable. No float-to-integer conversion or product is needed.
+            if value.is_finite() && value >= 18_446_744_073_709_551_616.0 {
+                Ok(u64::MAX)
+            } else {
+                Err(E::invalid_type(serde::de::Unexpected::Float(value), &self))
+            }
+        }
+    }
+    d.deserialize_u64(Size)
 }
 
 /// The largest width or height of an asset (the document's "Assets").
@@ -142,6 +172,7 @@ struct SceneFile {
     start_unix_ms: i64,
     utc_offset_s: i32,
     ticks: Vec<u64>,
+    #[serde(deserialize_with = "asset_list")]
     assets: Vec<AssetDef>,
     #[serde(deserialize_with = "placement_list")]
     placements: Vec<Placement>,
@@ -156,6 +187,31 @@ fn config_field<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<serde_json::Map<String, serde_json::Value>, D::Error> {
     config::deserialize_bounded(d).map_err(|e| D::Error::custom(format!("{CONFIG_FAULT}{e}")))
+}
+
+/// The assets, each parser error naming the element before any asset files are opened.
+fn asset_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AssetDef>, D::Error> {
+    struct List;
+    impl<'de> Visitor<'de> for List {
+        type Value = Vec<AssetDef>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a list of assets")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut list = vec![];
+            loop {
+                let i = list.len();
+                match seq.next_element() {
+                    Ok(Some(a)) => list.push(a),
+                    Ok(None) => return Ok(list),
+                    Err(e) => return Err(A::Error::custom(format!("assets[{i}]: {e}"))),
+                }
+            }
+        }
+    }
+    d.deserialize_seq(List)
 }
 
 /// The placements, each error naming `placements[i]` or `placements[i].config`.
