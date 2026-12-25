@@ -171,6 +171,72 @@ describe("profiles", () => {
     expect(flat(webUi.instructions)).not.toContain("is a design PR");
     expect(flat(resolveProfile(agentsDir, "design").instructions)).toContain("Never edit a file of the landed design");
   });
+  it("says what a spec with no design/ is built and judged against (spec 451 AC-1, AC-2)", () => {
+    const flat = (t: string | undefined) => (t ?? "").replace(/\s+/g, " ").trim();
+    const first = "When the spec has no `design/` directory";
+    const p = resolveProfile(agentsDir, "web-ui");
+    const instr = flat(p.instructions);
+    const ac1 = flat(`When the spec has no \`design/\` directory (its UI design section says
+      \`Screens: none\`, or it has no such section), no design was made for it,
+      and its absence is neither a gap nor a finding: the paragraph above has
+      no design to apply to. Build what the spec's acceptance criteria ask on
+      what is on \`main\`. Everything a person sees stays as it is on \`main\`,
+      except what an acceptance criterion changes; where the spec's UI design
+      section names a \`design/\` on \`main\` that shows the result, that design
+      is the reference for the change, read as the paragraph above reads a
+      spec's own. The package's stylesheet keeps its token set, and every
+      value you add or change follows the rules above for colours, fixed
+      sizes, radii and media-query conditions against that set. Write the
+      tests the spec's acceptance criteria and verification ask; no other
+      screen, state or viewport test is owed. Where building it would mean
+      deciding how something looks that neither \`main\` nor that design shows,
+      follow the nearest thing they show and record the gap as a finding; do
+      not design.`);
+    expect(instr).toContain(ac1);
+    const i = instr.indexOf(first);
+    expect(i).toBeGreaterThan(instr.indexOf("Product questions go through the question rules of the stage prompt."));
+    expect(i).toBe(instr.lastIndexOf(first));
+    expect(i).toBeLessThan(instr.indexOf("When your stage has a shell"));
+
+    const raw = p.reviewCriteria ?? "";
+    const crit = flat(raw);
+    const ac2a = flat(`When the spec has no \`design/\` directory (its UI design section says
+      \`Screens: none\`, or it has no such section), no design was made for
+      it, and its absence is not a finding. The reference is then what is
+      on \`main\` and the spec's own text. Record criteria 1, 2, 5 and 6 as
+      \`not_applicable\` and judge criterion 9 in their place. Criteria 3
+      and 4 are judged on what the PR changes of what a person sees, with
+      the token set of the package's stylesheet in place of the design's,
+      and are \`not_applicable\` when it changes nothing a person sees.
+      Criteria 7 and 8 apply as they stand. When the spec has a \`design/\`,
+      record criterion 9 as \`not_applicable\`.`);
+    expect(crit).toContain(ac2a);
+    const j = crit.indexOf(first);
+    expect(j).toBeGreaterThan(crit.indexOf("When the spec's design revises one"));
+    expect(j).toBe(crit.lastIndexOf(first));
+    expect(j).toBeLessThan(crit.indexOf("1. The implementation matches the design's renders"));
+
+    const ac2b = flat(`9. For a spec with no \`design/\`: the PR changes nothing a person
+      sees beyond what the spec's acceptance criteria ask, so every
+      page, state and viewport they leave alone is as it is on \`main\`.
+      Where the spec's UI design section names a \`design/\` on \`main\`
+      that shows the result, read that design's stories, renders and
+      \`flow.md\`: what the PR changes of what a person sees corresponds
+      to them, as criteria 1 and 6 ask of a spec's own design. Every
+      colour, fixed size, radius and media-query condition the PR adds
+      or changes passes the rules of criterion 5 against the token set
+      the package's stylesheet carries, and the PR adds, removes or
+      changes a token there only where an acceptance criterion asks.
+      The tests owed are those the spec's acceptance criteria and
+      verification name.`);
+    const n9 = raw.indexOf("\n9. ");
+    expect(n9).toBeGreaterThan(raw.indexOf("\n8. "));
+    expect(raw.indexOf("\n8. ")).toBeGreaterThan(-1);
+    const end = raw.indexOf("\n\nJudge only against these criteria");
+    expect(end).toBeGreaterThan(n9);
+    expect(flat(raw.slice(n9, end))).toBe(ac2b);
+    expect(raw).not.toMatch(/^10\. /m);
+  });
   it("rejects credential_hook and a name outside the catalogue (spec 099 AC-1)", () => {
     const root = mkdtempSync(join(tmpdir(), "prof-"));
     mkdirSync(join(root, "profiles", "x"), { recursive: true });
