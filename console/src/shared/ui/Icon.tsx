@@ -19,6 +19,7 @@ const svg = (d: ReactNode, size = 18) => (
 type I = (s?: number) => ReactNode;
 export const Icon: Record<
   | "chevron"
+  | "chevronDown"
   | "external"
   | "lock"
   | "check"
@@ -34,10 +35,18 @@ export const Icon: Record<
   | "question"
   | "chart"
   | "github"
-  | "clock",
+  | "clock"
+  | "alert"
+  | "chip"
+  | "more"
+  | "ring"
+  | "slash"
+  | "dash"
+  | "dot",
   I
 > = {
   chevron: (s) => svg(<path d="m9 6 6 6-6 6" />, s),
+  chevronDown: (s) => svg(<path d="m6 9 6 6 6-6" />, s),
   external: (s) =>
     svg(
       <>
@@ -151,6 +160,48 @@ export const Icon: Record<
       </>,
       s,
     ),
+  alert: (s) =>
+    svg(
+      <>
+        <path d="M12 3 2 20h20L12 3z" />
+        <path d="M12 10v4" />
+        <path d="M12 17v.5" />
+      </>,
+      s,
+    ),
+  /** Spec 446: the Hardware destination, a chip with pins. */
+  chip: (s) =>
+    svg(
+      <>
+        <rect x="7" y="7" width="10" height="10" rx="1.5" />
+        <path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" />
+      </>,
+      s,
+    ),
+  more: (s) =>
+    svg(
+      <>
+        <path d="M5 12h.01" />
+        <path d="M12 12h.01" />
+        <path d="M19 12h.01" />
+      </>,
+      s,
+    ),
+  /** Open, pending, untested, deferred: a hollow ring. */
+  ring: (s) => svg(<circle cx="12" cy="12" r="8" />, s),
+  /** Not established: a ring struck through. */
+  slash: (s) =>
+    svg(
+      <>
+        <circle cx="12" cy="12" r="8" />
+        <path d="m6.5 17.5 11-11" />
+      </>,
+      s,
+    ),
+  /** Unavailable, unknown, not recognised: a dash. */
+  dash: (s) => svg(<path d="M6 12h12" />, s),
+  /** Present, held, current: a filled dot. It is not the success mark. */
+  dot: (s) => svg(<circle cx="12" cy="12" r="5" fill="currentColor" />, s),
   github: (s) => (
     <svg width={s ?? 20} height={s ?? 20} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
       <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z" />

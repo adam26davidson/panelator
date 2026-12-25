@@ -124,6 +124,149 @@ export interface ConsoleState {
   blocked?: Blocked[];
   /** What the scheduler cut to keep the snapshot under its byte bound (spec 219 AC-2); not rendered. */
   trimmed?: { questions: number; actions: number; changes: number; metrics: boolean };
+  /** Spec 446: the last accepted hardware evidence and the state of the scheduler's last read; absent before a read. */
+  hardware?: HardwareState;
+}
+
+// ---- spec 446: the hardware evidence document (schemas/scheduler/hardware-console-evidence.json) ----
+
+type HwUnavailable = { status: "unavailable"; reason: string };
+type Tri = boolean | "unknown";
+export interface HwSummary {
+  schema: "panelator-hardware-evidence";
+  version: 5;
+  generated_at: string;
+  reported_wiring:
+    | HwUnavailable
+    | {
+        status: "available";
+        source: string;
+        reported_on: string | null;
+        age_days: number | null;
+        freshness: string;
+        devkit: string;
+        connection: string;
+        carrier_attached: Tri;
+        panel_attached: Tri;
+        optical_checks: string;
+      };
+  host_observation:
+    | HwUnavailable
+    | {
+        status: "available";
+        serial: string;
+        freshness: string;
+        latest: { observed_at: string; serial: string; age_s: number } | null;
+        last_candidate: { observed_at: string; age_s: number } | null;
+        rejected: number;
+        other_host: number;
+      };
+  prototype:
+    | HwUnavailable
+    | {
+        status: "available";
+        revision: string;
+        stage: string;
+        checked_on: string | null;
+        age_days: number | null;
+        freshness: string;
+        requirements: { user_soldering: Tri; placements_per_board: number | null; permitted_omissions: number | null };
+        gates: Record<string, string>;
+        gates_not_passed: number;
+      };
+  actions:
+    | HwUnavailable
+    | {
+        status: "available";
+        entries: {
+          category: string;
+          owner: string;
+          state: string;
+          due: string;
+          overdue_days: number | null;
+          attempt: string;
+          reminder: string;
+        }[];
+        truncated: boolean;
+      };
+  units:
+    | HwUnavailable
+    | {
+        status: "available";
+        fabricated: number | null;
+        assembled: number | null;
+        received: number | null;
+        installed: number | null;
+      };
+  order:
+    | HwUnavailable
+    | {
+        status: "available";
+        revision: string;
+        attempts: number;
+        replaced: number;
+        current: {
+          disposition: string;
+          batch_label: string;
+          fabrication: string;
+          assembly: string;
+          shipment: string;
+          replaces_earlier: boolean;
+          package: string;
+          evidence: Record<string, string>;
+          age_days: number | null;
+          freshness: string;
+        } | null;
+      };
+  reconciliation:
+    | HwUnavailable
+    | {
+        status: "available";
+        revision: string;
+        checks: Record<string, { state: string; reasons: string[] }>;
+        open_checks: number;
+        counts: Record<string, number | null>;
+        age_days: number | null;
+        freshness: string;
+      };
+  acceptance:
+    | HwUnavailable
+    | {
+        status: "available";
+        revision: string;
+        other_attempts: number;
+        current: {
+          registered: number;
+          assembled: number;
+          bare: number;
+          assigned: Record<string, number>;
+          rig_panel: Tri;
+          reworked: number;
+          checks: Record<string, Record<string, number>>;
+          passing_units: number;
+          supports: { fit_and_polarity: boolean; electrical_validation: boolean; optical_validation: boolean };
+          qualification: string;
+          accepted_passing: number;
+          evidence_after_acceptance: boolean;
+          age_days: number | null;
+          freshness: string;
+        } | null;
+        readiness: Record<string, string>;
+        open_gates: number;
+      };
+  conflicts: string[];
+  issues: { section: string; code: string; count: number }[];
+}
+export interface HwEvidence {
+  schema: "panelator-hardware-console";
+  version: 1;
+  summary: HwSummary;
+  observations: { observed_at: string; serial: string }[];
+}
+type HwRead = { state: "ok"; at: string } | { state: "failed"; at: string; reason: string };
+export interface HardwareState {
+  read: HwRead;
+  evidence: HwEvidence | null;
 }
 
 /** `GET /state`: the latest snapshot and its age (spec 051 AC-6). */

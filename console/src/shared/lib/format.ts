@@ -37,3 +37,16 @@ export function when(iso: string | null): string {
   if (!iso) return "—";
   return `${dayMonth(iso)} ${clock(iso)}`;
 }
+
+/** Spec 446: "24 Dec 12:00" for a well-formed instant, in UTC. */
+export const instantText = (iso: string): string => `${dayMonth(iso)} ${clock(iso)}`;
+
+/** Spec 446: "15 Dec" for a calendar day. */
+export const dayText = (day: string): string => dayMonth(day);
+
+/** Spec 446: "4 min old" for an age in seconds of hardware evidence. */
+export const ageOf = (s: number): string => age(s);
+
+/** Spec 446 AC-12: an age stated as of an instant when the evidence is old. */
+export const asOf = (age: string | null | undefined, old: boolean, made: string): string =>
+  age === null ? "not recorded" : age === undefined ? "Not recognised" : old ? `${age}, as of ${made}` : age;

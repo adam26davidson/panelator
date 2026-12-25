@@ -1,6 +1,6 @@
 import { Icon } from "../../shared/ui/Icon.tsx";
 
-/** Spec 221 AC-6: the one message of a signed-in console whose API holds no snapshot yet, the same on all six screens. */
+/** Spec 221 AC-6: the one message of a signed-in console whose API holds no snapshot yet, the same on all seven screens. */
 export function WaitingMessage() {
   return (
     <section className="c-card c-waiting" role="status">

@@ -12,9 +12,12 @@ import {
   implementFailed,
   implementPending,
   LONG_PATH,
+  largest,
   noRunningStage,
   oneStage,
+  replacement3,
   snapshot,
+  usbOnly,
 } from "./fixtures.ts";
 
 // The built app in a real browser at the design's three viewports (390x844, 820x1180, 1440x900), with the API faked.
@@ -25,7 +28,7 @@ const VIEWPORTS = [
   { name: "tablet", width: 820, height: 1180 },
   { name: "desktop", width: 1440, height: 900 },
 ] as const;
-const ROUTES = ["/", "/questions", "/history", "/actions", "/agents", "/parameters"];
+const ROUTES = ["/", "/questions", "/history", "/actions", "/agents", "/parameters", "/hardware"];
 
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
 
@@ -354,4 +357,91 @@ describe("stage labels fit (spec 369)", () => {
     },
     60_000,
   );
+});
+
+// Spec 446 AC-7, AC-14: the Hardware screen at 360, 720 and 1200 px, and the way to it from every width.
+describe.each([360, 720, 1200])("Hardware at %i px", (width) => {
+  it.each([
+    ["the largest document", largest],
+    ["the USB-only case", usbOnly],
+    ["a replacement attempt", replacement3],
+  ] as const)(
+    "%s: no horizontal overflow, no clipped text, every label whole",
+    async (_name, snap) => {
+      const page = await open(width, 900, "/hardware", snap);
+      try {
+        await page.waitForSelector(".hw-stack");
+        // Open the one disclosure so its rows are measured too.
+        for (const b of await page.locator(".hw-toggle").all()) await b.click();
+        const bad = await page.evaluate(() => {
+          const out: string[] = [];
+          if (document.documentElement.scrollWidth > window.innerWidth) out.push("page scrolls sideways");
+          for (const el of document.querySelectorAll<HTMLElement>(".c-inner *")) {
+            if (el.closest("svg") || !el.offsetParent) continue;
+            const r = el.getBoundingClientRect();
+            const own = [...el.childNodes].some((n) => n.nodeType === 3 && (n.textContent ?? "").trim());
+            if (own) {
+              if (r.right > window.innerWidth + 1 || r.left < -1) out.push(`outside ${el.tagName}.${el.className}`);
+              const cs = getComputedStyle(el);
+              if (cs.textOverflow === "ellipsis" || (cs.overflow !== "visible" && el.scrollWidth > el.clientWidth + 1))
+                out.push(`clipped ${el.tagName}.${el.className}`);
+              if (Number.parseFloat(cs.fontSize) < 14) out.push(`small ${el.tagName}.${el.className}`);
+            }
+            // A box may be narrower than its text while the text still clears its neighbour (the header's h1); that is checked below.
+            if (
+              el.tagName !== "H1" &&
+              el.clientWidth > 0 &&
+              el.scrollWidth > el.clientWidth + 1 &&
+              getComputedStyle(el).display !== "inline"
+            )
+              out.push(`overflows ${el.tagName}.${el.className}`);
+          }
+          const h1 = document.querySelector<HTMLElement>(".c-header h1");
+          const end = document.querySelector<HTMLElement>(".c-header-end");
+          if (h1 && end) {
+            const range = document.createRange();
+            range.selectNodeContents(h1);
+            if (range.getBoundingClientRect().right > end.getBoundingClientRect().left)
+              out.push("the title overlaps the header's chip");
+          }
+          // Text of two cells of one row must not overlap.
+          for (const row of document.querySelectorAll<HTMLElement>(
+            ".hw-rows > li, .hw-actions-grid, .hw-kvs, .hw-matrix tr",
+          )) {
+            const cells = [...row.children]
+              .map((c) => c.getBoundingClientRect())
+              .filter((r) => r.width > 0 && r.height > 0);
+            for (let i = 0; i < cells.length; i++)
+              for (let j = i + 1; j < cells.length; j++) {
+                const a = cells[i] as DOMRect;
+                const b = cells[j] as DOMRect;
+                if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)
+                  out.push(`overlap in ${row.className}`);
+              }
+          }
+          return [...new Set(out)];
+        });
+        expect(bad).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    },
+    60_000,
+  );
+
+  it("is reached from the navigation: one press from 720px, More and then Hardware below", async () => {
+    const page = await open(width, 900, "/", snapshot);
+    try {
+      if (width < 720) {
+        await page.getByRole("button", { name: "More screens" }).click();
+        await page.locator("#hw-more-sheet").getByRole("link", { name: "Hardware" }).click();
+      } else {
+        await page.locator(".c-rail").getByRole("link", { name: "Hardware" }).click();
+      }
+      await page.waitForSelector("h1:has-text('Hardware')");
+      expect(new URL(page.url()).pathname).toBe("/hardware");
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
 });
