@@ -13,6 +13,8 @@ import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { writeBlocked as writeBlockedRecord } from "../src/state/blocked.ts";
 import { initialChainState as blockedChainState } from "../src/chain/machine.ts";
 import { DatabaseSync } from "node:sqlite";
+import { runConsoleEvidence } from "../../hil/src/console-evidence.ts";
+import { baseRecord, NOW as HW_NOW } from "../../hardware-check/test/fixtures/records.ts";
 
 // Wraps the real opener so a test can count the index opens of one snapshot build.
 vi.mock("../src/events/index.ts", async (orig) => {
@@ -1691,5 +1693,45 @@ describe("summary fields of a resumed chain (spec 368)", () => {
     const s = await buildConsoleState(base);
     expect(validate("console-state", s)).toEqual({ ok: true });
     expect(s.current[0]).toMatchObject({ model: "post", cost_usd: 8, started_at: CHAIN, elapsed_s: 180000 });
+  });
+});
+
+describe("the hardware evidence in the snapshot (spec 446 AC-6)", () => {
+  const evidence = () => {
+    const out: string[] = [];
+    runConsoleEvidence(["--history", "h"], {
+      env: {}, now: () => HW_NOW, port: { env: {}, prefixes: [], list: () => [], exists: () => false },
+      record: () => ({ ok: true, value: baseRecord() }), openHistory: () => ({ read: () => null, write: () => {} }), out: (t) => out.push(t), err: () => {},
+    });
+    return JSON.parse(out.join(""));
+  };
+  const file = { read: { state: "ok", at: "2026-11-22T09:55:00.000Z" }, evidence: evidence() };
+  it("carries a state file that validates, whole", async () => {
+    const { base, paths } = await consoleCtx();
+    mkdirSync(join(paths.root, "hardware"), { recursive: true });
+    writeFileSync(paths.hardwareConsoleEvidence, JSON.stringify(file));
+    const s = await buildConsoleState(base);
+    expect((s as any).hardware).toEqual(file);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("has no hardware key for an absent, an invalid or a garbled file", async () => {
+    const { base, paths } = await consoleCtx();
+    expect("hardware" in (await buildConsoleState(base))).toBe(false);
+    mkdirSync(join(paths.root, "hardware"), { recursive: true });
+    for (const text of [JSON.stringify({ ...file, extra: 1 }), JSON.stringify({ read: { state: "ok", at: "x" }, evidence: file.evidence }), "{not json", JSON.stringify({ read: file.read, evidence: { ...file.evidence, version: 2 } })]) {
+      writeFileSync(paths.hardwareConsoleEvidence, text);
+      const s = await buildConsoleState(base);
+      expect("hardware" in s).toBe(false);
+      expect(validate("console-state", s)).toEqual({ ok: true });
+    }
+  });
+  it("never cuts hardware: an over-size snapshot loses questions, actions and changes first", () => {
+    const actions = Array.from({ length: 3000 }, (_, i) => ({ id: i, pad: "z".repeat(100) }));
+    const s = { generated_at: "t", questions: [], actions, changes: [], metrics: { m: "y".repeat(100) }, hardware: file };
+    expect(sizeOf(s)).toBeGreaterThan(SNAPSHOT_MAX_BYTES);
+    const r = fitSnapshot(s);
+    expect(sizeOf(r)).toBeLessThanOrEqual(300000);
+    expect(r.hardware).toEqual(file);
+    expect(r.trimmed!.actions).toBeGreaterThan(0);
   });
 });
