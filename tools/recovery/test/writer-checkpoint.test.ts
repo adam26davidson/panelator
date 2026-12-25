@@ -47,6 +47,14 @@ describe("spec 457 AC-6: run", () => {
     expect(readFileSync(join(h.staging, "set/data/ds/0/1.json"))).toEqual(readFileSync(join(root, "claims/1.json")));
   });
 
+  it("a document altered by one byte fails every dataset, not only the one whose file it names", async () => {
+    const { root, dest } = await syntheticExport();
+    flip(dest);
+    for (const srcs of [[join(root, "claims")], [join(root, "telegram"), join(root, "notify")], [join(root, "contacts"), join(root, "credentials"), join(root, "console")]]) {
+      expect(code(() => runMethod(writerCheckpoint(bind(root, dest)), srcs).run())).toBe("snapshot-invalid");
+    }
+  });
+
   it("a source whose path is absent contributes nothing", async () => {
     const { root, dest } = await syntheticExport();
     const out = runMethod(writerCheckpoint(bind(root, dest)), [join(root, "merge-watch.json")]).run();

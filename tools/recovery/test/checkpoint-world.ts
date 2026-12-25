@@ -10,9 +10,10 @@ export const WC = ["scheduler-work-state", "scheduler-notification-state", "sche
 export const AT = Date.parse("2026-12-25T12:00:00Z");
 export const LIMITS = { max_entries: 10_000, max_depth: 16, max_bytes: 1 << 26, attempts: 3 };
 
-export async function syntheticExport(): Promise<{ root: string; dest: string }> {
+export async function syntheticExport(before?: (root: string) => void): Promise<{ root: string; dest: string }> {
   const root = join(tempDir(), "state");
   await buildSyntheticState(root);
+  before?.(root);
   const dest = join(tempDir(), "export");
   const r = exportCheckpoint(root, dest, { now: () => AT, randomId: () => "gen-one", limits: LIMITS });
   if (r.outcome !== "exported") throw new Error(`export failed: ${r.outcome}`);

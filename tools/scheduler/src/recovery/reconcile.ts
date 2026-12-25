@@ -167,7 +167,8 @@ export async function reconcile(root: string, truth: Truth): Promise<Report> {
   const scope = await readScopeRecord(paths, () => { scopeBad = true; });
   if (scopeBad) unreadable(rel(paths, paths.contactsScope));
   else if (scope.decision !== null) add("approval", rel(paths, paths.contactsScope), "stale");
-  for (const c of await readChanges(paths)) if (c.status === "pending") add("approval", `${rel(paths, paths.consoleChanges)}:${c.id}`, "stale");
+  const pendingChanges = (await readChanges(paths)).filter((c) => c.status === "pending").length;
+  if (pendingChanges > 0) add("approval", rel(paths, paths.consoleChanges), "stale", true, { count: pendingChanges });
 
   // Decisions and patches restored.
   for (const [kind, path, count] of [

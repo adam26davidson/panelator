@@ -58,7 +58,7 @@ describe("spec 457 AC-12: the report", () => {
     expect(fnd(r, "question", "telegram/pending.json")).toEqual(["pending"]);
     expect(r.items.filter((i) => i.kind === "approval" && i.finding === "confirmed")).toHaveLength(1);
     expect(fnd(r, "approval", "contacts/scope.json")).toEqual(["stale"]);
-    expect(fnd(r, "approval", "console/changes.jsonl:1")).toEqual(["stale"]);
+    expect(fnd(r, "approval", "console/changes.jsonl")).toEqual(["stale"]);
     expect(find(r, "decision")).toEqual([
       { kind: "decision", key: "questions/log.jsonl", finding: "restored", held: false, count: 1 },
       { kind: "decision", key: "escalations", finding: "restored", held: false, count: 1 },

@@ -104,6 +104,12 @@ export function writerCheckpoint(binding: WriterCheckpointBinding): Method {
       if (at > now || now - at > binding.max_age_s * 1000) return invalid();
       const listed = new Map(doc.files.map((f) => [f.path, f]));
       const base = join(exp, "files");
+      // The whole export is checked against the document, so a corrupted entry fails every dataset.
+      for (const e of doc.paths) for (const p of filesUnder(fs, base, e.path)) if (!listed.has(p)) return invalid();
+      for (const f of doc.files) {
+        const data = readRegular(fs, join(base, f.path));
+        if (data.length !== f.bytes || sha(data) !== f.sha256) return invalid();
+      }
       const plan: Array<{ dest: string; data: Uint8Array; sha256: string }> = [];
       ctx.sources.forEach((source, i) => {
         if (!within(root, source) || source === root) return invalid();

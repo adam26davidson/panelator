@@ -18,9 +18,9 @@ const IDS = ["scheduler-work-state", "scheduler-notification-state", "scheduler-
 describe("spec 457 AC-14: end to end, offline", () => {
   it("exports, captures, restores, lays out held, rebuilds the index and reconciles, touching nothing of the source", async () => {
     const w = world();
-    const { root, dest } = await syntheticExport();
+    let beforeExport: Record<string, string> | null = null;
+    const { root, dest } = await syntheticExport((r) => { beforeExport = snapshotTree(r); });
     writeFileSync(join(root, "events/index.sqlite"), "NOT A DATABASE");
-    const withIndex = snapshotTree(root);
     const methods = { ...METHODS, "writer-checkpoint": writerCheckpoint({ root, export: dest, now: () => AT + 60_000, max_age_s: 3600 }) };
     w.repo.init();
     const res = capture({ plan: plan(root, IDS, { "scheduler-events": [join(root, "events/index.sqlite")] }), allow: IDS, staging: w.staging, state: w.state, limits: w.request([]).limits }, { ...w.deps, methods });
@@ -42,7 +42,9 @@ describe("spec 457 AC-14: end to end, offline", () => {
     expect(report.items.filter((i) => i.kind === "log").every((i) => i.finding === "at-checkpoint")).toBe(true);
     expect(JSON.stringify(report)).not.toContain(SECRET_TEXT);
     expect(isHeld({ recoveryHold: join(target, "recovery-hold.json") })).toBe(true);
-    // the synthetic state root is as it was before the capture (apart from the test's own index file).
-    expect(snapshotTree(root)).toEqual(withIndex);
+    // the synthetic state root is as it was before the export (apart from the test's own index file).
+    const after = snapshotTree(root) as Record<string, unknown>;
+    delete after["events/index.sqlite"];
+    expect(after).toEqual(beforeExport);
   }, 60_000);
 });

@@ -88,7 +88,7 @@ describe("spec 457 AC-2 to AC-4: the checkpoint export", () => {
   });
 
   it("an append during every pass gives busy with dest empty, for a checkpoint file and for an event file", async () => {
-    for (const target of ["questions/log.jsonl", "events/2026-12.jsonl", "telegram/pending.json"]) {
+    for (const target of ["questions/log.jsonl", "events/2026-12.jsonl", "console/changes.jsonl", "telegram/pending.json"]) {
       const root = tempRoot();
       await buildSyntheticState(root);
       const dest = join(tempRoot(), "d");
