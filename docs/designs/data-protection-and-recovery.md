@@ -194,13 +194,9 @@ alert while the laptop or network is down. No new cloud service is implied.
   brief: Sections 4–5. Use the existing authenticated console, design and visual review stages and bounded snapshot. Show gaps, evidence age, estimated vs measured values, last successful backup vs restore, budget assumptions and required action. Test disabled, synthetic, stale, offline and mixed-coverage fixtures. No keys, paths, payment or restore controls, deployment or new AWS resources.
   after: recovery-health-alerts, recovery-s3-plan
   class: class:tooling
-- planned: recovery-store-governance
-  title: Require classification and recovery instructions for new persistent data stores
-  brief: Sections 2–3. Integrate the catalog into repository review and checks. Require owners of new persistent stores to document sensitivity, retention, snapshot consistency, validation, recovery or a justified rebuild/exclusion. Test declared, missing and changed classifications and reviewer guidance for stores static checks cannot detect. Never auto-enrol a new path or weaken existing gates.
-  after: specs/442-recovery-dataset-policy/spec.md
-  class: class:tooling
+- `specs/448-recovery-store-governance/spec.md` (issue #1217; sections 2–3: a store register that assigns every state path the scheduler's code declares to a catalog dataset by name and repeats each dataset's privacy, treatment and exclusion; a check in the test suite that fails on a store the register lacks, also under a broader rule that covers its path, and on a classification that no longer matches the catalog; the two state paths added since spec 431 classified; a rule in `AGENTS.md` for owners and reviewers, with the stores no static check can see, and a spec review criterion that a spec adding a store names both files and its classification; no path enrolled by inference, no gate changed, no live read)
 - planned: recovery-host-runbook
   title: Rehearse replacement-laptop recovery and prepare a separate activation decision
   brief: Sections 1–5. Provide an offline-available operator runbook, prerequisite list, restore order, pause and reconciliation gates, rollback and measured synthetic exercise. Show how to recover without GitHub, identify missing independent keys and distinguish unprotected data. Summarize unresolved region, real inventory, storage cost and access approvals. No live restore, credentials, cloud changes or activation.
-  after: recovery-console, recovery-store-governance
+  after: recovery-console, specs/448-recovery-store-governance/spec.md
   class: class:tooling

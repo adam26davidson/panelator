@@ -98,11 +98,14 @@ export interface NetStatus {
   /** The relay task's longest send and read (spec 356 AC-3); null leaves the field out, as an older image's line does. */
   relay_send_us_max?: number | null;
   relay_read_us_max?: number | null;
+  /** The internal RAM (spec 444 AC-1), above both floors of board.json by default; null leaves the fields out, as an older image's line does. */
+  free_internal?: number | null;
+  min_internal?: number | null;
 }
 const usMax = (field: string, value: number | null | undefined, usual: number) => (value === null ? "" : ` ${field}=${value ?? usual}`);
 export const netStatus = (sha: string, up: number, o: NetStatus = {}) => {
   const rx = o.rx ?? up * 20;
-  return `${widgetStatus(sha, up, { ...(o.frames === undefined ? {} : { frames: o.frames }), late: o.late ?? 0, fps: o.fps ?? "60.00" }).replace("resets=0", `resets=${o.resets ?? 0}`)} net=${o.net ?? "up"} connects=${o.connects ?? 1} rx=${rx} rx_bytes=${o.rx_bytes ?? rx * 1027} rx_malformed=${o.rx_malformed ?? 0} tx=${o.tx ?? up * 5} tx_bytes=${(o.tx ?? up * 5) * 66} tx_skipped=0 screen=${o.screen ?? "live"} pushes=${o.pushes ?? 0} push_refused=${o.push_refused ?? 0} rx_unknown=0${o.setup === undefined ? "" : ` setup=${o.setup} msg_refused=0`}${o.clock === undefined ? "" : ` clock=${o.clock} unix_s=${o.unix_s ?? 0} utc_offset_s=${o.utc_offset_s ?? 0}`}${usMax("relay_send_us_max", o.relay_send_us_max, 900)}${usMax("relay_read_us_max", o.relay_read_us_max, 1200)}`;
+  return `${widgetStatus(sha, up, { ...(o.frames === undefined ? {} : { frames: o.frames }), late: o.late ?? 0, fps: o.fps ?? "60.00" }).replace("resets=0", `resets=${o.resets ?? 0}`)} net=${o.net ?? "up"} connects=${o.connects ?? 1} rx=${rx} rx_bytes=${o.rx_bytes ?? rx * 1027} rx_malformed=${o.rx_malformed ?? 0} tx=${o.tx ?? up * 5} tx_bytes=${(o.tx ?? up * 5) * 66} tx_skipped=0 screen=${o.screen ?? "live"} pushes=${o.pushes ?? 0} push_refused=${o.push_refused ?? 0} rx_unknown=0${o.setup === undefined ? "" : ` setup=${o.setup} msg_refused=0`}${o.clock === undefined ? "" : ` clock=${o.clock} unix_s=${o.unix_s ?? 0} utc_offset_s=${o.utc_offset_s ?? 0}`}${usMax("relay_send_us_max", o.relay_send_us_max, 900)}${usMax("relay_read_us_max", o.relay_read_us_max, 1200)}${o.free_internal === null || o.min_internal === null ? "" : ` free_internal=${o.free_internal ?? 20000} min_internal=${o.min_internal ?? 15000}`}`;
 };
 export const netLine = (host = NET.host) => `panelator net config=ok host=${host} port=${NET.port} path=/relay-stub up_rate=5 up_size=64 max_down=16384`;
 export const wifiUp = "panelator wifi state=up ip=192.168.7.31 rssi=-51";

@@ -12,8 +12,13 @@
 extern "C" {
 #endif
 
-/* A line is never longer than this, terminator included (the longest commit is 40 hex + "-dirty"). */
+/* Every line but the status line is never longer than this, terminator included (the longest commit is 40 hex +
+ * "-dirty"). The status line's bound is PC_STATUS_LINE_MAX. */
 #define PC_LINE_MAX 912U
+
+/* The status line is never longer than this, terminator included (spec 444 AC-1). A later field of the line raises this
+ * constant and no other buffer. */
+#define PC_STATUS_LINE_MAX 960U
 
 /* The reset reasons, in the component's own numbering (the glue maps esp_reset_reason_t). */
 typedef enum {
@@ -92,6 +97,9 @@ typedef struct {
      was none (spec 356 AC-3). Printed as at most UINT32_MAX. */
   uint64_t relay_send_us_max;
   uint64_t relay_read_us_max;
+  /* Spec 444 AC-1: the free internal RAM (less RTC memory) and its low-water mark since boot, in bytes. */
+  uint32_t free_internal;
+  uint32_t min_internal;
 } pc_status_t;
 
 /* Both write one line without a newline into buf (size bytes, terminator included) and return its

@@ -138,7 +138,7 @@ key at fault, and it refuses:
 
 The catalog on `main` validates with no problem, and a test holds that.
 
-AC-5. **The scheduler's state paths are mapped from its code.** Given the
+AC-5. Amended by [448-recovery-store-governance](../448-recovery-store-governance/spec.md) AC-4: a key that `statePaths` gains later fails the store register's check until its owner declares it. **The scheduler's state paths are mapped from its code.** Given the
 function `statePaths` of tools/scheduler/src/state/paths.ts, which the test
 imports and this spec does not change, when the test resolves each of the keys
 that function returns at the time this spec is built (the test holds that list

@@ -77,7 +77,7 @@ describe("what the suite expects of the relay (AC-13)", () => {
 
 describe("the five tests (AC-14, AC-15)", () => {
   it("run after runtime-steady, in order", () => {
-    expect(suite.map((t) => t.name).slice(-28, -21)).toEqual(["runtime-steady", ...NAMES, "spike-load"]);
+    expect(suite.map((t) => t.name).slice(-29, -22)).toEqual(["runtime-steady", ...NAMES, "spike-load"]);
   });
 
   it("all pass on a healthy board, with the stubs asked for the configured traffic", async () => {
@@ -214,7 +214,7 @@ describe("the five tests (AC-14, AC-15)", () => {
   });
 
   it("quotes the longest send and read of both lines in a failure by tx", async () => {
-    const lines = [netStatus(SHA, 20), netStatus(SHA, 25, { relay_send_us_max: 11, relay_read_us_max: 12 }), netStatus(SHA, 30, { tx: 126, relay_send_us_max: 13, relay_read_us_max: 14 })];
+    const lines = [netStatus(SHA, 20), netStatus(SHA, 25, { relay_send_us_max: 11, relay_read_us_max: 12, free_internal: null }), netStatus(SHA, 30, { tx: 126, relay_send_us_max: 13, relay_read_us_max: 14, free_internal: null })];
     const out = (await run(boot({ traffic: lines })))["relay-traffic"];
     expect(out).toMatchObject({ status: "fail", message: expect.stringMatching(/^tx rose by 1, .*relay_send_us_max=11 relay_read_us_max=12 \| .*relay_send_us_max=13 relay_read_us_max=14\n/) });
   });

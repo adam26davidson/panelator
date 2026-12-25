@@ -81,7 +81,7 @@ const STATUS_SETUP = /^panelator status .* setup=code/;
 
 describe("the six provisioning tests (spec 235 AC-20)", () => {
   it("run after the screen tests, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-13, -6)).toEqual(["asset-drop", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-14, -7)).toEqual(["asset-drop", ...NAMES]);
     const { outcomes, relay, serial, writes } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(6).fill("pass"));
     // The stubs: challenge always, then the code, the reset, the name, the name with the pushed screen.

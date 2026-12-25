@@ -48,7 +48,7 @@ const statuses = (o: Record<string, TestOutcome>) => NAMES.map((n) => o[n]!.stat
 
 describe("the five screen tests (spec 224 AC-19)", () => {
   it("run after spike-load, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-22, -16)).toEqual(["spike-load", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-23, -17)).toEqual(["spike-load", ...NAMES]);
     const { outcomes, relay } = await run(boot());
     expect(statuses(outcomes)).toEqual(Array(5).fill("pass"));
     // Every stub of the five runs without filler, with the screen file the harness wrote.
