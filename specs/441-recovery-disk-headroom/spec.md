@@ -139,7 +139,7 @@ process or opens a socket. The command takes its three file-system functions
 - a test reads the sources and finds that `tools/recovery/src/headroom.ts`
   imports nothing from `node:fs` but `readFileSync`, that
   `tools/recovery/src/headroom-assess.ts` imports nothing from `node:fs` and
-  nothing outside the package, and that the only import of the two files from
+  nothing outside the package except the floors file, and that the only import of the two files from
   outside the package, Node's own modules aside, is
   `../../scheduler/src/runner/disk-floors.ts`;
 - the import reading of spec 431 AC-8 in `tools/recovery/test/scan.test.ts`
