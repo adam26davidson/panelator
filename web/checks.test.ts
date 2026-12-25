@@ -1,5 +1,6 @@
 import { exec } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -39,9 +40,13 @@ describe("the web package (spec 112)", () => {
   ];
   for (const { name, script, pkg, show } of checks) {
     it(name, async () => {
+      const parity = () => readdirSync(tmpdir()).filter((n) => n.startsWith("panelator-parity-"));
+      const before = new Set(parity());
       const r = await run(script, pkg);
       expect(r.code, r.out.slice(-6000)).toBe(0);
       if (show) console.log(r.out);
+      const left = parity().filter((n) => !before.has(n));
+      expect(left, `the script left in ${tmpdir()}: ${left.join(", ")}`).toEqual([]);
     }, 600_000);
   }
 
