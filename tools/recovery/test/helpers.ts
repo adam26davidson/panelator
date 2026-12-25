@@ -119,3 +119,11 @@ export function fixtureRegister(catalog: Catalog, stores: Record<string, string>
     classifications: Object.fromEntries(catalog.datasets.map((d) => [d.id, { privacy: d.privacy, treatment: d.treatment, ...(d.exclusion ? { exclusion: d.exclusion } : {}) }])),
   };
 }
+
+import { custodyPath, loadCustody, type Custody } from "../src/custody-register.ts";
+export const registerText = (): string => readFileSyncP(custodyPath(), "utf8");
+export function mainRegister(): Custody {
+  const r = loadCustody(registerText());
+  if (!r.ok) throw new Error("register on main invalid");
+  return r.register;
+}

@@ -1,0 +1,127 @@
+# Public text: no value, account name or host name belongs in this file (spec 447).
+version: 1
+classes:
+  - id: backup-repository-key
+    holds: The key that opens the backup repository, whose loss makes the whole archive unreadable.
+    method: recover
+    datasets: []
+    needs: []
+    copies: 2
+    lost: With every copy lost the archive cannot be read and a new repository is started.
+    procedures:
+      establish:
+        - id: generate
+          text: Generate the key on a machine that is not the delivery laptop and write it to a medium that is not connected to the delivery system.
+        - id: place-holdings
+          text: Place every holding outside the laptop, the delivery AWS account, version control and the archive the key unlocks, so that the number of independent holdings is at least the class's copies.
+        - id: print-checklist
+          text: Keep a printed copy of this checklist with each holding.
+      verify:
+        - id: open-from-holding
+          text: Verify a holding by opening the repository from that holding alone, without the host's store.
+        - id: record-result
+          text: Record only that the check passed and its date, never the key.
+      rotate:
+        - id: generate-new
+          text: Generate a new key away from the delivery laptop.
+        - id: add-new
+          text: Add the new key to the repository beside the old key, so that both open it.
+        - id: verify-new-opens
+          text: Verify that the new key opens the repository.
+        - id: hold-new
+          text: Place the new key in every holding, beside the old key.
+        - id: verify-holding
+          text: Verify a holding by opening the repository from the new key in it alone, without the host's store.
+        - id: switch-store
+          text: Make the new key the one the host's store supplies.
+        - id: retire-old
+          text: Remove the old key from the repository, knowing that this does not re-encrypt what a copy of the repository taken earlier already exposes to it.
+        - id: destroy-old-holdings
+          text: Destroy every holding of the old key.
+      lost:
+        - id: stop
+          text: With every copy lost the archive cannot be read, so start a new repository, with no retry and no bypass.
+        - id: re-establish
+          text: Establish the new repository's key by the establish procedure before anything is written to it.
+  - id: account-access
+    holds: The sign-in and recovery material of the accounts the delivery system depends on, by kind only (hosting, cloud, chat, model provider).
+    method: recover
+    datasets: [account-recovery]
+    needs: []
+    copies: 2
+    lost: Losing every copy leaves an account that only its provider's own recovery process can reopen, with the delay and uncertainty that has.
+    procedures:
+      establish:
+        - id: collect
+          text: For each kind of account, gather its recovery codes and second-factor recovery material where the provider offers them.
+        - id: place-holdings
+          text: Place every holding outside the laptop, the delivery AWS account, version control and the archive that the backup key unlocks.
+      verify:
+        - id: check-codes
+          text: Check from a holding alone that each kind of account has recovery material that the provider still lists as unused.
+      rotate:
+        - id: regenerate
+          text: Regenerate the recovery material at the provider and replace it in every holding.
+        - id: destroy-old
+          text: Destroy the holdings of the replaced material.
+      lost:
+        - id: provider-process
+          text: Start the provider's own account recovery for each kind of account, and establish new material afterwards.
+  - id: rig-network-settings
+    holds: The network settings of the test rig that its maintainer reports and no command can read back.
+    method: recover
+    datasets: [hil-rig-network]
+    needs: []
+    copies: 1
+    lost: Losing the only copy means the settings are read from the rig again and the rig is unavailable meanwhile.
+    procedures:
+      establish:
+        - id: record
+          text: Write the settings down once, outside the laptop and the delivery AWS account.
+      verify:
+        - id: compare
+          text: Compare the written settings with the rig's own configuration.
+      rotate:
+        - id: replace
+          text: Write the new settings down and destroy the old record.
+      lost:
+        - id: read-again
+          text: Read the settings from the rig itself and write them down again.
+  - id: catalogued-credentials
+    holds: The credentials of the scheduler's credential catalogue and the delivery service files, all issued again by a provider or a command.
+    method: reissue
+    datasets: [credential-store, delivery-service-credentials, scheduler-app-key]
+    needs: [account-access]
+    procedures:
+      reissue:
+        - id: setup-steps
+          text: Issue each credential again by the setup steps of its entry in agents/credentials.yaml, where each entry's setup states where its secret is stored (panelator-scheduler cred set for most, aws ssm put-parameter for the client secret of console-github-oauth).
+        - id: console-api-key
+          text: Issue the console API key (console.json, in delivery-service-credentials), which no catalogue entry covers, again by panelator-scheduler console deploy, which writes it.
+  - id: app-installation-token
+    holds: The short-lived token minted from the App key.
+    method: reissue
+    datasets: [scheduler-app-token]
+    needs: [catalogued-credentials]
+    procedures:
+      reissue:
+        - id: mint
+          text: Start the scheduler, which mints a new token from the App key once that key is in place.
+  - id: rig-ca
+    holds: The certificate authority of the test rig.
+    method: reissue
+    datasets: [hil-rig-ca]
+    needs: []
+    procedures:
+      reissue:
+        - id: create
+          text: Create a new authority with the rig's own tooling and install it on the rig.
+  - id: aws-session
+    holds: The cached cloud sign-in session of the host.
+    method: reissue
+    datasets: [aws-sso-session]
+    needs: [account-access]
+    procedures:
+      reissue:
+        - id: sign-in
+          text: Sign in again with the cloud provider's command line tool.
