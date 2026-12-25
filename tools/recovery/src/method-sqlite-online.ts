@@ -1,0 +1,109 @@
+// The `sqlite-online` method (spec 449 AC-9): a database is snapshotted with `VACUUM INTO` on a read-only connection,
+// into a staging name the engine generates, then checked. The paged backup starts again whenever another connection
+// writes; `VACUUM INTO` reads in one transaction, so its end is bounded. The only engine file that imports node:sqlite.
+import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { DatasetError, copyRegular, emptyOutput, finish, guard, walkSources, type Found, type Method, type MethodContext, type MethodOutput, type SchemaInfo } from "./method.ts";
+
+const HEADER = Buffer.from("SQLite format 3\0");
+const BUSY_MS = 200;
+const SIDECARS = ["-wal", "-shm", "-journal"];
+
+function isSqlite(ctx: MethodContext, abs: string): boolean {
+  const fd = guard(() => ctx.fs.openRead(abs));
+  try {
+    const buf = new Uint8Array(16);
+    const n = guard(() => ctx.fs.read(fd, buf, 16, 0));
+    return n === 16 && Buffer.from(buf).equals(HEADER);
+  } finally { try { ctx.fs.close(fd); } catch { /* gone */ } }
+}
+
+const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+const busy = (e: unknown): boolean => /locked|busy/i.test(String((e as { message?: unknown })?.message ?? ""));
+
+/** Checks the staged snapshot and reads what the manifest records of it. */
+function inspect(path: string): SchemaInfo | null {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const check = db.prepare("PRAGMA integrity_check").all() as Array<Record<string, unknown>>;
+    if (check.length !== 1 || Object.values(check[0]!)[0] !== "ok") return null;
+    const uv = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+    const sqls = (db.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name, type").all() as Array<{ sql: string }>).map((r) => r.sql);
+    const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name);
+    const tables = names.map((name) => ({ name, rows: Number((db.prepare(`SELECT count(*) AS n FROM ${quote(name)}`).get() as { n: number | bigint }).n) }));
+    return { path: "", user_version: uv, schema_sha256: createHash("sha256").update(sqls.join("\n")).digest("hex"), tables };
+  } finally { db.close(); }
+}
+
+function snapshot(ctx: MethodContext, f: Found, dest: string, out: MethodOutput): void {
+  const { stage, fs } = ctx;
+  const reserved = f.stat.size;
+  stage.reserve(reserved);
+  let tmp: string | null = null;
+  try {
+    tmp = stage.createTmp();
+    let lastBusy = false;
+    let done = false;
+    for (let attempt = 0; attempt < ctx.limits.file_attempts && !done; attempt++) {
+      let db: DatabaseSync | null = null;
+      try {
+        db = new DatabaseSync(f.abs, { readOnly: true, timeout: BUSY_MS });
+        db.prepare("VACUUM INTO ?").run(tmp);
+        done = true;
+      } catch (e) {
+        if (!busy(e)) throw new DatasetError("source-denied");
+        lastBusy = true;
+        // The target must be empty for the next attempt.
+        fs.unlink(tmp);
+        const fd = fs.createExclusive(tmp);
+        fs.close(fd);
+      } finally { try { db?.close(); } catch { /* closed */ } }
+    }
+    if (!done) { void lastBusy; throw new DatasetError("source-busy"); }
+    let info: SchemaInfo | null;
+    try { info = inspect(tmp); } catch { info = null; }
+    if (info === null) throw new DatasetError("snapshot-invalid");
+    const size = stage.adopt(tmp, dest, reserved);
+    tmp = null;
+    // The digest of the staged file: read back through the capture's file system.
+    const hash = createHash("sha256");
+    const fd = guard(() => fs.openRead(stage.pathOf(dest)));
+    try {
+      const buf = new Uint8Array(64 * 1024);
+      for (let pos = 0; ; ) { const n = fs.read(fd, buf, buf.length, pos); if (n === 0) break; pos += n; hash.update(buf.subarray(0, n)); }
+    } finally { fs.close(fd); }
+    info.path = dest;
+    (out.schema ??= []).push(info);
+    out.files.push({ path: dest, bytes: size, sha256: hash.digest("hex") });
+    out.counts.files++;
+    out.counts.bytes += size;
+    out.counts.rows = (out.counts.rows ?? 0) + info.tables.reduce((a, t) => a + t.rows, 0);
+  } finally {
+    if (tmp !== null) { try { stage.dropTmp(tmp, reserved); } catch { /* removed with the staging */ } }
+  }
+}
+
+export const sqliteOnline: Method = {
+  consistency: "online-snapshot",
+  incomplete_tail: "none",
+  run(ctx) {
+    const out = emptyOutput();
+    const dbCache = new Map<string, boolean>();
+    const isDb = (abs: string): boolean => { let v = dbCache.get(abs); if (v === undefined) { v = isSqlite(ctx, abs); dbCache.set(abs, v); } return v; };
+    walkSources(ctx, out, {
+      leaveOut(name, listing, dir) {
+        const suffix = SIDECARS.find((s) => name.endsWith(s) && name.length > s.length);
+        if (suffix === undefined) return false;
+        const owner = name.slice(0, -suffix.length);
+        if (!listing.includes(owner)) return false;
+        try { return ctx.fs.lstat(`${dir}/${owner}`).kind === "file" && isDb(`${dir}/${owner}`); } catch { return false; }
+      },
+      file(f, dest) {
+        if (f.stat.size >= 16 && isDb(f.abs)) snapshot(ctx, f, dest, out);
+        else copyRegular(ctx, f, dest, out);
+      },
+    });
+    out.counts.rows ??= 0;
+    return finish(out);
+  },
+};
