@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -21,6 +21,16 @@ type Sim = {
   runConformance(scene: unknown, files: unknown): Promise<{ tick: number; frame: Uint8Array }[]>;
   frameSha256(frame: Uint8Array): Promise<string>;
 };
+
+// Spec 462 AC-1: the directory is removed in a hook, which Playwright runs after a pass, a failure and a timeout; a
+// `finally` in the body may never run when the test times out.
+let parityDir: string | undefined;
+test.afterEach(() => {
+  if (parityDir === undefined) return;
+  const path = parityDir;
+  parityDir = undefined;
+  rmSync(path, { recursive: true, force: true });
+});
 
 test("the applied screen's frames equal the Rust test host's, tick by tick", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "one run is enough: the frames do not depend on the viewport");
@@ -66,6 +76,7 @@ test("the applied screen's frames equal the Rust test host's, tick by tick", asy
     placements: mapped.placements,
   });
   const dir = mkdtempSync(join(tmpdir(), "panelator-parity-"));
+  parityDir = dir;
   const scenePath = join(dir, "scene.json");
   const outDir = join(dir, "out");
   writeFileSync(scenePath, sceneText);
