@@ -259,6 +259,8 @@ datasets:
         path: disk-sweep.json
       - root: scheduler-state
         path: plain-files-reminder.json
+      - root: scheduler-state
+        path: hardware/reminders.json
     treatment: protect
     snapshot: writer-checkpoint
     frequency: hourly
@@ -396,6 +398,23 @@ datasets:
     treatment: exclude
     exclusion: disposable
     reason: Working copies of branches; the scheduler saves their work as patches before removal.
+  - id: scheduler-rig-observations
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+      - tools/hil/src/rig-context.ts
+    match:
+      - root: scheduler-state
+        path: rig-observations.json
+    treatment: exclude
+    exclusion: disposable
+    reason: A short history of what the rig host observed; the next readings replace it.
   - id: hil-last-good
     owner: hil
     source_of_truth: local
