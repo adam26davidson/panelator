@@ -864,3 +864,36 @@ describe("claim chain state mainRetest (spec 398 AC-5)", () => {
     expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: null } })).ok).toBe(false);
   });
 });
+
+describe("hardware evidence in the console snapshot (spec 446 AC-4, AC-6)", () => {
+  const u = { status: "unavailable", reason: "no-producer" };
+  const evidence = () => ({
+    schema: "panelator-hardware-console", version: 1, observations: [{ observed_at: "2026-12-24T11:00:00.000Z", serial: "candidate" }],
+    summary: {
+      schema: "panelator-hardware-evidence", version: 5, generated_at: "2026-12-24T12:00:00.000Z",
+      reported_wiring: u, host_observation: u, prototype: u, actions: u, units: u, order: u, reconciliation: u, acceptance: u, conflicts: [], issues: [],
+    },
+  });
+  const snap = { generated_at: "t", repo: "a/b", tick_s: 45, questions: [], current: [], next_tick_at: null, up_next: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: null } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };
+  const ok = { state: "ok", at: "2026-12-24T12:00:00.000Z" };
+  it("a snapshot with and without hardware is valid", () => {
+    expect(validate("console-state", snap).ok).toBe(true);
+    expect(validate("console-state", { ...snap, hardware: { read: ok, evidence: evidence() } }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, hardware: { read: { state: "failed", at: ok.at, reason: "timeout" }, evidence: null } }).ok).toBe(true);
+  });
+  it("refuses an extra key, an unlisted reason and a failed read without a reason", () => {
+    const h = (o: Record<string, unknown>) => validate("console-state", { ...snap, hardware: { read: ok, evidence: null, ...o } }).ok;
+    expect(h({ extra: 1 })).toBe(false);
+    expect(h({ read: { state: "failed", at: ok.at, reason: "boom" } })).toBe(false);
+    expect(h({ read: { state: "failed", at: ok.at } })).toBe(false);
+    expect(h({ read: { ...ok, reason: "timeout" } })).toBe(false);
+    expect(h({ evidence: { ...evidence(), extra: 1 } })).toBe(false);
+  });
+  it("the evidence schema is closed and holds version 5 only", () => {
+    expect(validate("hardware-console-evidence", evidence()).ok).toBe(true);
+    expect(validate("hardware-console-evidence", { ...evidence(), extra: 1 }).ok).toBe(false);
+    const e = evidence();
+    (e.summary as { version: number }).version = 4;
+    expect(validate("hardware-console-evidence", e).ok).toBe(false);
+  });
+});

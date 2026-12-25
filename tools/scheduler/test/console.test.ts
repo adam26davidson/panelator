@@ -1693,3 +1693,52 @@ describe("summary fields of a resumed chain (spec 368)", () => {
     expect(s.current[0]).toMatchObject({ model: "post", cost_usd: 8, started_at: CHAIN, elapsed_s: 180000 });
   });
 });
+
+describe("the snapshot's hardware evidence (spec 446 AC-6)", () => {
+  const u = { status: "unavailable", reason: "no-producer" };
+  const evidence = () => ({
+    schema: "panelator-hardware-console", version: 1, observations: Array.from({ length: 16 }, (_, i) => ({ observed_at: `2026-12-24T11:${String(i).padStart(2, "0")}:00.000Z`, serial: "candidate" })),
+    summary: {
+      schema: "panelator-hardware-evidence", version: 5, generated_at: "2026-12-24T12:00:00.000Z",
+      reported_wiring: u, host_observation: u, prototype: u, actions: u, units: u, order: u, reconciliation: u, acceptance: u, conflicts: [], issues: [],
+    },
+  });
+  const state = { read: { state: "ok", at: "2026-12-24T12:00:00.000Z" }, evidence: evidence() };
+  const put = async (paths: { hardwareConsoleEvidence: string }, text: string) => {
+    mkdirSync(join(paths.hardwareConsoleEvidence, ".."), { recursive: true });
+    writeFileSync(paths.hardwareConsoleEvidence, text);
+  };
+  it("carries a state file that validates, whole", async () => {
+    const { base, paths } = await consoleCtx();
+    await put(paths, JSON.stringify(state));
+    const s = await buildConsoleState(base);
+    expect(s.hardware).toEqual(state);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("has no hardware key without a file, with an unreadable one or with one that does not validate", async () => {
+    const { base, paths } = await consoleCtx();
+    expect("hardware" in (await buildConsoleState(base))).toBe(false);
+    for (const text of ["{not json", "[]", JSON.stringify({ ...state, extra: 1 }), JSON.stringify({ ...state, evidence: { ...state.evidence, version: 2 } }), JSON.stringify({ read: { state: "failed", at: "x", reason: "boom" }, evidence: null })]) {
+      await put(paths, text);
+      const s = await buildConsoleState(base);
+      expect("hardware" in s).toBe(false);
+      expect(validate("console-state", s)).toEqual({ ok: true });
+    }
+  });
+  it("a snapshot over the bound is cut in spec 219's order and keeps hardware unchanged", () => {
+    const pad = "z".repeat(1000);
+    const q = (id: number) => ({ question_comment_id: id, status: "answered", answered_at: new Date(Date.UTC(2026, 10, 1) + id * 1000).toISOString(), text: pad });
+    const snapshot = {
+      generated_at: "t", questions: Array.from({ length: 100 }, (_, i) => q(i + 1)), actions: Array.from({ length: 300 }, (_, i) => ({ id: i, pad })),
+      changes: Array.from({ length: 50 }, (_, i) => ({ id: i, pad })), metrics: { m: pad }, hardware: state,
+    };
+    expect(sizeOf(snapshot)).toBeGreaterThan(450000);
+    const r = fitSnapshot(snapshot);
+    expect(sizeOf(r)).toBeLessThanOrEqual(300000);
+    expect(r.hardware).toEqual(state);
+    expect(r.trimmed?.questions).toBe(100);
+    expect(r.trimmed?.actions).toBeGreaterThan(0);
+    expect(r.trimmed?.changes).toBe(0);
+    expect(r.metrics).toEqual(snapshot.metrics);
+  });
+});

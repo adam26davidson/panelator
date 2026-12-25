@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readCost } from "../aws/book.ts";
 import type { ActionLog } from "../actions/log.ts";
@@ -10,6 +10,7 @@ import { openIndex } from "../events/index.ts";
 import { computeMetrics, type MetricReport } from "../metrics/compute.ts";
 import type { MetricDefinition } from "../metrics/definitions.ts";
 import { listAgentStates } from "../standing/state.ts";
+import { validate } from "../schema/validate.ts";
 import { readJsonLines } from "../state/jsonl.ts";
 import { listClaims } from "../state/claims.ts";
 import { listBlocked } from "../state/blocked.ts";
@@ -204,6 +205,7 @@ const sizeOf = (v: unknown) => Buffer.byteLength(JSON.stringify(v), "utf8");
  * while still over, answered questions (earliest answered first), actions and changes (oldest first), then the metrics
  * report, each step removing the fewest entries that make it fit. A cut snapshot carries `trimmed`, counted in its size.
  * Unanswered questions and every other field are never cut, so the result may still be over (the pusher refuses it).
+ * Spec 446 AC-6: that holds for `hardware` (the spread keeps it whole); it is at most 16 KB and is never a cut's candidate.
  */
 export function fitSnapshot<T extends Fittable>(snapshot: T, maxBytes = SNAPSHOT_MAX_BYTES): T & { trimmed?: Trimmed } {
   if (sizeOf(snapshot) <= maxBytes) return snapshot;
@@ -266,6 +268,7 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
     waits_on: r.condition.kind === "main_green" ? r.condition.check : r.condition.kind === "paths" ? r.condition.paths.join(", ") : "test board",
     blocks: r.state.blocked?.blocks ?? 0, ...(r.ended ? { ended_at: r.ended.at } : {}),
   }]));
+  const hardware = await readHardware(ctx.paths);
   return {
     generated_at: now.toISOString(), repo: ctx.cfg.repo, tick_s: ctx.cfg.poll_interval_s,
     questions: await questions(ctx),
@@ -292,7 +295,19 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
       };
     }),
     changes: changes.map((c) => ({ id: c.id, kind: c.kind, args: c.args, at: c.at, status: c.status, ...(c.action_id ? { action_id: c.action_id } : {}), ...(c.reason ? { reason: c.reason } : {}) })),
+    ...(hardware ? { hardware } : {}),
   };
+}
+
+/** Spec 446 AC-6: the hardware evidence step's state file whole, or null when it is absent, unreadable or does not validate. */
+async function readHardware(paths: StatePaths): Promise<Record<string, unknown> | null> {
+  try {
+    const v: unknown = JSON.parse(await readFile(paths.hardwareConsoleEvidence, "utf8"));
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return null;
+    const out = { read: (v as { read?: unknown }).read, evidence: (v as { evidence?: unknown }).evidence };
+    if (!validate("console-state", out, "hardware").ok) return null;
+    return JSON.stringify(Object.keys(v).sort()) === '["evidence","read"]' ? out : null;
+  } catch { return null; }
 }
 
 /** Every readable usage record with its file's modification time; the caller applies any window (the standing agents' 30 days, spec 368 AC-5). */
