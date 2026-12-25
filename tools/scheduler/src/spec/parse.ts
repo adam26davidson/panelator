@@ -77,7 +77,7 @@ export function parseSpec(text: string): ParsedSpec {
   const open = body("open-decisions").replace(/\s+/g, " ").trim().toLowerCase();
   const openDecisionsEmpty = has("open-decisions") && (open === "" || open === "none" || open === "none.");
 
-  const screensLine = /^Screens:\s*(.+)$/m.exec(body("ui-design"));
+  const screensLine = /^Screens:[ \t]*(.*)$/m.exec(body("ui-design"));
   const screenNames = (screensLine?.[1] ?? "")
     .split(",")
     .map((s) => s.trim())

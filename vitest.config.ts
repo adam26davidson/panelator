@@ -15,7 +15,9 @@ import { suiteConfig } from "./tools/scheduler/test/helpers/suite-projects.ts";
  * The global setup (the run's temp root) is declared here, at the root, and on no project: vitest runs the root's
  * setup once in every run, and a setup on two projects would nest two temp roots (spec 278 AC-10).
  *
- * maxWorkers is half the cores (vitest's default is all but one), since two pipeline worktrees often run the suite at
- * once and each test drives real git and node child processes. Files run in parallel, the tests within a file in order.
+ * maxWorkers is half the cores (vitest's default is all but one), since each test drives real git and node child
+ * processes and other host load remains. Whole-suite runs are admitted one at a time per Linux host by
+ * tools/test-affected/src/full-suite.ts (spec 460), the root `test` script. Files run in parallel, the tests within a
+ * file in order.
  */
 export default defineConfig({ test: suiteConfig(process.env.PANELATOR_TEST_PART ?? "") });
