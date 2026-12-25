@@ -89,7 +89,7 @@ export async function reconcile(root: string, truth: Truth): Promise<Report> {
   };
 
   const hold = readHold(paths);
-  if (hold === null) unreadable(rel(paths, paths.recoveryHold));
+  if (hold === null) unreadable("recovery-hold.json");
 
   // Claims, paused and blocked records against the truth about issues.
   const claims = await store("claims", () => listClaims(paths));
