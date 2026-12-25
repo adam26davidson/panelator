@@ -246,7 +246,11 @@ line `plan: <code>` on standard error:
   no key of the catalog's `root_kinds`, an `--emit` other than `summary` (the
   default) or `plan`;
 - `catalog-invalid` and `policy-invalid`: the file does not read or validate;
-  the problems of spec 431 AC-4 or of AC-1 follow on standard error;
+  one line `problem: <key>` follows on standard error for each problem of spec
+  431 AC-4 or of AC-1, where `<key>` is the name of the catalog or policy key
+  the problem concerns, or `file` when it concerns the file as a whole. A line
+  never holds a dataset id, a root kind or the problem's sentence, since those
+  are values taken from the file;
 - `root-refused`: a root path that is not absolute, that holds a `.` or `..`
   segment or a doubled or trailing `/`, that is `/`, that is the home directory
   or an ancestor of it (as spec 431 AC-7 defines home), or that equals or lies
@@ -268,7 +272,8 @@ error echoes an argument's value or a value from an input file. A test runs
 the command with a recording `readFile` and finds exactly the three reads, and
 the import reading of spec 431 AC-8 in `tools/recovery/test/scan.test.ts`
 expects `["readFileSync"]` for the command's file and no `node:fs` import for
-the two other source files this spec adds, keeps what it expects of every
+the three other source files this spec adds (`policy.ts`, `plan-build.ts` and
+`roots.ts`), keeps what it expects of every
 other file, and keeps its list of modules no source file may import. This
 amends spec 431 AC-8 and spec 441 AC-3, which let `readFileSync` into the
 catalog's file and the headroom command's file alone. The expectation for the
@@ -381,7 +386,9 @@ child process on files in the test's temporary directory), then:
 
 - with `--emit summary`, neither standard output nor standard error holds the
   canary, for a ready run, a run with every reason code, and each refusal of
-  AC-5;
+  AC-5, including a `catalog-invalid` run on a copy of the canary catalog with
+  a bad `growth` in a canary-named dataset (standard error then holds only
+  `plan: catalog-invalid` and `problem: growth`);
 - with `--emit plan`, standard error holds no canary, and standard output
   holds it only inside dataset ids, root kinds, root paths, the sources and
   excludes built from them and `host_label`: a second run, whose canary in
@@ -411,6 +418,9 @@ The implementation adds, in the package of spec 431:
 - `tools/recovery/src/plan-build.ts`: `decide`, `buildPlan` and `summarize`,
   pure functions of the catalog, the policy, the parsed report, the named
   roots and the time, and the exported vocabulary of AC-9 (AC-6 to AC-9);
+- `tools/recovery/src/roots.ts`: `checkRoots`, the root-path rules that AC-5
+  shares with spec 431 AC-7, moved out of `tools/recovery/src/inventory.ts` and
+  imported by both commands (AC-5);
 - `tools/recovery/src/plan.ts`: the command and its exported entry function
   `main(argv, io)`, where `io` gives the output streams, the clock, the home
   directory, the environment and `readFile` (AC-5, AC-10);
@@ -427,9 +437,9 @@ It changes these existing files:
   expects `readFileSync` in the plan command's file (AC-5);
 - `tools/recovery/test/absence.test.ts`: the README test gains the assertions
   of AC-11;
-- `tools/recovery/src/inventory.ts`: only if the implementation moves the
-  root-path rules that AC-5 shares with spec 431 AC-7 into a file both
-  commands import; the inventory's behaviour and its tests stay as they are;
+- `tools/recovery/src/inventory.ts`: imports `checkRoots` from
+  `tools/recovery/src/roots.ts` in place of its own copy; the inventory's
+  behaviour and its tests stay as they are;
 - `tools/README.md`: the entry's new sentences (AC-11);
 - `tools/recovery/package.json`: its `description` may name the policy and
   the plan; nothing else in it changes.
