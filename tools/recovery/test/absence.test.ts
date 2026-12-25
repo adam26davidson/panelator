@@ -128,3 +128,15 @@ describe("spec 457 AC-15: the entry says what the checkpoint, the method, the ho
     expect(entry).toContain("copies from such an export and never from the live files");
   });
 });
+
+describe("spec 458 AC-22: inactive archive and export", () => {
+  it("puts the four required phrases before CI's typecheck", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    for (const phrase of ["the only git runner and the only hosting transport are test-only", "only the refs an allow list names", "can express no write", "a partial export is never staged"]) {
+      expect(entry).toContain(phrase);
+      expect(entry.indexOf(phrase)).toBeLessThan(entry.indexOf("CI's `node-e2e` job runs"));
+    }
+  });
+});

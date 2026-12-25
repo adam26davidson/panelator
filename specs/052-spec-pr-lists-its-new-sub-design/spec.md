@@ -89,6 +89,8 @@ it from a new sub-design. This spec closes it.
 
 ## 3. Acceptance criteria
 
+> Amended by [463-split-design-is-the-one-that-gained-children](../463-split-design-is-the-one-that-gained-children/spec.md) AC-2: for a split, the parent is the `Parent:` line of the split's design as spec 463 AC-1 chooses it, not of the first design in the diff that lists two children.
+
 In this section the *parent* is the path on the new spec's `Parent:` line
 (or, for a split, the parent `splitParent` returns, as today), and the
 *top* of a parent under `docs/designs/` is found by following `Parent:`
