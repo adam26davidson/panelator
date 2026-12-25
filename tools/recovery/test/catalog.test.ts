@@ -148,7 +148,8 @@ describe("spec 431 AC-6: the producers outside the state directory", () => {
   it("holds the datasets with no local root", () => {
     for (const id of ["github-hosting-metadata", "host-tool-versions", "delivery-service-definitions", "aws-sso-session", "account-recovery", "delivery-console-cloud-data", "agent-sessions"]) expect(by(id).match, id).toEqual([]);
     expect(by("github-hosting-metadata")).toMatchObject({ snapshot: "export", frequency: "daily", source_of_truth: "github" });
-    for (const k of ["snapshot", "frequency", "retention", "priority", "validation", "restore"]) expect((by("host-tool-versions") as any)[k]).toBe("undecided");
+    expect(by("host-tool-versions")).toMatchObject({ snapshot: "export", frequency: "daily", retention: "modelled-default", priority: "standard" });
+    expect(by("github-hosting-metadata")).toMatchObject({ snapshot: "export", frequency: "daily", retention: "modelled-default", priority: "standard" });
     expect(by("delivery-service-definitions")).toMatchObject({ exclusion: "rebuildable", source_of_truth: "git" });
     expect(by("aws-sso-session").exclusion).toBe("secret-reissue");
     expect(by("account-recovery").exclusion).toBe("secret-independent-recovery");

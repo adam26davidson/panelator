@@ -4,6 +4,7 @@
 import { homedir, tmpdir } from "node:os";
 import { catalogPath, loadCatalog, readCatalogFile, type Catalog } from "./catalog.ts";
 import { buildReport } from "./report.ts";
+import { rootsRefused } from "./roots.ts";
 import { realFs, scanRoot, type FsPair, type Limits } from "./scan.ts";
 
 export interface Io {
@@ -52,18 +53,10 @@ function parseArgs(argv: string[]): Args {
 }
 
 function checkRoots(roots: Args["roots"], io: Io): void {
-  const homes = [io.home, io.env.HOME].filter((h): h is string => typeof h === "string" && h.length > 0);
+  if (rootsRefused(roots.map((r) => r.path), [io.home, io.env.HOME])) throw new Refusal("root-refused");
   const tmp = tmpdir();
   const underVitest = !!(process.env.VITEST || io.env.VITEST);
-  for (const r of roots) {
-    const p = r.path;
-    if (!p.startsWith("/") || p === "/" || p.endsWith("/") || p.includes("//") || p.split("/").some((s) => s === "." || s === "..")) throw new Refusal("root-refused");
-    for (const h of homes) if (p === h || h.startsWith(`${p}/`)) throw new Refusal("root-refused");
-    if (underVitest && !p.startsWith(`${tmp}/`)) throw new Refusal("root-refused");
-  }
-  for (let i = 0; i < roots.length; i++) for (let j = 0; j < roots.length; j++) {
-    if (i !== j && (roots[i]!.path === roots[j]!.path || roots[i]!.path.startsWith(`${roots[j]!.path}/`))) throw new Refusal("root-refused");
-  }
+  if (underVitest) for (const r of roots) if (!r.path.startsWith(`${tmp}/`)) throw new Refusal("root-refused");
 }
 
 /** Runs the command and returns its exit status: 0 healthy, 1 with gaps, 2 with no report. */
