@@ -23,6 +23,8 @@ that names no sibling fails the design-tree check).
 
 ## 1. Goal
 
+> Amended by [463-split-design-is-the-one-that-gained-children](../463-split-design-is-the-one-that-gained-children/spec.md) AC-1: the split gate and the scope gate read the split from the design whose `## Children` gained at least two entries, not from the first design in the diff that lists two; both forms still pass, and a split whose diff has no such design is refused.
+
 The spec stage's prompt describes one way to split an issue that needs
 several specs: write a sub-design under `docs/designs/` and list it in the
 parent's `## Children`. `docs/designs/product-v0-build.md` section 4 and ADR
