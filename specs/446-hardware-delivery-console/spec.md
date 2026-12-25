@@ -7,7 +7,9 @@ section 11). It marks two units of [051-console](../051-console/spec.md):
 AC-2 (by AC-6) and section 7 (by section 6). Spec 051 is built (issue #101),
 so the marks are plain and this spec's build carries out the amendments.
 Not a correction of a landed spec (spec 200): no landed criterion asks the
-console to show hardware evidence.
+console to show hardware evidence. Revised 2026-12-25 on the plan stage's
+questions: AC-18 classifies the state file of AC-5 as a persistent data
+store, and section 5 names the recovery files and the navigation assertions.
 Class: tooling. Domain: web-ui.
 Parent: docs/designs/hardware-lifecycle.md
 Derives from: [hardware-lifecycle design](../../docs/designs/hardware-lifecycle.md)
@@ -31,6 +33,8 @@ and section 9 (the console);
 AC-2 (the snapshot's bound);
 [221-console-running-stage-and-first-snapshot](../221-console-running-stage-and-first-snapshot/spec.md)
 AC-6 ("no snapshot yet");
+[448-recovery-store-governance](../448-recovery-store-governance/spec.md) (the store
+register and its check; AC-18);
 [ADR 0037](../../docs/decisions/0037-landed-design-changes-through-a-new-spec.md)
 (a landed design is revised by a new spec's design).
 
@@ -286,6 +290,50 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   each `unavailable` reason mean, and that the screen changes nothing.
   `tools/README.md` names the command and the step.
 
+**The store**
+
+- AC-18. **The state file is a classified store.** *(agent's call)* The
+  state file of AC-5 is a persistent data store of the delivery system
+  (AGENTS.md, "Persistent data stores"). It is the key
+  `hardwareConsoleEvidence` of `statePaths`, the path
+  `hardware/console-evidence.json` under the state directory. Given the
+  implementation's tree:
+  - `tools/recovery/catalog.yaml` holds a new dataset of its own,
+    `scheduler-hardware-console-evidence`: owner `scheduler`, source of truth
+    `local`, privacy `internal`, no dependency, growth `bounded`, unique work
+    `none`, measure `full`, the producers `tools/scheduler/src/state/paths.ts`
+    and `tools/scheduler/src/hardware/console-evidence.ts`, and one match rule,
+    the root `scheduler-state` with the path `hardware/console-evidence.json`.
+    Its treatment is `exclude` with the exclusion `disposable`, and its reason
+    says that the file is the last accepted reading of the hardware evidence
+    and that the next step's reading replaces it. An excluded dataset has no
+    snapshot method, frequency, retention, validation or restore procedure,
+    and this one gets none: after a loss the scheduler's first pass writes
+    the file again (AC-5), and until then the screen says that no hardware
+    evidence has been read (AC-11).
+  - `tools/recovery/stores.yaml` holds, under the source
+    `scheduler-state-paths`, the line `hardwareConsoleEvidence:
+    scheduler-hardware-console-evidence`, and under `classifications` that
+    dataset with privacy `internal`, treatment `exclude` and exclusion
+    `disposable`.
+  - The dataset `scheduler-rig-observations` gains
+    `tools/hil/src/console-evidence.ts` in its `producers`, because the
+    command of AC-2 is a second writer of the same history file. Its match
+    rule, its classification and every other key stay as they are.
+  - No other dataset, match rule or classification of the two files changes.
+    No store is left to a broader rule and no value is `undecided`: no rule
+    of the catalog on `main` matches the new path (the dataset
+    `scheduler-work-state` matches `hardware/reminders.json` only).
+  - The step writes no other file outside a worktree, and the command of
+    AC-1 writes only the history file (AC-3), which is the existing store
+    `rigObservations`. The hosted table that receives the snapshot is the
+    existing dataset `delivery-console-cloud-data`, whose entry is unchanged.
+  A test holds the classification: the key is assigned to the dataset, the
+  path resolves to it under the root `scheduler-state`, and the dataset's
+  treatment, exclusion and privacy are `exclude`, `disposable` and
+  `internal`. The landed tests "agrees with the code" and "changes on main"
+  of tools/recovery/test/governance.test.ts pass unchanged.
+
 ## 4. Design notes (agent's calls)
 
 - **Why one new command in tools/hil.** `acceptance-summary.ts` makes version
@@ -312,6 +360,24 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   keeps out of the summary.
 - **Why no overall indicator.** The design's three questions have different
   answers at once; one badge would be the false success the issue rules out.
+- **Why the state file is excluded as disposable, in a dataset of its own.**
+  *(agent's call)* The file is rewritten every ten minutes from the register,
+  the public record and the kept observations, so a backup of it is at most
+  ten minutes of a reading that the next step makes again. What is lost with
+  it is only the evidence kept across a failed read, and the screen then
+  says so (AC-11) instead of showing an older reading. It is not
+  `rebuildable`: the recovery policy refuses a rebuildable dataset that
+  depends on an unprotected one, and this reading depends on the rig
+  observations (excluded as disposable) and on a live probe, which is no
+  dataset. It is not a match line of `scheduler-work-state`, whose files are
+  protected by an hourly writer checkpoint and quarantined on restore: this
+  file is no work state, and restoring an old reading would put evidence on
+  the screen that no current step read. It is not a line of
+  `scheduler-rig-observations` either, since it also holds what the register
+  gives, and a dataset has one reason. Its privacy is `internal`, as the
+  other state of the scheduler: the schema of AC-4 admits only enumerations,
+  counts, days, instants and revisions, so it holds no private matter of the
+  register (AC-15), and it is shown only behind the console's session.
 
 ## 5. Interfaces and files
 
@@ -342,25 +408,59 @@ The implementation adds or changes these files:
 - `console/test/fixtures.ts` and `console/test/fixtures.test.ts` (AC-16),
   `console/test/screens.test.tsx` (AC-7 to AC-13, AC-15),
   `console/test/viewport.test.ts` (AC-7, AC-14) and
-  `console/test/tokens.test.ts` (only if the design adds a token).
+  `console/test/tokens.test.ts` (its count of the media conditions of the
+  app's stylesheet, when the stylesheet gains any; its token assertions only
+  if the design adds a token).
 - `hardware/tracking.md` and `tools/README.md` (AC-17).
+- `tools/recovery/catalog.yaml` (the new dataset and the added producer) and
+  `tools/recovery/stores.yaml` (the key and the dataset's classification), as
+  AC-18 gives them, and `tools/recovery/test/governance.test.ts`, which gains
+  the test of AC-18.
 - `tools/hardware-check/test/fixtures/` may gain fictional registers for
   AC-16.
 
-Sensitive paths: tools/hil/ and tools/scheduler/ are on the list, and every
-file above under them is named in backticks. No other file the
+Sensitive paths: tools/hil/, tools/scheduler/ and tools/recovery/ are on the
+list, and every file above under them is named in backticks. No other file the
 implementation changes is sensitive: agents/scheduler.yaml, the scheduler's
 configuration reader, the console's Vitest configuration, the root package
 files and .github/ stay as they are.
 
 The tests were searched for spec 051's criteria, for the console-state
-schema, for the snapshot builder and for the navigation. One assertion
-becomes false: `console/test/screens.test.tsx` holds that each navigation has
-6 links, and it becomes 7 (AC-7); the same file's table of screens gains
-Hardware, so its per-screen state tests cover the new screen. The tests of
-`tools/scheduler/test/console.test.ts` and
+schema, for the snapshot builder, for the navigation and for the keys of
+`statePaths`. *(agent's call)* The navigation is what the design beside this
+spec draws (AC-7; its flow.md, "Navigation"), and the tests follow the
+design: from 720 px the rail has seven links; below 720 px the tab bar has
+four links (Home, Questions, History, Actions) and the button More, whose
+sheet holds Agents, Parameters and Hardware. No navigation has seven links
+at every width, and the tab bar never has seven. The landed assertions that
+this makes false are in three files:
+
+- `console/test/screens.test.tsx`: the assertion that every navigation has 6
+  links becomes one for each navigation (7 in the rail, 4 in the tab bar,
+  with More a button and its sheet's three entries); the set of buttons that
+  the "no snapshot yet" test holds gains More; and any other assertion there
+  that takes a link to Agents or Parameters from every navigation follows
+  the design. The same file's table of screens gains Hardware, so its
+  per-screen state tests cover the new screen.
+- `console/test/viewport.test.ts`: its list of routes gains the Hardware
+  screen's, so the shell checks at each width run on it, and its checks of
+  the tab bar hold the design's bar.
+- `console/test/tokens.test.ts`: the count of media conditions of
+  `console/src/app/styles.css` (18 on `main`) becomes the count of the
+  stylesheet the implementation leaves.
+
+This list names what the searches found; an assertion of these three files
+that holds the six-entry navigation and is not named here changes in the same
+way, to what flow.md draws, and is no departure from this spec.
+
+The tests of `tools/scheduler/test/console.test.ts` and
 `tools/scheduler/test/schema.test.ts` only gain cases, since a snapshot
-without the new key stays valid.
+without the new key stays valid. A new key of `statePaths` makes two landed
+tests of `tools/recovery/test/governance.test.ts` fail ("agrees with the
+code" and "changes on main", with `store-undeclared`) until the two recovery
+files hold what AC-18 gives; with them the two tests pass unchanged, and the
+file gains the test of AC-18. No other test of tools/recovery/test/ counts
+the catalog's datasets or lists the keys in full, so none of them changes.
 
 Not changed: every design directory on main, the console's API and stack
 (console/api/ and console/infra/), the functions and readers of the summary,
@@ -457,11 +557,18 @@ the marks. Links open in a new tab with `rel="noreferrer"`.
   the fit test at the bound.
 - AC-7 to AC-13: screen tests render each fixture of AC-16 and assert the
   sentences, labels, marks and absences each criterion names; the navigation
-  test asserts seven links and the current one.
+  test asserts seven links in the rail, four links and the button More in
+  the tab bar, the three entries of More's sheet, and the current one.
 - AC-14: the viewport test at the three widths with the largest fixture.
 - AC-15: the canary tests in the three packages, and a screen test that the
   page has no form or input and that its links are the ones named.
 - AC-17: the review reads the two documents.
+- AC-18: the test of AC-18 in the governance test file, and that file's
+  landed tests "agrees with the code" and "changes on main", which pass
+  unchanged; the recovery package's conformance tests of the catalog on
+  `main` pass with the new dataset. The review reads the two recovery files
+  in the diff against AC-18 and checks that no other dataset, rule or
+  classification changed but the one producer AC-18 names.
 - The web-ui review reads the screen against the renders of section 6 at the
   three viewports, and checks from the changed-file list that no design
   directory on `main` and no file of the summary's contract changed.

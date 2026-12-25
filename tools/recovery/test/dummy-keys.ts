@@ -79,7 +79,9 @@ export class DummyRunner implements KeyedRunner {
     if (key === null) return { code: 1, stdout: "", stderr: `cred-exec: cannot read credential ${name}\n` };
     const file = join(commandDir, binding.command);
     if (!existsSync(file) || lstatSync(file).isDirectory()) throw new Error("dummy runner: command not in its directory");
-    const r = spawnSync(process.execPath, [file, ...args], { env: { [binding.env]: key }, encoding: "utf8", cwd: options.cwd, timeout: 60_000 });
+    // A command whose name ends `.ts` goes through Node; any other is started directly, as the file in the command directory.
+    const [exe, argv] = binding.command.endsWith(".ts") ? [process.execPath, [file, ...args]] as const : [file, args] as const;
+    const r = spawnSync(exe, argv, { env: { [binding.env]: key }, encoding: "utf8", cwd: options.cwd, timeout: 60_000 });
     return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
   }
 }
