@@ -16,6 +16,7 @@ sources:
       telegramOffset: scheduler-notification-state
       plainFilesReminder: scheduler-work-state
       hardwareReminders: scheduler-work-state
+      hardwareConsoleEvidence: scheduler-rig-observations
       telegramPending: scheduler-notification-state
       parameters: scheduler-parameters
       parametersHistory: scheduler-parameters

@@ -409,12 +409,15 @@ datasets:
     producers:
       - tools/scheduler/src/state/paths.ts
       - tools/hil/src/rig-context.ts
+      - tools/scheduler/src/hardware/console-evidence.ts
     match:
       - root: scheduler-state
         path: rig-observations.json
+      - root: scheduler-state
+        path: hardware/console-evidence.json
     treatment: exclude
     exclusion: disposable
-    reason: A short history of what the rig host observed; the next readings replace it.
+    reason: A short history of what the rig host observed, and the console's last hardware evidence (spec 446); the next readings replace both.
   - id: hil-last-good
     owner: hil
     source_of_truth: local
