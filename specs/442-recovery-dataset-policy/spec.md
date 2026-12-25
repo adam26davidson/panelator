@@ -3,9 +3,9 @@
 Status: written 2026-12-25 from the data-protection-and-recovery design for
 issue #1208 (its planned child `recovery-dataset-policy`). Marks
 [431-recovery-data-inventory](../431-recovery-data-inventory/spec.md) AC-6 and
-AC-8 (built) and
-[441-recovery-disk-headroom](../441-recovery-disk-headroom/spec.md) AC-3 (not
-yet built: its issue #1207 is open).
+AC-8 and
+[441-recovery-disk-headroom](../441-recovery-disk-headroom/spec.md) AC-3 (all
+built).
 Class: tooling. Domain: automation.
 Parent: docs/designs/data-protection-and-recovery.md
 Derives from: [data protection and recovery](../../docs/designs/data-protection-and-recovery.md)
@@ -448,8 +448,8 @@ The whole package is a sensitive path, so the implementation gets the security
 review. The searches for tests that pin what this spec changes found the three
 test files above and no other: the gap `policy-undecided` is tested with a
 fixture catalog, the inventory test that no run on the catalog of `main` is
-healthy still holds (two datasets keep no local root), no test names spec 441
-yet, and no test outside the package reads the catalog's values. The catalog's
+healthy still holds (two datasets keep no local root), the tests of spec 441 do not
+pin the text this spec marks, and no test outside the package reads the catalog's values. The catalog's
 loader, the scanner, the report, the sensitive-path list, the CI workflow, the
 workspace-config test, the lock file and the package's type-check
 configuration are not changed: the package gains no dependency and its source
