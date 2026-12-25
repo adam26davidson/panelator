@@ -26,6 +26,8 @@ export interface Config {
   bounds: { design_revisions: number; board_bricks?: number; /** Spec 276 AC-8: `rig_reruns` defaults to 3 when absent. */ rig_reruns?: number };
   /** Spec 070 AC-1: firmware handling; absent means it is off. */
   firmware?: FirmwareConfig;
+  /** Spec 426 AC-13: whether this host is the HIL rig host; absent means no rig observation is made. */
+  hardware?: { rig_host: boolean };
   /** check-run names the verify stage waits on; [] means every check run on the head SHA */
   required_checks: string[];
   /** Spec 220 AC-5: checks on main's head whose failure emits `ci_failure_main` and which no PR needs. */
@@ -102,6 +104,16 @@ function loadFirmware(raw: unknown): FirmwareConfig | undefined {
     return v;
   };
   return { paths: paths as string[], hil_check: name("hil_check", "hil"), hil_workflow: name("hil_workflow", "hil.yml"), release_tag_prefix: name("release_tag_prefix", "firmware-v") };
+}
+
+function loadHardware(raw: unknown): { rig_host: boolean } | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("config hardware must be an object");
+  const h = raw as Record<string, unknown>;
+  if (Object.keys(h).some((k) => k !== "rig_host")) throw new Error("config hardware unknown key");
+  const v = h.rig_host ?? false;
+  if (typeof v !== "boolean") throw new Error("config hardware rig_host must be a boolean");
+  return { rig_host: v };
 }
 
 export interface ConsoleConfig { url: string; credentials_path: string; github_client_id: string; push_min_s: number; long_poll_s: number }
@@ -228,6 +240,7 @@ export function loadConfig(path: string): Config {
     throw new Error("config bounds.rig_reruns must be a positive integer");
   }
   const firmware = loadFirmware(raw.firmware);
+  const hardware = loadHardware(raw.hardware);
   if ("bottleneck" in labels) throw new Error("config labels.bottleneck is removed: reflection_ranking replaces it");
   const rankingLabels = { priority: String(labels.priority ?? "priority"), stops_pipeline: String(labels.stops_pipeline ?? "stops-pipeline") };
   const reflectionRanking = loadRanking(raw, rankingLabels);
@@ -252,6 +265,7 @@ export function loadConfig(path: string): Config {
     notify_repeat_hours: num("notify_repeat_hours", 24),
     bounds: { design_revisions: designRevisions, board_bricks: boardBricks, rig_reruns: rigReruns },
     ...(firmware ? { firmware } : {}),
+    ...(hardware ? { hardware } : {}),
     required_checks: requiredChecks,
     watched_checks: watchedChecks as string[],
     state_dir: expandHome(String(raw.state_dir ?? "~/.local/state/panelator-scheduler")),

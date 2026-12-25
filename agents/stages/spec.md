@@ -41,6 +41,8 @@ Current spec (empty or `(none)` when there is none yet):
 
 {{profile_instructions}}
 
+{{rig_evidence}}
+
 Mode: {{mode}}
 The problem to resolve: {{spec_problem}}
 History of earlier attempts: {{history}}

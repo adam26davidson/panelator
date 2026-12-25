@@ -25,6 +25,8 @@ Spec:
 
 {{profile_instructions}}
 
+{{rig_evidence}}
+
 History of earlier attempts: {{history}}
 Earlier attempts at this issue failed for the reasons recorded there; plan so the same
 failure does not happen again.

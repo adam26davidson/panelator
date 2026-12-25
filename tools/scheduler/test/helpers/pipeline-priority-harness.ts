@@ -1,6 +1,7 @@
 // Spec 370 AC-8: shared fixture pieces for the priority integration suite. The recorder wraps the production
 // coordinator and forwards every call to it; it supplies no admission decision, transition or acknowledgement of its
 // own. It only notes, in order, the label of each successful-child-spawn acknowledgement the runner delivers.
+import { fakeRigReader } from "./rig.ts";
 import { join } from "node:path";
 import type { DriverDeps } from "../../src/chain/driver.ts";
 import { agentsDir } from "../../src/config.ts";
@@ -55,6 +56,7 @@ export function schedulerDepsOver(dd: DriverDeps, pair: { repo: string; root: st
     botLogin: "panelator-pipeline[bot]", serviceLog: new ServiceLog(paths.serviceLog), inhibitor: new SleepInhibitor({ enabled: false }),
     scanChildren: async () => {}, probeHost: async () => null, probeHarness: async () => null,
     fastForward: async () => ({ moved: false, changedPaths: [] }), sleep: async () => {}, monotonic: () => 0, requestRestart: () => {},
+    rigEvidence: fakeRigReader(),
     fetchOrigin: async () => { git(pair.repo, "fetch", "-q", "origin"); },
   } as SchedulerDeps;
 }

@@ -201,6 +201,7 @@ pub async fn start_all(
         Arc::new(RelayStore(store.clone(), assets.clone())),
         RelayConfig {
             close_grace: Duration::from_millis(300),
+            close_wait: Duration::from_millis(100),
             ..cfg
         },
     );

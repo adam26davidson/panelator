@@ -88,6 +88,9 @@ a released key reconnecting later still gets `factory_reset` from the store's he
 - Liveness: a ping every 10 seconds; a connection with no frame for 30 seconds is closed. A newer
   connection under the same key closes the earlier one with 4001 once its `auth` verifies.
   `Relay::shutdown()` closes every connection with 1001.
+- The service completes the closing handshake whichever side closes: it answers a board's close,
+  and after its own close frame it reads for the board's for at most `RelayConfig::close_wait`
+  (1 second by default). The connection keeps its `--max-boards` slot until that exchange or wait ends.
 - No log line holds a config's content.
 
 ### The board's reports (spec 348)

@@ -78,3 +78,20 @@ export function build(base: string, spec: Spec): void {
   }
 }
 export const isRoot = (): boolean => process.getuid?.() === 0;
+
+import { readFileSync as readFileSyncP } from "node:fs";
+import { parse as parseYaml } from "yaml";
+import { loadPolicy, policyPath, type Policy } from "../src/policy.ts";
+
+export const policyText = (): string => readFileSyncP(policyPath(), "utf8");
+export function mainPolicy(): Policy {
+  const r = loadPolicy(policyText());
+  if (!r.ok) throw new Error("policy on main invalid");
+  return r.policy;
+}
+/** The policy on main as a plain object, changed by `fn`, as YAML text. */
+export function mutatedPolicy(fn: (p: any) => void): string {
+  const p = parseYaml(policyText());
+  fn(p);
+  return stringify(p);
+}
