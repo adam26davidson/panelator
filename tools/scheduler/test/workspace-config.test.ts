@@ -316,7 +316,7 @@ describe("a documentation-only diff runs the documentation checks (spec 167)", (
   const PREFIX = "vitest run --project tests ";
 
   it("keeps pnpm test running the whole suite", () => {
-    expect(scripts.test).toBe("vitest run");
+    expect(scripts.test).toBe("node tools/test-affected/src/full-suite.ts");
   });
 
   it("runs exactly the design-tree, spec and stages checks as test:docs", () => {
