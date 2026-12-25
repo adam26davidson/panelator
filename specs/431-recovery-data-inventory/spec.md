@@ -138,7 +138,7 @@ key at fault, and it refuses:
 
 The catalog on `main` validates with no problem, and a test holds that.
 
-AC-5. **The scheduler's state paths are mapped from its code.** Given the
+AC-5. Amended by [448-recovery-store-governance](../448-recovery-store-governance/spec.md) AC-4: a key that `statePaths` gains later fails the store register's check until its owner declares it. **The scheduler's state paths are mapped from its code.** Given the
 function `statePaths` of tools/scheduler/src/state/paths.ts, which the test
 imports and this spec does not change, when the test resolves each of the keys
 that function returns at the time this spec is built (the test holds that list
@@ -243,7 +243,7 @@ standard output and the one line `inventory: <code>` on standard error:
 No line it writes in any case echoes an argument's value, and an unexpected
 failure prints `inventory: internal` and exits 2.
 
-AC-8. Amended by [442-recovery-dataset-policy](../442-recovery-dataset-policy/spec.md) AC-5: the plan command's file also imports `readFileSync`, for the policy, catalog and inventory files it is given. Amended by [441-recovery-disk-headroom](../441-recovery-disk-headroom/spec.md) AC-3: the headroom command, and no other file of the package, also imports `readFileSync` for its input reports and reads a volume's free space through the scheduler's `statfsFreeSpace`. **Metadata only.** Given a named root, when the command scans it, then
+AC-8. Amended by [447-recovery-secret-custody](../447-recovery-secret-custody/spec.md) AC-4: the custody command's file also imports `readFileSync`, for the register and catalog files it is given. Amended by [442-recovery-dataset-policy](../442-recovery-dataset-policy/spec.md) AC-5: the plan command's file also imports `readFileSync`, for the policy, catalog and inventory files it is given. Amended by [441-recovery-disk-headroom](../441-recovery-disk-headroom/spec.md) AC-3: the headroom command, and no other file of the package, also imports `readFileSync` for its input reports and reads a volume's free space through the scheduler's `statfsFreeSpace`. **Metadata only.** Given a named root, when the command scans it, then
 the only file-system calls it makes on the root and beneath it are `lstat` on
 an entry and `opendir`/read/close on a directory. It never opens a file, reads
 a link's target, follows a link, calls `stat`, `realpath` or `access`, writes,

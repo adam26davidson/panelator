@@ -58,4 +58,14 @@ describe("spec 431 AC-17: nothing calls the inventory", () => {
     expect(entry).toContain("tools/recovery/policy.yaml");
     expect(entry.indexOf(cmd)).toBeLessThan(entry.indexOf("CI's `node-e2e` job runs"));
   });
+  it("has the custody command in the README entry, before the sentence on CI's typecheck (spec 447 AC-12)", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    const cmd = "node tools/recovery/src/custody.ts [--custody <file>] [--catalog <file>] [--emit summary|checklist]";
+    expect(entry).toContain(cmd);
+    expect(entry).toContain("records no arrangement");
+    expect(entry).toContain("holds no key");
+    expect(entry.indexOf(cmd)).toBeLessThan(entry.indexOf("CI's `node-e2e` job runs"));
+  });
 });

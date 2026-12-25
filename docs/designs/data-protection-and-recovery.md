@@ -158,15 +158,11 @@ alert while the laptop or network is down. No new cloud service is implied.
 - `specs/431-recovery-data-inventory/spec.md` (issue #1206; sections 2–3: a versioned catalog that maps each dataset to the paths its producer writes, taken from the repository's code, with owner, privacy class and protect-or-exclude treatment; a read-only command that walks explicitly named roots by directory listing and file metadata alone, never following a link or crossing a mount, within depth and entry limits; a report of coverage states, sizes, unique work and gaps that holds no file name, path or content; the tooling under `tools/recovery/`, added to the sensitive paths; no live scan)
 - `specs/441-recovery-disk-headroom/spec.md` (issue #1207; sections 2 and 4: a read-only command that, for named source and staging directories and an inventory report of spec 431, reads each volume's free bytes and inodes with the scheduler's own reading against the scheduler's own floors, estimates source size, growth and the bounded peak workspace of one capture run, and answers proceed or defer with reason codes and the next check; shared volumes, missing readings and sudden pressure defer; it deletes, writes and creates nothing, adds no sweeper and changes no threshold; no live check)
 - `specs/442-recovery-dataset-policy/spec.md` (issue #1208; sections 2–4: a policy file of recovery targets by priority, modelled recovery points, the privacy classes that may be captured and a contract for each snapshot method; a check of the catalog against it, with the two undecided catalog entries decided; a command that reads the policy, the catalog and one inventory report, touches no root, denies by default what is unclassified, nonconforming, stale or evidenced under two roots, and prints a private capture plan or a redacted summary of a closed vocabulary; no store changes format; no capture and no live report)
-- planned: recovery-secret-custody
-  title: Plan independent recovery of backup keys, accounts and non-reissuable secrets
-  brief: Sections 2, 3 and 5. Classify recovery vs reissue, define the operator checklist and a test-only credential interface compatible with existing wrappers. Exercise dummy-key recovery without laptop or AWS access, loss, rotation and log redaction. No live keys, credential requests, account changes or new secret store.
-  after: specs/442-recovery-dataset-policy/spec.md
-  class: class:tooling
+- `specs/447-recovery-secret-custody/spec.md` (issue #1209; sections 2, 3 and 5: a custody register that classifies each class of secret as recovered or reissued, joined to the catalog's secret datasets and checked against them, with each class's procedures as steps; a command that prints a redacted summary of the register or the operator checklist rendered from it; a key interface shaped as the scheduler's credential wrappers, which holds no key, with a test-only implementation carrying dummy keys; exercises of recovery with the laptop gone and no AWS access, a lost key, a staged rotation and redaction; no live key, credential request, account change or secret store)
 - planned: recovery-local-engine
   title: Build an inactive encrypted incremental backup engine and consistent local snapshots
   brief: Sections 2–5. Validate Restic locally with synthetic files, SQLite under writes and hardware evidence fixtures. Provide a bounded capture and repository interface, private manifests, dry-run retention and disabled scheduling examples. Test deduplication, encrypted restore, overlap, interruption, storage pressure and missed runs. No live datasets, remote writes, timer activation or pruning.
-  after: specs/441-recovery-disk-headroom/spec.md, recovery-secret-custody
+  after: specs/441-recovery-disk-headroom/spec.md, specs/447-recovery-secret-custody/spec.md
   class: class:tooling
 - planned: recovery-s3-plan
   title: Design and cost private S3 storage with independently recoverable history
@@ -198,13 +194,9 @@ alert while the laptop or network is down. No new cloud service is implied.
   brief: Sections 4–5. Use the existing authenticated console, design and visual review stages and bounded snapshot. Show gaps, evidence age, estimated vs measured values, last successful backup vs restore, budget assumptions and required action. Test disabled, synthetic, stale, offline and mixed-coverage fixtures. No keys, paths, payment or restore controls, deployment or new AWS resources.
   after: recovery-health-alerts, recovery-s3-plan
   class: class:tooling
-- planned: recovery-store-governance
-  title: Require classification and recovery instructions for new persistent data stores
-  brief: Sections 2–3. Integrate the catalog into repository review and checks. Require owners of new persistent stores to document sensitivity, retention, snapshot consistency, validation, recovery or a justified rebuild/exclusion. Test declared, missing and changed classifications and reviewer guidance for stores static checks cannot detect. Never auto-enrol a new path or weaken existing gates.
-  after: specs/442-recovery-dataset-policy/spec.md
-  class: class:tooling
+- `specs/448-recovery-store-governance/spec.md` (issue #1217; sections 2–3: a store register that assigns every state path the scheduler's code declares to a catalog dataset by name and repeats each dataset's privacy, treatment and exclusion; a check in the test suite that fails on a store the register lacks, also under a broader rule that covers its path, and on a classification that no longer matches the catalog; the two state paths added since spec 431 classified; a rule in `AGENTS.md` for owners and reviewers, with the stores no static check can see, and a spec review criterion that a spec adding a store names both files and its classification; no path enrolled by inference, no gate changed, no live read)
 - planned: recovery-host-runbook
   title: Rehearse replacement-laptop recovery and prepare a separate activation decision
   brief: Sections 1–5. Provide an offline-available operator runbook, prerequisite list, restore order, pause and reconciliation gates, rollback and measured synthetic exercise. Show how to recover without GitHub, identify missing independent keys and distinguish unprotected data. Summarize unresolved region, real inventory, storage cost and access approvals. No live restore, credentials, cloud changes or activation.
-  after: recovery-console, recovery-store-governance
+  after: recovery-console, specs/448-recovery-store-governance/spec.md
   class: class:tooling
