@@ -118,7 +118,7 @@ reference host, the crate `panelator-test-host` in `sdk/rust/test-host/`.
 
 **The table**
 
-- AC-3. **The values both hosts are tested on.** Each row is one asset
+- AC-3. Amended by [459-asset-field-above-u64-names-the-asset](../459-asset-field-above-u64-names-the-asset/spec.md) AC-1: the table gains rows 16 to 19, a `width`, `height` or `frames` of 2^64 or more. **The values both hosts are tested on.** Each row is one asset
   (`width`, `height`, `frames`) in a scene that is otherwise valid: `abi`
   `"0.1"`, a panel of 8 by 8, `ticks` `[0]`, no placements, and one asset
   named `a` whose `file` is `spike-image.rgb` (the suite's committed asset,
@@ -148,7 +148,7 @@ reference host, the crate `panelator-test-host` in `sdk/rust/test-host/`.
 
 **The reference host**
 
-- AC-4. **The host refuses an asset outside the bounds.** Given a scene's
+- AC-4. Amended by [459-asset-field-above-u64-names-the-asset](../459-asset-field-above-u64-names-the-asset/spec.md) AC-2: a field of 2^64 or more gets the error of any other value over the same bound, and every failure of the parser inside an asset names `assets[i]`. **The host refuses an asset outside the bounds.** Given a scene's
   text, when `Scene::from_json` reads it, then for each asset, in the
   scene's order and before that asset's file is opened, it checks the
   bounds in AC-1's order, and fails with an error that names `assets[i]`
@@ -159,7 +159,7 @@ reference host, the crate `panelator-test-host` in `sdk/rust/test-host/`.
   release build. For an asset inside the bounds the host goes on as today:
   it reads the file and fails, naming the file and both lengths, when the
   file's length is not the asset's.
-- AC-5. **The host's tests.** Given the host's scene tests, with the
+- AC-5. Amended by [459-asset-field-above-u64-names-the-asset](../459-asset-field-above-u64-names-the-asset/spec.md) AC-3: the host is tested on rows 16 to 19 too. **The host's tests.** Given the host's scene tests, with the
   suite's `assets/` directory as the assets directory, then for AC-3's
   table:
   - rows 1 to 9: `Scene::from_json` returns an error containing
@@ -204,7 +204,7 @@ reference host, the crate `panelator-test-host` in `sdk/rust/test-host/`.
   - `web/simulator/README.md` names an asset outside the document's bounds
     among what `readScene` and `createScene` refuse, where it names a panel
     and a placement today.
-- AC-7. **The engine's tests.** Given the engine's unit tests, then for
+- AC-7. Amended by [459-asset-field-above-u64-names-the-asset](../459-asset-field-above-u64-names-the-asset/spec.md) AC-5: the engine is tested on rows 16 to 19 too. **The engine's tests.** Given the engine's unit tests, then for
   AC-3's table:
   - `readScene`: rows 1 to 9 throw a `SimulatorError` whose message
     contains `assets[0]` (rows 8 and 9 are written in the scene's JSON text
