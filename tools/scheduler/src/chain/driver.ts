@@ -8,6 +8,7 @@ import { adapterFor as defaultAdapterFor } from "../adapters/index.ts";
 import type { Adapter } from "../adapters/types.ts";
 import type { Config } from "../config.ts";
 import { ROOT, TOP_DESIGNS } from "../gates/design-tree.ts";
+import { splitLinks } from "../children/rank.ts";
 import { designScopeGate, isSensitive, scopeGate, specPresentGate, specScopeGate, uiDesignGate, type ScopeResult } from "../gates/index.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
@@ -200,6 +201,23 @@ function gitShow(repoDir: string, ref: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Spec 454 AC-5: the sub-designs a file bullet of any design on `origin/main` records with `issue`, sorted. */
+function splitIntoOnMain(repoDir: string, issue: number): string[] {
+  const designs = new Map<string, string>();
+  let listed = "";
+  try {
+    listed = execFileSync("git", ["ls-tree", "-r", "--name-only", "origin/main", "--", "docs/designs/"], { cwd: repoDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    // no origin/main: no design records the issue
+  }
+  const paths = [...TOP_DESIGNS, ...listed.split("\n").filter((p) => /^docs\/designs\/[^/]+\.md$/.test(p))];
+  for (const path of paths) {
+    const text = gitShow(repoDir, `origin/main:${path}`);
+    if (text !== null) designs.set(path, text);
+  }
+  return [...(splitLinks(designs).get(issue) ?? [])].sort();
 }
 
 function specOnMain(repoDir: string, path: string | null): string {
@@ -2849,7 +2867,7 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
     const diffFiles = claim.state.track === "spec" ? await diffFilesAgainstBase(claim.worktree).catch(() => [] as string[]) : [];
     const specGate = await specGateOnMain(deps, claim, diffFiles);
     if (!specGate.ok && specGate.gate === "spec-present" && specGate.specDirReadme && specGate.designTouched) {
-      await appendMerge(deps.paths, { issue: claim.issue, pr: pr.number, cls: "debt", work: "system", at: deps.now().toISOString() });
+      await appendMerge(deps.paths, { issue: claim.issue, pr: pr.number, cls: "debt", work: "system", split_into: splitIntoOnMain(deps.repoDir, claim.issue), at: deps.now().toISOString() });
     } else {
       // Spec 253 AC-4: every other spec or design merge is one `merge` event in the store, marked by its track, and no merges.jsonl line.
       const { cls, work } = await mergeClass(deps, claim);

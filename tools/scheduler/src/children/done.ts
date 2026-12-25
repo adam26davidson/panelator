@@ -1,6 +1,7 @@
 import { TOP_DESIGNS } from "../gates/design-tree.ts";
 import { parseChildEntries, type ChildEntry } from "../spec/parse.ts";
 import type { IssueData } from "../types.ts";
+import { splitLinks } from "./rank.ts";
 import { isDone, resolveChildIssue } from "./markers.ts";
 
 /** A judgement of done: `unknown` lists the spec file children met on the way with no `issue #<n>` (counted done). */
@@ -31,15 +32,7 @@ const merge = (parts: Judgement[]): Judgement => ({
  */
 export function childJudge(designs: Map<string, string>, issues: IssueData[], botLogin: string): ChildJudge {
   // Issue number -> the sub-designs whose file bullet (anywhere in `designs`) records it: the sub-design of a split.
-  const byIssue = new Map<number, string[]>();
-  for (const text of designs.values()) {
-    for (const e of parseChildEntries(text) ?? []) {
-      if (e.kind !== "file" || e.issue === undefined || !SUB_DESIGN.test(e.path ?? "")) continue;
-      const list = byIssue.get(e.issue) ?? [];
-      if (!list.includes(e.path!)) list.push(e.path!);
-      byIssue.set(e.issue, list);
-    }
-  }
+  const byIssue = splitLinks(designs);
 
   const memo = new Map<string, Judgement>();
   const judging = new Set<string>();

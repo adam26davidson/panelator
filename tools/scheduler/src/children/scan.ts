@@ -12,6 +12,7 @@ import { readJsonLines } from "../state/jsonl.ts";
 import { liftFilerBlocks, supersessions } from "../filer/blocked.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
 import { childJudge } from "./done.ts";
+import { rankChildren } from "./rank.ts";
 import { blockedMarker, childMarker, isChildIssue, resolveChildIssue, unblockedMarker } from "./markers.ts";
 
 const BLOCKED = "blocked";
@@ -37,6 +38,10 @@ export interface ChildrenDeps {
   log: (rec: Record<string, unknown>) => void;
   /** Every design file on main, by repo-relative path (`loadDesignTree`). */
   designs: Map<string, string>;
+  /** Spec 454 AC-4: the ranking labels of the reflections; absent, the ranking step does nothing. */
+  ranking?: { agent: string; label: string; maxOpen: number }[];
+  /** Spec 454 AC-3: `<issue>:<label>` keys whose label was removed, kept by the caller across scans. */
+  rankRemoved?: Set<string>;
 }
 
 export interface ChildrenResult {
@@ -230,5 +235,7 @@ export async function fileDesignChildren(d: ChildrenDeps): Promise<ChildrenResul
     result.unblocked.push(...lifted.unblocked);
     result.errors.push(...lifted.errors);
   }
+  // Spec 454 AC-1 to AC-3: the children of a split ranked issue hold its place.
+  await rankChildren(d, issues, filedNow, result);
   return result;
 }

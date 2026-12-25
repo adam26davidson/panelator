@@ -404,7 +404,9 @@ the App removed, and the plan's item lines say `ranked ahead` or why not (specs 
 an item still waits, the label passes from an issue that this plan does not name, that is not `in-progress`, that the App
 labelled (not the maintainer) and for which the later of that labelling and the agent's latest plan that named it is at
 least `hold_days` (default 7) old; the plan then says `Places passed on`. The shortlist ranks an issue carrying any of
-these labels inside its kind of work, after the work share and before oldest first (`issue.eligible` records `ranked_by`).
+these labels inside its kind of work, after the work share and before oldest first (`issue.eligible` records `ranked_by`). The children of a split ranked issue hold its place one at a time: the children scan
+passes the label of a closed ranked issue that was split into a sub-design to that sub-design's first open, unblocked
+child, within `max_open`, and never back onto a child it was removed from (spec 454).
 
 ## HIL spike measurement (spec 191)
 
