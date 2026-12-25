@@ -158,21 +158,26 @@ under 200 lines, so that the kept part of the log holds its start.
      white space, cut to 160, after two spaces. (Vitest writes one failed
      line for each failed test, or several in a row for tests that failed
      with the same error, and the error's first line below them.)
-  3. **Standard error.** A heading and, below it, the last 40 lines of
+  3. **Standard error.** A heading and, below it, the last 25 lines of
      standard error, each cut to 160 with its leading white space kept. The
-     heading is `--- stderr, last 40 of <n> lines ---`; for a stream of at
-     most 40 lines, which is then shown whole, `--- stderr, <n> lines ---`;
+     heading is `--- stderr, last 25 of <n> lines ---`; for a stream of at
+     most 25 lines, which is then shown whole, `--- stderr, <n> lines ---`;
      for a stream with no line, `--- stderr, empty ---` and nothing below
      it.
   4. **Standard output.** The same with `stdout` in the heading and the
-     last 30 lines.
+     last 15 lines.
 
-  So the message has at most 94 lines (1, 21, 41 and 31), and parts 1 and 2
+  So the message has at most 64 lines (1, 21, 26 and 16), and parts 1 and 2
   have at most 22 lines and about 3300 characters. The numbers are chosen
-  so that parts 1 and 2 fit, after the outer run's own `FAIL` line, in what
-  `checkFailureEntry` keeps, and so that the whole message with the lines
-  the outer run writes after it stays inside the 200 lines `cleanJobLog`
-  keeps. Standard error comes before standard output because Vitest writes
+  so that parts 1 and 2 fit, after the outer run's own `FAIL` or `×` line,
+  in what `checkFailureEntry` keeps, and so that the message twice, which
+  is how a failed run's log holds it (Vitest's default reporter writes a
+  failed test's error message under its `×` line when the file ends, and
+  again in its `Failed Tests` block), with the lines the outer run writes
+  around the two copies (about 20 after the second) stays inside the 200
+  lines `cleanJobLog` keeps (2 × 64 + about 20 is under 150), so that the
+  window begins before the first copy and the first marker in it is not
+  inside a copy. Standard error comes before standard output because Vitest writes
   a failed test's error, diff and code frame there, and because `pnpm`
   writes there why a script failed; for `typecheck` the compiler's errors
   are on standard output and follow it.
@@ -197,9 +202,9 @@ under 200 lines, so that the kept part of the log holds its start.
      line is `pnpm -F @panelator/console test: exit status 1`; the second
      is `--- failed: 3 ---`; lines 3 to 8 are the three failed lines, each
      followed by its error line after two spaces, in order; line 9 is
-     `--- stderr, last 40 of <n> lines ---` with the fixture's count of
+     `--- stderr, last 25 of <n> lines ---` with the fixture's count of
      non-empty lines; the message holds no escape character; and it has at
-     most 94 lines.
+     most 64 lines.
   2. **More than ten.** With twelve such failed tests the heading is
      `--- failed: first 10 of 12 ---`, the 20 lines below it are the first
      ten pairs, and the next line is the heading of standard error.
@@ -213,11 +218,11 @@ under 200 lines, so that the kept part of the log holds its start.
      `--- stderr, 2 lines ---`, followed by the two lines, then
      `--- stdout, 3 lines ---` and the three lines.
   5. **The tails and the cuts.** With 100 numbered lines in each stream,
-     one of them 300 characters long and among the last 30, the heading of
-     standard error is `--- stderr, last 40 of 100 lines ---` and its part
-     holds lines 61 to 100 and not line 60; the heading of standard output
-     is `--- stdout, last 30 of 100 lines ---` and its part holds lines 71
-     to 100 and not line 70; the long line appears with 160 characters; an
+     one of them 300 characters long and among the last 15, the heading of
+     standard error is `--- stderr, last 25 of 100 lines ---` and its part
+     holds lines 76 to 100 and not line 75; the heading of standard output
+     is `--- stdout, last 15 of 100 lines ---` and its part holds lines 86
+     to 100 and not line 85; the long line appears with 160 characters; an
      empty stream gives `--- stdout, empty ---` with the next line, if any,
      not belonging to it.
   6. **The endings.** `code` 3 gives a first line that ends
@@ -237,9 +242,12 @@ under 200 lines, so that the kept part of the log holds its start.
   after each error line and a standard output of 300 lines. It builds a
   job log the way a failed run of the suite writes one: 300 lines that
   match no failure marker; the line
+  ` × tools/scheduler/test/console-package.test.ts > the console package (spec 051) > passes its test script`;
+  a line that is `   → ` and the message (the reporter's copy under the
+  `×` line); two lines that match no failure marker; the line
   ` FAIL  tools/scheduler/test/console-package.test.ts > the console package (spec 051) > passes its test script`;
-  a line that is `AssertionError: `, the message and `: expected 1 to be 0`;
-  twelve further lines that match no failure marker; and
+  a line that is `AssertionError: `, the message and `: expected 1 to be 0`
+  (the second copy); twelve further lines that match no failure marker; and
   `##[error]Process completed with exit code 1.`. It passes that log
   through `cleanJobLog` with 200 lines, puts a check's name and a newline
   before the result and passes it to `checkFailureEntry`. It asserts that
@@ -326,7 +334,7 @@ needs no change.
   change works.
 - **The review, by reading the head and the diff.** AC-1: the three tests,
   the command, the environment filter and the three limits are as on
-  `main`. AC-2: the function's parts, their order, the numbers 10, 40, 30,
+  `main`. AC-2: the function's parts, their order, the numbers 10, 25, 15,
   160 and 200, and the headings, read against the criterion. AC-3: the
   function starts no process and reads no file, and the bridge's failing
   assertion uses it. AC-4: the test imports the scheduler's two functions
