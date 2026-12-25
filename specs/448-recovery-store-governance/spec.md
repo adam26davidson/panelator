@@ -239,13 +239,16 @@ is the file's last `## ` heading, and the phrases marked in section 6.
 > This section applies to every session. A reviewer cites it as
 > `rule:AGENTS.md persistent data stores`.
 >
-> A persistent data store is anything the repository's delivery system, or a
+> A persistent data store is anything the delivery system's code, or a
 > procedure it documents, writes outside a worktree and expects to find again:
-> a file or directory under the delivery host's scheduler state directory,
-> under a cache or configuration directory or in a private register, a dataset
-> in the delivery AWS account, or a new kind of record in one of these. The
-> hosted product's data (its databases, accounts and backups, #924), storage on
-> a device (firmware NVS) and storage in a browser are outside this section.
+> a file or directory on the delivery host under the scheduler's state
+> directory, under a cache or configuration directory or in a private
+> register, a dataset in the delivery AWS account, or a new kind of record in
+> one of these. This section covers the delivery system's data only. The
+> hosted product's data (its databases, accounts and backups, #924), storage
+> on a device (firmware NVS) and storage in a browser are outside it: a change
+> that adds one of those is no store under this section and takes no entry in
+> the recovery catalog.
 >
 > - The change that adds a store, moves it or changes what it holds classifies
 >   it in the same pull request. Its entry or rule in
@@ -263,11 +266,11 @@ is the file's last `## ` heading, and the phrases marked in section 6.
 >   classification of every catalog dataset (spec 448). It cannot see a store
 >   written any other way: a path built in place under the state directory, a
 >   file under the HIL cache or a configuration directory, a new directory
->   under the home directory, a bucket, table or parameter in the delivery AWS account, an export
->   the maintainer keeps. A reviewer who reads such a write in a diff with no
->   catalog change raises a finding, and so does a reviewer who reads a
->   classification changed in the catalog or the register that the pull
->   request's spec does not ask for.
+>   under the delivery host's home directory, a bucket, table or parameter in
+>   the delivery AWS account, an export the maintainer keeps. A reviewer who
+>   reads such a write in a diff with no catalog change raises a finding, and
+>   so does a reviewer who reads a classification changed in the catalog or
+>   the register that the pull request's spec does not ask for.
 
 AC-9. **The spec review's criterion.** Given
 `agents/profiles/spec/review-criteria.md`, when the implementation lands, then
@@ -278,8 +281,9 @@ unchanged. A test holds that a line starting `15. ` follows the one starting
 > 15. A spec whose acceptance criteria have the implementation add a persistent
 >     data store, move one or change its classification (`AGENTS.md`, section
 >     "Persistent data stores": the delivery system's data only, never the
->     hosted product's, a device's or a browser's) names `tools/recovery/catalog.yaml` and
->     `tools/recovery/stores.yaml` in its interfaces and files section and
+>     hosted product's, a device's or a browser's) names
+>     `tools/recovery/catalog.yaml` and `tools/recovery/stores.yaml` in its
+>     interfaces and files section and
 >     gives, in an acceptance criterion, the dataset each store belongs to and,
 >     for a new or reclassified dataset, its privacy class and either its
 >     snapshot method, validation and restore procedure or its exclusion and
@@ -403,7 +407,10 @@ already covers its source and test directories.
   both files in its interfaces and files section" and "raises a finding"; for
   AC-9, the numbering and, in criterion 15 with white space collapsed, the
   phrases "`tools/recovery/catalog.yaml` and `tools/recovery/stores.yaml`",
-  "left to a broader rule" and "is a finding under this criterion".
+  "left to a broader rule" and "is a finding under this criterion"; and for
+  the bound of both texts, in the section of AGENTS.md "the delivery system's
+  data only" and "are outside it", and in criterion 15 "the delivery system's
+  data only".
 - The existing tests named in section 4 pass unchanged on the tree the
   implementation leaves, which holds AC-10's claim that the earlier specs'
   checks are as they were.
