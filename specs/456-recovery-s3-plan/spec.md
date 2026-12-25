@@ -1,7 +1,7 @@
 # 456. An inactive plan for private S3 storage of the recovery repository: definitions, least-privilege roles, version recovery, Object Lock options, an offline cost model and a preflight checklist
 
 Status: written 2026-12-25 from the data-protection-and-recovery design for
-issue #1211 (its planned child `recovery-s3-plan`). Marks spec 431 AC-8 (the importers of `readFileSync`).
+issue #1211 (its planned child `recovery-s3-plan`). Marks [431-recovery-data-inventory](../431-recovery-data-inventory/spec.md) AC-8 (the importers of `readFileSync`).
 Class: tooling. Domain: automation.
 Parent: docs/designs/data-protection-and-recovery.md
 Derives from: [data protection and recovery](../../docs/designs/data-protection-and-recovery.md)
@@ -582,7 +582,7 @@ dependency), the scheduler's sources (among them its AWS code and the console's
 stack), agents/, every workflow under .github/, the root package.json and the
 list of sensitive paths.
 
-Tests that pin what this spec changes: this spec amends spec 431 AC-8, which gains one more importer of `readFileSync` and is marked in this PR. The
+Tests that pin what this spec changes: this spec amends [431-recovery-data-inventory](../431-recovery-data-inventory/spec.md) AC-8, which gains one more importer of `readFileSync` and is marked in this PR. The
 searches for the names of the three changed test files' subjects find
 `tools/recovery/test/engine-files.test.ts`,
 `tools/recovery/test/absence.test.ts` and `tools/recovery/test/scan.test.ts`, which take every source file not in
