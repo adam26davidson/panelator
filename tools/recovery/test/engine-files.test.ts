@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { processAlive } from "../src/capture-fs.ts";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
-const BEFORE = ["catalog.ts", "custody-register.ts", "custody.ts", "governance.ts", "headroom-assess.ts", "headroom.ts", "inventory.ts", "key-binding.ts", "plan-build.ts", "plan.ts", "policy.ts", "report.ts", "roots.ts", "s3-mirror.ts", "s3-versions.ts", "scan.ts"];
+const BEFORE = ["catalog.ts", "custody-register.ts", "custody.ts", "governance.ts", "headroom-assess.ts", "headroom.ts", "inventory.ts", "key-binding.ts", "plan-build.ts", "plan.ts", "policy.ts", "report.ts", "roots.ts", "s3-mirror.ts", "s3-options.ts", "s3-versions.ts", "scan.ts"];
 /** The source files this spec added. */
 export const ENGINE = readdirSync(src).filter((f) => !BEFORE.includes(f));
 
