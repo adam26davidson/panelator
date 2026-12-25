@@ -329,7 +329,7 @@ export function renderReport(r: SuiteRecord): string {
 function realDeps(): Deps {
   const run = (cmd: string, args: string[], cwd: string): Promise<ExecResult> =>
     new Promise((res) => {
-      const p = spawn(cmd, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+      const p = spawn(cmd, args, { cwd, shell: cmd === "pnpm", stdio: ["ignore", "pipe", "pipe"] });
       let out = "";
       p.stdout.on("data", (d) => (out += d));
       p.stderr.on("data", (d) => (out += d));
@@ -346,7 +346,7 @@ function realDeps(): Deps {
       const fd = openSync(spec.log, "w");
       const env = { ...spec.env };
       for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k];
-      const p = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: env as NodeJS.ProcessEnv, detached: true, stdio: ["ignore", fd, fd] });
+      const p = spawn(spec.cmd, spec.args, { cwd: spec.cwd, env: env as NodeJS.ProcessEnv, shell: spec.cmd === "pnpm", detached: true, stdio: ["ignore", fd, fd] });
       closeSync(fd);
       const exited = new Promise<{ code: number | null; signal: string | null }>((res) => {
         p.on("error", () => res({ code: 127, signal: null }));
