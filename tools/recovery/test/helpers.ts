@@ -95,3 +95,27 @@ export function mutatedPolicy(fn: (p: any) => void): string {
   fn(p);
   return stringify(p);
 }
+
+import { loadStores, type Register } from "../src/governance.ts";
+
+export const storesPath = (): string => catalogPath().replace(/catalog\.yaml$/, "stores.yaml");
+export const storesText = (): string => readFileSyncP(storesPath(), "utf8");
+export function mainStores(): Register {
+  const r = loadStores(storesText());
+  if (!r.ok) throw new Error(`register on main invalid: ${r.problems.join("; ")}`);
+  return r.register;
+}
+/** The register on main as a plain object, changed by `fn`. */
+export function mutatedStores(fn: (r: any) => void): Register {
+  const r = JSON.parse(JSON.stringify(mainStores()));
+  fn(r);
+  return r;
+}
+/** A fixture register: one source, with classification lines derived from the fixture catalog's datasets. */
+export function fixtureRegister(catalog: Catalog, stores: Record<string, string>, o: { source?: string; root?: string; declared_in?: string } = {}): Register {
+  return {
+    version: 1,
+    sources: { [o.source ?? "src"]: { root: o.root ?? "alpha", declared_in: o.declared_in ?? "tools/recovery/catalog.yaml", stores } },
+    classifications: Object.fromEntries(catalog.datasets.map((d) => [d.id, { privacy: d.privacy, treatment: d.treatment, ...(d.exclusion ? { exclusion: d.exclusion } : {}) }])),
+  };
+}
