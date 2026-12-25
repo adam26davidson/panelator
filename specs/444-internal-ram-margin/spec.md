@@ -8,7 +8,10 @@ AC-6 here) and AC-11 (by AC-7 here), both for the suite's last place. Spec
 309 is built (issue #1222 is closed), so the marks are plain and this spec's
 build carries them out. It changes no other spec: the status line grows at
 its end, as spec 106 provides, and the frame dump's memory (spec 280 AC-2)
-stays as it is.
+stays as it is. Changed 2026-12-25 in answer to the plan stage, which found
+two gaps: the buffer the longer status line needs (AC-1, "The line's
+buffer") and how a task with its stack in PSRAM ends (AC-5, "How such a
+task ends"), with what rests on them in AC-7, AC-8 and sections 4 to 6.
 Class: debt. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
@@ -97,8 +100,27 @@ After this spec:
     boot.
   - Both are read where `free_heap` and `free_psram` are read
     (`status_task`), allocate nothing, and are fields of `pc_status_t`
-    printed by `pc_format_status`. The line with every field at its longest
-    still fits `PC_LINE_MAX`.
+    printed by `pc_format_status`.
+  - **The line's buffer.** *(agent's call)* The status line gets a size of
+    its own: `panelator_core.h` gains `#define PC_STATUS_LINE_MAX 960U`, the
+    status task's line buffer (`char line[...]` in `status_task`) has that
+    size, and the line with every field at its longest fits it, terminator
+    included. `PC_LINE_MAX` stays 912; its comment now says that it bounds
+    every line but the status line, whose bound is the new constant. No
+    other buffer of the firmware changes its size. The count behind 960: the
+    host test's longest line is 905 characters at this spec's writing
+    (measured by compiling `pc_format_status` with that test's record), the
+    two fields at their longest (` free_internal=4294967295
+    min_internal=4294967295`) add 49, and the terminator one: 955 bytes.
+    Should the count differ on the implementation's head (a field added on
+    `main` in between), the value is the smallest multiple of 16 that holds
+    the longest line and its terminator, and the pull request's description
+    says so. Why not a larger `PC_LINE_MAX`: section 5.
+  - The status task's stack stays 5120 bytes; the buffer takes 48 more of
+    it. *(agent's call)* Should a `hil` run of the pull request show a stack
+    overflow in task `status`, the fix raises that entry's `stack_bytes` in
+    steps of 1024, which costs PSRAM only (AC-5), and AC-8's table gives the
+    value built.
 
 - AC-2. **The harness reads them.** Given a status line, when
   `parseStatus` of the harness reads it, then the result carries
@@ -164,9 +186,11 @@ After this spec:
   task never calls a flash API, reading or writing (NVS, the LittleFS volume,
   a partition), since the cache is off during a flash operation and a stack
   in PSRAM cannot be reached then; (b) the task is not on the render core,
-  where a stack behind the cache would cost the picture; and (c) it is not a
-  pthread (`posix`), which this table creates without that choice. The
-  task's control block stays in internal RAM.
+  where a stack behind the cache would cost the picture; (c) it is not a
+  pthread (`posix`), which this table creates without that choice; and (d)
+  it never deletes itself: it runs for the whole boot, or it ends as "How
+  such a task ends" below says. The task's control block stays in internal
+  RAM.
   - `status` (5120 bytes) and `dns` (4096 bytes) get `.psram_stack = true`.
     *(agent's call)* On `main` at this spec's writing the status task formats
     and prints lines from counters other tasks keep (`relay_status`,
@@ -175,6 +199,39 @@ After this spec:
     implementation checks this again on its own head by reading what each
     task calls, the portal's diagnostics included, and says so in the pull
     request's description.
+  - **How such a task ends.** *(agent's call)* ESP-IDF v5.5.6 creates a
+    task with a stack of given capabilities from a stack and a control block
+    it allocates itself, as a static task
+    (`xTaskCreatePinnedToCoreWithCaps`, in the image's
+    `components/freertos/esp_additions/idf_additions.c`, read for this
+    spec). Only `vTaskDeleteWithCaps` frees the two: after a plain
+    `vTaskDelete` both stay allocated for the rest of the boot. And
+    `vTaskDeleteWithCaps` called by the task on itself creates a helper task
+    with a stack in internal RAM and aborts when that fails. So:
+    - `firmware/main/tasks.h` declares, and `firmware/main/tasks.c` defines,
+      `void task_delete(const task_spec_t* spec, TaskHandle_t handle)`: it
+      calls `vTaskDeleteWithCaps(handle)` when `spec->psram_stack` and
+      `vTaskDelete(handle)` otherwise. It is called by another task than the
+      one deleted, with that task's handle (never `NULL`, never the
+      caller's own), once the task has signalled that it is done; the
+      function's comment says so. It is the only place the firmware deletes
+      a task of the table by its handle, as `task_create` is the only place
+      it creates one.
+    - `dns_task` no longer ends with `vTaskDelete(NULL)`. After it has given
+      `s_dns_exited` it parks: it blocks for ever and never returns
+      (`vTaskSuspend(NULL)` in a loop, or the like). `dns_start` asks
+      `task_create` for the task's handle and keeps it. Where the portal
+      has taken `s_dns_exited` (in `dns_stop`, and in `dns_start` when the
+      socket could not be bound), it then calls
+      `task_delete(&k_tasks[TASK_DNS], handle)` and forgets the handle.
+      Nothing else in `firmware/main/provisioning/portal.c` changes: the
+      socket, the replies, the two semaphores and the order of `portal_run`
+      are as they are.
+    - So after each portal that ends, in success or in failure, the DNS
+      task's stack and control block are free again, as they are today, and
+      no helper task is created: the deletion runs on the task that ran the
+      portal.
+    - `status` and `dump` run for the whole boot and are never deleted.
   - `dump` keeps its PSRAM stack. `render` and `present` (render core),
     `relay` (it stores what the backend sends in NVS, the timezone rule for
     one) and `button` (the factory reset's wipe runs on it) keep theirs in
@@ -197,8 +254,12 @@ After this spec:
 
 - AC-7. **Unit tests,** run by `pnpm test` except where said:
   - the host test of the status line (`pc_format_status`) asserts the two
-    fields at the line's end with given values, and that the longest line
-    still fits; it runs with the firmware's other host tests;
+    fields at the line's end with given values. Its test of the longest line
+    sets both fields to `UINT32_MAX`, formats into a buffer of
+    `PC_STATUS_LINE_MAX`, and asserts that the length is under that constant
+    and that the line ends ` free_internal=4294967295
+    min_internal=4294967295` (one line, a single space between the fields),
+    so nothing is cut off. It runs with the firmware's other host tests;
   - `parseStatus`: a line with both fields gives both numbers; a line that
     ends at `relay_read_us_max` gives neither key; the existing assertions on
     older lines hold unchanged;
@@ -225,15 +286,29 @@ After this spec:
     lines of a healthy run carry the two fields above the floors;
   - a source test over `firmware/main/tasks.h`: the entries of `status`,
     `dns` and `dump` hold `.psram_stack = true`; no other entry does; and the
-    field is declared outside any `#if`.
+    field is declared outside any `#if`;
+  - a source test of how such a task ends (AC-5): `firmware/main/tasks.h`
+    declares `task_delete`; `firmware/main/tasks.c` holds
+    `vTaskDeleteWithCaps(`, and no other file under `firmware/main/` does;
+    `firmware/main/provisioning/portal.c` holds no `vTaskDelete` (which the
+    longer name also contains), holds
+    `task_delete(&k_tasks[TASK_DNS],`, and no longer passes `NULL` as the
+    handle where it creates the DNS task;
+  - a source test of the line's buffer (AC-1): `panelator_core.h` defines
+    `PC_LINE_MAX` as `912U` and `PC_STATUS_LINE_MAX` as the value built, and
+    `status_task` in `firmware/main/main.c` declares its line with
+    `PC_STATUS_LINE_MAX`.
 
 - AC-8. **The documents.**
   - `firmware/README.md`: the status line's description gains the two
-    fields with AC-1's definitions. A new section, "Internal RAM with WiFi
+    fields with AC-1's definitions, and says that the status line's bound is
+    `PC_STATUS_LINE_MAX`, so a later field of the line raises that constant
+    and no other buffer. A new section, "Internal RAM with WiFi
     up", says what takes internal RAM (the panel's buffers, the render
     task's stack, the WiFi driver), gives the two floors and where they are
     set, says that `internal-ram`'s message in each `hil` result is where
-    the current margin is read, gives AC-5's rule with a table of every task
+    the current margin is read, gives AC-5's rule, how a task with its
+    stack in PSRAM ends and why (`task_delete`), with a table of every task
     of the table (name, stack bytes, where its stack lives and why), and
     says what a later change does when it needs internal RAM: read the
     margin first, and take PSRAM by capability where the rule allows.
@@ -266,19 +341,26 @@ Firmware:
 
 - `firmware/components/panelator_core/include/panelator_core.h` and
   `firmware/components/panelator_core/panelator_core.c`: the two fields of
-  the status record and of the line (AC-1).
-- `firmware/main/main.c`: the status task reads the two figures (AC-1).
+  the status record and of the line, `PC_STATUS_LINE_MAX`, and the comment
+  on `PC_LINE_MAX` (AC-1).
+- `firmware/main/main.c`: the status task reads the two figures, and its
+  line buffer has the new size (AC-1).
 - `firmware/main/tasks.h` and `firmware/main/tasks.c`: the field and its
-  rule in every image, and the two entries (AC-5).
+  rule in every image, the two entries, and `task_delete` (AC-5).
+- `firmware/main/provisioning/portal.c` (a sensitive path): `dns_task`,
+  `dns_start` and `dns_stop` only, as AC-5 says under "How such a task
+  ends".
 - `firmware/test/host/test_panelator_core.c`: its status line assertions
-  gain the two fields (AC-7). `firmware/test/host/test_network.c` where it
+  gain the two fields, and its test of the longest line uses
+  `PC_STATUS_LINE_MAX` (AC-7). `firmware/test/host/test_network.c` where it
   builds or asserts a whole status line.
 - `firmware/sdkconfig.defaults`: one comment (AC-8).
 - `firmware/README.md` (AC-8).
 
-The portal's sources under firmware/main/provisioning/ and firmware/main/net.c
-are sensitive paths and are not changed: the DNS task is created from the
-task table, which is where its stack's place is set.
+The other sources under firmware/main/provisioning/, and firmware/main/net.c
+and firmware/main/relay.c, are sensitive paths and are not changed: the DNS
+task's stack is placed by the task table, and the line buffers of those
+files keep `PC_LINE_MAX`, which keeps its value.
 
 The harness (tools/hil/ is a sensitive path; these are the files the
 implementation changes or adds there):
@@ -296,7 +378,8 @@ implementation changes or adds there):
   `tools/hil/test/portal.test.ts` and `tools/hil/test/portal-join.test.ts`
   (each finds its tests by counting from the suite's end);
   `tools/hil/test/firmware-panel.test.ts` or another of the source tests
-  there (the task table). Any other file of that directory whose fakes run
+  there (the task table, how a task with a PSRAM stack ends, and the line's
+  buffer). Any other file of that directory whose fakes run
   the whole suite and so meet the new test.
 
 Documents: `tools/README.md` (AC-8) and one new file under `dev-logs/`
@@ -311,7 +394,13 @@ line's last field, the task table, the suite's order and the configuration
 file: those listed above. The tests that read `firmware/main/tasks.h` for
 the button's stack (firmware-wipe), the relay's entry (firmware-net) and
 each entry's name, core and priority (firmware-panel) match text this spec
-leaves as it is and need no change.
+leaves as it is and need no change. The same holds for the three tests the
+searches for `PC_LINE_MAX`, `xTaskCreate` and the portal's source file
+found: the button's files still hold no `PC_LINE_MAX` (firmware-wipe);
+`xTaskCreate` is still matched in firmware/main/tasks.c only
+(firmware-panel), since `task_delete` holds no such text; and the portal's
+open hook, which firmware-net reads from the portal's source, is not
+touched.
 
 ## 5. Design notes (agent's calls)
 
@@ -357,6 +446,37 @@ not needed. The failing test names its cause in its name and message; a new
 value of `cause` would be a new enum value, which that rule makes a
 two-build change, for nothing a reader needs.
 
+**Why the status line gets its own bound, not a larger `PC_LINE_MAX`.**
+`PC_LINE_MAX` sizes every line buffer of the firmware: three static ones
+(`s_line` of the network, portal and relay sources, which are internal RAM,
+since the image keeps `.bss` there) and some eighteen on the stacks of the
+render, relay, main, status and dump tasks. Only the status line comes near
+it; every other line is far shorter. Raising it to 960 would take 144 bytes
+of internal RAM, in a spec whose subject is that margin, and 48 bytes from
+every stack frame that holds a line, on stacks whose headroom nothing
+reports. That has gone wrong before: the constant grew from 832 to 912 as
+the status line grew, and the button task's stack overflowed in the wipe
+(spec 438, which took `PC_LINE_MAX` off that stack). With a bound of its
+own the status line costs 48 bytes of one stack, the status task's, which
+AC-5 moves to PSRAM: no internal RAM at all. A later field of the status
+line then raises `PC_STATUS_LINE_MAX` alone. `PC_LINE_MAX` is not lowered
+here: what the other lines need was not measured.
+
+**Why another task deletes the DNS task.** The plan stage found that a task
+created with a PSRAM stack and deleted with `vTaskDelete(NULL)`, as
+`dns_task` deletes itself today, frees nothing; ESP-IDF's source confirms it
+(AC-5). Three ways out were weighed. Leaving `dns` in internal RAM gives up
+4096 bytes in the portal, the mode whose sampled margin is the smaller
+(section 1). `vTaskDeleteWithCaps(NULL)` from the task itself makes ESP-IDF
+start a helper task with an internal stack while the access point may still
+be up, and abort when it cannot: the failure this spec is about, moved to
+the portal's end. Deleting by handle from the task that ran the portal
+needs neither: that task already waits for the DNS task's last signal, and
+ESP-IDF then suspends the task, waits until it runs on no core, deletes it
+and frees both blocks before it returns. `task_delete` chooses the call by
+the table's entry, so the portal's source does not know where the stack
+lives, and it is right for an entry with an internal stack too.
+
 **Why `status` and `dns`.** They are the two tasks of the table that meet
 the rule. The DNS task exists only with the portal, the tighter mode, and the
 status task in both. The status task runs once in five seconds, so what its
@@ -386,6 +506,11 @@ The portal's HTTP server already has its stack in PSRAM.
   - `status`, `dns` and `dump` are the only entries with a PSRAM stack, the
     rule is in the comment, and neither moved task reaches a flash API
     (AC-5), reading what `status_task` and `dns_task` call;
+  - `dns_task` parks after its last signal and never deletes itself, both
+    places that take `s_dns_exited` then call `task_delete` with the kept
+    handle, and `status_task` never returns (AC-5);
+  - `PC_LINE_MAX` is 912 and only the status task's buffer has the new size
+    (AC-1);
   - the changed files are those of section 4, with nothing under
     tools/scheduler/, .github/ or `schemas/` and no `spec.md`;
   - the documents say what AC-8 lists;
