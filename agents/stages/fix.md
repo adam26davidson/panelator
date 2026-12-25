@@ -119,6 +119,34 @@ process you started (`run_in_background`, `&`, `nohup`) before you write
 your result, and never end your turn to wait for one: the run ends five
 minutes after your last turn, whatever is still running.
 
+**The whole run and the command limit.** In the mode `full`,
+`pnpm test:affected` takes 15 to 30 minutes on the pipeline host, and
+longer while it waits in the queue behind another worktree's whole run.
+The harness ends a command at its time limit: in Claude Code after 2
+minutes by default, and at most after the milliseconds in
+`BASH_MAX_TIMEOUT_MS`, which the scheduler sets to this run's whole
+time. So give the call that runs `pnpm test:affected` an explicit
+`timeout`, whatever mode you expect: the time from now to 15 minutes
+before the deadline, in milliseconds
+`$(( ($(date -u -d "$PANELATOR_STAGE_DEADLINE" +%s) - $(date -u +%s) - 900) * 1000 ))`,
+and never more than `BASH_MAX_TIMEOUT_MS`. Run it as
+`set -o pipefail; pnpm test:affected 2>&1 | tee "$log"`, with `log` a
+file from `mktemp` that you remove before you finish, so that a command
+the harness ends still leaves what the suite printed. When the harness
+refuses that limit, or moves the command to the background, let that one
+run go on there (when you must start it there yourself, with
+`run_in_background` and the same explicit `timeout`), and wait for it
+inside your turn with a foreground call that returns when the run has
+ended, itself under the limit above. Do not start a second whole run
+while one is running: whole runs queue, one at a time on the host. A run
+that a limit ended has no result. Do not report it as passed: say in the
+pull request's description that it was stopped, after how long, and
+quote the last lines of the log; run it again only when the time to 15
+minutes before the deadline still holds a whole run, and otherwise say
+that the head was pushed without the stage's own run. As **Time and
+waiting.** says, stop the run, if it is still going, before you write
+your result.
+
 **Board runs that outlast the run.** When the spec asks for dispatched runs of the `hil`
 workflow on one commit (other modes, scenes or budgets than the pull request's own `hil`
 check), finish and push all other work first, dispatch none of them and wait for none of

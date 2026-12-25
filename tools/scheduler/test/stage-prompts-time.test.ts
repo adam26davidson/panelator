@@ -22,6 +22,24 @@ describe("implement and fix prompts (spec 245 AC-8)", () => {
       expect(body).toMatch(/"head_sha": "<40 hex>",.*"board_runs": \[\.\.\.\]/);
       expect(body.indexOf("**Time and waiting.**")).toBeLessThan(body.indexOf("**Board runs that outlast the run.** When"));
     });
+    it(`${stage}.md says how to run a command that outlasts the limit (spec 464 AC-2)`, () => {
+      const body = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents", "stages", `${stage}.md`), "utf8").replace(/\s+/g, " ");
+      const title = "**The whole run and the command limit.** In";
+      const end = "**Board runs that outlast the run.** When";
+      expect(body).toContain("**The whole run and the command limit.** In the mode `full`, `pnpm test:affected` takes 15 to 30 minutes on the pipeline host");
+      expect(body.indexOf("**Time and waiting.**")).toBeLessThan(body.indexOf(title));
+      expect(body.indexOf(title)).toBeLessThan(body.indexOf(end));
+      const para = body.slice(body.indexOf(title), body.indexOf(end));
+      for (const piece of [
+        "give the call that runs `pnpm test:affected` an explicit `timeout`",
+        '`$(( ($(date -u -d "$PANELATOR_STAGE_DEADLINE" +%s) - $(date -u +%s) - 900) * 1000 ))`',
+        "never more than `BASH_MAX_TIMEOUT_MS`",
+        '`set -o pipefail; pnpm test:affected 2>&1 | tee "$log"`',
+        "Do not start a second whole run while one is running",
+        "A run that a limit ended has no result. Do not report it as passed",
+        "stop the run, if it is still going, before you write your result",
+      ]) expect(para).toContain(piece);
+    });
   }
 });
 
