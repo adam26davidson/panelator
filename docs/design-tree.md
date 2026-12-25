@@ -467,3 +467,37 @@ options are quoted with them above. For the condition the maintainer's
 reason was that such a review "must know that, so it does not turn into
 another full review". Recorded in delivery-system design section 6.3 and
 built by spec 403.
+
+**L4 Waiting chains stacked on the head that holds the next merge
+(2026-12-25).** Asked for issue #1879. Since spec 439 the chain the
+scheduler updated from `main` holds the next merge and every other approved
+chain waits, about 6.3 hours of waiting in 16.5 hours. The issue proposed to
+update the waiting chains on top of the holder's head and to verify and
+review them while the holder is verified. The spec stage found that this
+needs two changes that are the maintainer's to allow: for a stacked head
+"the scope gate, the decision that a diff is sensitive and the reviewer's
+file list and diff would have to read the pull request's own patch against
+the head it was stacked on, not against `main`", and the review after such
+an update cannot be told, as L2 has it, that the head moved only through the
+scheduler's update from `main`, since "the head moved through the
+scheduler's merge of `main` plus another pull request that is approved but
+not yet merged". Options: "Allow stacking, reviews scoped as after an update
+from main"; "Allow stacking, but every review after a stacked update is a
+full review"; "No stacking: only let a documentation-only pull request take
+the hold ahead of a head whose verify has not started". **Decision:** the
+first option: stacking is allowed, a review after a stacked update is told
+that the head moved through the scheduler's merge of the head ahead of it,
+which is `main` plus pull requests that are approved and not yet merged (the
+holder's and any stacked before it), and is scoped when the patch is unchanged, and the scope gate,
+the sensitivity decision and the review input read a stacked head's own
+patch against the head it was stacked on, with the files read again against
+`main` before the merge as the guard (maintainer answer, question
+#8076934194). The answer gave no reason beyond the choice. The costs the
+question set beside the options: for the first, "A large change to the
+scheduler's merge step, gates and review input", "all on sensitive paths",
+and "A stacked chain whose holder fails wastes one verify and review runs of
+$0.3 to $1.2"; for the second, "Each stacked chain pays full reviews instead
+of scoped ones"; for the third, "Merges stay serial: about 0.78 updates per
+merge remain". L2 is unchanged: approvals stay bound to the reviewed head.
+Recorded in delivery-system design section 6.3 and designed in
+`docs/designs/stacked-merge-updates.md`.
