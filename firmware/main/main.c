@@ -140,12 +140,18 @@ static int32_t update_reset_count(pc_reset_reason_t reason) {
   return result;
 }
 
+/* Spec 444 AC-1: the internal RAM without the RTC heap, which is not DMA-capable (the quantity the portal's diagnostic line
+ * calls internal). Allocates nothing. */
+static uint32_t internal_less_rtc(size_t internal, size_t rtc) {
+  return internal > rtc ? (uint32_t)(internal - rtc) : 0U;
+}
+
 static void status_task(void* arg) {
 #if CONFIG_PANELATOR_PORTAL_DIAG
   portal_diag_status_init();
 #endif
   const int32_t resets = (int32_t)(intptr_t)arg;
-  char line[PC_LINE_MAX];
+  char line[PC_STATUS_LINE_MAX];
   uint64_t window_start_us = 0; /* the first line's window is since boot */
   for (;;) {
     const render_counters_t render = render_take_counters();
@@ -156,6 +162,9 @@ static void status_task(void* arg) {
         .resets = resets,
         .free_heap = (uint32_t)esp_get_free_heap_size(),
         .free_psram = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+        .free_internal = internal_less_rtc(heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_RTCRAM)),
+        .min_internal = internal_less_rtc(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                                          heap_caps_get_minimum_free_size(MALLOC_CAP_RTCRAM)),
         .frames = render.frames,
         .late = render.late,
         .window_frames = render.window_frames,

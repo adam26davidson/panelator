@@ -74,14 +74,16 @@ int pc_format_status(char* buf, size_t size, const pc_status_t* status) {
       " compose_us_max=%" PRIu32 " overruns=%" PRIu32 " stopped=%" PRIu32 " present_us_max=%" PRIu32 " flip_us_max=%" PRIu32
       " net=%s connects=%" PRIu32 " rx=%" PRIu64 " rx_bytes=%" PRIu64 " rx_malformed=%" PRIu64 " tx=%" PRIu64 " tx_bytes=%" PRIu64
       " tx_skipped=%" PRIu64 " screen=%s pushes=%" PRIu64 " push_refused=%" PRIu64 " rx_unknown=%" PRIu64 " setup=%s msg_refused=%" PRIu64
-      " clock=%s unix_s=%" PRIu64 " utc_offset_s=%" PRId32 " relay_send_us_max=%" PRIu32 " relay_read_us_max=%" PRIu32,
+      " clock=%s unix_s=%" PRIu64 " utc_offset_s=%" PRId32 " relay_send_us_max=%" PRIu32 " relay_read_us_max=%" PRIu32
+      " free_internal=%" PRIu32 " min_internal=%" PRIu32,
       status->sha, status->uptime_s, status->resets, status->free_heap, status->free_psram, status->frames, status->late, fps_x100 / 100U,
       fps_x100 % 100U, status->frame_us_max, status->frame_us_avg, status->widgets_us_max, status->compose_us_max, status->overruns,
       status->stopped, status->present_us_max, status->flip_us_max, status->net != NULL ? status->net : "off", status->connects, status->rx,
       status->rx_bytes, status->rx_malformed, status->tx, status->tx_bytes, status->tx_skipped,
       status->screen != NULL ? status->screen : "live", status->pushes, status->push_refused, status->rx_unknown,
       status->setup != NULL ? status->setup : "none", status->msg_refused, status->clock_set ? "set" : "unset", status->unix_s,
-      status->utc_offset_s, capped(status->relay_send_us_max), capped(status->relay_read_us_max));
+      status->utc_offset_s, capped(status->relay_send_us_max), capped(status->relay_read_us_max),
+      status->free_internal, status->min_internal);
   return finish(buf, size, n);
 }
 
