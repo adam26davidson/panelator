@@ -3,7 +3,7 @@
 // restored set beyond its digests, measures what it recovered and removes everything it restored. It refuses every
 // request that is not marked synthetic, and it keeps no file: the record is the value it returns.
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { CaptureFs } from "./capture-fs.ts";
 import { restoreSet } from "./capture.ts";
 import type { Catalog } from "./catalog.ts";
@@ -67,7 +67,6 @@ function workOk(deps: DrillDeps, work: unknown): work is string {
     if (st.kind !== "dir" || deps.fs.readdir(work).length > 0) return false;
   } catch (e) {
     if (errCode(e) !== "ENOENT") return false;
-    try { if (deps.fs.lstat(dirname(work)).kind !== "dir") return false; } catch { return false; }
   }
   return true;
 }
@@ -112,7 +111,8 @@ export async function runDrill(deps: DrillDeps, request: DrillRequest): Promise<
 
   const KEY = ["key-unavailable", "wrong-key"];
   let ended = false;
-  try { fs.lstat(work); } catch { fs.mkdir(work); }
+  // An absent work directory is made here (0700); the one that cannot be made is refused before the repository is used.
+  try { fs.lstat(work); } catch { try { fs.mkdir(work); } catch { return { outcome: "refused", codes: ["work-invalid"] }; } }
 
   const v = await timed("verify", () => repository.verify({ readData: kind === "full" }));
   if (v.outcome !== "ok") {
