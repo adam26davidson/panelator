@@ -64,12 +64,18 @@ onBothBackends("spec 465 AC-18: damage", (make) => {
     put(w, 2); b.mark(); captureAt(w, [{ dataset: "alpha-files", sources: [join(w.src, "files")] }], AT[2]!);
     b.damageSinceMark();
     const repo = (): Repository => b.name === "reference" ? wrap(b.again(), { verify: () => ({ outcome: "failed" }) }) : b.again();
-    const fb = await drill(repo(), CAT, [recorder("noop")], { max_fallback: 1 });
+    const sets: string[] = [];
+    const spy: Check = { name: "spy", applies: () => true, run: (ctx) => { sets.push(ctx.set); return { status: "passed", codes: [] }; } };
+    const fb = await drill(repo(), CAT, [spy], { max_fallback: 1 });
+    expect(sets).toHaveLength(1);
+    expect(sets[0]!.endsWith("attempt-1")).toBe(true);
     expect(fb.integrity).not.toBe("ok");
     expect(fb.outcome).toBe("fallback");
     expect(fb.gaps.map((g) => g.code)).toContain("repository-unhealthy");
-    const none = await drill(repo(), CAT, [recorder("noop")], { max_fallback: 0 });
+    const noneSeen = recorder("noop");
+    const none = await drill(repo(), CAT, [noneSeen], { max_fallback: 0 });
     expect(none.outcome).toBe("failed");
+    expect(noneSeen.ran).toEqual([]);
     expect(none.integrity).not.toBe("ok");
   }, T);
 

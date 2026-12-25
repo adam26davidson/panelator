@@ -60,8 +60,8 @@ onBothBackends("spec 465 AC-17 engine family", (make) => {
     expect(full.integrity).toBe("ok");
     const sample = await drill(b.again(), cat, checks, { kind: "sample", sample: { count: 1, seed: "seed-a" } });
     expect(sample.outcome).toBe("verified");
-    expect(sample.coverage["restore-verified"]).toBeLessThanOrEqual(1);
-    expect(sample.coverage["restore-verified"] + sample.coverage["digest-verified"]).toBe(3);
+    // seed-a selects alpha-db (SHA-256 of "seed-a\nalpha-db" is the least of the three).
+    expect(sample.datasets.map((d) => [d.id, d.state])).toEqual([["alpha-files", "digest-verified"], ["alpha-log", "digest-verified"], ["alpha-db", "restore-verified"]]);
   }, T);
 });
 
@@ -142,7 +142,11 @@ onBothBackends("spec 465 AC-17 repository family", (make) => {
     const methods = { ...w.deps.methods, "git-bundle": gitBundle({ runner: recorder.runner, path: PATH, allow: ["refs/heads/main", "refs/heads/other"] }), export: exportMethod({ "github-hosting-metadata": { dir: dest, now: c.now, max_age_s: 3600 } }) };
     const cat = catalogOf([protect("git-repository", "git-bundle"), protect("github-hosting-metadata", "export")]);
     const sourceRefs = git(src, "for-each-ref", "--format=%(objectname) %(refname)");
+    const beforeSrc = tree(src);
+    const beforeDest = tree(dest);
     captureAt(w, [{ dataset: "git-repository", sources: [src], snapshot: "git-bundle" }, { dataset: "github-hosting-metadata", sources: [], snapshot: "export" }], AT, methods);
+    expect(tree(src)).toEqual(beforeSrc);
+    expect(tree(dest)).toEqual(beforeDest);
     removeMachine(w);
     let compared = "";
     const refs: Check = {

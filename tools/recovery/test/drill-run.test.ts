@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { realCaptureFs, type CaptureFs } from "../src/capture-fs.ts";
 import { runDrill, selectSample, type Check } from "../src/drill.ts";
-import { createHash } from "node:crypto";
 import { catalogOf, captureAt, drill, onBothBackends, protect, recorder, removeMachine, request, stepClock, wrap, worldOn, NOW, POLICY } from "./drill-helpers.ts";
 import { hooked } from "./method-helpers.ts";
 import { cleanTemp, tempDir } from "./helpers.ts";
@@ -78,12 +77,10 @@ describe("spec 465 AC-1: the request, and what is refused", () => {
 describe("spec 465 AC-6: which datasets a sample checks", () => {
   it("orders ids by the SHA-256 of seed, newline, id and keeps the first", () => {
     const ids = ["a", "b", "c", "d"];
-    const key = (id: string): string => createHash("sha256").update(`seed-1\n${id}`).digest("hex");
-    const by = [...ids].sort((x, y) => (key(x) < key(y) ? -1 : 1));
-    expect(selectSample(ids, 2, "seed-1")).toEqual(by.slice(0, 2));
+    // Worked by hand: the digests of "seed-1\n<id>" begin 466f88 for d, 6ae506 for c, 849c2e for b and ed77ce for a, so ascending the order is d, c, b, a.
+    expect(selectSample(ids, 2, "seed-1")).toEqual(["d", "c"]);
+    expect(selectSample(ids, 1, "seed-1")).toEqual(["d"]);
     expect(selectSample(ids, 2, "seed-1")).toEqual(selectSample([...ids].reverse(), 2, "seed-1"));
-    // worked by hand: the digests of "seed-1\n<id>" begin 1c.. for a, and so on; the order below is what they give.
-    expect(by.map(key).every((k, i, a) => i === 0 || a[i - 1]! < k)).toBe(true);
     expect(selectSample(ids, 9, "seed-1")).toHaveLength(4);
   });
 });

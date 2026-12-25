@@ -47,19 +47,22 @@ function handSet(over: { path?: string; version?: number; catalog?: number } = {
 }
 
 onBothBackends("spec 465 AC-18: stored sets that cannot be used", (make) => {
+  const seen = recorder("noop");
   const stored = async (set: string, b: Backend, over: Parameters<typeof drill>[3] = {}, catalog = CAT) => {
     expect(b.repo.init().outcome).toBe("ok");
     expect(b.repo.store(set, { run: "run-hand", checkpoint: AT[2]! }).outcome).toBe("ok");
-    return drill(b.again(), catalog, [recorder("noop")], { max_fallback: 0, ...over });
+    return drill(b.again(), catalog, [seen], { max_fallback: 0, ...over });
   };
   it("an unsafe path and an incompatible manifest", async () => {
     const a = await stored(handSet({ path: "../x" }), make());
     expect(a.outcome).toBe("failed");
     expect(a.attempts[0]!.codes).toHaveProperty("unsafe-path");
     expect(a.gaps.map((g) => g.code)).toContain("unsafe-path");
+    expect(seen.ran).toEqual([]);
     const b = await stored(handSet({ version: 2 }), make());
     expect(b.outcome).toBe("failed");
     expect(b.attempts[0]!.codes).toHaveProperty("manifest-invalid");
+    expect(seen.ran).toEqual([]);
   }, T);
   it("an incompatible catalog or policy", async () => {
     const be = make();
@@ -101,8 +104,10 @@ onBothBackends("spec 465 AC-18: stored sets that cannot be used", (make) => {
     const b = make();
     two(b);
     const repo = wrap(b.again(), { verify: () => ({ outcome: "incompatible-version" }), restore: () => ({ outcome: "incompatible-version" }) });
-    const r = await drill(repo, CAT, [recorder("noop")]);
+    const seenTool = recorder("noop");
+    const r = await drill(repo, CAT, [seenTool]);
     expect(r.outcome).toBe("failed");
+    expect(seenTool.ran).toEqual([]);
     expect(r.integrity).toBe("incompatible-version");
     expect(r.gaps.map((g) => g.code)).toContain("incompatible-version");
     expect(r.attempts.every((a) => a.outcome === "incompatible-version")).toBe(true);
