@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { splitDesign } from "../src/gates/split-design.ts";
 
-const planned = (slug: string, extra = ""): string => `- \`${slug}\`\n  title: T ${slug}\n  brief: B ${slug}\n${extra}`;
+const planned = (slug: string, extra = ""): string => `- planned: ${slug}\n  title: T ${slug}\n  brief: B ${slug}\n${extra}`;
 const design = (...bullets: string[]): string => `# D\n\nParent: docs/x.md\n\n## Children\n\n${bullets.join("")}`;
 const run = (files: string[], head: Record<string, string>, base: Record<string, string>, readme = "") =>
   splitDesign(files, (p) => head[p] ?? null, (p) => base[p] ?? null, readme);
