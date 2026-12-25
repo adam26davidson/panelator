@@ -14,13 +14,10 @@ import { appendFindings } from "../state/findings.ts";
 import { readJsonFile, StateFileError } from "../state/json-file.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { BuildSpace } from "../runner/build-space.ts";
+import { SWEEP_FREE_BYTES, SWEEP_FREE_INODES } from "../runner/disk-floors.ts";
 
-/**
- * Spec 064: the scheduler's own sweep of the temp and state volumes. Under these floors a volume has room for one more
- * test run at most; spec 059's launch floors are lower. The values change with the host, by a reviewed PR.
- */
-export const SWEEP_FREE_BYTES = 2 * 2 ** 30;
-export const SWEEP_FREE_INODES = 100_000;
+export { SWEEP_FREE_BYTES, SWEEP_FREE_INODES };
+
 export const STALE_MS = 2 * 3600_000;
 export const URGENT_STALE_MS = 15 * 60_000;
 export const SWEEP_INTERVAL_MS = 3600_000;
