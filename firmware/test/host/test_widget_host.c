@@ -1,4 +1,4 @@
-/* The widget host with WAMR on Linux (spec 128 AC-14 items 1, 6, 7, 8, 9). */
+/* The widget host with WAMR on Linux (spec 128 AC-14 items 1, 6, 7, 8, 9; spec 445 AC-4). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -268,6 +268,63 @@ static void calls_are_counted_per_placement(void) {
   wh_scene_destroy(scene);
 }
 
+static void a_fresh_instance_gets_the_four_declarations_before_its_pn_init(void) {
+  const wh_placement_def_t placement = placement_of("redeclare-order");
+  host_random_calls = 0;
+  wh_scene_t* scene = scene_of(&placement, 1);
+  /* Spec 445 AC-4. Each declaration folds its number k into the i32 at address 0 (n * 5 + k) and pn_init draws it as the
+   * red, green and blue of pixel (0, 0). The base 5 digits of any other number are the declarations called on the
+   * instance, in order: 194 is 1, 2, 3, 4; 0 is none. */
+  TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
+  TEST_ASSERT_EQUAL_UINT32(1, host_random_calls);
+  const uint8_t* px = wh_scene_layer(scene, 0);
+  TEST_ASSERT_EQUAL_UINT8(0, px[0]);
+  TEST_ASSERT_EQUAL_UINT8(0, px[1]);
+  TEST_ASSERT_EQUAL_UINT8(194, px[2]);
+  TEST_ASSERT_EQUAL_UINT8(255, px[3]);
+  for (uint64_t tick = 0; tick < 3U; tick++) {
+    wh_scene_step(scene, tick);
+    TEST_ASSERT_EQUAL_UINT32(tick + 1U, wh_scene_state(scene, 0).overruns);
+    TEST_ASSERT_EQUAL_STRING("ok", wh_error_token(wh_scene_state(scene, 0).error));
+    TEST_ASSERT_EQUAL_UINT32(tick + 1U, host_random_calls);
+    px = wh_scene_layer(scene, 0);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, px[0], "base 5 digits: declarations called on the fresh instance");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, px[1], "base 5 digits: declarations called on the fresh instance");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(194, px[2], "base 5 digits: declarations called on the fresh instance, 0 is none");
+    TEST_ASSERT_EQUAL_UINT8(255, px[3]);
+  }
+  wh_scene_destroy(scene);
+}
+
+static void a_fresh_instance_whose_declaration_fails_or_changes_ends_the_placement(void) {
+  static const struct {
+    uint32_t before;
+    const char* token;
+  } rows[] = {{1, "declaration"}, {2, "trap"}, {3, "budget"}};
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    const char* token = rows[i].token;
+    const wh_placement_def_t placement = placement_of("redeclare");
+    host_random_calls = 0;
+    host_time_calls = 0;
+    wh_scene_t* scene = scene_of(&placement, 1);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", wh_error_token(wh_scene_state(scene, 0).error), token);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(60, wh_scene_state(scene, 0).hz, token);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, host_time_calls, token);
+    wh_scene_step(scene, 0);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, wh_scene_state(scene, 0).overruns, token);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", wh_error_token(wh_scene_state(scene, 0).error), token);
+    host_random_calls = rows[i].before;
+    wh_scene_step(scene, 1);
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(token, wh_error_token(wh_scene_state(scene, 0).error), token);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(60, wh_scene_state(scene, 0).hz, token);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, wh_scene_state(scene, 0).overruns, token);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, host_time_calls, token);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, s_errors, token);
+    TEST_ASSERT_EQUAL_UINT64_MESSAGE(1, s_error_tick, token);
+    wh_scene_destroy(scene);
+  }
+}
+
 static void a_pn_init_over_its_budget_ends_the_placement(void) {
   const wh_placement_def_t placement = placement_of("init-overrun");
   wh_scene_t* scene = scene_of(&placement, 1);
@@ -465,6 +522,8 @@ int main(void) {
   RUN_TEST(a_module_is_held_to_the_platforms_stack_floor);
   RUN_TEST(a_call_over_its_budget_has_that_frame_skipped);
   RUN_TEST(calls_are_counted_per_placement);
+  RUN_TEST(a_fresh_instance_gets_the_four_declarations_before_its_pn_init);
+  RUN_TEST(a_fresh_instance_whose_declaration_fails_or_changes_ends_the_placement);
   RUN_TEST(a_pn_init_over_its_budget_ends_the_placement);
   RUN_TEST(the_budget_check_line);
   RUN_TEST(the_line_texts);
