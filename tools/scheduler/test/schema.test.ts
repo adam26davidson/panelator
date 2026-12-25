@@ -234,6 +234,19 @@ describe("result schemas", () => {
     expect(validate("claim", claim({ ...state, hilJudged: "11" })).ok).toBe(false);
   });
 
+  it("admits hilUnconfirmed as a record, null or absent, and refuses other values (spec 440 AC-5)", () => {
+    const claim = (state: object) => ({ issue: 7, state, worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null });
+    const state = initialChainState(7);
+    const head = "a".repeat(40);
+    expect(validate("claim", claim({ ...state, hilUnconfirmed: { head, runs: [["a"], ["b"]] } })).ok).toBe(true);
+    expect(validate("claim", claim({ ...state, hilUnconfirmed: { head, runs: [[]] } })).ok).toBe(true);
+    expect(validate("claim", claim({ ...state, hilUnconfirmed: null })).ok).toBe(true);
+    expect(validate("claim", claim(state)).ok).toBe(true);
+    for (const bad of ["x", { head }, { head, runs: ["a"] }, { head, runs: [[1]] }, { head, runs: [], extra: 1 }, { runs: [] }]) {
+      expect(validate("claim", claim({ ...state, hilUnconfirmed: bad })).ok).toBe(false);
+    }
+  });
+
   it("types the claim's priority hold and pending invocation, closed to unknown properties (spec 370 AC-6)", () => {
     const base = { issue: 7, state: initialChainState(7), worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
     const hold = { held_since: "2026-10-12T01:00:00Z", reason: "launch-order", accumulated_ms: 0 };
