@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -39,7 +39,8 @@ import {
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
 import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./correction.ts";
-import { parseChildEntries, parseSpec } from "../spec/parse.ts";
+import { splitDesign } from "../gates/split-design.ts";
+import { parseSpec } from "../spec/parse.ts";
 import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
 import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
@@ -592,14 +593,19 @@ async function earlierAnswersText(deps: DriverDeps, state: ChainState, issue: nu
   return [...(older > 0 ? [`(${older} older answers are not shown; the issue's comments hold them.)`] : []), lines.join("\n\n")].join("\n");
 }
 
-/** The Parent: of the sub-design a split spec PR adds (a README.md beside the missing spec.md, a design under docs/designs/ with two children); null otherwise. */
-async function splitParent(worktree: string, specPath: string, diff: string[]): Promise<string | null> {
-  if (!existsSync(join(worktree, specPath.replace(/[^/]*$/, "README.md")))) return null;
-  for (const f of diff.filter((d) => d.startsWith("docs/designs/") && d.endsWith(".md"))) {
-    const text = await readFile(join(worktree, f), "utf8").catch(() => "");
-    if ((parseChildEntries(text) ?? []).length >= 2) return parseSpec(text).parent;
-  }
-  return null;
+/**
+ * Spec 463 AC-1, AC-2: the design a split spec PR is read from (a README.md beside the missing spec.md), the design whose
+ * `## Children` gained two entries in the PR, with the worktree's texts on the head and the merge base's on the base; null otherwise.
+ */
+async function splitDesignOf(worktree: string, specPath: string, diff: string[]): Promise<string | null> {
+  const readme = await readFile(join(worktree, specPath.replace(/[^/]*$/, "README.md")), "utf8").catch(() => null);
+  if (readme === null) return null;
+  const base = (await gitOut(worktree, "merge-base", "origin/main", "HEAD").catch(() => "")).trim();
+  if (!base) return null;
+  const read = (f: string): string | null => {
+    try { return readFileSync(join(worktree, f), "utf8"); } catch { return null; }
+  };
+  return splitDesign(diff, read, (f) => gitShow(worktree, `${base}:${f}`), readme);
 }
 
 /** Spec 052 AC-4: the top design a parent under docs/designs/ descends from, found by following Parent: lines in the worktree; null when the walk ends elsewhere, at a missing file or a loop. */
@@ -620,8 +626,11 @@ export async function designTop(worktree: string, parent: string): Promise<strin
 async function specTrackScope(deps: DriverDeps, claim: Claim, diff: string[], specPath: string | null): Promise<ScopeResult> {
   if (!specPath) return { ok: false, violations: ["the issue body has no Spec: line naming the spec this PR changes"] };
   const text = await readFile(join(claim.worktree, specPath), "utf8").catch(() => "");
-  // Spec 031 AC-9: a split has a README.md pointer and no spec.md; the parent is then the parent of the sub-design the PR adds.
-  const parent = text ? parseSpec(text).parent : await splitParent(claim.worktree, specPath, diff);
+  // Spec 031 AC-9, spec 463: a split has a README.md pointer and no spec.md; the parent is then the parent of the design that gained the children.
+  const readmeThere = !text && existsSync(join(claim.worktree, specPath.replace(/[^/]*$/, "README.md")));
+  const design = readmeThere ? await splitDesignOf(claim.worktree, specPath, diff) : null;
+  const designText = design ? await readFile(join(claim.worktree, design), "utf8").catch(() => "") : "";
+  const parent = text ? parseSpec(text).parent : design ? parseSpec(designText).parent : null;
   const before = parent ? gitShow(deps.repoDir, `origin/main:${parent}`) ?? "" : "";
   const after = parent ? await readFile(join(claim.worktree, parent), "utf8").catch(() => "") : "";
   let top: { path: string; before: string; after: string } | null = null;
@@ -634,7 +643,13 @@ async function specTrackScope(deps: DriverDeps, claim: Claim, diff: string[], sp
     };
   }
   // The top designs are open while the chain records a product answer, which a protected-change answer is (spec 121 AC-4).
-  return specScopeGate(diff, specPath, parent, before, after, claim.state.answerKind === "product", text, top);
+  const result = specScopeGate(diff, specPath, parent, before, after, claim.state.answerKind === "product", text, top);
+  if (readmeThere && design === null && !result.ok) {
+    const none = `${specPath}: no Parent line`;
+    const line = `${specPath.replace(/\/spec\.md$/, "")}/README.md: a split whose diff has no design under docs/designs/ that gains two children`;
+    return { ...result, violations: result.violations.map((v) => (v === none ? line : v)) };
+  }
+  return result;
 }
 
 /** Spec 040: the chain's holds with the entry for a branch set to a head, or removed. */
@@ -2656,7 +2671,7 @@ function draftRefusalRecorded(deps: DriverDeps, issue: number, pr: number): bool
 }
 
 /** AC-4: after a spec PR merges, spec-present (with the parent checks) and the UI-design gate run again on origin/main. */
-async function specGateOnMain(deps: DriverDeps, claim: Claim, diffFiles: string[] = []): Promise<NonNullable<Extract<ChainEvent, { type: "merge_result" }>["specGate"]>> {
+async function specGateOnMain(deps: DriverDeps, claim: Claim, split: string | null = null): Promise<NonNullable<Extract<ChainEvent, { type: "merge_result" }>["specGate"]>> {
   await deps.fetchOrigin();
   const { title, body } = await fetchIssue(deps, claim.issue);
   const issue: IssueData = { number: claim.issue, title, author: "", body, labels: [], labelEvents: [], createdAt: "" };
@@ -2668,8 +2683,8 @@ async function specGateOnMain(deps: DriverDeps, claim: Claim, diffFiles: string[
     // Spec 031 AC-9: tell the machine whether the stage split the work (a README.md pointer and a design with at least two children).
     const dir = path ? path.replace(/\/[^/]*$/, "") : "";
     const specDirReadme = !!path && ctx.readSpec(`${dir}/README.md`) !== null;
-    const design = diffFiles.filter((f) => f.startsWith("docs/designs/") && f.endsWith(".md")).find((f) => (parseChildEntries(ctx.readSpec(f) ?? "") ?? []).length >= 2);
-    return { ok: false, gate: "spec-present", reason: present.reason, specDirReadme, designTouched: design !== undefined, ...(design ? { design } : {}) };
+    const design = split;
+    return { ok: false, gate: "spec-present", reason: present.reason, specDirReadme, designTouched: design !== null, ...(design ? { design } : {}) };
   }
   const ui = uiDesignGate(parseSpec(text ?? ""), ctx.listDesign(path ?? ""));
   if (!ui.ok) return { ok: false, gate: "ui-design", reason: ui.reason };
@@ -2864,8 +2879,17 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
   // AC-4: a spec PR is not a feature or debt merge; the chain goes on after the gates on main.
   if (claim.state.track === "spec" || claim.state.track === "design") {
     // The worktree still holds the spec branch here; its diff says whether a design was merged (spec 031 AC-9).
-    const diffFiles = claim.state.track === "spec" ? await diffFilesAgainstBase(claim.worktree).catch(() => [] as string[]) : [];
-    const specGate = await specGateOnMain(deps, claim, diffFiles);
+    // Spec 463 AC-4: the design that gained the children, read at the same point from the worktree that holds the spec branch.
+    // It is taken before specGateOnMain fetches origin, so the merge base is the one the PR's diff was judged against.
+    const split = claim.state.track !== "spec" ? null : await (async () => {
+      try {
+        const specPath = specPathFromIssueBody((await fetchIssue(deps, claim.issue)).body);
+        return specPath ? await splitDesignOf(claim.worktree, specPath, await diffFilesAgainstBase(claim.worktree)) : null;
+      } catch {
+        return null;
+      }
+    })();
+    const specGate = await specGateOnMain(deps, claim, split);
     if (!specGate.ok && specGate.gate === "spec-present" && specGate.specDirReadme && specGate.designTouched) {
       await appendMerge(deps.paths, { issue: claim.issue, pr: pr.number, cls: "debt", work: "system", split_into: splitIntoOnMain(deps.repoDir, claim.issue), at: deps.now().toISOString() });
     } else {
