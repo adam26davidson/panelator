@@ -70,6 +70,22 @@ describe("spec 431 AC-17: nothing calls the inventory", () => {
   });
 });
 
+describe("spec 456 AC-18: the entry names the plan command and what it does not do", () => {
+  it("has the command and the four phrases in the README entry, before the sentence on CI's typecheck", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    const cmd = "node tools/recovery/src/s3-plan.ts --emit <estimate|options|checklist> [--inputs <file>] [--prices <file>] [--options <file>] [--now <time>]";
+    const ci = entry.indexOf("CI's `node-e2e` job runs");
+    expect(ci).toBeGreaterThan(0);
+    for (const phrase of [cmd, "is applied by nothing in the repository", "a simulated bucket", "reserves no spend and changes no cap", "authorizes nothing"]) {
+      expect(entry, phrase).toContain(phrase);
+      expect(entry.indexOf(phrase), phrase).toBeLessThan(ci);
+    }
+    expect(entry).toContain("tools/recovery/infra/");
+  });
+});
+
 describe("spec 449 AC-21: nothing calls the engine, and the entry says what it is", () => {
   it("has the three phrases in the README entry, before the sentence on CI's typecheck", () => {
     const text = readFileSync(join(repo, "tools/README.md"), "utf8");
@@ -87,7 +103,7 @@ describe("spec 449 AC-21: nothing calls the engine, and the entry says what it i
   });
   it("is imported by no source file of the package that this spec did not add", () => {
     const src = join(repo, "tools/recovery/src");
-    const before = ["catalog.ts", "custody-register.ts", "custody.ts", "governance.ts", "headroom-assess.ts", "headroom.ts", "inventory.ts", "key-binding.ts", "plan-build.ts", "plan.ts", "policy.ts", "report.ts", "roots.ts", "scan.ts"];
+    const before = ["catalog.ts", "custody-register.ts", "custody.ts", "governance.ts", "headroom-assess.ts", "headroom.ts", "inventory.ts", "key-binding.ts", "plan-build.ts", "plan.ts", "policy.ts", "report.ts", "roots.ts", "s3-cost.ts", "s3-mirror.ts", "s3-options.ts", "s3-plan.ts", "s3-versions.ts", "scan.ts"];
     const added = readdirSync(src).filter((f) => !before.includes(f)).map((f) => f.replace(/\.ts$/, ""));
     expect(added.length).toBeGreaterThan(8);
     for (const f of before) {

@@ -1,0 +1,15 @@
+# A planning price table for S3 Standard (spec 456 AC-13), in US dollars. These figures are planning inputs, not an
+# allowance: the preflight checklist has them re-read before any approval.
+version: 1
+currency: USD
+price_date: 2026-12-25
+source:
+  - https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/current/<region>/index.json (public price list files, publication date 2026-12-14; storage, PUT/COPY/POST/LIST and GET requests)
+  - https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/<region>/index.json (public price list files, publication date 2026-12-16; data transfer out to the internet, first paid tier; inter-region outbound, the highest rate to any destination)
+  - https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/<region>/index.json (public price list files, publication date 2026-12-17; standard-resolution alarm per month)
+max_age_days: 90
+regions:
+  us-east-2: { storage_gb_month: 0.023, put_per_1000: 0.005, list_per_1000: 0.005, get_per_1000: 0.0004, transfer_out_gb: 0.09, inter_region_gb: 0.09, alarm_month: 0.10 }
+  us-east-1: { storage_gb_month: 0.023, put_per_1000: 0.005, list_per_1000: 0.005, get_per_1000: 0.0004, transfer_out_gb: 0.09, inter_region_gb: 0.09, alarm_month: 0.10 }
+  us-west-2: { storage_gb_month: 0.023, put_per_1000: 0.005, list_per_1000: 0.005, get_per_1000: 0.0004, transfer_out_gb: 0.09, inter_region_gb: 0.09, alarm_month: 0.10 }
+  eu-central-1: { storage_gb_month: 0.0245, put_per_1000: 0.0054, list_per_1000: 0.0054, get_per_1000: 0.00043, transfer_out_gb: 0.09, inter_region_gb: 0.138, alarm_month: 0.10 }

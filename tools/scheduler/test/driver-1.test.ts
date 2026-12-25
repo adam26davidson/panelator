@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Adapter, StageRun } from "../src/adapters/types.ts";
 import { descriptionFixText, initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
 import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, launchOutlook, step, type DriverDeps } from "../src/chain/driver.ts";
@@ -2242,6 +2242,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     // Spec 253 AC-4: one standing event, one store event with its PR and `pr_type`, no merges.jsonl line.
     expect(w0.emitted).toEqual([{ issue: 7, pr: 12, sha }]);
     expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 12, pr_type: "spec", cls: expect.any(String), work: expect.any(String) })]);
+    expect(w0.stored()[0]).not.toHaveProperty("split_into");
     expect(w0.jsonl()).toBe(0);
     expect(writes(gh)).toContain("PUT /repos/o/r/pulls/12/merge");
     expect(writes(gh)).toContain("DELETE /repos/o/r/git/refs/heads/spec-7");
@@ -2270,7 +2271,8 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
 
   describe("a split spec merged (spec 031 AC-9)", () => {
     const design = "Parent: docs/delivery-system-design.md\n\n## Children\n\n- planned: a\n  title: A\n  brief: Part a.\n- planned: b\n  title: B\n  brief: Part b.\n  after: a\n";
-    const splitFiles = { "docs/designs/split.md": design, "specs/011-split/README.md": "This spec was split: see docs/designs/split.md.\n" };
+    const baseSplitFiles = { "docs/designs/split.md": design, "specs/011-split/README.md": "This spec was split: see docs/designs/split.md.\n" };
+    let splitFiles: Record<string, string> = baseSplitFiles;
     let landSplit: () => void;
     const onSplit7 = (pair: ReturnType<typeof repoPair>, wt: string) => {
       git(wt, "checkout", "-q", "-b", "spec-7");
@@ -2281,6 +2283,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
         git(pair.repo, "push", "-q", "origin", "main");
       };
     };
+    beforeEach(() => { splitFiles = baseSplitFiles; });
     const route = (sha: string) => ghRoutes(sha, { mergeHook: () => landSplit(), issueBody: "Spec: specs/011-split/spec.md", prs: { 12: { headRef: "spec-7", head: sha } } });
 
     it("comments, closes the issue, removes the claim label, records a debt system merge and ends done", async () => {
@@ -2293,6 +2296,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       expect(w0.emitted).toHaveLength(1);
       expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 12, cls: "debt", work: "system" })]);
       expect(w0.stored()[0]).not.toHaveProperty("pr_type");
+      expect(w0.stored()[0]).toMatchObject({ split_into: [] });
       expect(w0.jsonl()).toBe(1);
       expect(r.status).toBe("ended");
       expect(await readClaim(paths, 7)).toBeNull();
@@ -2304,7 +2308,19 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       const comment = gh.calls.find((x) => x.url === "/repos/o/r/issues/7/comments");
       expect(JSON.stringify(comment?.body)).toContain("docs/designs/split.md");
       const merges = readFileSync(join(paths.root, "merges.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-      expect(merges).toEqual([expect.objectContaining({ issue: 7, pr: 12, cls: "debt", work: "system" })]);
+      expect(merges).toEqual([expect.objectContaining({ issue: 7, pr: 12, cls: "debt", work: "system", split_into: [] })]);
+    }, 60_000);
+
+    it("names the sub-design a design on main records with the issue (spec 454 AC-5)", async () => {
+      splitFiles = { ...baseSplitFiles, "docs/designs/parent.md": "Parent: docs/delivery-system-design.md\n\n## Children\n\n- `docs/designs/split.md` (issue #7)\n" };
+      const { deps, claim, paths, sha } = await setup(() => ({}), route, onSplit7);
+      const c = at(claim, { stage: "merge", track: "spec", pr: { number: 12, head_sha: sha } });
+      await writeClaim(paths, c);
+      const w0 = watchMerges(deps, paths);
+      await step(deps, c);
+      expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, split_into: ["docs/designs/split.md"] })]);
+      const merges = readFileSync(join(paths.root, "merges.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(merges).toEqual([expect.objectContaining({ issue: 7, split_into: ["docs/designs/split.md"] })]);
     }, 60_000);
 
     it("accepts a flat split, sibling planned bullets in the parent design and no sub-design (spec 388 AC-7)", async () => {
@@ -2486,6 +2502,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       const r = await step(env.deps, c);
       expect(w0.emitted).toEqual([{ issue: 7, pr: 12, sha: env.sha }]);
       expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 12, pr_type: "design" })]);
+      expect(w0.stored()[0]).not.toHaveProperty("split_into");
       expect(writes(env.gh)).toContain("PUT /repos/o/r/pulls/12/merge");
       expect(writes(env.gh)).toContain("DELETE /repos/o/r/git/refs/heads/design-7");
       expect(existsSync(join(env.paths.root, "merges.jsonl"))).toBe(false);

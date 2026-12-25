@@ -216,6 +216,8 @@ export class Scheduler {
   /** Spec 370: the pipeline-priority coordinator; in memory, rebuilt from the claims and the issue labels. */
   #priority = new PipelinePriority();
   #sweepMemory = newSweepMemory();
+  /** Spec 454 AC-3: `<issue>:<label>` keys of children whose ranking label was removed, for the life of the process. */
+  #rankRemoved = new Set<string>();
   #plainFilesCheckedAt: number | null = null;
   #hardwareRemindersAt: number | null = null;
   #hardwareEvidenceAt: number | null = null;
@@ -1218,6 +1220,8 @@ export class Scheduler {
               now: d.now,
               log: (rec) => d.serviceLog.write(rec),
               designs: loadDesignTree(d.repoDir),
+              ranking: Object.entries(d.cfg.reflection_ranking.agents).map(([agent, a]) => ({ agent, label: a.label, maxOpen: a.max_open })),
+              rankRemoved: this.#rankRemoved,
             });
         } catch (e) {
           const error = (e as Error).message;
