@@ -51,6 +51,20 @@ describe("claims", () => {
     expect(await readClaim(p, 7)).toEqual(c);
     await expect(writeClaim(p, { ...c, state: { ...c.state, mainUpdate: { ...c.state.mainUpdate, main_sha: "invalid" } } })).rejects.toThrow("invalid claim");
   });
+  it("round-trips mergeHold and mergeQueued (spec 439); an old claim loads without them; a malformed one is refused", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const c: Claim = { issue: 8, state: initialChainState(8), worktree: "/w/8", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    await writeClaim(p, c);
+    const old = (await readClaim(p, 8))!;
+    expect(old.state.mergeHold ?? null).toBeNull();
+    expect(old.state.mergeQueued ?? null).toBeNull();
+    const held: Claim = { ...c, state: { ...c.state, mergeHold: { pr: 9, head: "b".repeat(40), since: "2026-12-24T10:00:00.000Z" }, mergeQueued: { pr: 9, at: "2026-12-24T09:00:00.000Z" } } };
+    await writeClaim(p, held);
+    expect(await readClaim(p, 8)).toEqual(held);
+    await expect(writeClaim(p, { ...held, state: { ...held.state, mergeHold: { pr: 9, head: "nope", since: "x" } } })).rejects.toThrow("invalid claim");
+    await expect(writeClaim(p, { ...held, state: { ...held.state, mergeQueued: { pr: 0, at: "2026-12-24T09:00:00.000Z" } } })).rejects.toThrow("invalid claim");
+  });
   it("writes, reads, lists, touches and removes", async () => {
     const p = fresh();
     await ensureStateDirs(p);

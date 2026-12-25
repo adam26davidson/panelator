@@ -1,6 +1,7 @@
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
 import { setImmediate } from "node:timers/promises";
+import { mergeHolder } from "../chain/merge-freshness.ts";
 import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, launchOutlook, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
@@ -1352,6 +1353,15 @@ export class Scheduler {
       const { startable, removed } = await this.#stepSlotFree(listedClaims);
       // A stop or a host pause that came during a step grants nothing more.
       if (this.#stopping || d.host!.paused) return info;
+
+      // Spec 439 AC-6: the chain that holds the next merge is tried first among the claims on disk for a running slot.
+      // The stopper launches and answered resumes below stay ahead of it.
+      if (startable.length > 1) {
+        const all = await listClaims(d.paths).catch(() => [] as Claim[]);
+        const holder = mergeHolder(all, d.now(), (from, to) => d.host!.downtimeMs(from, to));
+        const at = holder ? startable.findIndex((c) => c.issue === holder.issue) : -1;
+        if (at > 0) startable.unshift(...startable.splice(at, 1));
+      }
 
       const heldRecs: HeldRecord[] = [];
       // Spec 370 AC-2: a ready stopper launch is served first, in stopper order, before answered resumes, unblocked

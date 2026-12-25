@@ -150,6 +150,33 @@
         "conflictRound": {
           "type": "boolean"
         },
+        "mergeHold": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["pr", "head", "since"],
+              "properties": {
+                "pr": { "type": "integer", "minimum": 1 },
+                "head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+                "since": { "type": "string", "format": "date-time" }
+              }
+            }
+          ]
+        },
+        "mergeQueued": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["pr", "at"],
+              "properties": {
+                "pr": { "type": "integer", "minimum": 1 },
+                "at": { "type": "string", "format": "date-time" }
+              }
+            }
+          ]
+        },
         "mainUpdateScope": { "type": ["string", "null"] },
         "mainUpdate": {
           "oneOf": [

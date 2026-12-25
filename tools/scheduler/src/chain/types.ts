@@ -64,7 +64,16 @@ export interface MainUpdate {
   security: boolean;
 }
 
+/** Spec 439: the chain whose update from main holds the next merge. */
+export interface MergeHold { pr: number; head: string; since: string }
+/** Spec 439: the time of the chain's first merge step for `pr`; it orders the chains that wait. */
+export interface MergeQueued { pr: number; at: string }
+
 export interface ChainState {
+  /** Spec 439 AC-1, AC-5: removed by the transition that ends it. */
+  mergeHold?: MergeHold | null;
+  /** Spec 439 AC-3: kept through updates, fixes and reviews of the same pull request. */
+  mergeQueued?: MergeQueued | null;
   /** Spec 403: provenance for fresh, head-bound reviews after our merge of main. */
   mainUpdate?: MainUpdate | null;
   /** Scope must be judged again after a main update, even without earlier approvals. */
@@ -280,7 +289,7 @@ export type ChainEvent =
   /** `specGate`: on the spec and design tracks, spec-present and the UI-design gate run again on origin/main after the merge (AC-4). */
   | { type: "merge_result"; status: "merged" | "not_mergeable"; detail?: string; /** Spec 352: the observation a refusal was made on. */ main_sha?: string; mergeable_state?: string; specGate?: { ok: true } | { ok: false; gate: "spec-present" | "ui-design"; reason: string; /** Spec 031 AC-9: the spec directory holds a README.md on main. */ specDirReadme?: boolean; /** Spec 031 AC-9: the merged diff changed a design under docs/designs/ listing at least two children; its path is in `design`. */ designTouched?: boolean; design?: string } }
   | { type: "verify_scope_failed"; scope: Extract<ScopeResult, { ok: false }> }
-  | { type: "main_update"; before: string; after: string; base: string; main_sha: string; patch_unchanged: boolean }
+  | { type: "main_update"; before: string; after: string; base: string; main_sha: string; patch_unchanged: boolean; at: string; holdSince?: string | null }
   | { type: "rebase_conflict"; detail: string }
   /** Spec 352 AC-2: what the rebase after a refused merge did: the worktree's head before and after, and the origin/main used. */
   | { type: "refusal_rebased"; before: string; after: string; main_sha: string; at: string }

@@ -1,7 +1,10 @@
 import { writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { step } from "../src/chain/driver.ts";
+import { applyActions, recordHoldEnd, step } from "../src/chain/driver.ts";
+import { openIndex } from "../src/events/index.ts";
+import { listClaims, writeClaim } from "../src/state/claims.ts";
+import { mergeHolder } from "../src/chain/merge-freshness.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import type { Claim } from "../src/state/claims.ts";
@@ -131,5 +134,184 @@ describe("driver merge freshness (spec 403)", () => {
     const r = await step(w.deps, w.claim);
     expect(r.claim.state).toMatchObject({ stage: "verify", pr: { head_sha: after }, approvals: null, mainUpdate: null });
     expect(w.puts).toEqual([]);
+  }, 60_000);
+});
+
+describe("spec 439 the update takes the hold", () => {
+  type W = Awaited<ReturnType<typeof world>>;
+  const eventsOf = (w: W, kind: string) => {
+    const db = openIndex(w.deps.paths, { readOnly: true });
+    try { return (db.prepare("SELECT issue, payload FROM events WHERE kind = ? ORDER BY at, rowid").all(kind) as { issue: number; payload: string }[]).map((r) => ({ issue: r.issue, ...JSON.parse(r.payload) })); } finally { db.close(); }
+  };
+  const two = async () => {
+    const w = await world();
+    const wt = await ensureWorktree(w.pair.repo, w.pair.worktrees, 8);
+    const head = commitIn(wt.path, { "other.txt": "second PR\n" });
+    git(wt.path, "push", "-qu", "origin", "issue-8");
+    const b: Claim = { ...w.claim, issue: 8, worktree: wt.path, state: { ...initialChainState(8), stage: "merge", plan: plan as never, pr: { number: 10, head_sha: head }, approvals: { pr: 10, head_sha: head, normal: true, security: false } } };
+    return { w, a: w.claim, b };
+  };
+  const synthetic = (issue: number, over: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): Claim => ({
+    issue, worktree: "/nowhere", started_at: "2026-12-24T00:00:00.000Z", last_activity_at: "2026-12-24T00:00:00.000Z", run_id: null,
+    state: { ...initialChainState(issue), pr: { number: 100 + issue, head_sha: String(issue).padStart(40, "e") }, ...over }, ...extra,
+  } as Claim);
+  const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+  it("AC-1, AC-2, AC-9: the first chain updates and holds; the other waits without a fetch, a push or an event; each updates once", async () => {
+    const { w, a, b } = await two();
+    await writeClaim(w.deps.paths, a); await writeClaim(w.deps.paths, b);
+    w.moveMain();
+    const first = await step(w.deps, a);
+    expect(first.claim.state).toMatchObject({ stage: "verify", mergeHold: { pr: 9, head: first.claim.state.pr!.head_sha }, mergeQueued: { pr: 9 } });
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-order", issue: 7, result: "hold-taken", head: first.claim.state.pr!.head_sha }));
+    const before = w.trace.length;
+    const branchB = git(w.pair.origin, "rev-parse", "issue-8").trim();
+    let waiting = b;
+    for (let i = 0; i < 3; i++) {
+      const r = await step(w.deps, waiting);
+      expect(r.status).toBe("waiting");
+      waiting = r.claim;
+    }
+    expect(w.trace.length).toBe(before);
+    expect(w.puts).toEqual([]);
+    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(branchB);
+    expect(waiting.state).toEqual({ ...b.state, mergeQueued: { pr: 10, at: expect.any(String) } });
+    expect(w.logs.filter((l) => l.kind === "merge-order" && l.result === "hold-wait")).toEqual([
+      expect.objectContaining({ issue: 8, pr: 10, behind: 7, behind_pr: 9, behind_head: first.claim.state.pr!.head_sha }),
+    ]);
+    // The holder passes verify and review, and merges without a second update.
+    const head = first.claim.state.pr!.head_sha;
+    const back: Claim = { ...first.claim, state: { ...first.claim.state, stage: "merge", approvals: { pr: 9, head_sha: head, normal: true, security: false } } };
+    const merged = await step(w.deps, back);
+    expect(merged.claim.state.stage).toBe("done");
+    expect(w.puts).toEqual([{ pr: 9, sha: head }]);
+    const second = await step(w.deps, waiting);
+    expect(second.claim.state).toMatchObject({ stage: "verify", mergeHold: { pr: 10 } });
+    expect(eventsOf(w, "merge.main_update").map((e) => e.pr)).toEqual([9, 10]);
+    expect(eventsOf(w, "merge.hold")).toEqual([expect.objectContaining({ issue: 7, pr: 9, head, ended_by: "merged" })]);
+  }, 120_000);
+
+  it("AC-2: a documentation-only pull request waits during a hold and merges on its first step after, with docs_only", async () => {
+    const w = await world("specs/403/spec.md");
+    w.moveMain();
+    const holder = synthetic(3, { stage: "verify", mergeHold: { pr: 103, head: "3".padStart(40, "e"), since: minutesAgo(5) } });
+    holder.state.mergeHold!.head = holder.state.pr!.head_sha;
+    await writeClaim(w.deps.paths, holder);
+    const waited = await step(w.deps, w.claim);
+    expect(waited.status).toBe("waiting");
+    expect(w.puts).toEqual([]);
+    await writeClaim(w.deps.paths, { ...holder, state: { ...holder.state, stage: "done" } });
+    const r = await step(w.deps, waited.claim);
+    expect(r.claim.state.stage).toBe("done");
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-freshness", result: "docs_only" }));
+  }, 60_000);
+
+  it("AC-3: with no hold the chain approved first updates next; a fresh head and a claim in an outage do not wait", async () => {
+    const w = await world();
+    w.moveMain();
+    const ahead = synthetic(3, { stage: "merge", mergeQueued: { pr: 103, at: minutesAgo(30) } });
+    await writeClaim(w.deps.paths, ahead);
+    w.claim.state.mergeQueued = { pr: 9, at: minutesAgo(10) };
+    const waited = await step(w.deps, w.claim);
+    expect(waited.status).toBe("waiting");
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-order", issue: 7, result: "queue-wait", behind: 3, behind_pr: 103 }));
+    expect(w.puts).toEqual([]);
+    expect(git(w.pair.origin, "rev-parse", "issue-7").trim()).toBe(w.sha);
+    expect(waited.claim.state.mergeQueued).toEqual(w.claim.state.mergeQueued);
+    // The claim ahead is in a transient outage: no wait.
+    await writeClaim(w.deps.paths, { ...ahead, outage: { since: minutesAgo(5), count: 1, last: "x", retry_at: new Date(Date.now() + 600_000).toISOString(), alarmed: false } });
+    const r = await step(w.deps, waited.claim);
+    expect(r.claim.state).toMatchObject({ stage: "verify", mergeHold: { pr: 9 }, mergeQueued: waited.claim.state.mergeQueued });
+  }, 60_000);
+
+  it("AC-2, AC-3: chains arriving during a hold are ordered by their waiting steps, whatever the listing order", async () => {
+    const { w, a, b } = await two();
+    w.moveMain();
+    const holder = synthetic(3, { stage: "verify" });
+    holder.state.mergeHold = { pr: holder.state.pr!.number, head: holder.state.pr!.head_sha, since: minutesAgo(5) };
+    await writeClaim(w.deps.paths, holder);
+    // A reaches merge first, B second; both wait and record their order.
+    const aw = await step(w.deps, a);
+    await new Promise((r) => setTimeout(r, 5));
+    const bw = await step(w.deps, b);
+    expect([aw.status, bw.status]).toEqual(["waiting", "waiting"]);
+    expect(aw.claim.state.mergeQueued).toMatchObject({ pr: 9 });
+    expect(bw.claim.state.mergeQueued).toMatchObject({ pr: 10 });
+    await writeClaim(w.deps.paths, aw.claim); await writeClaim(w.deps.paths, bw.claim);
+    // The holder merges and leaves; B is stepped first.
+    await writeClaim(w.deps.paths, { ...holder, state: { ...holder.state, stage: "done" } });
+    const bTurn = await step(w.deps, bw.claim);
+    expect(bTurn.status).toBe("waiting");
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-order", issue: 8, result: "queue-wait", behind: 7, behind_pr: 9 }));
+    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(b.state.pr!.head_sha);
+    const aTurn = await step(w.deps, aw.claim);
+    expect(aTurn.claim.state).toMatchObject({ stage: "verify", mergeHold: { pr: 9 } });
+  }, 120_000);
+
+  it("AC-5, AC-8: a pushed rebase ends the hold at once and records it as left", async () => {
+    const w = await world({}.constructor === Object ? "a.txt" : "a.txt");
+    w.moveMain({ "other.txt": "main moved\n" });
+    const c: Claim = { ...w.claim, state: { ...w.claim.state, stage: "verify", mergeHold: { pr: 9, head: w.sha, since: minutesAgo(125) } } };
+    await applyActions(w.deps, c, [{ type: "rebase_push" }]);
+    expect(c.state.pr!.head_sha).not.toBe(w.sha);
+    expect(c.state.mergeHold ?? null).toBeNull();
+    expect(eventsOf(w, "merge.hold")).toEqual([expect.objectContaining({ issue: 7, pr: 9, head: w.sha, ended_by: "bound" })]);
+    const d: Claim = { ...w.claim, state: { ...w.claim.state, stage: "verify", mergeHold: { pr: 9, head: w.sha, since: minutesAgo(5) } } };
+    w.moveMain({ "other2.txt": "again\n" });
+    await applyActions(w.deps, d, [{ type: "rebase_push" }]);
+    expect(d.state.mergeHold ?? null).toBeNull();
+  }, 60_000);
+
+  it("AC-3: a fresh head with a later mergeQueued merges at once", async () => {
+    const w = await world();
+    await writeClaim(w.deps.paths, synthetic(3, { stage: "merge", mergeQueued: { pr: 103, at: minutesAgo(30) } }));
+    w.claim.state.mergeQueued = { pr: 9, at: minutesAgo(10) };
+    const r = await step(w.deps, w.claim);
+    expect(r.claim.state.stage).toBe("done");
+    expect(w.puts).toHaveLength(1);
+  }, 60_000);
+
+  it("AC-5: a hold past 120 minutes of running time holds nothing; downtime inside the window does not count", async () => {
+    const w = await world();
+    w.moveMain();
+    const holder = synthetic(3, { stage: "verify" });
+    holder.state.mergeHold = { pr: holder.state.pr!.number, head: holder.state.pr!.head_sha, since: minutesAgo(121) };
+    await writeClaim(w.deps.paths, holder);
+    w.deps.host = { downtimeMs: () => 30 * 60_000 } as never;
+    expect((await step(w.deps, w.claim)).status).toBe("waiting");
+    w.deps.host = { downtimeMs: () => 0 } as never;
+    expect((await step(w.deps, w.claim)).claim.state.stage).toBe("verify");
+  }, 60_000);
+
+  it("AC-4: two steps started together that both need an update: one branch gains a merge commit", async () => {
+    const { w, a, b } = await two();
+    w.moveMain();
+    const wtB = git(b.worktree, "rev-parse", "HEAD").trim();
+    const results = await Promise.all([step(w.deps, a), step(w.deps, b)]);
+    expect(results.map((r) => r.claim.state.stage)).toEqual(["verify", "merge"]);
+    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(wtB);
+    expect(git(w.pair.origin, "rev-parse", "issue-7").trim()).not.toBe(w.sha);
+  }, 60_000);
+
+  it("AC-4: a restart finds the same holder with the same since", async () => {
+    const { w, a, b } = await two();
+    await writeClaim(w.deps.paths, a); await writeClaim(w.deps.paths, b);
+    w.moveMain();
+    const first = await step(w.deps, a);
+    const reread = await listClaims(w.deps.paths);
+    const holder = mergeHolder(reread, new Date());
+    expect(holder?.issue).toBe(7);
+    expect(holder?.state.mergeHold).toEqual(first.claim.state.mergeHold);
+  }, 60_000);
+
+  it("AC-8: a removed hold is recorded once with merged, left or bound; a renewal with the same since records nothing", async () => {
+    const w = await world();
+    const state = (since: string) => ({ ...w.claim.state, mergeHold: { pr: 9, head: w.sha, since } });
+    const recent = minutesAgo(10);
+    await recordHoldEnd(w.deps, 7, state(recent), { ...w.claim.state, mergeHold: null }, { type: "merge_result", status: "merged" });
+    await recordHoldEnd(w.deps, 7, state(recent), { ...w.claim.state, mergeHold: null }, { type: "head_moved", head_sha: "f".repeat(40) });
+    await recordHoldEnd(w.deps, 7, state(minutesAgo(130)), { ...w.claim.state, mergeHold: null }, { type: "merge_result", status: "merged" });
+    await recordHoldEnd(w.deps, 7, state(recent), state(recent));
+    expect(eventsOf(w, "merge.hold").map((e) => e.ended_by).sort()).toEqual(["bound", "left", "merged"]);
   }, 60_000);
 });
