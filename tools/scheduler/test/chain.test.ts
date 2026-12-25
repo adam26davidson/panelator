@@ -269,6 +269,73 @@ describe("chain: check failure history entry (spec 056)", () => {
   });
 });
 
+describe("chain: the history entry begins with the lead (spec 453 AC-3 to AC-5, AC-7)", () => {
+  const lead = "push-screen: no frame seen\nreason: board timed out";
+  const HEAD = "A required check failed:\nhil";
+  const consoleOf = (n: number, last = "last console line") => `${Array.from({ length: n }, (_, i) => `console line ${i}`).join("\n")}\n${last}`;
+  const failWith = (l: string, ld?: string) => transition(at("verify"), { type: "checks", status: "failed", log: l, sensitive: false, at: AT, ...(ld === undefined ? {} : { lead: ld }) });
+  const omission = /\n\[… (\d+) characters of the excerpt omitted\]/;
+  it("an excerpt with a lead that fits is the header and the whole excerpt", () => {
+    const ex = `${lead}\nshort console`;
+    const e = checkFailureEntry(`hil\n${ex}`, lead);
+    expect(e).toBe(`${HEAD}\n${ex}`);
+    expect(e).not.toContain("omitted");
+  });
+  it("a console longer than the cap gives lead, omission line, console's end", () => {
+    const con = consoleOf(600);
+    const ex = `${lead}\n${con}`;
+    const e = checkFailureEntry(`hil\n${ex}`, lead);
+    expect(e.startsWith(`${HEAD}\n${lead}\n[… `)).toBe(true);
+    expect(e.endsWith(ex.slice(-20))).toBe(true);
+    expect(e.length).toBeLessThanOrEqual(HISTORY_ENTRY_MAX);
+    expect(e.length).toBeGreaterThanOrEqual(HISTORY_ENTRY_MAX - 16);
+    const m = omission.exec(e) as RegExpExecArray;
+    const kept = e.slice(m.index + m[0].length + 1);
+    expect(ex.endsWith(kept)).toBe(true);
+    expect(Number(m[1])).toBe(ex.length - lead.length - kept.length);
+  });
+  it("a console line Error: x does not move the start", () => {
+    const ex = `${lead}\nError: x\n${consoleOf(600)}`;
+    const e = checkFailureEntry(`hil\n${ex}`, lead);
+    expect(e.startsWith(`${HEAD}\n${lead}\n[… `)).toBe(true);
+    const e2 = checkFailureEntry(`hil\n${lead}\nError: x`, lead);
+    expect(e2.startsWith(`${HEAD}\n${lead}\nError: x`)).toBe(true);
+  });
+  it("a lead longer than the cap is cut from its end and the entry ends in the omission line", () => {
+    const big = Array.from({ length: 400 }, (_, i) => `t${i}: message ${i}`).join("\n");
+    const ex = `${big}\n${consoleOf(50)}`;
+    const e = checkFailureEntry(`hil\n${ex}`, big);
+    expect(e.length).toBeLessThanOrEqual(HISTORY_ENTRY_MAX);
+    expect(e.startsWith(`${HEAD}\nt0: message 0\n`)).toBe(true);
+    expect(e).not.toContain("console line");
+    const m = /\n\[… (\d+) characters of the excerpt omitted\]$/.exec(e) as RegExpExecArray;
+    expect(m).not.toBeNull();
+    const keptLead = e.slice(HEAD.length + 1, m.index);
+    expect(big.startsWith(keptLead)).toBe(true);
+    expect(Number(m[1])).toBe(ex.length - keptLead.length);
+  });
+  it("a lead the excerpt does not begin with, or an empty lead, gives the entry of no lead", () => {
+    const l = `hil\nsomething else\n${consoleOf(600)}`;
+    expect(failWith(l, lead).state.history.at(-1)).toBe(checkFailureEntry(l));
+    expect(failWith(l, "").state.history.at(-1)).toBe(checkFailureEntry(l));
+    expect(failWith(l).state.history.at(-1)).toBe(checkFailureEntry(l, undefined));
+    const l2 = `hil\n${lead}x\n${consoleOf(600)}`;
+    expect(checkFailureEntry(l2, lead)).toBe(checkFailureEntry(l2));
+  });
+  it("the fix input and pendingFixInput are the whole log", () => {
+    const l = `hil\n${lead}\n${consoleOf(600)}`;
+    const r = failWith(l, lead);
+    expect(r.actions[0]).toMatchObject({ type: "run_stage", stage: "fix", fixInput: `A required check failed:\n${l}` });
+    expect(r.state.pendingFixInput).toBe(`A required check failed:\n${l}`);
+  });
+  it("the abandonment comment and finding carry the lead's line", () => {
+    const entry = failWith(`hil\n${lead}\n${consoleOf(600)}`, lead).state.history.at(-1) as string;
+    const r = transition(at("fix", { rescues: 1, replans: 1, specRevisions: 1, history: [entry] }), { type: "stage_failed", stage: "fix", reason: "boom" });
+    expect((r.actions.find((a) => a.type === "comment") as { text: string }).text).toContain("push-screen: no frame seen");
+    expect((r.actions.find((a) => a.type === "finding") as { finding: { evidence: string } }).finding.evidence).toContain("push-screen: no frame seen");
+  });
+});
+
 describe("chain: verify (AC-14)", () => {
   it("pending waits, failed goes to fix with the log, green starts review", () => {
     expect(transition(at("verify"), { type: "checks", status: "pending", sensitive: false, at: AT }).actions).toEqual([{ type: "wait", seconds: 60 }]);

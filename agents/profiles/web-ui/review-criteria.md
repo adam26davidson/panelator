@@ -10,6 +10,17 @@ When the spec's design revises one already on `main`, read the two
 together: the spec's own `design/` governs what it draws, and everything
 it does not draw, tokens included, is as the earlier design has it.
 
+When the spec has no `design/` directory (its UI design section says
+`Screens: none`, or it has no such section), no design was made for it,
+and its absence is not a finding. The reference is then what is on
+`main` and the spec's own text. Record criteria 1, 2, 5 and 6 as
+`not_applicable` and judge criterion 9 in their place. Criteria 3 and 4
+are judged on what the PR changes of what a person sees, with the token
+set of the package's stylesheet in place of the design's, and are
+`not_applicable` when it changes nothing a person sees. Criteria 7 and 8
+apply as they stand. When the spec has a `design/`, record criterion 9
+as `not_applicable`.
+
 1. The implementation matches the design's renders at all three
    viewports: `mobile` 390x844, `tablet` 820x1180, `desktop` 1440x900.
    For every named screen and state, the components, their arrangement
@@ -65,6 +76,18 @@ it does not draw, tokens included, is as the earlier design has it.
    there changes, and every render there still shows what its story
    draws. A change to what a design on `main` draws is a new spec with
    its own `design/`, made by the design stage (ADR 0037).
+9. For a spec with no `design/`: the PR changes nothing a person sees
+   beyond what the spec's acceptance criteria ask, so every page, state
+   and viewport they leave alone is as it is on `main`. Where the spec's
+   UI design section names a `design/` on `main` that shows the result,
+   read that design's stories, renders and `flow.md`: what the PR changes
+   of what a person sees corresponds to them, as criteria 1 and 6 ask of
+   a spec's own design. Every colour, fixed size, radius and media-query
+   condition the PR adds or changes passes the rules of criterion 5
+   against the token set the package's stylesheet carries, and the PR
+   adds, removes or changes a token there only where an acceptance
+   criterion asks. The tests owed are those the spec's acceptance
+   criteria and verification name.
 
 Judge only against these criteria and the spec's acceptance criteria.
 Every finding cites the criterion, the screen and state, the viewport
