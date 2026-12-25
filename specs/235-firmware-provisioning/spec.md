@@ -414,7 +414,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
   committed matrix made by another encoder (the test file names the
   encoder, its version and the command); and every formatter of AC-14.
 
-- AC-18. **The stub can challenge and answer** (test equipment).
+- AC-18. Amended by [470-stub-passes-over-filler-before-auth](../470-stub-passes-over-filler-before-auth/spec.md) AC-1: while the answer to a challenge is awaited, the stub passes over a frame that is one definite-length CBOR byte string (the test image's filler) and judges the first frame that is not one. **The stub can challenge and answer** (test equipment).
   `panelator-relay-stub serve` gains:
   - `--challenge` (`PANELATOR_STUB_CHALLENGE`): after a connection's hello
     event, the stub sends `challenge` with 32 bytes from the operating
