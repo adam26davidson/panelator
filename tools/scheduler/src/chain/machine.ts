@@ -1538,7 +1538,18 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
    (event.type === "stage_ok" && event.stage === "review" &&
      (event.result.verdict !== "approve" || event.result.findings_on_pr.length > 0))
  );
- return {...step,state:keyed(invalidated ? { ...step.state, mainUpdate: null } : step.state)};
+ return {...step,state:withoutEndedHold(keyed(invalidated ? { ...step.state, mainUpdate: null } : step.state))};
+}
+
+/** Spec 439 AC-5 (a), (b): a hold lives only on its pull request and head, in verify, review, merge, or a wait that resumes review. */
+export function holdOnPath(state: ChainState): boolean {
+  const h = state.mergeHold;
+  if (!h) return false;
+  if (!state.pr || h.pr !== state.pr.number || h.head !== state.pr.head_sha) return false;
+  return ["verify", "review", "merge"].includes(state.stage) || (state.stage === "waiting" && state.resumeStage === "review");
+}
+export function withoutEndedHold(state: ChainState): ChainState {
+  return state.mergeHold && !holdOnPath(state) ? { ...state, mergeHold: null } : state;
 }
 
 function routed(state:ChainState,event:ChainEvent,bounds:Bounds):Step {
@@ -1709,6 +1720,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           approvals: null, refusal: null, resumeSession: null, securityPass: false,
           pendingSince: null, checksRerun: false, checkRerun: null, hilJudged: null,
           mainRetest: null, unchangedWithoutVerdict: false,
+          // Spec 439 AC-1: the update takes the hold; the holder's own earlier `since` is kept.
+          mergeHold: { pr: state.pr.number, head: event.after, since: event.holdSince ?? event.at },
         }, actions: [{ type: "verify" }] };
       }
       if (event.type === "merge_result") {

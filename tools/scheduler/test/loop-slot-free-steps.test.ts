@@ -463,3 +463,79 @@ describe("failures and fences of the slot-free step (spec 346 AC-5, AC-6)", () =
     expect((await listClaims(w.paths)).map((c) => c.issue)).toEqual([3]);
   }, 60_000);
 });
+
+describe("the chain that holds the next merge, and a chain that waits at merge (spec 439 AC-6, AC-7)", () => {
+  const heads: Record<number, string> = {};
+  const prRoute: Route = { method: "GET", path: /^\/repos\/o\/r\/pulls\/(10\d)$/, reply: (m) => ({ body: { number: Number(m[1]), head: { ref: `issue-${Number(m[1]) - 100}`, sha: heads[Number(m[1])] }, base: { ref: "main" }, state: "open", merged: false, draft: false, mergeable: true, mergeable_state: "clean", html_url: "u", body: "", user: { login: "x" } } }) };
+  const withHold = async (w: World, n: number, stage: "review" | "verify", since: string) => {
+    const { pr } = await prClaim(w, n, { stage });
+    heads[pr.number] = pr.head_sha;
+    if (stage === "verify") w.checks.set(pr.head_sha, "pending");
+    const c = (await readClaim(w.paths, n))!;
+    await writeClaim(w.paths, { ...c, state: { ...c.state, mergeHold: { pr: pr.number, head: pr.head_sha, since } } });
+  };
+
+  it("AC-6: with one free slot the holder's review starts before an earlier-listed claim; without a holder the first listed starts", async () => {
+    const w = await world(1, { extra: [prRoute] });
+    await readyClaim(w, 1);
+    await withHold(w, 3, "review", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.log.grants).toEqual(["chain:3"]);
+  }, 60_000);
+
+  it("AC-6: a ready pipeline-stopping launch comes before the holder's review", async () => {
+    const w = await world(1, { extra: [prRoute], listed: [issue(5, ["validated", "class:product", "stops-pipeline"])] });
+    await readyClaim(w, 1);
+    await withHold(w, 3, "review", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    const stopper = await prClaim(w, 5, { stage: "review" });
+    heads[stopper.pr.number] = stopper.pr.head_sha;
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.log.grants).toEqual(["chain:5"]);
+  }, 60_000);
+
+  it("AC-6: an answered resume comes before the holder's review", async () => {
+    const w = await world(1, { extra: [prRoute], listed: [waiting()] });
+    await readyClaim(w, 1);
+    await withHold(w, 3, "review", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    await writePaused(w.paths, record({ phase: "resuming", answer: "Use the file store.", reply_comment_id: 501 }));
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.log.grants).toEqual(["chain:7"]);
+  }, 60_000);
+
+  it("AC-6: without a holder the first claim in listing order starts", async () => {
+    const w = await world(1, { extra: [prRoute] });
+    await readyClaim(w, 1);
+    const { pr } = await prClaim(w, 3, { stage: "review" });
+    heads[pr.number] = pr.head_sha;
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.log.grants).toEqual(["chain:1"]);
+  }, 60_000);
+
+  it("AC-2, AC-7: a claim that waits at merge takes no slot and is not expired when the waits outlast liveness_hours", async () => {
+    const w = await world(1, { extra: [prRoute] });
+    w.deps.cfg.liveness_hours = 1;
+    let wall = w.deps.now().getTime();
+    let mono = 0;
+    const advance = (min: number) => { wall += min * 60_000; mono += min * 60_000; w.setNow(new Date(wall)); w.setMono(mono); };
+    const { pr } = await prClaim(w, 5, { stage: "merge", approvals: { pr: 105, head_sha: "0".repeat(40), normal: true, security: false } });
+    heads[pr.number] = pr.head_sha;
+    const waiter = (await readClaim(w.paths, 5))!;
+    await writeClaim(w.paths, { ...waiter, state: { ...waiter.state, approvals: { pr: 105, head_sha: pr.head_sha, normal: true, security: false } } });
+    await withHold(w, 3, "verify", new Date(wall - 60_000).toISOString());
+    for (let i = 0; i < 5; i++) {
+      // Each hold ahead is another chain's, renewed with fresh activity.
+      const holder = (await readClaim(w.paths, 3))!;
+      await writeClaim(w.paths, { ...holder, last_activity_at: new Date(wall).toISOString(), state: { ...holder.state, mergeHold: { ...holder.state.mergeHold!, since: new Date(wall - 60_000).toISOString() } } });
+      await w.s.tick();
+      expect(await w.stage(5)).toBe("merge");
+      expect(w.log.grants).toEqual([]);
+      advance(40);
+    }
+    expect((await readClaim(w.paths, 5))?.state.mergeQueued).toMatchObject({ pr: 105 });
+    expect(w.logs.filter((r) => r.kind === "merge-order" && r.issue === 5 && r.result === "hold-wait")).toHaveLength(1);
+  }, 60_000);
+});
