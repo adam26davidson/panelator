@@ -401,7 +401,11 @@ kind is `unavailable` when it had read nothing and `partial` with
 `page-failed` otherwise; when the total wait has reached `limits.max_wait_s`,
 every later kind is `not-attempted` with `wait-budget`. A status of 401, 403
 without a rate limit, or 404 makes the kind `denied`, except that 404 for
-`branch-protection` is `not-present`. When `repository` is not `complete`
+`branch-protection` is `not-present` only when the response body's message
+says the branch is not protected (`Branch not protected`); any other 404 for
+it, such as a plain `Not Found` that an admin-only endpoint gives a credential
+without admin rights, is `denied`. A test with a fake that answers a plain
+404 `Not Found` for `branch-protection` finds the kind `denied`. When `repository` is not `complete`
 every other kind is `not-attempted` with `repository-unread`; when the
 repository says discussions are off, the two discussion kinds are
 `not-present` and no request is made for them. The export never throws for
@@ -563,12 +567,12 @@ scheduler's sources, the HIL harness, agents/, every workflow under .github/
 and the root package.json. This spec adds, moves and reclassifies no
 persistent data store (section 2).
 
-Tests that pin what this spec changes: the search for `spec 449` and `AC-3`
-in the test files finds the import test of tools/recovery/test/scan.test.ts
-and the engine test of tools/recovery/test/engine-files.test.ts, both of which
-read every source file of the package and pass unchanged with files that keep
-AC-21, and the recording test of tools/recovery/test/capture.test.ts, which
-runs the methods of spec 449 alone and holds. The tests of `tools/README.md`
+Tests that pin what this spec changes: the import test of spec 431 AC-8 in
+tools/recovery/test/scan.test.ts and the engine test of spec 449 AC-3 in
+tools/recovery/test/engine-files.test.ts read every source file of the package
+and pass unchanged with files that keep AC-21, and the recording test of
+tools/recovery/test/capture.test.ts, which runs the methods of spec 449 alone,
+holds. (The search for `spec 449` and `AC-3` finds only the last two files.) The tests of `tools/README.md`
 in `tools/recovery/test/absence.test.ts` read only their own phrases and hold;
 its test of spec 449 AC-21 counts the new files among those the earlier files
 may not import, which AC-22 keeps true. No other test asserts what this spec
