@@ -111,6 +111,8 @@ function real(net: Net) {
 }
 
 export function mount(path: string, net: Net) {
+  // jsdom does not implement scrollTo, and the router calls it on a navigation (spec 468 AC-5).
+  window.scrollTo = () => undefined;
   const history = createMemoryHistory({ initialEntries: [path] });
   return render(<App history={history} api={makeApi(net.fetch)} nowFn={() => NOW} pollMs={40} />);
 }
