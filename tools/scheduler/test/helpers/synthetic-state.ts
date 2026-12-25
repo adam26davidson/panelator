@@ -47,7 +47,7 @@ export async function buildSyntheticState(root: string): Promise<StatePaths> {
   put(root, "notify/sent.json", JSON.stringify({ "5:gate:sent": now }));
   put(root, "telegram/pending.json", JSON.stringify({ selection: { list_message_id: 3, text: "pick", at: now }, handled: [], answered: [] }));
   put(root, "contacts/parties.json", JSON.stringify([{ party: PARTY_NAME, channel: "github-mention", approved_at: now, question_comment_id: 1, issue: 3 }]));
-  put(root, "contacts/scope.json", JSON.stringify({ asked: null, decision: { found: { kind: "repos", names: ["x"] }, until: "2027-01-01", until_issue: null, recorded_at: now, by: "command" } }));
+  put(root, "contacts/scope.json", JSON.stringify({ asked: null, decision: { found: { installations: [1], repository_selection: "all", repositories: null }, until: "2027-01-01", until_issue: null, recorded_at: now, by: "command" } }));
   put(root, "console/changes.jsonl", `${JSON.stringify({ id: 1, at: now, by: "me", kind: "set", args: {}, status: "pending" })}\n`);
   put(root, "console/deploy.json", JSON.stringify({ commit: HEAD(7), console_tree: TREE_A, deployed_at: now }));
   put(root, "main-checks.json", "{}\n");
