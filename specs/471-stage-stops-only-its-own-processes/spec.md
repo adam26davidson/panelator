@@ -212,8 +212,10 @@ before the paragraph **Branch.**
 AC-10. **`AGENTS.md` carries the rule for every session with a shell.**
 Given `AGENTS.md`,
 When the implementation is done,
-Then it has a section `## Stopping processes`, placed after the section
-`## A compiler that dies with a signal`, that says: it applies to every
+Then it has a section `## Stopping processes`, placed directly after the section
+`## A compiler that dies with a signal` and before the section
+`## Manual work beside the scheduler` (so `## Persistent data stores` stays
+the last section), that says: it applies to every
 session with a shell; all stages and manual sessions run on one host as one
 user, and two runs of issue 1220 used `pkill -f vitest` on 2026-12-17 (the
 record is issue #1338); a process is never stopped by a match on a name or
@@ -260,8 +262,13 @@ started" in every test file of the repository, and `AGENTS.md` in the
 tests of every package under tools/ and of web/). The hits are assertions that a text is
 contained: tools/scheduler/test/stage-prompts-time.test.ts for the two
 prompts, and the tests of profiles, workspace-config and rustc-faults under
-tools/scheduler/test/ for `AGENTS.md`. None becomes false, because this
-spec only adds text; no test needs a changed assertion.
+tools/scheduler/test/ for `AGENTS.md`, `tools/test-affected/test/wiring.test.ts`
+(it reads paragraphs of `AGENTS.md` by content) and
+`tools/recovery/test/governance.test.ts` ("AGENTS.md ends with the section"
+requires the last `## ` heading to be `## Persistent data stores`). None
+becomes false, because this spec only adds text and AC-10 places the new
+section before `## Manual work beside the scheduler`, not at the end; no test
+needs a changed assertion.
 
 ## 5. Verification
 
@@ -305,7 +312,9 @@ workers.
    and waiting.** and before the start of **The whole run and the command
    limit.**; in `spec.md` and `design.md` it lies before **Branch.**
 6. `AGENTS.md` (AC-10): the heading `## Stopping processes` is there once,
-   after the heading `## A compiler that dies with a signal`, and the
+   directly after the heading `## A compiler that dies with a signal` and
+   before `## Manual work beside the scheduler`, so the last `## ` heading of
+   `AGENTS.md` is still `## Persistent data stores`, and the
    section (the text from its heading to the next `## ` heading) contains
    `pkill`, `killall`,
    `node tools/scheduler/src/runner/own-processes.ts`, `#1338` and the words
