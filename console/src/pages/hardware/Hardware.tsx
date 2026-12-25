@@ -237,7 +237,6 @@ function Rig({ h, ev }: { h: HardwareView; ev: Evidence }) {
                   <KV k="Connection">{word(WORDS.connection, w.connection)}</KV>
                   <KV k="Carrier">{word(WORDS.tri, w.carrier)}</KV>
                   <KV k="Panel">{word(WORDS.tri, w.panel)}</KV>
-                  <KV k="Optical checks">{word(WORDS.optical, w.optical)}</KV>
                 </dl>
                 {w.freshness === "stale" ? (
                   <div className="hw-flag plain" role="note">
