@@ -39,6 +39,11 @@ const assetRows = [
   ["1", "1", "8192", "matches"],
   ["4096", "4096", "42", "2113929216"],
   ["1", "1", "715827882", "2147483646"],
+  // Spec 459: fields beyond u64, and beyond the parser's finite-number range.
+  ["18446744073709551616", "1", "1", "outside"],
+  ["1", "18446744073709551616", "1", "outside"],
+  ["1", "1", "18446744073709551616", "outside"],
+  [`1${"0".repeat(400)}`, "1", "1", "outside"],
 ] as const;
 
 const assetJson = (width: string, height: string, frames: string, name = "a") =>
