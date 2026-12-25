@@ -82,8 +82,8 @@ async function scenario(over: Over = {}) {
 }
 
 describe("provision-claim-push (spec 309 AC-6)", () => {
-  it("is the suite's last test, after portal-join", () => {
-    expect(suite.slice(-2).map((t) => t.name)).toEqual(["portal-join", "provision-claim-push"]);
+  it("is the suite's last but one test, after portal-join, and internal-ram is the last (spec 444 AC-6)", () => {
+    expect(suite.slice(-3).map((t) => t.name)).toEqual(["portal-join", "provision-claim-push", "internal-ram"]);
   });
 
   it("submits, claims, pushes the clock and finds the board's frame equal to the host's", async () => {
@@ -430,16 +430,17 @@ describe("the whole run with the three artifacts (spec 309 AC-5, AC-11)", () => 
 
   it("passes every test with no skip of the last, and publishes no secret", async () => {
     const { code, artifacts, parsed } = await run({});
-    expect(parsed.tests.at(-1), parsed.tests.at(-1)!.message).toMatchObject({ name: "provision-claim-push", status: "pass" });
+    expect(parsed.tests.at(-1), parsed.tests.at(-1)!.message).toMatchObject({ name: "internal-ram", status: "pass" });
+    expect(parsed.tests.at(-2), parsed.tests.at(-2)!.message).toMatchObject({ name: "provision-claim-push", status: "pass" });
     expect(artifacts).toEqual({ backend: "/a/backend", testHost: "/a/host", modules: "/a" });
-    expect(parsed.tests.at(-2)).toMatchObject({ name: "portal-join", status: "pass" });
+    expect(parsed.tests.at(-3)).toMatchObject({ name: "portal-join", status: "pass" });
     expect(code).toBe(0);
   });
 
   it("publishes no secret of a failing run either", async () => {
     const { code, parsed } = await run({ golden: { width: 128, height: 64, data: new Uint8Array(128 * 64 * 3) } });
     expect(code).toBe(1);
-    expect(parsed.tests.at(-1)).toMatchObject({ status: "fail" });
+    expect(parsed.tests.find((t) => t.name === "provision-claim-push")).toMatchObject({ status: "fail" });
   });
 });
 

@@ -2,6 +2,7 @@ import type { Board } from "../board.ts";
 import { bootBanner } from "./boot-banner.ts";
 import { assetTests } from "./assets.ts";
 import { callBudget } from "./call-budget.ts";
+import { internalRam } from "./internal-ram.ts";
 import { frameRate } from "./frame-rate.ts";
 import { goldenFrames } from "./golden-frames.ts";
 import { netCores, relayConnect, relayReconnect, relayTraffic, wifiJoin } from "./network.ts";
@@ -27,4 +28,4 @@ export interface HilTest {
 }
 
 /** The suite: one module per test. Every later firmware child adds its tests here. */
-export const suite: HilTest[] = [bootBanner, panelBoot, runtimeBoot, goldenFrames, callBudget, frameRate, runtimeSteady, wifiJoin, netCores, relayConnect, relayTraffic, relayReconnect, spikeLoad, ...screenTests, ...assetTests, ...provisioningTests, ...timeTests, ...portalScreenTests, ...portalJoinTests, ...provisionClaimPushTests];
+export const suite: HilTest[] = [bootBanner, panelBoot, runtimeBoot, goldenFrames, callBudget, frameRate, runtimeSteady, wifiJoin, netCores, relayConnect, relayTraffic, relayReconnect, spikeLoad, ...screenTests, ...assetTests, ...provisioningTests, ...timeTests, ...portalScreenTests, ...portalJoinTests, ...provisionClaimPushTests, internalRam];

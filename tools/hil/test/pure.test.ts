@@ -30,6 +30,16 @@ describe("lines", () => {
     expect(parseStatus(`${line} temp_c=41`)?.free_psram).toBe(8300000);
     expect(parseStatus("panelator status sha=x")).toBeNull();
   });
+  it("reads free_internal and min_internal when both are there (spec 444 AC-2)", () => {
+    const base = `panelator status sha=${SHA} uptime_s=15 resets=0 free_heap=1 free_psram=2 frames=900 late=0 fps=60.00 frame_us_max=700 frame_us_avg=0 widgets_us_max=0 compose_us_max=0 overruns=0 stopped=0`;
+    const tail = " relay_send_us_max=1 relay_read_us_max=2";
+    expect(parseStatus(`${base}${tail} free_internal=18432 min_internal=12288`)).toMatchObject({ free_internal: 18432, min_internal: 12288, relay_read_us_max: 2 });
+    expect(parseStatus(`${base} free_internal=1 min_internal=2 extra=3`)).toMatchObject({ free_internal: 1, min_internal: 2 });
+    const older = parseStatus(`${base}${tail}`);
+    expect(older).not.toHaveProperty("free_internal");
+    expect(older).not.toHaveProperty("min_internal");
+    expect(parseStatus(`${base} free_internal=1`)).not.toHaveProperty("free_internal");
+  });
   it("reads the present's two fields by name after the runtime's (spec 183 AC-5)", () => {
     const older =
       `panelator status sha=${SHA} uptime_s=15 resets=0 free_heap=1 free_psram=2 frames=900 late=0 fps=60.00 frame_us_max=700` +
@@ -357,6 +367,17 @@ describe("the link configuration (spec 276 AC-3)", () => {
     const c = loadConfig();
     expect(c.expected.link).toEqual({ retrans_share: 0.02, rtt_ms: 500, settle_s: 3 });
     expect(c.timeouts_s.link).toBe(120);
+  });
+  it("holds the floors of the internal RAM (spec 444 AC-4)", () => {
+    expect(loadConfig().expected.memory).toEqual({ station_min_internal: 8192, portal_min_internal: 8192 });
+  });
+  it.each([
+    ["expected.memory.station_min_internal", (c: any) => { delete c.expected.memory; }],
+    ["expected.memory.portal_min_internal", (c: any) => { delete c.expected.memory.portal_min_internal; }],
+    ["expected.memory.station_min_internal", (c: any) => { c.expected.memory.station_min_internal = -1; }],
+    ["expected.memory.portal_min_internal", (c: any) => { c.expected.memory.portal_min_internal = 8192.5; }],
+  ])("refuses a bad %s", (field, edit) => {
+    expect(withBoard(edit)).toThrow(field);
   });
   it.each([
     ["expected.link.retrans_share", (c: any) => { c.expected.link.retrans_share = 0; }],
