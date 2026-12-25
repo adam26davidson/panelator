@@ -201,6 +201,12 @@
               "null"
             ]
           },
+          "split_into": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "pr": {
             "type": "integer"
           },

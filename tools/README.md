@@ -45,7 +45,9 @@ A review result is checked for its shape (spec 407). A review handed no earlier 
 
 ## The design stage
 
-A `web-ui` or `widget` spec on `main` without its design artifacts (three renders per named screen and a story or token prototype) starts the `design` stage (`agents/stages/design.md`, strong tier) instead of parking the issue. It runs on branch `design-<issue>`, writes Storybook stories under `specs/NNN-<slug>/design/` and renders them with the package above, and opens a design PR whose body starts with `Refs #<issue>`. The PR's scope is that `design/` directory and nothing else. It is reviewed under the `design` profile (`agents/profiles/design/`: the visual criteria in `review-criteria.md`) by an independent reviewer, goes through the fix loop on the design stage's model, and merges. The gate is then checked on `main`: if it still fails, the design stage runs again, up to `bounds.design_revisions` in `agents/scheduler.yaml` (default 2), after which the spec agent revises the UI design section. When the gate passes, the chain plans the implementation.
+A `web-ui` or `widget` spec on `main` that names screens and lacks its design artifacts (three renders per named screen and a story or token prototype) starts the `design` stage (`agents/stages/design.md`, strong tier) instead of parking the issue. It runs on branch `design-<issue>`, writes Storybook stories under `specs/NNN-<slug>/design/` and renders them with the package above, and opens a design PR whose body starts with `Refs #<issue>`. The PR's scope is that `design/` directory and nothing else. It is reviewed under the `design` profile (`agents/profiles/design/`: the visual criteria in `review-criteria.md`) by an independent reviewer, goes through the fix loop on the design stage's model, and merges. The gate is then checked on `main`: if it still fails, the design stage runs again, up to `bounds.design_revisions` in `agents/scheduler.yaml` (default 2), after which the spec agent revises the UI design section. When the gate passes, the chain plans the implementation.
+
+A spec in one of these domains whose UI design section says `Screens: none`, with its reason, has no design artifacts to lack: it passes the UI design gate with no `design/` directory, and its chain has no design stage (spec 273).
 
 ## Planned children of a design
 
@@ -402,7 +404,9 @@ the App removed, and the plan's item lines say `ranked ahead` or why not (specs 
 an item still waits, the label passes from an issue that this plan does not name, that is not `in-progress`, that the App
 labelled (not the maintainer) and for which the later of that labelling and the agent's latest plan that named it is at
 least `hold_days` (default 7) old; the plan then says `Places passed on`. The shortlist ranks an issue carrying any of
-these labels inside its kind of work, after the work share and before oldest first (`issue.eligible` records `ranked_by`).
+these labels inside its kind of work, after the work share and before oldest first (`issue.eligible` records `ranked_by`). The children of a split ranked issue hold its place one at a time: the children scan
+passes the label of a closed ranked issue that was split into a sub-design to that sub-design's first open, unblocked
+child, within `max_open`, and never back onto a child it was removed from (spec 454).
 
 ## HIL spike measurement (spec 191)
 

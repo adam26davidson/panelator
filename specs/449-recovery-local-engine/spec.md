@@ -134,7 +134,7 @@ A test holds each refusal of `checkLocation`, among them `s3:bucket/x`,
 `sftp:host:/x`, `rest:https://host/`, `/a/b:c` and a relative path, and reads
 the file for the absence of any import but type imports.
 
-AC-3. **What the engine touches.** Given the engine's files, then:
+AC-3. Amended by [457-recovery-scheduler-checkpoint](../457-recovery-scheduler-checkpoint/spec.md) AC-16: the `writer-checkpoint` method reads under the checkpoint export it is bound to, never under a source, and the layout of a restored set writes under its named target. **What the engine touches.** Given the engine's files, then:
 
 - `src/capture-fs.ts` is the only one that imports from `node:fs`. It imports
   named functions only, and none of `statSync`, `realpathSync`,
