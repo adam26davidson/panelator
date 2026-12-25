@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Catalog of persistent delivery data and a read-only, metadata-only inventory of explicitly named roots (spec 431).",
+  "description": "Catalog of persistent delivery data, a read-only inventory of named roots (spec 431), the local recovery engine and its offline restore drill (spec 465).",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
