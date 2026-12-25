@@ -1,0 +1,111 @@
+# Options for the private S3 copy of the recovery repository (spec 456). Nothing here is chosen: a region, a
+# protection variant, lock days and a copy are the maintainer's decisions at preflight, and the template under
+# infra/ takes each as a parameter without a value.
+version: 1
+
+regions:
+  us-east-2:
+    notes: [cli-profile-default] # spec 022 AC-1 gives it as the CLI profile's default, which decides nothing about where data lies
+  us-east-1:
+    notes: [other-us]
+  us-west-2:
+    notes: [other-us]
+  eu-central-1:
+    notes: [outside-us]
+
+protection:
+  versioned:
+    describes: Versioning alone. Protects against a writer that overwrites or removes, not against the maintenance role.
+    writer_can_remove: false
+    maintenance_can_remove_at_once: true
+    removable_before_lock_days_by_any_role: true
+    commitment_irreversible: false
+  locked-governance:
+    describes: A default Object Lock retention in governance mode. Delays removal by every role of the template; a holder of a bypass right outside the template could still remove.
+    writer_can_remove: false
+    maintenance_can_remove_at_once: false
+    removable_before_lock_days_by_any_role: false
+    commitment_irreversible: false
+    lock_days: [30, 90, 365]
+  locked-compliance:
+    describes: A default Object Lock retention in compliance mode. No caller can remove a version before its days pass, and the commitment cannot be undone.
+    writer_can_remove: false
+    maintenance_can_remove_at_once: false
+    removable_before_lock_days_by_any_role: false
+    commitment_irreversible: true
+    lock_days: [30, 90, 365]
+
+# No option here survives the loss of the delivery account itself: every copy named below lies in that account.
+copy:
+  none:
+    describes: Only the one bucket.
+    covers: []
+    account-loss: false
+  same-region:
+    describes: A second bucket in the same region, kept apart from the first by its own rights.
+    covers: [bucket-mistake]
+    account-loss: false
+  other-region:
+    describes: A second bucket in another region, kept apart from the first by its own rights, with inter-region transfer.
+    covers: [bucket-mistake, region-loss]
+    account-loss: false
+
+noncurrent_expiry: [none]
+
+preflight:
+  - id: dataset-allowlist
+    asks: Which datasets of the catalog may leave the laptop for the bucket? Name each one and confirm that no dataset marked as one that must not leave the laptop is among them.
+    evidence: The list of dataset ids, with the catalog's privacy class of each, written in the pull request that provisions the bucket.
+    approver: operator
+  - id: measured-size-and-change
+    asks: What are the repository's size and its daily change? Figures come from the separately authorized inventory (spec 431) and the run log, and the estimate's basis must be measured, not synthetic.
+    evidence: An estimate whose basis is measured, made from those figures, with its inputs file kept beside the pull request.
+    approver: operator
+  - id: account-and-region
+    asks: In which account and region does the bucket lie? One account and one region are named, with the reason, and the choice among the regions of this file and among the copy options is recorded.
+    evidence: The maintainer's recorded answer naming the account, the region and the copy option.
+    approver: maintainer
+  - id: permissions
+    asks: Which three distinct principals may assume the writer, recovery and maintenance roles? The first mirror run's denials are read, since this spec observed the engine's effects between operations and not the service's own requests.
+    evidence: Three distinct principal ARNs, and the log of a first mirror run with each denial read and explained.
+    approver: operator
+  - id: protection-and-retention
+    asks: Which protection variant and how many lock days? Record that locked-compliance cannot be undone before its days pass, and what each gigabyte written costs until then.
+    evidence: The maintainer's recorded answer naming the variant and the days, with the locked exposure figure of the estimate.
+    approver: maintainer
+  - id: prices-reread
+    asks: Were the prices re-read from the public price pages on the day of the approval? The table's price date must be within its maximum age.
+    evidence: The price file with a new price date and the pages read, and an estimate that reports no prices-stale reason.
+    approver: operator
+  - id: cost-within-cap
+    asks: Does the estimate fit the cap with fits true, and is the reservation made by the launcher through spec 022's gate? This checklist changes no cap.
+    evidence: An estimate with fits true and the launcher's recorded reservation under spec 022.
+    approver: operator
+  - id: key-recovery
+    asks: Can the repository's key be recovered if the laptop is lost? That is the custody register's arrangement (spec 447).
+    evidence: The custody register's entry for the repository key and its recorded recovery exercise.
+    approver: operator
+  - id: restore-rehearsal
+    asks: Has a restore been rehearsed on the local repository? It must be a verified restore (spec 449 AC-16).
+    evidence: The outcome verified of a restore of a recent point on the local repository.
+    approver: operator
+  - id: transport-reviewed
+    asks: Is the code that carries out the mirror (which keys to upload, in which order) and the fetch (which versions make up a repository) reviewed? That is the reviewed code carrying out AC-1 and AC-2 of spec 456, which that spec does not build.
+    evidence: The reviewed pull request that adds the transport, with its tests.
+    approver: operator
+  - id: store-classified
+    asks: Is the bucket classified as a persistent data store? That is the catalog entry and the store register lines for the bucket, in the pull request that provisions it.
+    evidence: The catalog entry and store register lines in that pull request.
+    approver: operator
+  - id: approve-provisioning
+    asks: May the bucket and its three roles be provisioned in the delivery account? This approval is the maintainer's explicit answer to a question raised for that act; none follows from a merged pull request, a configured profile, a budget balance or a successful dry run.
+    evidence: The maintainer's recorded answer to the question raised for provisioning.
+    approver: maintainer
+  - id: approve-private-uploads
+    asks: May recovery data be uploaded to the bucket? This approval is the maintainer's explicit answer to a question raised for that act; none follows from a merged pull request, a configured profile, a budget balance or a successful dry run.
+    evidence: The maintainer's recorded answer to the question raised for private uploads.
+    approver: maintainer
+  - id: approve-recovery-key-arrangements
+    asks: Are the arrangements for recovering the repository's key approved? This approval is the maintainer's explicit answer to a question raised for that act; none follows from a merged pull request, a configured profile, a budget balance or a successful dry run.
+    evidence: The maintainer's recorded answer to the question raised for the key arrangements.
+    approver: maintainer
