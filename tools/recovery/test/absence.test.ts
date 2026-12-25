@@ -37,4 +37,14 @@ describe("spec 431 AC-17: nothing calls the inventory", () => {
     expect(entry).toContain("holds no file name, path or content");
     expect(entry).toMatch(/maintainer's separately authorized act \(design `data-protection-and-recovery`, section 2\), which no stage performs/);
   });
+  it("has the headroom command in the README entry, before the sentence on CI's typecheck (spec 441 AC-15)", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    const cmd = "node tools/recovery/src/headroom.ts --source <path> [--source …] --staging <path> --inventory <file> [--previous-inventory <file>] [--previous <file>] [--window-s <n>] [--max-scratch-bytes <n>] [--max-scratch-inodes <n>] [--host-label <label>]";
+    expect(entry).toContain(cmd);
+    expect(entry).toContain("deletes, writes and creates nothing");
+    expect(entry).toContain("which no stage performs");
+    expect(entry.indexOf(cmd)).toBeLessThan(entry.indexOf("CI's `node-e2e` job runs"));
+  });
 });
