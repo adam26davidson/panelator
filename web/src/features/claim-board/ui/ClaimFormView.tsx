@@ -1,5 +1,5 @@
 import type { FormEvent, Ref } from "react";
-import { ButtonLink, Field, Message, SignedOutMessage } from "@/shared/ui";
+import { Button, ButtonLink, Field, Message, SignedOutMessage } from "@/shared/ui";
 
 export type ClaimBanner = { title: string; body: string };
 
@@ -79,23 +79,13 @@ export function ClaimFormView({
         autoComplete="off"
       />
       <div className="flex flex-col gap-3 tablet:flex-row tablet:flex-wrap">
-        <ClaimSubmit pending={pending} />
+        <Button variant="primary" type="submit" disabled={pending}>
+          {pending ? "Claiming…" : "Claim board"}
+        </Button>
         <ButtonLink variant="secondary" to="/boards">
           Cancel
         </ButtonLink>
       </div>
     </form>
-  );
-}
-
-function ClaimSubmit({ pending }: { pending: boolean }) {
-  return (
-    <button
-      type="submit"
-      disabled={pending}
-      className="inline-flex min-h-tap cursor-pointer items-center justify-center rounded-sm border-(length:--line) border-transparent bg-accent px-6 font-semibold leading-tight text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:border-border disabled:bg-transparent disabled:text-muted"
-    >
-      {pending ? "Claiming…" : "Claim board"}
-    </button>
   );
 }
