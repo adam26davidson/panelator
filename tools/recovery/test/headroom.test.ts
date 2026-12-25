@@ -147,14 +147,17 @@ describe("spec 441 AC-3: calls", () => {
 describe("spec 441 AC-11: exit statuses and every reason", () => {
   it("exits 0, 1 and 2", async () => {
     const t = tree();
-    expect((await io().go(args(t))).code).toBe(0);
+    const proceed = await io().go(args(t));
+    expect(proceed.code).toBe(0);
+    expect(JSON.parse(proceed.out).decision).toBe("proceed");
+    expect(proceed.out + proceed.err).not.toContain(C);
     expect((await io({ freeSpace: async () => { throw new Error(C); } }).go(args(t))).code).toBe(1);
     expect((await io().go([])).code).toBe(2);
   });
   it("reaches every reason and gap code without changing the tree or printing a canary", async () => {
     const t = tree();
-    writeFileSync(join(t.root, "file"), C);
-    symlinkSync(t.src, join(t.root, "link"));
+    writeFileSync(join(t.root, `${C}-file`), C);
+    symlinkSync(t.src, join(t.root, `${C}-link`));
     const before = listing(t.root);
     const seen = new Set<string>(), gaps = new Set<string>();
     const go = async (argv: string[], o: Partial<Io> = {}) => {
@@ -166,8 +169,11 @@ describe("spec 441 AC-11: exit statuses and every reason", () => {
       return d;
     };
     const inv0 = ["--inventory", t.inventory];
+    const nostage = join(t.root, `${C}-nostage`);
+    await go(["--source", t.src, "--staging", nostage, ...inv0]);
+    expect(() => lstatSync(nostage)).toThrow();
     const throwing = (code: string) => (p: string): StatLike => { if (p.endsWith("-src2")) { throw Object.assign(new Error(C), { code }); } return realFs.lstat(p); };
-    await go(["--source", join(t.root, "nothing"), "--source", join(t.root, "file"), "--source", join(t.root, "link"), "--source", t.src, "--staging", t.stage, ...inv0]);
+    await go(["--source", join(t.root, `${C}-nothing`), "--source", join(t.root, `${C}-file`), "--source", join(t.root, `${C}-link`), "--source", t.src, "--staging", t.stage, ...inv0]);
     await go(["--source", t.src2, "--staging", t.stage, ...inv0], { lstat: throwing("EACCES") });
     await go(["--source", t.src2, "--staging", t.stage, ...inv0], { lstat: throwing("EIO") });
     await go(args(t), { freeSpace: async () => { throw new Error(C); } });
@@ -181,18 +187,39 @@ describe("spec 441 AC-11: exit statuses and every reason", () => {
     expect(gaps.has("growth-unmeasured")).toBe(true);
     expect(gaps.has("trend-unmeasured")).toBe(true);
     expect(listing(t.root).filter((l) => !l.includes("inv.json"))).toEqual(before.filter((l) => !l.includes("inv.json")));
-    expect(() => lstatSync(join(t.root, "nothing"))).toThrow();
+    expect(() => lstatSync(join(t.root, `${C}-nothing`))).toThrow();
+  });
+  it("reads an unusable earlier report as absent and never stops the check", async () => {
+    const t = tree();
+    const empty = join(t.root, `${C}-empty`), nul = join(t.root, `${C}-nul`), gone = join(t.root, `${C}-gone`);
+    writeFileSync(empty, ""); writeFileSync(nul, "\0\0\0\0");
+    for (const f of [gone, empty, nul]) {
+      for (const [flag, gap] of [["--previous", "trend-unmeasured"], ["--previous-inventory", "growth-unmeasured"]] as const) {
+        const r = await io().go(args(t, [flag, f]));
+        expect(r.code).toBe(0);
+        expect(r.err).toBe("");
+        expect(r.out).not.toContain(C);
+        expect(JSON.parse(r.out).gaps.map((g: any) => g.code)).toContain(gap);
+      }
+    }
   });
   it("reaches peak-exceeds-headroom and pressure on injected readings", async () => {
     const t = tree();
     writeFileSync(t.inventory, JSON.stringify(inv([ds("a", { bytes: 3 * GB, allocated_bytes: 3 * GB })])));
+    const before = listing(t.root);
     const shared = io({ lstat: () => fakeStat(1), freeSpace: async () => ({ bytes: 4 * GB, inodes: 10 ** 7 }) });
-    expect(JSON.parse((await shared.go(args(t))).out).reasons[0].code).toBe("peak-exceeds-headroom");
-    const first = JSON.parse((await io().go(args(t))).out);
+    const sr = await shared.go(args(t));
+    expect(sr.out + sr.err).not.toContain(C);
+    expect(JSON.parse(sr.out).reasons[0].code).toBe("peak-exceeds-headroom");
+    const fr = await io().go(args(t));
+    expect(fr.out + fr.err).not.toContain(C);
+    const first = JSON.parse(fr.out);
     const prev = join(t.root, "prev.json");
     writeFileSync(prev, JSON.stringify({ ...first, observed_at: "2026-12-25T11:57:00Z", volumes: first.volumes.map((v: any) => ({ ...v, free_bytes: v.free_bytes + 90 * GB })) }));
     const r = await io({ freeSpace: async () => ({ bytes: 10 * GB, inodes: 10 ** 7 }) }).go(args(t, ["--previous", prev]));
+    expect(r.out + r.err).not.toContain(C);
     expect(JSON.parse(r.out).reasons.map((x: any) => x.code)).toContain("pressure");
+    expect(listing(t.root).filter((l) => !l.includes("inv.json") && !l.includes("prev.json"))).toEqual(before.filter((l) => !l.includes("inv.json")));
   });
 });
 
