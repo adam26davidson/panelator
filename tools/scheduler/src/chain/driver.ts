@@ -2538,7 +2538,7 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   // Spec 424 AC-5: the checks that completed and passed, so a still-running check is never taken for a passed one.
   const passed = summary.runs.filter((r) => r.status === "completed" && r.conclusion === "success").map((r) => r.name);
   if (summary.status !== "failed" && gate?.hil === "failed") {
-    const hilFailed = { type: "checks" as const, status: "failed" as const, log: `${fw!.hil_check}\n${gate.log}`, sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id, passed };
+    const hilFailed = { type: "checks" as const, status: "failed" as const, log: `${fw!.hil_check}\n${gate.log}`, ...(gate.lead ? { lead: gate.lead } : {}), sensitive, at: deps.now().toISOString(), failed: [fw!.hil_check], step: gate.tests, hilRun: gate.id, passed };
     if (claim.state.track !== "issue") return hilFailed;
     // Spec 424 AC-1: the PR's failed tests, and main's latest applicable HIL result unless the label or an unreadable label exempts the issue.
     const withTests = { ...hilFailed, hilTests: gate.testNames ?? [] };

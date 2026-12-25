@@ -266,7 +266,7 @@ export type ChainEvent =
   | { type: "stage_ok"; stage: "no-change-check"; result: NoChangeCheckResult; model?: string }
   | { type: "stage_failed"; stage: AgentStageName; reason: string; postpone?: boolean; /** Spec 053: implement only: the commits the stopped run left on its branch. */ head?: string; /** Spec 013 AC-5: when the quota that postponed it resets. */ until?: string; /** Spec 169 AC-5: the run was killed at its wall-clock budget. */ timeout?: true; /** Spec 260 AC-10: the stage waits for a usage limit or the window's end. */ quota?: true; /** Spec 386 AC-3: the postponement is a launch decision's wait that carries window-plan figures; the machine does not read it. */ plan?: true }
   /** `at`: when the checks were read; `pending`: the required checks still pending or missing. */
-  | { type: "checks"; status: "green" | "failed" | "pending"; log?: string; sensitive: boolean; at: string; pending?: string[];
+  | { type: "checks"; status: "green" | "failed" | "pending"; log?: string; /** Spec 453 AC-2: the leading lines of the log's excerpt that say what failed; set only for a failed HIL check. */ lead?: string; sensitive: boolean; at: string; pending?: string[];
       /** Spec 060 AC-1: on a spec or design PR, main's head and the required checks failed on it; `failedId` is the failed check run's id. */
       main?: { sha: string; failed: string[]; pending?: string[]; stale?: string[] }; failedId?: number;
       /** Spec 229 AC-1: the names of the failed required checks, and the first failed step of the first one's job. */
