@@ -100,17 +100,20 @@ export function tailCut(text: string, limit = LOG_LIMIT): string {
 const PANIC_START = ["Guru Meditation Error:", "***ERROR*** A stack overflow in task", "abort() was called at PC", "assert failed:"];
 const PANIC_LINES_MAX = 40;
 
-/** The panic blocks that start in lines[from, to): [start, end) pairs, a block running through its `Rebooting...` line or 40 lines (spec 438 AC-5). */
+/**
+ * The panic blocks of the whole of `lines`, a block running through its `Rebooting...` line or 40 lines, a start line inside a block
+ * starting no new one (spec 438 AC-5); those that start in lines[from, to) are returned as [start, end) pairs.
+ */
 function panicBlocks(lines: string[], from: number, to: number): Array<[number, number]> {
   const blocks: Array<[number, number]> = [];
-  for (let j = from; j < to; ) {
+  for (let j = 0; j < to; ) {
     if (!PANIC_START.some((t) => lines[j]!.includes(t))) {
       j++;
       continue;
     }
     let end = j + 1;
     while (end < lines.length && end - j < PANIC_LINES_MAX && !(end - 1 > j && lines[end - 1]!.includes("Rebooting..."))) end++;
-    blocks.push([j, end]);
+    if (j >= from) blocks.push([j, end]);
     j = end;
   }
   return blocks;
