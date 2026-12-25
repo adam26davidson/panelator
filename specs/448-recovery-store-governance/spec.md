@@ -239,11 +239,13 @@ is the file's last `## ` heading, and the phrases marked in section 6.
 > This section applies to every session. A reviewer cites it as
 > `rule:AGENTS.md persistent data stores`.
 >
-> A persistent data store is anything the repository's code, or a procedure it
-> documents, writes outside a worktree and expects to find again: a file or
-> directory under the scheduler's state directory, under a cache or
-> configuration directory or in a private register, a cloud dataset, or a new
-> kind of record in one of these.
+> A persistent data store is anything the repository's delivery system, or a
+> procedure it documents, writes outside a worktree and expects to find again:
+> a file or directory under the delivery host's scheduler state directory,
+> under a cache or configuration directory or in a private register, a dataset
+> in the delivery AWS account, or a new kind of record in one of these. The
+> hosted product's data (its databases, accounts and backups, #924), storage on
+> a device (firmware NVS) and storage in a browser are outside this section.
 >
 > - The change that adds a store, moves it or changes what it holds classifies
 >   it in the same pull request. Its entry or rule in
@@ -261,7 +263,7 @@ is the file's last `## ` heading, and the phrases marked in section 6.
 >   classification of every catalog dataset (spec 448). It cannot see a store
 >   written any other way: a path built in place under the state directory, a
 >   file under the HIL cache or a configuration directory, a new directory
->   under the home directory, a cloud bucket, table or parameter, an export
+>   under the home directory, a bucket, table or parameter in the delivery AWS account, an export
 >   the maintainer keeps. A reviewer who reads such a write in a diff with no
 >   catalog change raises a finding, and so does a reviewer who reads a
 >   classification changed in the catalog or the register that the pull
@@ -275,7 +277,8 @@ unchanged. A test holds that a line starting `15. ` follows the one starting
 
 > 15. A spec whose acceptance criteria have the implementation add a persistent
 >     data store, move one or change its classification (`AGENTS.md`, section
->     "Persistent data stores") names `tools/recovery/catalog.yaml` and
+>     "Persistent data stores": the delivery system's data only, never the
+>     hosted product's, a device's or a browser's) names `tools/recovery/catalog.yaml` and
 >     `tools/recovery/stores.yaml` in its interfaces and files section and
 >     gives, in an acceptance criterion, the dataset each store belongs to and,
 >     for a new or reclassified dataset, its privacy class and either its
