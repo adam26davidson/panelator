@@ -156,11 +156,7 @@ alert while the laptop or network is down. No new cloud service is implied.
 ## Children
 
 - `specs/431-recovery-data-inventory/spec.md` (issue #1206; sections 2–3: a versioned catalog that maps each dataset to the paths its producer writes, taken from the repository's code, with owner, privacy class and protect-or-exclude treatment; a read-only command that walks explicitly named roots by directory listing and file metadata alone, never following a link or crossing a mount, within depth and entry limits; a report of coverage states, sizes, unique work and gaps that holds no file name, path or content; the tooling under `tools/recovery/`, added to the sensitive paths; no live scan)
-- planned: recovery-disk-headroom
-  title: Estimate backup workspace and report unsafe disk headroom without deleting files
-  brief: Sections 2 and 4. Reuse existing host disk signals and floors; report source and staging bytes and inodes, growth and bounded peak space. Test shared volumes, missing readings, sudden pressure and safe deferral. No new sweeper, threshold relaxation or live cleanup. Coordinate with #720 and #972 without depending on their implementation.
-  after: specs/431-recovery-data-inventory/spec.md
-  class: class:tooling
+- `specs/441-recovery-disk-headroom/spec.md` (issue #1207; sections 2 and 4: a read-only command that, for named source and staging directories and an inventory report of spec 431, reads each volume's free bytes and inodes with the scheduler's own reading against the scheduler's own floors, estimates source size, growth and the bounded peak workspace of one capture run, and answers proceed or defer with reason codes and the next check; shared volumes, missing readings and sudden pressure defer; it deletes, writes and creates nothing, adds no sweeper and changes no threshold; no live check)
 - planned: recovery-dataset-policy
   title: Define per-dataset recovery priorities, privacy, retention and snapshot contracts
   brief: Sections 2–4. Validate the catalog against an explicit policy, default deny unclassified inputs, and produce a private capture plan and redacted summary. Include existing JSONL, SQLite, hardware evidence and file datasets, documented rebuild or exclusion reasons and recovery targets. Test invalid policies, stale evidence, unknown stores, conflicting roots and redaction. No forced database migration.
@@ -174,7 +170,7 @@ alert while the laptop or network is down. No new cloud service is implied.
 - planned: recovery-local-engine
   title: Build an inactive encrypted incremental backup engine and consistent local snapshots
   brief: Sections 2–5. Validate Restic locally with synthetic files, SQLite under writes and hardware evidence fixtures. Provide a bounded capture and repository interface, private manifests, dry-run retention and disabled scheduling examples. Test deduplication, encrypted restore, overlap, interruption, storage pressure and missed runs. No live datasets, remote writes, timer activation or pruning.
-  after: recovery-disk-headroom, recovery-secret-custody
+  after: specs/441-recovery-disk-headroom/spec.md, recovery-secret-custody
   class: class:tooling
 - planned: recovery-s3-plan
   title: Design and cost private S3 storage with independently recoverable history

@@ -243,7 +243,7 @@ standard output and the one line `inventory: <code>` on standard error:
 No line it writes in any case echoes an argument's value, and an unexpected
 failure prints `inventory: internal` and exits 2.
 
-AC-8. **Metadata only.** Given a named root, when the command scans it, then
+AC-8. Amended by [441-recovery-disk-headroom](../441-recovery-disk-headroom/spec.md) AC-3: the headroom command, and no other file of the package, also imports `readFileSync` for its input reports and reads a volume's free space through the scheduler's `statfsFreeSpace`. **Metadata only.** Given a named root, when the command scans it, then
 the only file-system calls it makes on the root and beneath it are `lstat` on
 an entry and `opendir`/read/close on a directory. It never opens a file, reads
 a link's target, follows a link, calls `stat`, `realpath` or `access`, writes,
