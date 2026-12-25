@@ -141,7 +141,7 @@ maintainer decision; it is a cheap rule to reverse, so no ADR.
 clauses are checked by running the commands named, by `pnpm test`, or by
 reading the files where they say so.
 
-- AC-1. **`pnpm test:docs` runs the two documentation checks and nothing
+- AC-1. Amended by [460-one-whole-suite-per-host](../460-one-whole-suite-per-host/spec.md) AC-3: the root test script uses the gated whole-suite launcher instead of bare Vitest. **`pnpm test:docs` runs the two documentation checks and nothing
   else.** Given the root `package.json`, then its `scripts` hold exactly
   `"test": "vitest run"` and
   `"test:docs": "vitest run --project tests tools/scheduler/test/design-tree.test.ts tools/scheduler/test/spec.test.ts"`.
@@ -192,7 +192,7 @@ reading the files where they say so.
   equal except for test files the PR itself adds (none is planned: AC-6
   extends an existing file). `vitest.config.ts`, `pnpm-workspace.yaml` and
   `.github/workflows/ci.yml` are not in the diff.
-- AC-6. **A test holds the scripts and the rule in step.** Given
+- AC-6. Amended by [460-one-whole-suite-per-host](../460-one-whole-suite-per-host/spec.md) AC-3: the root test-script assertion expects the gated whole-suite launcher. **A test holds the scripts and the rule in step.** Given
   `tools/scheduler/test/workspace-config.test.ts`, then it has a
   `describe` block titled "a documentation-only diff runs the documentation
   checks (spec 167)" whose tests check, reading the files from the
