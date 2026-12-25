@@ -61,7 +61,7 @@ screen changes nothing: it has no control.
 - The result of the last HIL run. The summary holds no HIL run section, so
   the screen states what a HIL run can and cannot establish (AC-9) and shows
   unit results whose source is `hil` only as the `acceptance` section counts
-  them. A producer of run results is a later child of the design.
+  them. The design's planned child `hardware-hil-run-evidence` carries that part.
 - A change log of the register over time. The history is what the summary
   and the kept observations hold (AC-13). Dates of the register stay there
   (spec 427).

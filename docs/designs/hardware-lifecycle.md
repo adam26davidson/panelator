@@ -9,6 +9,10 @@ Derives from: [delivery-system design](../delivery-system-design.md) sections
 [frame evidence](../../specs/246-hil-provision-claim-push/README.md),
 [console](../../specs/051-console/spec.md) and
 [planned children](../../specs/031-design-files-children/spec.md).
+- planned: hardware-hil-run-evidence
+  title: Show the last HIL run and what it established on the Hardware screen
+  brief: Section 1, question 1 (what did the last result prove). Read the scheduler's existing HIL reads (spec 070's `firmware/hil-read.json`, each check run's sha, kind, conclusion, completed_at, outcome and firmware_sha) through a trusted read-only reader into a bounded fixed-word summary section, and show it on the Hardware screen of spec 446 as the last run's commit, instant and outcome, labelled with what a HIL run on the reported wiring does and does not establish (driver and frame behaviour, nothing optical on USB only), and unavailable when the read is absent or stale. Exercise absent, stale, failed, green-on-USB-only and replaced-commit cases with fixtures. No flashing, reset, port access or HIL change.
+  after: specs/446-hardware-delivery-console/spec.md
 
 ## 1. Questions the system must answer
 
