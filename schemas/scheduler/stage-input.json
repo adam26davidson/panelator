@@ -117,6 +117,9 @@
     "named_answers": {
       "type": "string"
     },
+    "rig_evidence": {
+      "type": "string"
+    },
     "resume_tree": {
       "type": "string"
     },

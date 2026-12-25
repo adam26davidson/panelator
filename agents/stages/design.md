@@ -31,6 +31,8 @@ The spec ({{spec_path}}):
 
 {{profile_instructions}}
 
+{{rig_evidence}}
+
 Why the design stage runs (missing screens and files, or earlier review findings): {{design_problem}}
 Viewports: {{viewports}}
 History of earlier attempts: {{history}}

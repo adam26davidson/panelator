@@ -38,4 +38,14 @@ describe("the cut-resume prompt (spec 260 AC-6)", async () => {
     expect(renderCutResumePrompt({ stage: "review", mode: "work", result_path: "/r" })).not.toContain("TREE");
     expect(p).not.toMatch(/conversation|answer/i);
   });
+  it("adds the rig paragraph after the tree note and before the instruction to continue (spec 426 AC-11)", () => {
+    const p = renderCutResumePrompt({ stage: "review", mode: "work", result_path: "/r/result.json", resume_tree: "TREE", rig_evidence: "Rig evidence (X" });
+    expect(p).toBe([
+      "The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.",
+      "TREE",
+      "Rig evidence at this resume, which replaces any earlier rig evidence in this session: Rig evidence (X",
+      "Continue review in work mode.",
+      "Write the result to /r/result.json. If you have no write tool return the JSON as your final response.",
+    ].join("\n\n"));
+  });
 });

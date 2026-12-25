@@ -12,6 +12,9 @@ import { validate } from "../src/schema/validate.ts";
 import { readClaim, writeClaim } from "../src/state/claims.ts";
 import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, setup, spec, steps, rateLimited } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
+import { FAKE_RIG_TEXT, fakeRigReader } from "./helpers/rig.ts";
+import { RIG_NOT_SUPPLIED, RIG_RESUME_LEAD, RIG_UNAVAILABLE } from "../src/stages/rig-evidence.ts";
+import { readFileSync, readdirSync } from "node:fs";
 
 // Spec 305 AC-1, AC-2, AC-4: only the plan run is handed section 4's paths and the sensitive globs.
 const GLOBS = readSensitiveGlobs(agentsDir).map((g) => `- \`${g}\``).join("\n");
@@ -259,4 +262,103 @@ describe("driver: whether the spec is the issue's own (spec 353 AC-2, AC-3)", ()
       expect(r.claim.state.stage).toBe(own ? "spec" : "fix");
     }, 60_000);
   }
+});
+
+// Spec 426 AC-10, AC-11, AC-12: the rig paragraph of a relevant run.
+const rigWorld = (body: string, reader?: (n: number) => Promise<string>) => setup(
+  (sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }),
+  (sha) => ghRoutes(sha, { issueBody: body }),
+);
+const promptOf = (paths: { runs: string }, prefix: string): string => {
+  const dir = readdirSync(paths.runs).filter((d) => d.startsWith(prefix)).sort().at(-1)!;
+  return readFileSync(join(paths.runs, dir, "prompt.md"), "utf8");
+};
+
+describe("driver: the rig evidence paragraph (spec 426)", () => {
+  it("hands a relevant plan, implement and review run the reader's text, once each, and validates", async () => {
+    const w = await rigWorld("Check the panel wiring on the rig.");
+    const reader = fakeRigReader();
+    w.deps.rigEvidence = reader;
+    await steps(w.deps, w.claim, 4);
+    const review = at(w.claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: w.sha } });
+    await writeClaim(w.paths, review);
+    await step(w.deps, review);
+    for (const stage of ["7-plan-", "7-implement-", "7-review-"]) {
+      const input = inputOf(w.paths, stage);
+      expect(input.rig_evidence, stage).toBe(FAKE_RIG_TEXT);
+      expect(validate("stage-input", input).ok).toBe(true);
+      expect(promptOf(w.paths, stage), stage).toContain(FAKE_RIG_TEXT);
+    }
+    expect(reader.calls).toHaveLength(3);
+  }, 60_000);
+
+  it("hands the spec, design, fix, question-check and no-change-check runs the reader's text too", async () => {
+    const neutral = "Add a small feature to the dashboard.";
+    const mkq = { ...Q, question: "Is the USB panel attached?" };
+    const cases: [string, string, Record<string, unknown>][] = [
+      ["spec", "The HIL rig.", { track: "spec", specMode: "write" }],
+      ["design", "The HIL rig.", { track: "spec" }],
+      ["fix", "The HIL rig.", { pendingFixInput: "Review requested changes" }],
+      ["question-check", neutral, { question: mkq, askingStage: "plan" }],
+      ["no-change-check", "The HIL rig.", { noChange: { claim: { ground: "closing_condition", reason: "r", issue_quote: "should be closed instead if the rig changed", evidence: [{ path: "a.txt", shows: "x" }] }, by: "spec", attempt: 1, mode: null } }],
+    ];
+    for (const [stage, body, patch] of cases) {
+      const w = await setup(
+        () => ({ spec: [], design: [], fix: [], "question-check": [], "no-change-check": [] }),
+        (sha) => ghRoutes(sha, { issueBody: body }),
+      );
+      const reader = fakeRigReader();
+      w.deps.rigEvidence = reader;
+      const c = at(w.claim, { stage: stage as never, plan: plan as never, pr: stage === "fix" ? { number: 9, head_sha: w.sha } : null, ...patch } as never);
+      await writeClaim(w.paths, c);
+      await step(w.deps, c);
+      const input = inputOf(w.paths, `7-${stage}-`);
+      expect(input.rig_evidence, stage).toBe(FAKE_RIG_TEXT);
+      expect(validate("stage-input", input).ok, stage).toBe(true);
+      expect(promptOf(w.paths, `7-${stage}-`), stage).toContain(FAKE_RIG_TEXT);
+      expect(reader.calls, stage).toHaveLength(1);
+    }
+  }, 300_000);
+
+  it("leaves an unrelated run without the field and starts no reader", async () => {
+    const w = await rigWorld("Add a small feature to the dashboard.");
+    const reader = fakeRigReader();
+    w.deps.rigEvidence = reader;
+    await steps(w.deps, w.claim, 2);
+    expect(inputOf(w.paths, "7-plan-")).not.toHaveProperty("rig_evidence");
+    expect(promptOf(w.paths, "7-plan-")).toContain(RIG_NOT_SUPPLIED);
+    expect(reader.calls).toEqual([]);
+  }, 60_000);
+
+  it("reuses one read for a quota fallback", async () => {
+    const w = await rigWorld("The serial rig.");
+    const reader = fakeRigReader();
+    w.deps.rigEvidence = reader;
+    w.deps.stages = { ...w.deps.stages, plan: { ...w.deps.stages.plan, independent: true } };
+    const adapter = rateLimited({ plan: [undefined, plan] });
+    w.deps.adapterFor = () => adapter;
+    await steps(w.deps, w.claim, 2);
+    expect(adapter.ran).toHaveLength(2);
+    expect(reader.calls).toHaveLength(1);
+  }, 60_000);
+
+  it("runs the stage whatever the reader gives, and the chain state is the same (AC-12)", async () => {
+    const run = async (read: (n: number) => Promise<string>) => {
+      const w = await rigWorld("Plan the HIL work.");
+      w.deps.rigEvidence = read;
+      const claim = await steps(w.deps, w.claim, 2);
+      return { ran: w.adapter.ran.map((r) => r.split(":")[0]), state: claim.state, prompt: promptOf(w.paths, "7-plan-") };
+    };
+    const a = await run(async () => RIG_UNAVAILABLE);
+    const b = await run(async () => FAKE_RIG_TEXT);
+    const c = await run(async () => { throw new Error("boom"); });
+    expect(a.ran).toEqual(["plan"]);
+    expect(b.ran).toEqual(a.ran);
+    expect(b.state).toEqual(a.state);
+    expect(c.state).toEqual(a.state);
+    expect(a.prompt).toContain(RIG_UNAVAILABLE);
+    expect(c.prompt).toContain(RIG_UNAVAILABLE);
+    expect(b.prompt).toContain(FAKE_RIG_TEXT);
+    expect(RIG_RESUME_LEAD).toMatch(/replaces any earlier rig evidence/);
+  }, 120_000);
 });

@@ -600,7 +600,7 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       const fixes = runsOf(w, "fix");
       expect(fixes).toHaveLength(3);
       expect(fixes[2].resume?.sessionId).toBe(asking);
-      expect(promptOf(w, "fix")).toMatch(/^Question #\d+: Use option one\n\nContinue fix in work mode\./);
+      expect(promptOf(w, "fix")).toMatch(/^Question #\d+: Use option one\n\n(?:Rig evidence[^\n]*\n\n)?Continue fix in work mode\./);
       expect(kinds(w, "stage-host-refused")).toHaveLength(1);
       expect(w.onMain("docs/decisions/0001-x.md")).toContain("maintainer answer");
       expect(w.mergeRequests).toEqual([9]);
@@ -635,7 +635,7 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       const plans = runsOf(w, "plan");
       expect(plans).toHaveLength(3);
       expect(plans[2].resume?.sessionId).toBe(asking);
-      expect(promptOf(w, "plan")).toMatch(/^Question #\d+: done\n\nContinue plan in work mode\./);
+      expect(promptOf(w, "plan")).toMatch(/^Question #\d+: done\n\n(?:Rig evidence[^\n]*\n\n)?Continue plan in work mode\./);
       expect(kinds(w, "stage").filter((l) => l.stage === "plan").map((l) => [l.attempt, l.outcome])).toEqual([[1, "ok"], [1, "failed"], [1, "ok"]]);
       expect(w.mergeRequests).toEqual([9]);
     } finally {

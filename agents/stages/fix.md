@@ -36,6 +36,8 @@ What to fix:
 
 {{profile_instructions}}
 
+{{rig_evidence}}
+
 History of earlier attempts: {{history}}
 Earlier attempts at this issue failed for the reasons recorded there; do not repeat them.
 

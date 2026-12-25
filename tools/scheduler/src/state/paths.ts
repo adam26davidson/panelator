@@ -9,6 +9,8 @@ export interface StatePaths {
   firmwareReleases: string;
   firmwareHilRead: string;
   firmwareListed: string;
+  /** Spec 426 AC-9: the rig host's recent serial observations, kept by the rig-context command. */
+  rigObservations: string;
   /** Spec 072 AC-4: when the plain-credential-file reminder last went out, and for which files. */
   plainFilesReminder: string;
   /** Spec 428 AC-11: the hardware reminders' state (marks, the day last sent, the run of failed reads). */
@@ -96,6 +98,7 @@ export function statePaths(root: string): StatePaths {
     firmwareReleases: join(root, "firmware", "releases.json"),
     firmwareHilRead: join(root, "firmware", "hil-read.json"),
     firmwareListed: join(root, "firmware", "listed.json"),
+    rigObservations: join(root, "rig-observations.json"),
     host: join(root, 'host.json'),
     telegramOffset:join(root,'telegram','offset.json'),
     plainFilesReminder: join(root, "plain-files-reminder.json"),
