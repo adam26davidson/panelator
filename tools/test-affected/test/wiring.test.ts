@@ -25,7 +25,7 @@ that is not documentation only and on every push to \`main\`.`;
 describe("test:affected wiring (spec 263 AC-16)", () => {
   it("keeps the root scripts", () => {
     const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
-    expect(scripts.test).toBe("vitest run");
+    expect(scripts.test).toBe("node tools/test-affected/src/full-suite.ts");
     expect(scripts["test:affected"]).toBe("node tools/test-affected/src/cli.ts");
   });
   it("states the rule in AGENTS.md and keeps the pnpm test rule", () => {
@@ -33,6 +33,17 @@ describe("test:affected wiring (spec 263 AC-16)", () => {
     expect(agents).toContain(norm(PARAGRAPH));
     expect(agents).toContain("Any other diff, or any doubt, runs `pnpm test:affected`, as the next paragraph says.");
     expect(agents).toContain("run `pnpm test` from the repo root before claiming any task done");
+  });
+  it("states the whole-suite queue rule in the manual-work section and drops the obsolete bullet (spec 460 AC-6)", () => {
+    const agents = norm(read("AGENTS.md"));
+    const section = agents.slice(agents.indexOf("## Manual work beside the scheduler"), agents.indexOf("A manual PR skips"));
+    expect(section).toContain("use `pnpm test`, or `pnpm test:affected` when it selects the full mode");
+    expect(section).toContain("They queue automatically across worktrees, one whole suite at a time");
+    expect(section).toContain("Do not start an unfiltered `pnpm exec vitest run` to get around the queue");
+    expect(section).toContain("`pnpm test:docs` stay available");
+    expect(section).toContain("not builds, affected-file runs or other host load");
+    expect(section).toContain("a stage's existing deadline still counts that wait");
+    expect(agents).not.toContain("Until #359 and #360 are fixed");
   });
   it("points the implement and fix prompts to it", () => {
     for (const path of ["agents/stages/implement.md", "agents/stages/fix.md"]) {

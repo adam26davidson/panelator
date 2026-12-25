@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "test": "vitest run",
+    "test": "node tools/test-affected/src/full-suite.ts",
     "test:affected": "node tools/test-affected/src/cli.ts",
     "test:docs": "vitest run --project tests tools/scheduler/test/design-tree.test.ts tools/scheduler/test/spec.test.ts tools/scheduler/test/stages.test.ts"
   },
