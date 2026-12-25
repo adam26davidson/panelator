@@ -390,7 +390,13 @@ async fn filler_alone_does_not_extend_the_time_for_the_auth() {
     let elapsed = start.elapsed();
     assert_eq!(code, 1008);
     assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
-    let d = rig.event("disconnected").await;
+    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    let d = rig
+        .event_where(|v| {
+            assert_ne!(v["event"], "auth", "{v}");
+            v["event"] == "disconnected"
+        })
+        .await;
     assert_ne!(d["reason"], "timeout");
     assert_eq!(d["reason"], "auth_failed");
     assert!(d["received"].as_u64().unwrap() >= 2, "{d}");
@@ -413,7 +419,11 @@ async fn a_frame_that_is_not_filler_nor_auth_closes_with_1008() {
             .await
             .unwrap();
         assert_eq!(close_code(&mut ws).await.0, 1008, "{frame:02x?}");
-        rig.event("disconnected").await;
+        rig.event_where(|v| {
+            assert_ne!(v["event"], "auth", "{v}");
+            v["event"] == "disconnected"
+        })
+        .await;
         rig.stop();
         while let Some(e) = rig.events.recv().await {
             assert_ne!(e["event"], "auth", "{e}");
