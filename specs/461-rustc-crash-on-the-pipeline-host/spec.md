@@ -383,6 +383,23 @@ Changed or added by the implementation:
 On the pipeline host, outside the repository: the Cargo home's
 config.toml (~/.cargo/config.toml) of AC-6, deleted by the implement stage. It is in no diff.
 
+Process execution. The module of AC-7 starts exactly three programs, each
+through `execFile` (or `spawn`) with an argument array, never through a
+shell and never from a command string:
+- `journalctl` with the arguments `-k -b --no-pager -o short-iso`, and
+  `--since` followed by one more element when the caller passes a time. That
+  element is the value of the command's own `--since` option, passed as one
+  array element, so it cannot add an argument or a shell word.
+- `rustc` with `-V`, and `rustc` with `--print sysroot`. All arguments are
+  constants. The output of the second is the sysroot directory.
+- `dd` with `if=<file>`, `iflag=direct`, `bs=4M` and `status=none`, once for
+  each library file found by listing the sysroot's lib directory. The file
+  name comes from that listing and is joined to the sysroot path; it is
+  passed as part of the single `if=` element.
+No other program is started. The module adds no network listener and makes
+no outbound call, opens no file for writing, and reads only the kernel log,
+the compiler's own files and its own program output.
+
 Sensitive paths: tools/scheduler/ and AGENTS.md are on the list, so the
 implementation's pull request gets the security review. No other sensitive
 path changes: no workflow under .github/, no profile or prompt under
