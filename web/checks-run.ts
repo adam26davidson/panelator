@@ -235,7 +235,8 @@ export function run(script: string, pkg = "@panelator/web"): Promise<Result> {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([k]) => !k.startsWith("VITEST") && k !== "NODE_ENV"),
   );
-  return runCommand("pnpm", ["-F", pkg, script], {
+  // Through `sh`, as `exec` did: a `pnpm` installed as a script without a shebang cannot be spawned directly (ENOEXEC).
+  return runCommand("sh", ["-c", 'pnpm -F "$0" "$1"', pkg, script], {
     cwd: join(import.meta.dirname, ".."),
     env,
     timeoutMs: 580_000,
