@@ -96,7 +96,7 @@ without it.
   that each name issue 5, then each plan counts issue 5 as its own item, since
   each plan has its own 14 days. A bucket's `n` is the count of its
   (plan, issue) items.
-- AC-4. **Which items count as built.** Given an item of a plan at time `T`,
+- AC-4. Amended by [454-children-of-a-split-ranked-item-take-its-place](../454-children-of-a-split-ranked-item-take-its-place/spec.md) AC-6: a `merge` event that carries `split_into` does not build its own issue, and an item whose issue was split is built by a child's implementation merge. **Which items count as built.** Given an item of a plan at time `T`,
   then it is built when the events hold a `merge` event whose `issue` is the
   item's issue and whose `at` is at or after `T`, at or before `T` plus 14
   days, and before `:to`. A merge at exactly `T + 14 days` counts. A merge
