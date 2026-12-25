@@ -51,7 +51,9 @@ static void test_status_exact(void) {
                    .overruns = 2,
                    .stopped = 1,
                    .present_us_max = 640,
-                   .flip_us_max = 15600};
+                   .flip_us_max = 15600,
+                   .free_internal = 18432,
+                   .min_internal = 12288};
   int n = pc_format_status(buf, sizeof buf, &s);
   const char* want = "panelator status sha=" SHA40
                      " uptime_s=15 resets=2 free_heap=214000 free_psram=8300000 frames=899 late=1 fps=60.00 frame_us_max=2100"
@@ -59,7 +61,7 @@ static void test_status_exact(void) {
                      " present_us_max=640 flip_us_max=15600"
                      " net=off connects=0 rx=0 rx_bytes=0 rx_malformed=0 tx=0 tx_bytes=0 tx_skipped=0"
                      " screen=live pushes=0 push_refused=0 rx_unknown=0 setup=none msg_refused=0 clock=unset unix_s=0 utc_offset_s=0"
-                     " relay_send_us_max=0 relay_read_us_max=0";
+                     " relay_send_us_max=0 relay_read_us_max=0 free_internal=18432 min_internal=12288";
   TEST_ASSERT_EQUAL_STRING(want, buf);
   TEST_ASSERT_EQUAL_INT((int)strlen(want), n);
 }
@@ -101,10 +103,10 @@ static void test_status_unreadable_count(void) {
 }
 
 static void test_maximal_values_fit(void) {
-  char buf[PC_LINE_MAX];
+  char buf[PC_STATUS_LINE_MAX];
   const char* sha = SHA40 "-dirty";
   pc_banner_t b = {sha, "v5.5.6-1234-gabcdef0123-dirty", UINT32_MAX, UINT32_MAX, PC_RESET_TASK_WDT};
-  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_banner(buf, sizeof buf, &b));
+  TEST_ASSERT_GREATER_THAN_INT(0, pc_format_banner(buf, PC_LINE_MAX, &b));
   pc_status_t s = {.sha = sha,
                    .uptime_s = UINT64_MAX,
                    .resets = INT32_MIN,
@@ -140,14 +142,16 @@ static void test_maximal_values_fit(void) {
                    .unix_s = UINT64_MAX,
                    .utc_offset_s = INT32_MIN,
                    .relay_send_us_max = UINT64_MAX,
-                   .relay_read_us_max = (uint64_t)UINT32_MAX + 1U};
+                   .relay_read_us_max = (uint64_t)UINT32_MAX + 1U,
+                   .free_internal = UINT32_MAX,
+                   .min_internal = UINT32_MAX};
   int n = pc_format_status(buf, sizeof buf, &s);
   TEST_ASSERT_GREATER_THAN_INT(0, n);
-  TEST_ASSERT_LESS_THAN_INT((int)PC_LINE_MAX, n);
+  TEST_ASSERT_LESS_THAN_INT((int)PC_STATUS_LINE_MAX, n);
   /* Nothing is cut off the end. */
   const char* last =
       " setup=claimed msg_refused=18446744073709551615 clock=set unix_s=18446744073709551615 utc_offset_s=-2147483648"
-      " relay_send_us_max=4294967295 relay_read_us_max=4294967295";
+      " relay_send_us_max=4294967295 relay_read_us_max=4294967295 free_internal=4294967295 min_internal=4294967295";
   TEST_ASSERT_EQUAL_STRING(last, buf + n - (int)strlen(last));
 }
 

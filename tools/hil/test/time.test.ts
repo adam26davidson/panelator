@@ -90,7 +90,7 @@ const ruleFrom = (uptime: number) => {
 
 describe("the three time tests (spec 247 AC-12)", () => {
   it("run after reset-button, in order, and all pass on a healthy board", async () => {
-    expect(suite.map((t) => t.name).slice(-7, -3)).toEqual(["reset-button", ...NAMES]);
+    expect(suite.map((t) => t.name).slice(-8, -4)).toEqual(["reset-button", ...NAMES]);
     const { outcomes, relay } = await run(boot());
     expect(statuses(outcomes)).toEqual(["pass", "pass", "pass"]);
     // The stubs of the three tests run without filler, with the options of AC-11.

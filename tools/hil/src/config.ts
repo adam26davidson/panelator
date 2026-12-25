@@ -90,10 +90,16 @@ export interface TimeExpected {
   tolerance_s: number;
 }
 
+/** The floors of the internal RAM left with WiFi up, in bytes (spec 444 AC-4): the lowest min_internal of a boot as a station and as the portal's access point. */
+export interface MemoryExpected {
+  station_min_internal: number;
+  portal_min_internal: number;
+}
+
 export type Mode = "interp" | "aot";
 
 export interface BoardConfig {
-  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected; link: LinkExpected; time: TimeExpected };
+  expected: { flash_mb: number; psram_mb: number; panel: PanelExpected; runtime: RuntimeExpected; relay: RelayExpected; screens: ScreensExpected; provisioning: ProvisioningExpected; link: LinkExpected; time: TimeExpected; memory: MemoryExpected };
   port_prefixes: string[];
   /** The spike measurement (spec 191 AC-7, AC-8). */
   spike: { window_s: number };
@@ -103,6 +109,7 @@ export interface BoardConfig {
 export function loadConfig(path = new URL("../board.json", import.meta.url)): BoardConfig {
   const config = JSON.parse(readFileSync(path, "utf8")) as BoardConfig;
   checkLink(config);
+  checkMemory(config);
   return config;
 }
 
@@ -116,6 +123,15 @@ function checkLink(config: BoardConfig): void {
   need("expected.link.rtt_ms", link?.rtt_ms, (n) => n > 0, "above 0");
   need("expected.link.settle_s", link?.settle_s, (n) => n > 0, "above 0");
   need("timeouts_s.link", config.timeouts_s?.link, (n) => n > 0, "above 0");
+}
+
+/** The floors must be integers of 0 or more (spec 444 AC-4); the error names the key. */
+function checkMemory(config: BoardConfig): void {
+  const memory = config.expected?.memory as Partial<Record<keyof MemoryExpected, unknown>> | undefined;
+  for (const key of ["station_min_internal", "portal_min_internal"] as const) {
+    const value = memory?.[key];
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new Error(`board.json: expected.memory.${key} must be an integer of 0 or more`);
+  }
 }
 
 /** The repository the harness runs from. */
