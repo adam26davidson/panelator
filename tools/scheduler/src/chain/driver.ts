@@ -42,7 +42,7 @@ import { parseChildEntries, parseSpec } from "../spec/parse.ts";
 import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
 import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
-import { beginHold, listClaims, owedInvocation, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
+import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -70,14 +70,14 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition } from "./machine.ts";
+import { MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition, withoutEndedHold } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
 import { namedEntries, namesEntry } from "./named-answers.ts";
 import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
-import { containsMain, docsOnlyCanSkip, exclusivelyMerge, mergeBase, patchUnchanged } from "./merge-freshness.ts";
+import { containsMain, docsOnlyCanSkip, exclusivelyMerge, firstAhead, mergeBase, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged } from "./merge-freshness.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, prepareReview, type FindingCounts } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
@@ -2719,12 +2719,33 @@ async function draftEpisodeEvent(deps: DriverDeps, claim: Claim, refusal: Refusa
   return notReady ?? { type: "draft_cleared" };
 }
 
-async function mergeEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
-  return exclusivelyMerge(() => mergeEventExclusive(deps, claim));
+/** Spec 439 AC-2: the other claims on disk. A file that disappears between the listing and the read is skipped. */
+async function otherClaims(deps: DriverDeps, issue: number): Promise<Claim[]> {
+  const names = (await readdir(deps.paths.claims)).filter((n) => /^\d+\.json$/.test(n));
+  const out: Claim[] = [];
+  for (const n of names) {
+    const i = Number.parseInt(n, 10);
+    if (i === issue) continue;
+    const c = await readClaim(deps.paths, i).catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+    if (c) out.push(c);
+  }
+  return out;
 }
+const downtimeOf = (deps: DriverDeps) => (from: string, to: number) => deps.host?.downtimeMs(from, to) ?? 0;
+
+/** Spec 439 AC-2, AC-3: each wait is logged once for each holder head a process sees the chain wait behind. */
+const orderWaitLogged = new Set<string>();
+function logOrderWait(deps: DriverDeps, claim: Claim, result: "hold-wait" | "queue-wait", behind: Claim): void {
+  const behindHead = behind.state.pr?.head_sha ?? "";
+  const key = `${deps.paths.claims}|${claim.issue}|${behindHead}`;
+  if (orderWaitLogged.has(key)) return;
+  orderWaitLogged.add(key);
+  deps.log({ kind: "merge-order", issue: claim.issue, pr: claim.state.pr!.number, head: claim.state.pr!.head_sha, result, behind: behind.issue, behind_pr: behind.state.pr?.number ?? null, behind_head: behindHead });
+}
+const ORDER_WAIT = Symbol("order-wait");
 
 /** Called immediately before each PUT, while holding the process-wide merge exclusion. */
-async function ensureMergeFreshness(deps: DriverDeps, claim: Claim): Promise<ChainEvent | null> {
+async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Claim[]): Promise<ChainEvent | typeof ORDER_WAIT | null> {
   const pr = claim.state.pr!;
   await deps.fetchOrigin();
   const main_sha = await originMain(deps);
@@ -2732,6 +2753,13 @@ async function ensureMergeFreshness(deps: DriverDeps, claim: Claim): Promise<Cha
   if (await containsMain(claim.worktree, pr.head_sha, main_sha)) { log("fresh"); return null; }
   const base = await mergeBase(claim.worktree, pr.head_sha, main_sha);
   if (await docsOnlyCanSkip(claim.worktree, base, pr.head_sha, main_sha)) { log("docs_only"); return null; }
+  // Spec 439 AC-3: the update runs only if this chain holds the next merge or no claim is ahead of it.
+  const now = deps.now();
+  const holds = ownHoldInForce(claim, now, downtimeOf(deps));
+  if (!holds) {
+    const ahead = firstAhead(others, claim, now);
+    if (ahead) { logOrderWait(deps, claim, "queue-wait", ahead); return ORDER_WAIT; }
+  }
   // Production fetchOrigin fetches main only. Explicitly refresh the PR ref before synchronization.
   const branch = branchOf(claim.state);
   await gitOut(claim.worktree, "fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
@@ -2745,12 +2773,14 @@ async function ensureMergeFreshness(deps: DriverDeps, claim: Claim): Promise<Cha
   // No force or lease. A rejected push leaves the bound claim alone; the next read detects movement.
   await gitOut(claim.worktree, "push", "origin", `HEAD:refs/heads/${branch}`);
   const payload = { pr: pr.number, before: pr.head_sha, after, base, main_sha, patch_unchanged };
-  await record(deps.paths, "merge.main_update", deps.now(), payload, { issue: claim.issue });
+  const pushedAt = deps.now();
+  await record(deps.paths, "merge.main_update", pushedAt, payload, { issue: claim.issue });
   log("updated");
-  return { type: "main_update", before: pr.head_sha, after, base, main_sha, patch_unchanged };
+  return { type: "main_update", before: pr.head_sha, after, base, main_sha, patch_unchanged, at: pushedAt.toISOString(), ...(holds ? { holdSince: claim.state.mergeHold!.since } : {}) };
 }
 
-async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<ChainEvent> {
+/** Null: the chain waits at `merge` (spec 439 AC-2, AC-3); no request was sent and the machine gets no event. */
+async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<ChainEvent | null> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`merge without a PR (issue ${claim.issue})`);
   let info = await deps.gh.pullRequest(pr.number);
@@ -2777,7 +2807,14 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
     }
     if (!info.merged) {
       if (info.mergeable === false) return refused(deps, claim, info, null);
-      const freshness = await ensureMergeFreshness(deps, claim);
+      // Spec 439 AC-2, AC-3: the order is read inside the exclusion, before any fetch.
+      const others = await otherClaims(deps, claim.issue);
+      const now = deps.now();
+      if (claim.state.mergeQueued?.pr !== pr.number) claim.state = { ...claim.state, mergeQueued: { pr: pr.number, at: now.toISOString() } };
+      const holder = mergeHolder([...others, claim], now, downtimeOf(deps));
+      if (holder && holder.issue !== claim.issue) { logOrderWait(deps, claim, "hold-wait", holder); return null; }
+      const freshness = await ensureMergeFreshness(deps, claim, others);
+      if (freshness === ORDER_WAIT) return null;
       if (freshness) return freshness;
       let r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
       if (!r.merged && isDraftRefusal(r.message)) {
@@ -2792,7 +2829,11 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
         const fresh: PullRequestInfo = info;
         if (!fresh.merged) {
           if (fresh.mergeable === false) return refused(deps, claim, fresh, null);
-          const freshness = await ensureMergeFreshness(deps, claim);
+          const others = await otherClaims(deps, claim.issue);
+          const holder = mergeHolder([...others, claim], deps.now(), downtimeOf(deps));
+          if (holder && holder.issue !== claim.issue) { logOrderWait(deps, claim, "hold-wait", holder); return null; }
+          const freshness = await ensureMergeFreshness(deps, claim, others);
+          if (freshness === ORDER_WAIT) return null;
           if (freshness) return freshness;
           r = await deps.gh.mergePullRequest(pr.number, pr.head_sha);
           if (!r.merged && isDraftRefusal(r.message)) return readinessFailed(deps, pr.number, `merge retried after ${READY_OP}`, r.message);
@@ -3284,9 +3325,17 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         const r = await rebasePush(deps, claim);
         if ("conflict" in r) claim.pendingEvent = { type: "rebase_conflict", detail: r.conflict };
         // Spec 352 AC-5: every sender leaves the chain in verify, so the moved head is bound in the state here, saved with it.
-        else if ("moved_head" in r) claim.state = transition(claim.state, { type: "head_moved", head_sha: r.moved_head }).state;
+        else if ("moved_head" in r) {
+          const prior = claim.state;
+          claim.state = transition(claim.state, { type: "head_moved", head_sha: r.moved_head }).state;
+          await recordHoldEnd(deps, claim.issue, prior, claim.state);
+        }
         // Spec 352 AC-4, AC-5: a pushed rebase is a new head; the old one's approvals and refusal clock end before the next step is chosen.
-        else claim.state = keyed(claim.state);
+        else {
+          const prior = claim.state;
+          claim.state = withoutEndedHold(keyed(claim.state));
+          await recordHoldEnd(deps, claim.issue, prior, claim.state);
+        }
         break;
       }
       case "rerun_hil":
@@ -3354,10 +3403,27 @@ export async function recordTransition(deps: DriverDeps, issue: number, before: 
     await record(deps.paths, "chain.transition", deps.now(), { from: before.stage, to: after.stage, event, attempt: after.attempt, fixes: after.fixes, track: after.track, rescue: after.rescueRun, ...failed, ...(after.stage === "waiting" && cause?.type === "stage_failed" && cause.quota ? { quota: true } : {}) }, { issue });
   }
   if (after.pr && after.pr.number !== before.pr?.number) await record(deps.paths, "pr.opened", deps.now(), { pr: after.pr.number, track: after.track }, { issue });
+  await recordHoldEnd(deps, issue, before, after, cause);
+}
+
+/** Spec 439 AC-8: a hold that was removed, or replaced by one of another `since`, is recorded once. */
+export async function recordHoldEnd(deps: DriverDeps, issue: number, before: ChainState, after: ChainState, cause?: ChainEvent): Promise<void> {
+  const old = before.mergeHold;
+  if (!old || (after.mergeHold && after.mergeHold.since === old.since)) return;
+  const now = deps.now();
+  const running = now.getTime() - new Date(old.since).getTime() - (deps.host?.downtimeMs(old.since, now.getTime()) ?? 0);
+  const ended_by = running >= MERGE_HOLD_MAX_MIN * 60_000 ? "bound" : cause?.type === "merge_result" && cause.status === "merged" ? "merged" : "left";
+  await record(deps.paths, "merge.hold", now, { pr: old.pr, head: old.head, since: old.since, ended_by }, { issue });
 }
 
 /** Errors propagate to the caller; the service loop catches and logs them per chain. */
 export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim; status: StepStatus }> {
+  // Spec 439 AC-4: a merge step holds the process-wide exclusion until the claim carrying its result is written.
+  if (!claim.pendingActions?.length && !claim.pendingEvent && claim.state.stage === "merge") return exclusivelyMerge(() => stepBody(deps, claim));
+  return stepBody(deps, claim);
+}
+
+async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim; status: StepStatus }> {
   // An abandonment or the end of a merged chain not yet finished: finish it, no transition (AC-5; spec 341 AC-4).
   if (claim.pendingActions?.length) return applyPending(deps, claim);
   let event: ChainEvent;
@@ -3394,7 +3460,17 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
       if (ev === null) return { claim, status: "waiting" };
       event = ev;
     } else if (stage === "verify") event = await verifyEvent(deps, claim);
-    else if (stage === "merge") event = await mergeEvent(deps, claim);
+    else if (stage === "merge") {
+      const ev = await mergeEventExclusive(deps, claim);
+      if (ev === null) {
+        // Spec 439 AC-2: a waiting step changes nothing in the state but the recording of `mergeQueued`. AC-7: the wait is
+        // activity of the scheduler's own order, not idleness, so each waiting step marks the claim active (as spec 023's wait does by not expiring).
+        const waited = { ...claim, last_activity_at: deps.now().toISOString() };
+        await writeClaim(deps.paths, waited);
+        return { claim: waited, status: "waiting" };
+      }
+      event = ev;
+    }
     else throw new Error(`unhandled stage ${stage}`);
   }
 
@@ -3421,6 +3497,7 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
   if (JSON.stringify(ledgerOf(before)) !== JSON.stringify(ledgerOf(state))) await writeLedger(deps.paths, claim.issue, ledgerOf(state));
   await logQuestion(deps, before, state, event);
   await recordTransition(deps, claim.issue, before, state, event.type, event);
+  if (event.type === "main_update" && state.mergeHold) deps.log({ kind: "merge-order", issue: claim.issue, pr: state.mergeHold.pr, head: state.mergeHold.head, result: "hold-taken", since: state.mergeHold.since });
   if (state.stage === "abandoned" || state.stage === "done") {
     // AC-5, spec 341 AC-4: the whole action list is on disk before the first action, so a crash finishes it from where it stopped.
     claim = { ...claim, pendingActions: actions };
