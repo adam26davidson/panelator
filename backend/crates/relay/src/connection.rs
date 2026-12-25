@@ -252,7 +252,8 @@ enum Answer {
     Fail(u16),
 }
 
-/// Checks the frame that follows a challenge, reports it, and sends what the options ask for.
+/// Checks the first binary frame after a challenge that is not a filler frame (spec 470: the
+/// caller passes filler over and does not move the moment the answer is due), reports it, and sends what the options ask for.
 fn check_auth(
     conn: u64,
     frame: &[u8],
@@ -407,7 +408,8 @@ pub async fn run(socket: WebSocket, ctx: Context) {
             }
         }};
     }
-    // After a challenge: the nonce and the moment the answer is due.
+    // After a challenge: the nonce and the moment the answer is due. The answer is the first binary
+    // frame that is not a filler frame (spec 470); filler frames do not move the moment it is due.
     let mut awaiting: Option<(Vec<u8>, Instant)> = None;
 
     let mut ping = interval_at(
@@ -436,7 +438,10 @@ pub async fn run(socket: WebSocket, ctx: Context) {
                             break Reason::TooBig;
                         }
                         count_received(&counters, &b);
-                        if let Some((nonce, _)) = awaiting.take() {
+                        if awaiting.is_some() && crate::cbor::is_filler_frame(&b) {
+                            // The test image's filler while the answer is awaited (spec 470): counted
+                            // above, otherwise passed over; `awaiting` and its due moment stay.
+                        } else if let Some((nonce, _)) = awaiting.take() {
                             let cfg = challenge.as_ref().expect("a challenge was sent");
                             match check_auth(conn, &b, &nonce, cfg, &events, &ctl_tx) {
                                 Answer::Continue => after_hello!(),

@@ -1,5 +1,8 @@
 //! The stub's challenge mode (spec 235 AC-18): after a board's hello the stub sends a `challenge`, checks the
 //! board's `auth` with the relay's own `verify_auth`, and then sends one more message when one was asked for.
+//! While it waits for the `auth` the stub passes over a frame that is one definite-length CBOR byte string
+//! (the test image's filler; spec 470, amending spec 235 AC-18); such frames do not extend the 10 seconds,
+//! and any other frame that is not an `auth` closes the connection with 1008.
 
 use std::time::Duration;
 
