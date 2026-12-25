@@ -606,10 +606,10 @@ datasets:
     treatment: protect
     snapshot: export
     frequency: daily
-    retention: undecided
-    priority: undecided
-    validation: undecided
-    restore: undecided
+    retention: modelled-default
+    priority: standard
+    validation: Check that the export lists the repository's settings and metadata and that every file parses.
+    restore: The export is for offline reading and is no authority for issue state; read it beside the repository and restore nothing from it.
   - id: host-tool-versions
     owner: maintainer
     source_of_truth: local
@@ -621,12 +621,12 @@ datasets:
     producers: []
     match: []
     treatment: protect
-    snapshot: undecided
-    frequency: undecided
-    retention: undecided
-    priority: undecided
-    validation: undecided
-    restore: undecided
+    snapshot: export
+    frequency: daily
+    retention: modelled-default
+    priority: standard
+    validation: Check that the export lists each tool with its version and that the file parses.
+    restore: The listed versions are installed by hand; nothing is installed or started from the export.
   - id: delivery-service-definitions
     owner: maintainer
     source_of_truth: git

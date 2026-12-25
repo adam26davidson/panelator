@@ -1,0 +1,73 @@
+# The recovery policy (spec 442): what each priority, retention model and snapshot method promises. Public text: no
+# value, account name or host name belongs here. The catalog's entries are checked against it (conform in src/policy.ts).
+version: 1
+evidence:
+  max_age_s: 86400
+  max_future_s: 300
+capture_privacy:
+  - public
+  - internal
+  - private
+frequencies:
+  hourly:
+    interval_s: 3600
+    growth: [append, bounded, static, churn]
+  daily:
+    interval_s: 86400
+    growth: [append, bounded, static, churn]
+  on-creation:
+    interval_s: null
+    growth: [append, static]
+priorities:
+  critical:
+    rpo_s: 3600
+    rto_s: 14400
+    frequencies: [hourly]
+  standard:
+    rpo_s: 86400
+    rto_s: null
+    frequencies: [daily, on-creation]
+retention:
+  modelled-default:
+    hourly: 24
+    daily: 14
+    weekly: 8
+    monthly: 12
+    keep_last_usable: true
+snapshots:
+  file-copy:
+    source: local-root
+    consistency: file
+    incomplete_tail: none
+    manifest: [counts, digests]
+    growth: [append, bounded, static, churn]
+  jsonl-prefix:
+    source: local-root
+    consistency: committed-prefix
+    incomplete_tail: flag
+    manifest: [counts, digests, checkpoint]
+    growth: [append]
+  sqlite-online:
+    source: local-root
+    consistency: online-snapshot
+    incomplete_tail: none
+    manifest: [schema-version, counts, digests, checkpoint]
+    growth: [append, bounded, static, churn]
+  writer-checkpoint:
+    source: local-root
+    consistency: owner-checkpoint
+    incomplete_tail: none
+    manifest: [counts, digests, checkpoint]
+    growth: [append, bounded, static, churn]
+  git-bundle:
+    source: local-root
+    consistency: bundle
+    incomplete_tail: none
+    manifest: [counts, digests]
+    growth: [append, bounded, static, churn]
+  export:
+    source: adapter
+    consistency: adapter-export
+    incomplete_tail: none
+    manifest: [counts, digests]
+    growth: [append, bounded, static, churn]
