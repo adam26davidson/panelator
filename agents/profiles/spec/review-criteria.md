@@ -95,3 +95,16 @@
     question, the options, the decision and why; a missing entry is a finding, and so is a change to
     `docs/design-tree.md` that is not the entry of an answer the PR records (a new entry, or the in-place
     change of the entry the answer changes).
+15. A spec whose acceptance criteria have the implementation add a persistent
+    data store, move one or change its classification (`AGENTS.md`, section
+    "Persistent data stores": the delivery system's data only, never the
+    hosted product's, a device's or a browser's) names
+    `tools/recovery/catalog.yaml` and `tools/recovery/stores.yaml` in its
+    interfaces and files section and
+    gives, in an acceptance criterion, the dataset each store belongs to and,
+    for a new or reclassified dataset, its privacy class and either its
+    snapshot method, validation and restore procedure or its exclusion and
+    the reason. A store left to a broader rule that already covers its path,
+    a value `undecided`, or a store added with either file unnamed is a
+    finding under this criterion. A spec that adds, moves and reclassifies no
+    store needs no such statement.
