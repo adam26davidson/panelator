@@ -626,6 +626,31 @@ fn an_asset_beyond_double_names_its_index() {
 }
 
 #[test]
+fn asset_parser_errors_name_the_element() {
+    let good = asset("a", "spike-image.rgb", ["128", "64", "1"]);
+    let mut invalid = vec![
+        good.replace("\"name\": \"a\", ", ""),
+        good.replace("\"name\"", "\"unknown\""),
+        good.replace("\"file\": \"spike-image.rgb\"", "\"file\": false"),
+    ];
+    for value in [
+        "-1", "1.5", "\"1\"", "4096.0", "1e3", "null", "true", "[]", "{}",
+    ] {
+        invalid.push(asset("b", "spike-image.rgb", [value, "1", "1"]));
+    }
+    for text in invalid {
+        let first = with_assets(std::slice::from_ref(&text)).unwrap_err();
+        let second = with_assets(&[good.clone(), text]).unwrap_err();
+        assert!(first.starts_with("assets[0]: "), "{first}");
+        assert!(second.starts_with("assets[1]: "), "{second}");
+        assert!(
+            second.contains("invalid type") || second.contains("field"),
+            "{second}"
+        );
+    }
+}
+
+#[test]
 fn an_asset_outside_the_bounds_names_its_index() {
     let e = with_assets(&[
         asset("a", "spike-image.rgb", ["128", "64", "1"]),
