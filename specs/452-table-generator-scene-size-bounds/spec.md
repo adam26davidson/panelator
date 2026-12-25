@@ -203,8 +203,12 @@ in *the order of the check*, with the range of each:
     every module is a one-byte stub. A refused row run this way asserts that
     the whole of standard error, stripped, is the row's line, that the exit
     status is not 0 and that the file of `--out` does not exist.
-  - The other refused rows are run the same way or by calling the function
-    that makes the check; either way the test asserts the row's whole line.
+  - The other refused rows are run the same way, as commands, or by calling
+    the function that makes the check; either way the test asserts the
+    row's whole line. A test that calls a function reaches it as an
+    attribute of the imported `gen_tables` module inside the test, and the
+    file's import line at the top is not extended with a name `main`'s
+    generator lacks, so the test file loads on `main`'s generator.
   - One more case covers a scene that is not the live one: with a temporary
     directory as the suite, holding `scenes/bounds.json` of row R1 and no
     firmware directory, the generator's function that writes one scene's
@@ -270,8 +274,9 @@ sensitive path and stays as it is.
 - **The implement stage** runs `python3 -B firmware/scripts/test_gen_tables.py`
   (it needs Python and the suite's files only) twice and reports both
   outputs in the pull request's description: once with the new tests and
-  `main`'s generator, where every refused row fails, because `main` prints
-  no line of AC-1's form, and the accepted rows, L1 and L2 pass, because
+  `main`'s generator, where the file loads and every refused row fails (a row
+  that calls the new function fails on its absence, the others because
+  `main` prints no line of AC-1's form), and the accepted rows, L1 and L2 pass, because
   they pin what `main` already does; and once with the change, where all
   pass. It also runs `pnpm test:affected`, which runs the whole `pnpm test`
   for a diff under firmware/, and reports its output. The review reads these
