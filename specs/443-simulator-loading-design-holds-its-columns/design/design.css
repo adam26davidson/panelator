@@ -1,0 +1,8 @@
+/*
+ * The stylesheet of spec 443's design story. It is spec 115's stylesheet (the app's token set and the tokens spec
+ * 115 added), imported and not edited, with this directory added as a source so that the utilities the rate cell's
+ * reservation uses are generated. It declares no token and no value of its own, and nothing here is carried into
+ * the app: the app's stylesheet already reads the page's own sources.
+ */
+@import "../../115-simulator-engine/design/design.css";
+@source "./";
