@@ -415,10 +415,13 @@ custody register, the examples directory, agents/, the workflows and the
 root package.json.
 
 Tests that pin what this spec changes. The search for `spec 449` and `AC-3`
-in the test files finds the import tests in the package's engine-files test
-and scan test: both read every file under the source directory and pass
-unchanged with files that keep AC-19, and the first still finds the SQLite
-module imported by the SQLite method's file alone. The search for the SQLite
+in the test files finds two tests, in `tools/recovery/test/engine-files.test.ts`
+and `tools/recovery/test/capture.test.ts`. The engine-files test reads every
+file under the source directory and passes unchanged with files that keep
+AC-19, and still finds the SQLite module imported by the SQLite method's file
+alone; the capture test checks a capture only and passes unchanged. The scan
+test's import test is spec 431 AC-8's, not found by that search, and also
+reads every source file and passes unchanged. The search for the SQLite
 method's file name finds its method tests, which assert its capture and hold.
 The dummy-key and test-import searches of spec 447 AC-7 and the absence tests
 hold for the new files without a change. No existing test asserts a sentence
