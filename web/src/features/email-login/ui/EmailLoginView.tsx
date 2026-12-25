@@ -83,13 +83,11 @@ export function EmailLoginView({
             error={fieldError}
             inputRef={inputRef}
           />
-          <button
-            type="submit"
-            disabled={pending}
-            className="inline-flex min-h-tap w-full cursor-pointer items-center justify-center rounded-sm border-(length:--line) border-transparent bg-accent px-6 font-semibold leading-tight text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:border-border disabled:bg-transparent disabled:text-muted"
-          >
-            {pending ? "Sending…" : "Email me a sign-in link"}
-          </button>
+          <div className="grid w-full">
+            <Button variant="primary" type="submit" disabled={pending}>
+              {pending ? "Sending…" : "Email me a sign-in link"}
+            </Button>
+          </div>
         </form>
       )}
     </>

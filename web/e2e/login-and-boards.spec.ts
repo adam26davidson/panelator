@@ -76,8 +76,15 @@ test("signed out, /boards lands on /login, and the email form sends the address 
   await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Continue with Google" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Continue with GitHub" })).toHaveCount(0);
+  const submit = page.getByRole("button", { name: "Email me a sign-in link" });
+  await expect(submit).toBeVisible();
+  const submitBox = await submit.boundingBox();
+  const formBox = await page.getByRole("form", { name: "Sign in with an email link" }).boundingBox();
+  expect(submitBox).not.toBeNull();
+  expect(formBox).not.toBeNull();
+  expect(Math.abs((submitBox?.width ?? 0) - (formBox?.width ?? 1000))).toBeLessThanOrEqual(1);
   await page.getByLabel("Email address").fill("ada.lovelace@example.com");
-  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  await submit.click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   expect(api.writes("/api/v0/auth/email")).toEqual([
     { method: "POST", path: "/api/v0/auth/email", body: { email: "ada.lovelace@example.com" } },
