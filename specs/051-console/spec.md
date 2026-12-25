@@ -370,6 +370,10 @@ AC-4.
 
 ## 5. Interfaces and files
 
+> Amended by [468-console-check-message-names-failed-tests](../468-console-check-message-names-failed-tests/spec.md) AC-2: a failed script of `console-package.test.ts` fails with how the script ended, the failed tests' names and first error lines, and then the end of each stream, in place of the end of the joined output.
+
+> Amended by [468-console-check-message-names-failed-tests](../468-console-check-message-names-failed-tests/spec.md) AC-5: the test of the `test` script also fails when the passing suite's standard error holds a jsdom `Not implemented:` line.
+
 > Amended by [129-console-deploy](../129-console-deploy/spec.md) section 5: the API's handlers are one `api/handlers.ts` beside `table.ts` and `lambda.ts`, and `tools/scheduler/src/console/` also holds `watch.ts` (the pushes outside the tick) and `check.ts`.
 
 - `console/` (workspace package `@panelator/console`, toolchain from the
@@ -429,6 +433,8 @@ are sensitive paths, so the security review runs on the PR as spec 006 AC-9
 says.
 
 ## 6. Verification
+
+> Amended by [468-console-check-message-names-failed-tests](../468-console-check-message-names-failed-tests/spec.md) AC-2: a failing console test shows in `pnpm test` with the message of that criterion, which names the failed tests first, in place of the end of the suite's output.
 
 > Amended by [129-console-deploy](../129-console-deploy/spec.md) AC-6: the cloud deploy, its checks, the `console` block and the dev-log are made under spec 129, which has no "built and untested in the cloud" outcome; a sign-in and a change round trip are the maintainer's first use.
 
