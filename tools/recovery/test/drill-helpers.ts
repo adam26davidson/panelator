@@ -114,10 +114,17 @@ export function worldOn(repository: Repository): World {
   return w;
 }
 
+const CONTRACTS: Record<string, { consistency: string; incomplete_tail: string }> = {
+  "git-bundle": { consistency: "bundle", incomplete_tail: "none" },
+  export: { consistency: "adapter-export", incomplete_tail: "none" },
+};
+
 /** Captures `caps` at `at` and answers the point's id. */
-export function captureAt(w: World, caps: CapSpec[], at: string, methods = w.deps.methods): string {
+export function captureAt(w: World, caps: CapSpec[], at: string, methods = w.deps.methods, plan?: Record<string, unknown>): string {
   w.clock.ms = Date.parse(at);
-  const res = capture(w.request(caps, undefined, { plan: planOf(caps, VERSIONS) }), { ...w.deps, methods });
+  const p = plan ?? planOf(caps, VERSIONS);
+  if (plan === undefined) for (const c of (p as { captures: Array<{ snapshot: string; contract: Record<string, unknown> }> }).captures) if (CONTRACTS[c.snapshot]) c.contract = { source: "x", ...CONTRACTS[c.snapshot], manifest: [] };
+  const res = capture(w.request(caps, undefined, { plan: p }), { ...w.deps, methods });
   if (res.outcome !== "stored") throw new Error(`capture ${res.outcome}: ${JSON.stringify(res)}`);
   return res.point!;
 }
