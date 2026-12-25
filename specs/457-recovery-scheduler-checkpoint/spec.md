@@ -139,7 +139,9 @@ implementation, then no file under `tools/scheduler/src/` or
 holds the identifier `exportCheckpoint`, and the files under
 `tools/scheduler/src/recovery/` import from the scheduler's `github`,
 `telegram`, `notify`, `runner` and `aws` directories types only (`import
-type`), import no `node:child_process` and no network module, and hold no
+type`), with one exception: `tools/scheduler/src/recovery/reconcile.ts` may
+import the value `readOutbox` from `tools/scheduler/src/notify/telegram.ts`
+and nothing else as a value; they import no `node:child_process` and no network module, and hold no
 `fetch(`. A test under
 `tools/scheduler/test/` holds both by reading those source directories; it
 reads no test file.
@@ -255,15 +257,22 @@ questions log restored byte for byte.
 AC-11. **Only a held directory is read.** Given `reconcile(root, truth)` in
 `tools/scheduler/src/recovery/reconcile.ts`, then it throws `not-held` before
 any other read when `isHeld` is false for `root`, so that it cannot be run on
-a state directory in service. It reads the state through `statePaths(root)`
-and the scheduler's own readers of each store, writes nothing, and is
+a state directory in service. It reads the state through `statePaths(root)`,
+with the scheduler's readers where they are importable (the claim, pause and
+block records, the event files, the approval records and `readHold`, and
+`readOutbox` for the outbox) and with small readers of its own in `reconcile.ts`
+for the restored record of sent notifications, the pending Telegram journal and
+the deployment records, which the scheduler reads only inside code that AC-5
+keeps out of this package; it writes nothing, and is
 synchronous with respect to the outside: it takes no dependency that can reach
-a network. `truth` is `{ observed_at, issues, sent, approvals }`: `issues` is
-`null` or a list of `{ number, open, in_progress, pr }` with `pr` `null` or
+a network. `truth` is `{ observed_at, issues, sent, approvals, deployment }`: `issues` is
+`null` or a list of `{ number, open, in_progress, needs_decision, pr }`
+(`needs_decision` is whether the issue carries the `needs-decision` label) with `pr` `null` or
 `{ number, head_sha, state }` (`open`, `merged` or `closed`); `sent` is `null`
 or a list of notification identities known to have been delivered;
 `approvals` is `null` or `{ parties }`, the parties the maintainer currently
-approves. A `null` part is unknown truth (an outage), never an empty one.
+approves; `deployment` is `null` or `{ console_tree }`, the console tree live
+now. A `null` part is unknown truth (an outage), never an empty one.
 
 AC-12. **The report.** `reconcile` returns `{ format:
 "panelator-recovery-reconciliation", version: 1, checkpoint, observed_at,
@@ -277,9 +286,11 @@ number of items per finding. The findings are a closed list:
 
 | Kind | Finding | When |
 |---|---|---|
-| `claim`, `paused`, `blocked` | `matches` (not held) | truth has the issue open and in progress, and, where the record names a pull request, that pull request open at the recorded head |
-| the same | `divergent` | truth has the issue closed or not in progress, the pull request merged, closed or at another head, or no such pull request |
-| the same | `unknown` | `truth.issues` is `null` or lacks the issue |
+| `claim`, `blocked` | `matches` (not held) | truth has the issue open and in progress, and, where the record names a pull request, that pull request open at the recorded head |
+| `paused` | `matches` (not held) | truth has the issue open, not in progress and with `needs_decision`, and, where the record names a pull request, that pull request open at the recorded head |
+| `claim`, `blocked` | `divergent` | truth has the issue closed or not in progress, the pull request merged, closed or at another head, or no such pull request |
+| `paused` | `divergent` | truth has the issue closed, in progress or without `needs_decision`, the pull request merged, closed or at another head, or no such pull request |
+| `claim`, `paused`, `blocked` | `unknown` | `truth.issues` is `null` or lacks the issue |
 | `claim` | `untracked` | truth has an issue in progress for which the state holds no claim, pause or block |
 | `action` | `uncertain` | a claim holds pending actions, a pending event, a recorded stage run or a run id: the outcome of what the scheduler was doing at the checkpoint is not known. Reported per claim with the action types only |
 | `log` | `ahead-of-checkpoint` | a position file is longer in the restored state than its position in the hold's generation: records exist that the checkpointed state does not reflect |
@@ -291,7 +302,10 @@ number of items per finding. The findings are a closed list:
 | `approval` | `confirmed` (not held) | an approved party that `truth.approvals.parties` holds |
 | `approval` | `stale` | any other approved party, every party when `truth.approvals` is `null`, a recorded scope decision, and a console change recorded without an outcome |
 | `decision`, `patch` | `restored` (not held) | one item per store, `key` its path, for the questions log, the escalations, the parameter history and the saved patches, with the count of records or files |
-| `state` | `unreadable` | a store the scheduler's reader refuses; the reconciliation goes on with the others |
+| `deployment` | `matches` (not held) | the restored `consoleDeploy` record's `console_tree` equals `truth.deployment.console_tree` and the restored `consoleAutoDeploy` state, where it exists, does not have the outcome `running` |
+| `deployment` | `divergent` | the trees differ, or the auto-deploy state has the outcome `running` (a deploy was under way at the checkpoint); one item, `key` the record's path, none when neither file exists |
+| `deployment` | `unknown` | `truth.deployment` is `null` and a record exists |
+| `state` | `unreadable` | a store its reader refuses; the reconciliation goes on with the others |
 
 The log positions are the hold file's `positions`, read with `readHold`; a
 hold file that `readHold` refuses gives one `state` item `unreadable` for it,
@@ -300,7 +314,9 @@ hold file that `readHold` refuses gives one `state` item `unreadable` for it,
 and these cases by name: a claim whose pull request moved to another head
 (`divergent`); a claim with pending actions and truth that matches, giving
 `matches` and `uncertain` for the same issue; `truth.issues` `null` giving
-`unknown` for every record and no `untracked`; an approved party absent from
+`unknown` for every record and no `untracked`; a paused record whose truth is open, not in progress and with `needs_decision`
+(`matches`), and the same record with truth in progress (`divergent`); a deploy
+record whose tree differs from `truth.deployment` (`divergent`); an approved party absent from
 truth (`stale`); the same outbox identity twice and one already sent (two
 `duplicate`); and a report serialized to JSON that contains neither the text
 of an outbox entry nor the name of a party.
