@@ -43,7 +43,7 @@ describe("spec 431 AC-8: metadata only", () => {
     expect(r.datasets.get("data")).toMatchObject({ files: 2, bytes: 5 });
     expect(r.notEntered).toEqual([]);
   });
-  it("imports only lstatSync and opendirSync in scan.ts, readFileSync only in catalog.ts, custody.ts (spec 447 AC-4), headroom.ts and plan.ts, and nothing else risky", () => {
+  it("imports only lstatSync and opendirSync in scan.ts, readFileSync only in catalog.ts, custody.ts (spec 447 AC-4), headroom.ts, plan.ts and s3-plan.ts (spec 456 AC-17), and nothing else risky", () => {
     const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
     const banned = /["']node:(fs\/promises|child_process|net|tls|dgram|http|https|http2|worker_threads)["']/;
     for (const f of readdirSync(dir)) {
@@ -57,7 +57,7 @@ describe("spec 431 AC-8: metadata only", () => {
         for (const n of ["statSync", "realpathSync", "readlinkSync", "symlinkSync", "linkSync", "copyFileSync", "cpSync", "chownSync", "truncateSync", "watch", "watchFile"]) expect(fsImports, n).not.toContain(n);
         expect((text.match(/from\s+["']node:fs["']/g) ?? []).length).toBe(1);
       }
-      else if (f === "catalog.ts" || f === "custody.ts" || f === "headroom.ts" || f === "plan.ts") expect(fsImports).toEqual(["readFileSync"]);
+      else if (f === "catalog.ts" || f === "custody.ts" || f === "headroom.ts" || f === "plan.ts" || f === "s3-plan.ts") expect(fsImports).toEqual(["readFileSync"]);
       else expect(fsImports, f).toEqual([]);
       expect(banned.test(text), f).toBe(false);
       expect(text.includes("fetch("), f).toBe(false);
