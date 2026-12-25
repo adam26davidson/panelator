@@ -25,7 +25,7 @@ export function hostKind(declared: boolean, env: Record<string, string | undefin
 }
 
 type Serial = (typeof SERIAL_STATES)[number];
-interface Entry { host: "rig-host"; observed_at: string; serial: Serial }
+export interface Entry { host: "rig-host"; observed_at: string; serial: Serial }
 
 export interface RigContextDeps {
   now: Date;
@@ -72,7 +72,20 @@ function keep(entries: Entry[], nowMs: number): Entry[] {
   return ok.filter((x) => chosen.has(x.i)).sort((a, b) => a.t - b.t || a.i - b.i).map((x) => x.e);
 }
 
-export function buildRigContext(deps: RigContextDeps): { summary: HardwareEvidenceSummary; text: string } {
+export interface HostStepDeps {
+  now: Date;
+  declared: boolean;
+  env: Record<string, string | undefined>;
+  port: PortDeps;
+  history?: { read(): string | null; write(text: string): void };
+}
+
+/**
+ * The host step of spec 426 AC-5, shared with the console command of spec 446: reads the kept history, on a rig host
+ * observes once without opening a port and writes the kept history, on any other host runs no probe and writes nothing.
+ * `host` is what `summarize` takes as host observations; `kept` the rig-host entries kept, oldest first.
+ */
+export function hostStep(deps: HostStepDeps): { host: unknown[]; kept: Entry[] } {
   const kind = hostKind(deps.declared, deps.env);
   const at = deps.now.toISOString();
   let history: Entry[] = [];
@@ -81,7 +94,6 @@ export function buildRigContext(deps: RigContextDeps): { summary: HardwareEviden
   } catch {
     history = [];
   }
-  let host: unknown[];
   if (kind === "rig-host") {
     let serial: Serial = "unknown";
     try {
@@ -90,7 +102,6 @@ export function buildRigContext(deps: RigContextDeps): { summary: HardwareEviden
       serial = "unknown";
     }
     const kept = keep([...history, { host: "rig-host", observed_at: at, serial }], deps.now.getTime());
-    host = kept;
     if (deps.history) {
       try {
         deps.history.write(JSON.stringify(kept));
@@ -98,10 +109,14 @@ export function buildRigContext(deps: RigContextDeps): { summary: HardwareEviden
         // a failed write changes nothing else
       }
     }
-  } else {
-    const kept = keep(history, deps.now.getTime());
-    host = kind === "cloud-runner" ? [...kept, { host: "cloud-runner", observed_at: at, serial: "unknown" }] : kept;
+    return { host: kept, kept };
   }
+  const kept = keep(history, deps.now.getTime());
+  return { host: kind === "cloud-runner" ? [...kept, { host: "cloud-runner", observed_at: at, serial: "unknown" }] : kept, kept };
+}
+
+export function buildRigContext(deps: RigContextDeps): { summary: HardwareEvidenceSummary; text: string } {
+  const { host } = hostStep(deps);
   const summary = summarize({ now: deps.now, record: deps.record, host_observations: host });
   return { summary, text: renderRigContext(summary) };
 }
@@ -153,7 +168,7 @@ export function runCommand(argv: string[], io: CommandIo): number {
   }
 }
 
-function fileHistory(file: string) {
+export function fileHistory(file: string) {
   return {
     read(): string | null {
       try {
