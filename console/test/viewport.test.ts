@@ -9,6 +9,8 @@ import {
   blockedFive,
   blockedThree,
   fixAfterRedVerify,
+  hwLargest,
+  hwUsbOnly,
   implementFailed,
   implementPending,
   LONG_PATH,
@@ -25,7 +27,7 @@ const VIEWPORTS = [
   { name: "tablet", width: 820, height: 1180 },
   { name: "desktop", width: 1440, height: 900 },
 ] as const;
-const ROUTES = ["/", "/questions", "/history", "/actions", "/agents", "/parameters"];
+const ROUTES = ["/", "/questions", "/history", "/actions", "/agents", "/parameters", "/hardware"];
 
 let browser: Awaited<ReturnType<typeof chromium.launch>>;
 
@@ -38,7 +40,12 @@ afterAll(async () => {
 });
 
 /** `snap` is the faked `GET /state` snapshot; null answers as the API does before the scheduler's first push. */
-async function open(width: number, height: number, route: string, snap: ConsoleState | null = snapshot) {
+async function open(
+  width: number,
+  height: number,
+  route: string,
+  snap: ConsoleState | null = route === "/hardware" ? hwUsbOnly : snapshot,
+) {
   const page = await browser.newPage({ viewport: { width, height } });
   await page.route("http://console.test/**", async (r) => {
     const url = new URL(r.request().url());
@@ -354,4 +361,61 @@ describe("stage labels fit (spec 369)", () => {
     },
     60_000,
   );
+});
+
+// Spec 446 AC-14: the largest evidence document on the Hardware page, whole and inside the viewport at three widths.
+describe.each([360, 720, 1200])("Hardware, the largest document, at %i px", (width) => {
+  it("has no horizontal overflow, no clipped text and every label whole", async () => {
+    const page = await open(width, 900, "/hardware", hwLargest);
+    try {
+      await page.getByRole("button", { name: /Show \d+ resolved actions?/ }).click();
+      const problems = await page.evaluate(() => {
+        const out: string[] = [];
+        const vw = window.innerWidth;
+        if (document.documentElement.scrollWidth > vw) out.push("page scrolls sideways");
+        for (const el of document.querySelectorAll<HTMLElement>("main *")) {
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden") continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 && r.height === 0) continue;
+          if (r.right > vw + 1 || r.left < -1) out.push(`${el.tagName}.${el.className} leaves the viewport`);
+          const hidden = cs.overflowX !== "visible" || cs.textOverflow === "ellipsis";
+          if (hidden && el.scrollWidth > el.clientWidth + 1 && !el.matches(".c-tbody"))
+            out.push(`${el.tagName}.${el.className} clips its content`);
+        }
+        return out;
+      });
+      expect(problems).toEqual([]);
+      // every label of a status mark is whole: no ellipsis and no wrap inside the pill
+      const wrapped = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(".hw-st")]
+          .filter((e) => e.getBoundingClientRect().height > 40)
+          .map((e) => e.textContent),
+      );
+      expect(wrapped).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
+});
+
+// Spec 446 AC-7: below 720px the bar holds four tabs and More, and the sheet keeps Hardware one press from More.
+describe("the tab bar below 720px holds four links and More", () => {
+  it("opens a sheet of Agents, Parameters and Hardware inside the viewport", async () => {
+    const page = await open(390, 844, "/");
+    try {
+      expect(await page.locator(".c-tabs a").count()).toBe(4);
+      await page.getByRole("button", { name: "More screens" }).click();
+      const links = await page.locator("#hw-more-sheet a").allTextContents();
+      expect(links).toEqual(["Agents", "Parameters", "Hardware"]);
+      const box = await page.locator("#hw-more-sheet").boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= 390).toBe(true);
+      for (const l of await page.locator("#hw-more-sheet a").all())
+        expect((await l.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      await page.keyboard.press("Escape");
+      expect(await page.locator("#hw-more-sheet").count()).toBe(0);
+    } finally {
+      await page.close();
+    }
+  }, 60_000);
 });
