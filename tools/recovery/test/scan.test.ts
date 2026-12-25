@@ -52,7 +52,7 @@ describe("spec 431 AC-8: metadata only", () => {
       expect(/from\s+["']node:fs["']/.test(text) && fsImports.length === 0, `${f} imports node:fs as a whole`).toBe(false);
       expect(/import\s+\*?\s*as?\s*\w*\s*from\s+["']node:fs["']/.test(text), f).toBe(false);
       if (f === "scan.ts") expect(fsImports.sort()).toEqual(["lstatSync", "opendirSync"]);
-      else if (f === "catalog.ts") expect(fsImports).toEqual(["readFileSync"]);
+      else if (f === "catalog.ts" || f === "headroom.ts") expect(fsImports).toEqual(["readFileSync"]);
       else expect(fsImports, f).toEqual([]);
       expect(banned.test(text), f).toBe(false);
       expect(text.includes("fetch("), f).toBe(false);
