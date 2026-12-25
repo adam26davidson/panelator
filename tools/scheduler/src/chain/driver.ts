@@ -34,7 +34,7 @@ import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
 import {
-  checkoutBranch, commitsPatch, deleteLocalBranch, diffFilesAgainstBase, discardUncommitted, keptOn, mergeMain, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
+  checkoutBranch, commitsPatch, deleteLocalBranch, discardUncommitted, keptOn, mergeMain, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
 } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
@@ -45,6 +45,7 @@ import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/p
 import type { StageInput } from "../stages/prompt.ts";
 import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
 import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
+import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackedBase } from "./own-patch.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -292,8 +293,9 @@ async function saveWorktreeWork(deps: DriverDeps, claim: Claim, kind: string): P
 }
 
 /** The lines the PR adds (`origin/main...HEAD`), or those of another range (a run's own: `<start>..HEAD`), per file. */
-async function addedLinesByFile(worktree: string, range = "origin/main...HEAD"): Promise<Map<string, string[]>> {
-  const out = await gitOut(worktree, "-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", range);
+async function addedLinesByFile(worktree: string, st?: ChainState, range?: string): Promise<Map<string, string[]>> {
+  // Spec 473 AC-6: the lines the pull request adds are those of its own patch; a run's own range is as before.
+  const out = await ownDiffUnified0(worktree, st, range === undefined ? undefined : [range]);
   const files = new Map<string, string[]>();
   let current: string[] | null = null;
   for (const line of out.split("\n")) {
@@ -306,8 +308,8 @@ async function addedLinesByFile(worktree: string, range = "origin/main...HEAD"):
   return files;
 }
 
-async function addedLines(worktree: string): Promise<string[]> {
-  return [...(await addedLinesByFile(worktree)).values()].flat();
+async function addedLines(worktree: string, st?: ChainState): Promise<string[]> {
+  return [...(await addedLinesByFile(worktree, st)).values()].flat();
 }
 
 const ids = (lines: string[], re: RegExp): number[] => [...new Set(lines.flatMap((l) => [...l.matchAll(re)].map((m) => Number(m[1]))))].sort((a, b) => a - b);
@@ -402,8 +404,8 @@ async function citedAnswer(deps: DriverDeps, cache: ReplyCache, issue: number, b
 const namedProvenance = (from: number) => ` (asked on #${from}; named in this issue's body)`;
 
 /** AC-10, C7, spec 395: every id the diff cites, verified only by an `answered` entry in the questions log for this issue, an issue it replaced by rewrite (spec 145) or one its body names with the maintainer's reply standing. */
-async function answeredQuestions(deps: DriverDeps, issue: number, worktree: string, body: string, cache: ReplyCache): Promise<string> {
-  const cited = ids(await addedLines(worktree), CITED);
+async function answeredQuestions(deps: DriverDeps, issue: number, worktree: string, body: string, cache: ReplyCache, st?: ChainState): Promise<string> {
+  const cited = ids(await addedLines(worktree, st), CITED);
   if (!cited.length) return "(none)";
   const lines: string[] = [];
   for (const id of cited) {
@@ -430,10 +432,10 @@ async function answeredQuestions(deps: DriverDeps, issue: number, worktree: stri
 }
 
 /** Task 6 ruling: an ADR an earlier fix recorded stays in scope on the issue PR when its added lines carry a mark verified for this issue (citedAnswer). */
-async function verifiedDecisionFiles(deps: DriverDeps, issue: number, worktree: string, body: string): Promise<string[]> {
+async function verifiedDecisionFiles(deps: DriverDeps, issue: number, worktree: string, body: string, st?: ChainState): Promise<string[]> {
   const cache: ReplyCache = new Map();
   const out: string[] = [];
-  for (const [file, lines] of await addedLinesByFile(worktree)) {
+  for (const [file, lines] of await addedLinesByFile(worktree, st)) {
     if (!file.startsWith(DECISIONS)) continue;
     for (const id of ids(lines, MARKED)) {
       if ((await citedAnswer(deps, cache, issue, body, id))?.kind === "verified") {
@@ -452,17 +454,17 @@ const marksAll = (lines: string[], questionIds: number[]): boolean => questionId
 
 /** TI1: every answer still to record carries its mark in the lines this run added (`<start>..HEAD`), not in earlier commits. */
 async function carriesMarks(worktree: string, questionIds: number[], start: string): Promise<boolean> {
-  return marksAll([...(await addedLinesByFile(worktree, `${start}..HEAD`)).values()].flat(), questionIds);
+  return marksAll([...(await addedLinesByFile(worktree, undefined, `${start}..HEAD`)).values()].flat(), questionIds);
 }
 
 /** Every file the branch adds (`origin/main...HEAD`). */
-async function addedFiles(worktree: string): Promise<string[]> {
-  return (await gitOut(worktree, "-c", "core.quotePath=false", "diff", "--diff-filter=A", "--name-only", "origin/main...HEAD")).split("\n").filter(Boolean);
+async function addedFiles(worktree: string, st?: ChainState): Promise<string[]> {
+  return ownAddedFiles(worktree, st);
 }
 
 /** Files under docs/decisions/ the PR adds (`origin/main...HEAD`). */
-async function addedDecisionFiles(worktree: string): Promise<string[]> {
-  return (await addedFiles(worktree)).filter((f) => f.startsWith(DECISIONS));
+async function addedDecisionFiles(worktree: string, st?: ChainState): Promise<string[]> {
+  return (await addedFiles(worktree, st)).filter((f) => f.startsWith(DECISIONS));
 }
 
 const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, authors: [deps.cfg.app.bot_login, deps.cfg.maintainer], listClaims, listPaused, listBlocked });
@@ -471,7 +473,7 @@ const ownPrs = (claim: Claim, ...more: (number | undefined)[]): number[] => [cla
 
 /** Spec 065 AC-3, AC-4: the first number the branch's added paths take that main, another open PR or another claim holds, as a failure reason. */
 async function heldNumberReason(deps: DriverDeps, claim: Claim, kinds: ("spec" | "adr")[], ...more: (number | undefined)[]): Promise<string | null> {
-  const added = (await addedFiles(claim.worktree)).filter((f) => numberedPaths([f]).some((p) => kinds.includes(p.kind)));
+  const added = (await addedFiles(claim.worktree, claim.state)).filter((f) => numberedPaths([f]).some((p) => kinds.includes(p.kind)));
   if (!added.length) return null;
   const hit = collisions(added, await holders(numberDeps(deps), claim.issue, ownPrs(claim, ...more)))[0];
   if (!hit) return null;
@@ -507,9 +509,9 @@ async function moveSpecLine(deps: DriverDeps, claim: Claim, issueBody: string, f
  * AC-18, TI1: a fix recording a technical answer adds a file under docs/decisions/, and the lines this run wrote to such
  * files carry the mark of every answer still to record.
  */
-async function recordsAnswer(worktree: string, questionIds: number[], start: string): Promise<boolean> {
-  const adrs = new Set(await addedDecisionFiles(worktree));
-  const lines = [...(await addedLinesByFile(worktree, `${start}..HEAD`)).entries()].filter(([f]) => adrs.has(f)).flatMap(([, l]) => l);
+async function recordsAnswer(worktree: string, questionIds: number[], start: string, st?: ChainState): Promise<boolean> {
+  const adrs = new Set(await addedDecisionFiles(worktree, st));
+  const lines = [...(await addedLinesByFile(worktree, undefined, `${start}..HEAD`)).entries()].filter(([f]) => adrs.has(f)).flatMap(([, l]) => l);
   return adrs.size > 0 && marksAll(lines, questionIds);
 }
 
@@ -597,10 +599,11 @@ async function earlierAnswersText(deps: DriverDeps, state: ChainState, issue: nu
  * Spec 463 AC-1, AC-2: the design a split spec PR is read from (a README.md beside the missing spec.md), the design whose
  * `## Children` gained two entries in the PR, with the worktree's texts on the head and the merge base's on the base; null otherwise.
  */
-async function splitDesignOf(worktree: string, specPath: string, diff: string[]): Promise<string | null> {
+async function splitDesignOf(worktree: string, specPath: string, diff: string[], st?: ChainState): Promise<string | null> {
   const readme = await readFile(join(worktree, specPath.replace(/[^/]*$/, "README.md")), "utf8").catch(() => null);
   if (readme === null) return null;
-  const base = (await gitOut(worktree, "merge-base", "origin/main", "HEAD").catch(() => "")).trim();
+  // Spec 473 AC-12: a stacked head's base is the head it was stacked on.
+  const base = stackedBase(st) ?? (await gitOut(worktree, "merge-base", "origin/main", "HEAD").catch(() => "")).trim();
   if (!base) return null;
   const read = (f: string): string | null => {
     try { return readFileSync(join(worktree, f), "utf8"); } catch { return null; }
@@ -628,17 +631,19 @@ async function specTrackScope(deps: DriverDeps, claim: Claim, diff: string[], sp
   const text = await readFile(join(claim.worktree, specPath), "utf8").catch(() => "");
   // Spec 031 AC-9, spec 463: a split has a README.md pointer and no spec.md; the parent is then the parent of the design that gained the children.
   const readmeThere = !text && existsSync(join(claim.worktree, specPath.replace(/[^/]*$/, "README.md")));
-  const design = readmeThere ? await splitDesignOf(claim.worktree, specPath, diff) : null;
+  const design = readmeThere ? await splitDesignOf(claim.worktree, specPath, diff, claim.state) : null;
   const designText = design ? await readFile(join(claim.worktree, design), "utf8").catch(() => "") : "";
   const parent = text ? parseSpec(text).parent : design ? parseSpec(designText).parent : null;
-  const before = parent ? gitShow(deps.repoDir, `origin/main:${parent}`) ?? "" : "";
+  // Spec 473 AC-4: for a stacked claim the earlier text is the text at B.
+  const earlier = (path: string): string => ownBaseText(deps.repoDir, claim.state, path, gitShow) ?? gitShow(deps.repoDir, `origin/main:${path}`) ?? "";
+  const before = parent ? earlier(parent) : "";
   const after = parent ? await readFile(join(claim.worktree, parent), "utf8").catch(() => "") : "";
   let top: { path: string; before: string; after: string } | null = null;
   const topPath = parent?.startsWith("docs/designs/") ? await designTop(claim.worktree, parent) : null;
   if (topPath) {
     top = {
       path: topPath,
-      before: gitShow(deps.repoDir, `origin/main:${topPath}`) ?? "",
+      before: earlier(topPath),
       after: await readFile(join(claim.worktree, topPath), "utf8").catch(() => ""),
     };
   }
@@ -1245,7 +1250,7 @@ async function runAgentStage(deps: DriverDeps, claim: Claim, stage: AgentStageNa
   const state = claim.state;
   if (event === null || state.conversation || state.reserved.adr === null || !["spec", "implement", "fix"].includes(stage)) return event;
   if (event.type !== "stage_ok" && !(event.type === "stage_failed" && !event.postpone)) return event;
-  const heldBranch = "head" in event && event.head !== undefined && state.pr === null && (await addedDecisionFiles(claim.worktree)).length > 0;
+  const heldBranch = "head" in event && event.head !== undefined && state.pr === null && (await addedDecisionFiles(claim.worktree, claim.state)).length > 0;
   if (!heldBranch) state.reserved = { ...state.reserved, adr: null };
   return event;
 }
@@ -1593,7 +1598,9 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   const heldOnPr = heldOn(claim.state, branchOf(claim.state)) !== null;
   if (!state.conversation&&!state.resumeSession&&stage !== "spec" && stage !== "design" && stage !== "question-check" && stage !== "no-change-check" && state.pr !== null && !heldOnPr && (!state.conflictPending || stage === "fix")
     // Spec 406 AC-7: the evidence run starts on the head the runs measured; its plain push fast-forwards.
-    && !(stage === "fix" && state.boardEvidenceRun === true)) {
+    && !(stage === "fix" && state.boardEvidenceRun === true)
+    // Spec 473 AC-9: a stacked head's review makes no rebase onto main and no merge of main in the worktree.
+    && !(stage === "review" && isStacked(state))) {
     const before = await worktreeHead(claim.worktree);
     // Spec 355: the PR's head on origin when the worktree holds commits on top of it, read before the rebase moves HEAD.
     const remote = stage === "fix" ? await keptOn(claim.worktree, `origin/${branchOf(claim.state)}`) : null;
@@ -1654,7 +1661,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       return postponed(`number reservation: ${(e as Error).message}`, undefined, false);
     }
   }
-  const diffBefore = await diffFilesAgainstBase(claim.worktree);
+  const diffBefore = await ownChangedFiles(claim.worktree, state);
   // C5: a sensitive diff gets the normal review first, then the security review (the state's security pass).
   const sensitive = stage === "review" && (state.sensitive || isSensitive(diffBefore, sensitiveGlobs).length > 0);
   const security = sensitive && state.securityPass;
@@ -1678,9 +1685,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     try {
       const head = await reviewCommit("HEAD");
       if (!reviewMain) throw new Error("missing review comparison main");
-      const range = `${reviewMain}...${head}`;
-      prFiles = await gitOut(claim.worktree, "diff", "--name-status", range);
-      prDiff = await gitOut(claim.worktree, "diff", range);
+      const stackBase = stackedBase(state);
+      // Spec 473 AC-9: the own patch is read on the bound head; any other HEAD postpones the run.
+      if (stackBase !== null && head !== state.stack!.head) throw new Error(`worktree HEAD ${head} is not the stacked head ${state.stack!.head}`);
+      prFiles = await ownNameStatus(claim.worktree, state, head, reviewMain);
+      prDiff = await ownDiff(claim.worktree, state, head, reviewMain);
       // Preparation can resolve Children conflicts by merging main into a branch that already holds a merge.
       // beforeRebase records either kind of moved head for rollback, so distinguish the actual operation by its parents.
       const mergedMain = beforeRebase !== null && !state.resumeSession
@@ -1692,12 +1701,18 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
           : beforeRebase !== null
             ? `Preparation made an unpushed rebase: the worktree is the PR head rebased onto origin/main ${reviewMain}. This rebase was not pushed.`
             : "Preparation left HEAD unchanged; it did not move HEAD by rebasing.";
+      const stackedTree = stackBase !== null;
       reviewTree = [
         "Review tree context:",
         `Bound PR head (remote PR/CI identity): ${state.pr.head_sha}`,
         `Review worktree HEAD (readable source): ${head}`,
-        `Comparison origin/main (whole diff and file list): ${reviewMain}`,
-        preparation,
+        stackedTree
+          ? `Comparison ${stackBase} (the head of pull request #${state.stack!.base_pr}, which this head was stacked on; the file list and the diff are the own patch against it)`
+          : `Comparison origin/main (whole diff and file list): ${reviewMain}`,
+        stackedTree
+          ? (state.resumeSession ? "Preparation preserved the already prepared worktree for this resumed session; no new rebase was performed." : "Preparation left HEAD unchanged; it did not move HEAD by rebasing.")
+          : preparation,
+        ...(stackedTree ? [`The changes of the pull requests ahead (#${state.stack!.base_pr} and those before it) are in the worktree and not in the diff.`] : []),
         "The review worktree and the whole supplied diff/file list are the review source. The PR head remains the remote PR/CI identity. A difference explained by this preparation is expected, not itself a PR defect; genuine inconsistencies between this context and the supplied artifacts are still findings. Do not fetch, check out, push, rebase or reconcile commits.",
       ].join("\n");
     } catch (e) {
@@ -1707,7 +1722,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // AC-10: review gets the diff's cited answers; C8: the question check gets the issue's answered questions.
   const replyCache: ReplyCache = new Map();
   const checkAnswers = stage === "question-check" ? await issueAnswers(deps, claim.issue, issue.body, replyCache) : undefined;
-  const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree, issue.body, replyCache) : checkAnswers?.answered;
+  const answered = stage === "review" ? await answeredQuestions(deps, claim.issue, claim.worktree, issue.body, replyCache, state) : checkAnswers?.answered;
   const input = await buildInput(deps, claim, issue.title, issue.body, specText, ci, answered, checkAnswers?.reported, replyCache);
   if (keptReason !== null) input.fix_input = `The head of the worktree failed its check: ${keptReason}\n\n${input.fix_input ?? ""}`;
   // Spec 305 AC-1, AC-4: the plan alone gets the listed paths, from the spec text the scope gate is given.
@@ -1746,6 +1761,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   if (stage === "plan" || stage === "spec") input.sensitive_globs = sensitiveGlobsText(sensitiveGlobs);
   if (input.pr && prBody !== undefined) input.pr.body = prBody;
   input.pr_files = prFiles;
+  if (stage === "review" && !state.conversation && stackedBase(state) !== null) input.patch_base = stackedBase(state)!;
   if (reviewTree !== undefined) input.review_tree = reviewTree;
   // Spec 406 AC-9: a review, and a fix that is not the evidence run, learn whether the measured inputs changed since the runs' head.
   if ((stage === "review" || stage === "fix") && !state.conversation && !(stage === "fix" && state.boardEvidenceRun)) {
@@ -1768,7 +1784,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     const record = security ? claim.security_review_record : claim.review_record;
     const prepared = await prepareReview((...a) => gitOut(claim.worktree, ...a), {
       record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "",
-      rescue: state.rescueRun, security, mainUpdate: state.mainUpdate, specPath,
+      rescue: state.rescueRun, security, mainUpdate: state.mainUpdate, specPath, ownBase: stackedBase(state),
     });
     input.main_update = prepared.main_update;
     if (prepared.mode) deps.log({ kind: "main-update-review", issue: claim.issue, pr: state.pr.number, security,
@@ -2183,7 +2199,7 @@ async function reviewHandoffFor(deps: DriverDeps, claim: Claim, security: boolea
   const issue = state.mainUpdate ? await fetchIssue(deps, claim.issue) : null;
   const prepared = await prepareReview((...a) => gitOut(claim.worktree, ...a), {
     record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun,
-    security, mainUpdate: state.mainUpdate, specPath: issue ? specPathFromIssueBody(issue.body) : null,
+    security, mainUpdate: state.mainUpdate, specPath: issue ? specPathFromIssueBody(issue.body) : null, ownBase: stackedBase(state),
   });
   return prepared.re_review?.handed && record ? { record, review: prepared.re_review } : null;
 }
@@ -2327,22 +2343,22 @@ async function codeEvent(
   }
   const heldAdr = await heldNumberReason(deps, claim, ["adr"], prNumber);
   if (heldAdr) return { type: "stage_failed", stage, reason: heldAdr };
-  if (stage === "fix" && state.recordAnswer && !(await recordsAnswer(claim.worktree, state.recordIds, start))) {
+  if (stage === "fix" && state.recordAnswer && !(await recordsAnswer(claim.worktree, state.recordIds, start, state))) {
     return { type: "stage_failed", stage, reason: "result: answer not recorded under docs/decisions/" };
   }
   // AC-18: a fix on a spec PR records a product or technical answer in that PR, carrying the mark.
   if (stage === "fix" && state.track === "spec" && answerToRecord(state) && !(await carriesMarks(claim.worktree, state.recordIds, start))) {
     return { type: "stage_failed", stage, reason: "result: answer not marked" };
   }
-  const diff = await diffFilesAgainstBase(claim.worktree);
+  const diff = await ownChangedFiles(claim.worktree, state);
   let scope: ScopeResult = { ok: true };
   if (state.track === "spec") scope = await specTrackScope(deps, claim, diff, movedTo ?? linePath);
   else if (state.track === "design") scope = designScopeGate(diff, specPathFromIssueBody(issueBody) ?? "");
   else if (state.plan) {
     // C6: an ADR the PR adds is in scope (design section 3 item 2: an agent records its own large decision); an edit to an
     // existing ADR is in scope only for a recording fix or with a verified mark.
-    const newAdrs = (await addedDecisionFiles(claim.worktree)).filter((f) => f.endsWith(".md"));
-    const extra = [...(stage === "fix" && state.recordAnswer ? [DECISIONS] : []), ...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issueBody))];
+    const newAdrs = (await addedDecisionFiles(claim.worktree, claim.state)).filter((f) => f.endsWith(".md"));
+    const extra = [...(stage === "fix" && state.recordAnswer ? [DECISIONS] : []), ...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issueBody, claim.state))];
     scope = scopeGate(diff, state.plan, parseSpec(specText), sensitiveGlobs, extra);
   }
   if (stage === "implement") return { type: "stage_ok", stage, result: result as ImplementOutcome, scope };
@@ -2425,7 +2441,7 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
   const held = moved ? await specMoveReason(deps, claim, issueSpec, specPath, r.pr_number) : await heldNumberReason(deps, claim, issueSpec === null ? ["spec", "adr"] : ["adr"], r.pr_number);
   if (held) return failed(held);
   if (answerToRecord(state) && !(await carriesMarks(claim.worktree, state.recordIds, start))) return failed("result: answer not marked");
-  const scope = await specTrackScope(deps, claim, await diffFilesAgainstBase(claim.worktree), specPath);
+  const scope = await specTrackScope(deps, claim, await ownChangedFiles(claim.worktree, claim.state), specPath);
   if (moved) await moveSpecLine(deps, claim, issueBody, issueSpec, specPath);
   if (issueSpec === null) {
     await deps.gh.setIssueBody(claim.issue, `${issueBody}\n\nSpec: ${specPath}`);
@@ -2474,7 +2490,7 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
   }
   const bodyFailure = prBodyFailures("design", claim.issue, pr.body)[0];
   if (bodyFailure) return failed(bodyFailure.reason);
-  const scope = designScopeGate(await diffFilesAgainstBase(claim.worktree), specPath);
+  const scope = designScopeGate(await ownChangedFiles(claim.worktree, claim.state), specPath);
   return { type: "stage_ok", stage: "design", result: r, scope };
 }
 
@@ -2533,23 +2549,26 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
   // Spec 070 AC-2: the HIL check is the board gate's to judge, never one of the generic checks.
   const summary = await deps.gh.checks(pr.head_sha, deps.cfg.required_checks, fw?.hil_check);
   await recordChecks(deps.paths, deps.now(), { sha: pr.head_sha, pr: pr.number }, summary);
-  const files = await diffFilesAgainstBase(claim.worktree);
-  if (claim.state.mainUpdateScope === pr.head_sha) {
+  const files = await ownChangedFiles(claim.worktree, claim.state);
+  // Spec 473 AC-4: a stacked claim whose own paths were never judged has its scope judged here, before any check is counted.
+  const stackedUnjudged = isStacked(claim.state) && claim.state.stack!.judged_paths === null;
+  if (claim.state.mainUpdateScope === pr.head_sha || stackedUnjudged) {
     const issue = await fetchIssue(deps, claim.issue);
     const specPath = specPathFromIssueBody(issue.body);
     let scope: ScopeResult = { ok: true };
     if (claim.state.track === "spec") scope = await specTrackScope(deps, claim, files, specPath);
     else if (claim.state.track === "design") scope = designScopeGate(files, specPath ?? "");
     else if (claim.state.plan) {
-      const newAdrs = (await addedDecisionFiles(claim.worktree)).filter((f) => f.endsWith(".md"));
-      const extra = [...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issue.body))];
+      const newAdrs = (await addedDecisionFiles(claim.worktree, claim.state)).filter((f) => f.endsWith(".md"));
+      const extra = [...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issue.body, claim.state))];
       scope = scopeGate(files, claim.state.plan, parseSpec(specOnMain(deps.repoDir, specPath)), readSensitiveGlobs(deps.agentsDir), extra);
     }
     if (!scope.ok) return { type: "verify_scope_failed", scope };
     claim.state.mainUpdateScope = null;
+    if (stackedUnjudged) claim.state.stack = { ...claim.state.stack!, judged_paths: [...new Set(files)].sort() };
   }
   const sensitive = isSensitive(files, readSensitiveGlobs(deps.agentsDir)).length > 0;
-  const gate = fw ? await boardGate({ cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null, track: claim.state.track }) : null;
+  const gate = fw ? await boardGate({ patchStart: stackedBase(claim.state), cfg: fw, paths: deps.paths, gh: deps.gh, now: deps.now, worktree: claim.worktree, issue: claim.issue, pr, files, mainSha: () => originMain(deps), rigReruns: deps.cfg.bounds.rig_reruns, judged: claim.state.hilJudged ?? null, track: claim.state.track }) : null;
   if (gate && "behind" in gate) {
     deps.log({ kind: "hil-workflow-behind", issue: claim.issue, pr: pr.number, path: gate.path, main_sha: gate.main_sha });
     return { type: "checks", status: "pending", sensitive, at: deps.now().toISOString(), firmwareBehind: { path: gate.path, main_sha: gate.main_sha } };
@@ -2785,7 +2804,7 @@ async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Clai
   const log = (result: "fresh" | "docs_only" | "updated" | "conflict") => deps.log({ kind: "merge-freshness", issue: claim.issue, pr: pr.number, head: pr.head_sha, main_sha, result });
   if (await containsMain(claim.worktree, pr.head_sha, main_sha)) { log("fresh"); return null; }
   const base = await mergeBase(claim.worktree, pr.head_sha, main_sha);
-  if (await docsOnlyCanSkip(claim.worktree, base, pr.head_sha, main_sha)) { log("docs_only"); return null; }
+  if (await docsOnlyCanSkip(claim.worktree, base, pr.head_sha, main_sha, stackedBase(claim.state))) { log("docs_only"); return null; }
   // Spec 439 AC-3: the update runs only if this chain holds the next merge or no claim is ahead of it.
   const now = deps.now();
   const holds = ownHoldInForce(claim, now, downtimeOf(deps));
@@ -2884,7 +2903,7 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
     const split = claim.state.track !== "spec" ? null : await (async () => {
       try {
         const specPath = specPathFromIssueBody((await fetchIssue(deps, claim.issue)).body);
-        return specPath ? await splitDesignOf(claim.worktree, specPath, await diffFilesAgainstBase(claim.worktree)) : null;
+        return specPath ? await splitDesignOf(claim.worktree, specPath, await ownChangedFiles(claim.worktree, claim.state), claim.state) : null;
       } catch {
         return null;
       }

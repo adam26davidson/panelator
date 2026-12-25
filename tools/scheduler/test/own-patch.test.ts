@@ -87,7 +87,7 @@ describe("the readings that take the own patch (spec 473 AC-5 to AC-8, AC-11)", 
     const seen: string[][] = [];
     const git2 = async (...a: string[]) => { seen.push(a); return git(w.wt, ...a); };
     const record = { pr: 9, head_sha: w.s.before, profile: "backend", run_id: "r", verdict: "approve" as const, findings_on_pr: [], criteria: [] };
-    await prepareReReview(git2, { record, pr: 9, head: w.s.H, profile: "backend", rescue: false, stack: w.state.stack, ownBase: w.s.B });
+    await prepareReReview(git2, { record, pr: 9, head: w.s.H, profile: "backend", rescue: false, ownBase: w.s.B });
     const listed = seen.filter((a) => a[0] === "diff" && a[1] === "--name-only" && a[2] === "-z" && a.length === 5).map((a) => a.slice(3));
     expect(listed).toContainEqual([w.s.B, w.s.H]);
     expect(listed.some((a) => a[0].startsWith("origin/main...") && a[0].endsWith(w.s.H))).toBe(false);

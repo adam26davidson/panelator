@@ -261,8 +261,10 @@ async function mergeConflict(worktree: string, base: string): Promise<string | n
   }
 }
 
-export async function diffFilesAgainstBase(worktree: string, base = "origin/main"): Promise<string[]> {
-  const committed = nulRecords((await git(worktree, "diff", "--name-only", "-z", `${base}...HEAD`)).stdout);
+/** `stackBase`: spec 473, the commit a stacked head's own patch starts from, read as two trees; null reads from the merge base with `base`. */
+export async function diffFilesAgainstBase(worktree: string, base = "origin/main", stackBase: string | null = null): Promise<string[]> {
+  const range = stackBase === null ? [`${base}...HEAD`] : [stackBase, "HEAD"];
+  const committed = nulRecords((await git(worktree, "diff", "--name-only", "-z", ...range)).stdout);
   const status = nulRecords((await git(worktree, "status", "--porcelain", "-z", "--untracked-files=all")).stdout);
   const dirty: string[] = [];
   for (let i = 0; i < status.length; i++) {

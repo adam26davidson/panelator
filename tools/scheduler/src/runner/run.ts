@@ -206,11 +206,11 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
     }
     : req.standingInput;
   const prompt = req.replyPrompt ?? (req.resume?.cut
-    ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree, pr_diff_path: prDiffPath, review_tree: input.review_tree, spec_number: input.spec_number, adr_number: input.adr_number, rig_evidence: input.rig_evidence })
+    ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree, pr_diff_path: prDiffPath, patch_base: input.patch_base, review_tree: input.review_tree, spec_number: input.spec_number, adr_number: input.adr_number, rig_evidence: input.rig_evidence })
     : req.resume || req.conversation
     ? renderReplyPrompt({
       answer: req.resume ? input.answer ?? '' : `${input.question ?? ''}\n\n${input.answer ?? ''}`,
-      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree, pr_diff_path: prDiffPath, review_tree: input.review_tree, spec_number: input.spec_number, adr_number: input.adr_number, rig_evidence: input.rig_evidence,
+      mode: input.mode ?? 'work', result_path: resultPath, conversation: req.conversation, stage: req.def.name, resume_tree: input.resume_tree, pr_diff_path: prDiffPath, patch_base: input.patch_base, review_tree: input.review_tree, spec_number: input.spec_number, adr_number: input.adr_number, rig_evidence: input.rig_evidence,
     })
     : req.def.kind === 'standing'
       ? renderStandingPrompt(req.def.prompt, {...standingValues,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
