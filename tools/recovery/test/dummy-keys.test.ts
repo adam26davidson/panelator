@@ -3,13 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { DummyKeyStore, DummyRunner, generateDummyKey } from "./dummy-keys.ts";
+import { BINDING, DummyKeyStore, DummyRunner, FIXTURES, generateDummyKey } from "./dummy-keys.ts";
 import { keyedOutcome } from "../src/key-binding.ts";
 import { cleanTemp, tempDir } from "./helpers.ts";
 
 afterEach(cleanTemp);
-export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
-export const BINDING = { command: "dummy-repo.ts", env: "DUMMY_REPO_KEY" };
 const pkg = join(dirname(fileURLToPath(import.meta.url)), "..");
 const T = 60_000;
 

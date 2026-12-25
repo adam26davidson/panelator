@@ -4,9 +4,13 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { checkBinding, type KeyBinding, type KeyedResult, type KeyedRunOptions, type KeyedRunner } from "../src/key-binding.ts";
 
+/** The directory of the fixture tool and the binding that names it: the command is the file's own name. */
+export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
+export const BINDING = { command: "dummy-repo.ts", env: "DUMMY_REPO_KEY" };
 export const KEY_PREFIX = "DUMMY-KEY-";
 export const generateDummyKey = (): string => KEY_PREFIX + randomBytes(32).toString("base64url");
 
