@@ -587,11 +587,49 @@ outside_asset_tests! {
     asset_row_9_product_wraps_to_two: 8,
 }
 
+// Spec 459: a field beyond u64 must reach the same bounds check as a smaller one.
+macro_rules! oversized_asset_tests {
+    ($($name:ident: $row:expr, $comparison:expr),+ $(,)?) => {
+        $(#[test]
+        fn $name() {
+            let e = with_assets(&[asset("a", "spike-image.rgb", $row)]).unwrap_err();
+            assert!(e.contains("assets[0]"), "{e}");
+            let expected = with_assets(&[asset("a", "spike-image.rgb", OUTSIDE[$comparison])])
+                .unwrap_err();
+            assert_eq!(e, expected);
+        })+
+    };
+}
+
+oversized_asset_tests! {
+    asset_row_16_width_at_two_to_64: ["18446744073709551616", "1", "1"], 3,
+    asset_row_17_height_at_two_to_64: ["1", "18446744073709551616", "1"], 4,
+    asset_row_18_frames_at_two_to_64: ["1", "1", "18446744073709551616"], 6,
+}
+
+#[test]
+fn asset_row_19_width_beyond_double() {
+    let width = format!("1{}", "0".repeat(400));
+    let e = with_assets(&[asset("a", "spike-image.rgb", [&width, "1", "1"])]).unwrap_err();
+    assert!(e.starts_with("assets[0]: "), "{e}");
+}
+
+#[test]
+fn an_asset_beyond_double_names_its_index() {
+    let width = format!("1{}", "0".repeat(400));
+    let e = with_assets(&[
+        asset("a", "spike-image.rgb", ["128", "64", "1"]),
+        asset("b", "spike-image.rgb", [&width, "1", "1"]),
+    ])
+    .unwrap_err();
+    assert!(e.starts_with("assets[1]: "), "{e}");
+}
+
 #[test]
 fn an_asset_outside_the_bounds_names_its_index() {
     let e = with_assets(&[
         asset("a", "spike-image.rgb", ["128", "64", "1"]),
-        asset("b", "spike-image.rgb", ["1", "0", "1"]),
+        asset("b", "spike-image.rgb", ["0", "1", "1"]),
     ])
     .unwrap_err();
     assert!(e.contains("assets[1]"), "{e}");
