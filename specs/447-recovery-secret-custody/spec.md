@@ -118,9 +118,14 @@ exactly these classes:
 delivery system depends on, named by kind only (hosting, cloud, chat, model
 provider). The `reissue` procedure of `catalogued-credentials` says that each
 credential is issued again by the `setup` steps of its entry in
-agents/credentials.yaml and stored with `panelator-scheduler cred set`; a
-test reads that file and finds at least one entry and at least one `setup`
-step in every entry. The procedures of `backup-repository-key` say, in their
+agents/credentials.yaml, and that each entry's `setup` states where its secret
+is stored (`panelator-scheduler cred set` for most, `aws ssm put-parameter` for
+the client secret of `console-github-oauth`); a test reads that file and finds
+at least one entry and at least one `setup` step in every entry. The same
+procedure says that the console API key (`console.json`, in
+`delivery-service-credentials`), which no catalogue entry covers, is issued
+again by `panelator-scheduler console deploy`, which writes it; a test finds
+that step id and that command in the procedure's text. The procedures of `backup-repository-key` say, in their
 steps' texts: that every holding is outside the laptop, the delivery AWS
 account, version control and the archive the key unlocks (`establish`); that a
 holding is verified by opening the repository from it alone, without the
@@ -386,9 +391,12 @@ changes neither, nor anything else under agents/ or tools/scheduler/.
   The register joins the two by dataset id and the check keeps them agreed, so
   the catalog keeps version 1 and its tests.
 - **The credential catalogue is the record of how each credential is
-  reissued.** Every entry there must carry `setup` steps, so one class points
-  at it instead of copying its names; a new credential then needs no change
-  here, and no test of this package fails on an unrelated pull request.
+  reissued.** Every entry there must carry `setup` steps, which also state where
+  the secret is stored (`cred set` or `aws ssm put-parameter`), so one class
+  points at it instead of copying its names; a new credential then needs no
+  change here, and no test of this package fails on an unrelated pull request.
+  The console API key is the one credential outside it: `console deploy`
+  writes it, so the procedure names that command.
 - **Requirements, not facts.** `copies` and the procedures say what must hold.
   Where a copy is kept is the maintainer's arrangement and is in no file here.
 - **The interface holds no key.** The scheduler's wrapper puts a secret into
