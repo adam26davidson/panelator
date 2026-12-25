@@ -16,8 +16,10 @@ describe("vitestRun (spec 278 AC-9)", () => {
       "exec", "vitest", "run", "--project", "tests", "--project", "web", "tools/x/test/a.test.ts", "web/checks.test.ts",
     ]);
   });
-  it("full runs plain vitest", () => {
-    expect(vitestRun(sel({ mode: "full" }), {})?.args).toEqual(["exec", "vitest", "run"]);
+  it("full runs the root test script, which admits one whole suite per host (spec 460 AC-3)", () => {
+    const r = vitestRun(sel({ mode: "full" }), {});
+    expect(r?.cmd).toBe("pnpm");
+    expect(r?.args).toEqual(["run", "test"]);
   });
   it("the env loses PANELATOR_TEST_PART and the given one is unchanged", () => {
     for (const s of [sel({ mode: "full" }), sel({ projects: ["tests"], files: ["a.test.ts"] })]) {

@@ -36,6 +36,15 @@ This section applies to every session with a shell.
 - Low disk space is no reason to build elsewhere. The scheduler starts a stage that builds only when its volume has room (spec 362). When a build still fails for lack of space, stop building and report it; a pipeline stage records it in `findings`.
 - Remove what you create outside the worktree before the session ends, also when the work failed: a temporary file or directory (from `mktemp`, or anywhere under `/tmp` or `$TMPDIR`) is yours to delete. The test suite removes its own `panelator-test-*` roots.
 
+## A compiler that dies with a signal
+
+This section applies to every session with a shell. Between 2026-12-15 and 2026-12-18 `rustc` died with a signal on the pipeline host while CI built the same commits; the record is issue #1273 and spec 461.
+
+- When `rustc`, or a linker it starts, ends on a signal (`SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGABRT`), run the same command once more.
+- If it dies again, run `node tools/scheduler/src/host-check/rustc-faults.ts`, put its output in the pull request's description and, in a pipeline stage, in `findings`, naming issue #1273's record in spec 461. Then stop building that target on the host: CI's build of the pull request is the evidence for the diff.
+- Do not change what is built to get past it: no profile, optimization level, LTO setting or toolchain changed for that reason, and never a Cargo or rustup configuration file outside the worktree (`CARGO_HOME`, `~/.cargo/config.toml`), because it changes every other build on the host.
+- An override by environment variable for a single command is allowed for a local check. The result names it, and it is not evidence of what CI builds. `RUST_MIN_STACK` did not help.
+
 ## Manual work beside the scheduler
 
 This section applies to an interactive agent session and to the maintainer's own work, while the scheduler runs.
@@ -44,7 +53,7 @@ This section applies to an interactive agent session and to the maintainer's own
 - Never name a branch `issue-<n>`, `spec-<n>` or `design-<n>`. When the scheduler starts a chain for issue `<n>`, it deletes such a branch on origin and closes its PR (`dropStaleRemoteBranch` in `tools/scheduler/src/chain/driver.ts`).
 - Never push to a branch a live chain owns (the branch of an issue labelled `in-progress`): the claim keeps the PR's head commit, so a hand push is not picked up and can stall the chain. Never work in, or edit anything under, the scheduler's state directory (`state_dir` in `agents/scheduler.yaml`, by default `~/.local/state/panelator-scheduler`), including its claims and worktrees.
 - A manual spec or ADR takes the next number that is free both on `main` and in open PRs. Open its PR early, because the scheduler's number reservation (ADR 0011) sees a number as held once an open PR carries it.
-- Until #359 and #360 are fixed, on the scheduler's host run `pnpm test` from your own shell only when no stage is running its own suite, or leave the run to CI.
+- For a whole-suite run on this host use `pnpm test`, or `pnpm test:affected` when it selects the full mode. They queue automatically across worktrees, one whole suite at a time (spec 460). Do not start an unfiltered `pnpm exec vitest run` to get around the queue. Raw filtered runs and `pnpm test:docs` stay available. The queue covers the Linux whole-suite commands only, not builds, affected-file runs or other host load. A queued run prints one waiting line and then, once admitted, its wait; a stage's existing deadline still counts that wait.
 - A manual merge that changes `tools/scheduler/` or `agents/` makes the scheduler restart itself once its running stages end. This is expected.
 - The scheduler's disk sweep removes a Cargo output directory at the top of the temporary directory once nothing has written to it for two hours (15 minutes when the volume is low), whoever made it (spec 409). Keep a build you want out of there.
 

@@ -338,7 +338,7 @@ array order. *A whole LED* is one integer step of `x`, `y`, `width` or
   `web/src/app/stories.test.tsx` gains the new stories; neither loses another
   assertion.
 
-- AC-21. **Parity.** A Playwright test, `web/e2e/parity.spec.ts`, reads the
+- AC-21. Amended by [462-parity-test-removes-its-temp-directory](../462-parity-test-removes-its-temp-directory/spec.md) AC-1: the test also removes its temporary directory, with the scene and the test host's output in it, when it ends, whatever its outcome. **Parity.** A Playwright test, `web/e2e/parity.spec.ts`, reads the
   fixture `web/e2e/fixtures/applied-screen.json`, an `AppliedScreen` for a
   128 by 64 panel with three clock placements that overlap, have unequal and
   equal `z`, and differ in config (12-hour time, no seconds, no date, a

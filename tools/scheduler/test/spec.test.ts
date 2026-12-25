@@ -70,6 +70,19 @@ describe("parseSpec", () => {
       expect(s.uiScreens).toEqual(value.split(", "));
       expect(s.missing).toEqual(["UI design Screens: none beside screen names"]);
     });
+    it.each([
+      ["a blank line then none", "Screens:\n\nnone\n"],
+      ["the reason text", "Screens:\n"],
+      ["a line of names", "Screens:\neditor-empty, editor-populated\n"],
+      ["trailing blanks then none", "Screens: \t \nnone\n"],
+      ["CRLF then none", "Screens:\r\nnone\r\n"],
+      ["a later Screens: none line", "Screens:\nScreens: none\n"],
+    ])("reads an empty `Screens:` line followed by %s as no Screens value (AC-2, issue #1274)", (_n, repl) => {
+      const s = parseSpec(declared.replace("Screens: none\n", repl));
+      expect(s.uiNoScreens).toBe(false);
+      expect(s.uiScreens).toEqual([]);
+      expect(s.missing).toEqual(["UI design Screens: list"]);
+    });
     it("still asks for the section and the Screens value (AC-2)", () => {
       const noSection = parseSpec(declared.replace(/## 6\. UI design[\s\S]*?(?=## 7\.)/, ""));
       expect(noSection).toMatchObject({ uiNoScreens: false, missing: ["UI design section"] });
