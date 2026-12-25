@@ -44,11 +44,22 @@ export function parseHil(text: string | null): ParsedHil {
   return v.ok ? { ok: true, result: data as HilResult, unread } : { ok: false, error: v.errors[0]! };
 }
 
-/** AC-2: the failed-check lines of a HIL result (spec 056). */
-export function failureLines(parsed: ParsedHil): string {
+/** Spec 453 AC-1: the lead of the failed-check lines: one line per failed test, then the result's reason when no failed test repeats it. */
+export function failureCause(parsed: ParsedHil): string {
   if (!parsed.ok) return `HIL result invalid: ${parsed.error}`;
-  const tests = parsed.result.tests.filter((t) => t.status === "fail").map((t) => `${t.name}: ${t.message ?? ""}`);
-  return [...tests, ...parsed.result.log.replace(/\n$/, "").split("\n").slice(-200)].join("\n");
+  const failed = parsed.result.tests.filter((t) => t.status === "fail");
+  const lines = failed.map((t) => `${t.name}: ${t.message ?? ""}`);
+  const reason = (parsed.result as { reason?: unknown }).reason;
+  if (typeof reason === "string" && reason !== "" && !failed.some((t) => t.message === reason)) lines.push(`reason: ${reason}`);
+  return lines.join("\n");
+}
+
+/** AC-2: the failed-check lines of a HIL result (spec 056): the lead of spec 453 AC-1, then the last 200 lines of the console. */
+export function failureLines(parsed: ParsedHil): string {
+  if (!parsed.ok) return failureCause(parsed);
+  const lead = failureCause(parsed);
+  const tail = parsed.result.log.replace(/\n$/, "").split("\n").slice(-200);
+  return (lead ? [lead, ...tail] : tail).join("\n");
 }
 
 /** Spec 405 AC-4: the names of the failed tests in the result's order, joined by `, `; null for an invalid result or none failed. */

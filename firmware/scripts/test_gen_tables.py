@@ -231,5 +231,134 @@ class Directories(unittest.TestCase):
             self.assertIn("pn_builtin_count = 1U", text)
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+SUITE = os.path.join(HERE, "..", "..", "sdk", "conformance")
+MODULES = ["spike-clock", "spike-scroll", "spike-image", "clock", "image"]
+
+
+def bounds_scene(panel=(8, 8), assets=(), placements=()):
+    """The scene `bounds` of spec 452 AC-4: an asset is (width, height, frames[, file]), a placement (width, height)."""
+    return {
+        "abi": "0.1",
+        "panel": {"width": panel[0], "height": panel[1]},
+        "start_unix_ms": 0,
+        "utc_offset_s": 0,
+        "ticks": [0],
+        "assets": [
+            {"name": "ab"[i], "file": a[3] if len(a) > 3 else "spike-image.rgb", "width": a[0], "height": a[1], "frames": a[2]}
+            for i, a in enumerate(assets)
+        ],
+        "placements": [
+            {"module": "spike-clock", "x": 0, "y": 0, "width": w, "height": h, "z": 0, "opacity": 255, "config": {}, "seed": 1}
+            for w, h in placements
+        ],
+    }
+
+
+def run_bounds(scene):
+    """Run the generator on `scene` as `bounds`; returns (completed process, text of --out or None)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        wasm = os.path.join(tmp, "m.wasm")
+        with open(wasm, "wb") as handle:
+            handle.write(b"x")
+        with open(os.path.join(tmp, "bounds.json"), "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(scene))
+        out = os.path.join(tmp, "t.c")
+        args = [sys.executable, "-B", os.path.join(HERE, "gen_tables.py"), "--conformance", SUITE,
+                "--scenes", tmp, "--live", "bounds", "--out", out]
+        args += [a for n in MODULES for a in ("--module", f"{n}={wasm}")]
+        run = subprocess.run(args, capture_output=True, text=True)
+        text = None
+        if os.path.exists(out):
+            with open(out, encoding="utf-8") as handle:
+                text = handle.read()
+        return run, text
+
+
+def refusal(field, value, low, high):
+    return f"scene bounds: {field}: {json.dumps(value)} is not an integer from {low} to {high}"
+
+
+MAX_FRAMES = {(4096, 4096): 42, (1, 1): 715827882}
+P, A, Q = 16384, 4096, 4096
+REFUSED = [
+    ("R1", dict(panel=(0, 8)), "panel.width", 0, 1, P),
+    ("R2", dict(panel=(8, 0)), "panel.height", 0, 1, P),
+    ("R3", dict(panel=(16385, 8)), "panel.width", 16385, 1, P),
+    ("R4", dict(panel=(8, 16385)), "panel.height", 16385, 1, P),
+    ("R5", dict(assets=[(0, 1, 1)]), "assets[0].width", 0, 1, A),
+    ("R6", dict(assets=[(1, 0, 1)]), "assets[0].height", 0, 1, A),
+    ("R7", dict(assets=[(1, 1, 0)]), "assets[0].frames", 0, 1, 715827882),
+    ("R8", dict(assets=[(4097, 1, 1)]), "assets[0].width", 4097, 1, A),
+    ("R9", dict(assets=[(1, 4097, 1)]), "assets[0].height", 4097, 1, A),
+    ("R10", dict(assets=[(4096, 4096, 43)]), "assets[0].frames", 43, 1, 42),
+    ("R11", dict(assets=[(1, 1, 715827883)]), "assets[0].frames", 715827883, 1, 715827882),
+    ("R12", dict(assets=[(2**32, 2**32, 2**32)]), "assets[0].width", 2**32, 1, A),
+    ("R13", dict(assets=[(1, 1, 6148914691236517206)]), "assets[0].frames", 6148914691236517206, 1, 715827882),
+    ("R14", dict(placements=[(0, 1)]), "placements[0].width", 0, 1, Q),
+    ("R15", dict(placements=[(1, 0)]), "placements[0].height", 0, 1, Q),
+    ("R16", dict(placements=[(4097, 1)]), "placements[0].width", 4097, 1, Q),
+    ("R17", dict(placements=[(1, 4097)]), "placements[0].height", 4097, 1, Q),
+    ("R18", dict(assets=[(128, 64, 1), (0, 1, 1)]), "assets[1].width", 0, 1, A),
+    ("R19", dict(placements=[(1, 1), (1, 4097)]), "placements[1].height", 4097, 1, Q),
+    ("R20", dict(panel=(True, 8)), "panel.width", True, 1, P),
+    ("R21", dict(assets=[(128.0, 64, 1)]), "assets[0].width", 128.0, 1, A),
+    ("R22", dict(assets=[(1, 1, "1")]), "assets[0].frames", "1", 1, 715827882),
+    ("R23", dict(placements=[(1, -1)]), "placements[0].height", -1, 1, Q),
+    ("R24", dict(panel=(8, 0), assets=[(0, 1, 1)], placements=[(0, 1)]), "panel.height", 0, 1, P),
+    ("R25", dict(assets=[(0, 1, 1)], placements=[(0, 1)]), "assets[0].width", 0, 1, A),
+    ("R26", dict(assets=[(0, 1, 1, "no-such-file.rgb")]), "assets[0].width", 0, 1, A),
+]
+ACCEPTED = [
+    ("A1", dict(panel=(1, 16384)), '{"bounds", 1U, 16384U, '),
+    ("A2", dict(panel=(16384, 1)), '{"bounds", 16384U, 1U, '),
+    ("A3", dict(assets=[(128, 64, 1)]), '{"a", k_live_asset_0, 128U, 64U, 1U},'),
+    ("A4", dict(assets=[(4096, 2, 1)]), '{"a", k_live_asset_0, 4096U, 2U, 1U},'),
+    ("A5", dict(assets=[(2, 4096, 1)]), '{"a", k_live_asset_0, 2U, 4096U, 1U},'),
+    ("A6", dict(assets=[(1, 1, 8192)]), '{"a", k_live_asset_0, 1U, 1U, 8192U},'),
+    ("A7", dict(placements=[(4096, 1)]), ", 0, 0, 4096U, 1U, 0, 255, "),
+    ("A8", dict(placements=[(1, 4096)]), ", 0, 0, 1U, 4096U, 0, 255, "),
+]
+WRONG_LENGTH = [("L1", dict(assets=[(4096, 4096, 42)])), ("L2", dict(assets=[(1, 1, 715827882)]))]
+
+
+class SceneBounds(unittest.TestCase):
+    """Spec 452 AC-1 to AC-4: the generator refuses a size outside the Widget ABI's ranges."""
+
+    def test_refused(self):
+        for row, kwargs, field, value, low, high in REFUSED:
+            with self.subTest(row=row):
+                run, out = run_bounds(bounds_scene(**kwargs))
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stderr.strip(), refusal(field, value, low, high))
+                self.assertIsNone(out)
+
+    def test_accepted(self):
+        for row, kwargs, text in ACCEPTED:
+            with self.subTest(row=row):
+                run, out = run_bounds(bounds_scene(**kwargs))
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertIn(text, out)
+
+    def test_inside_the_bounds_the_length_is_still_checked(self):
+        for row, kwargs in WRONG_LENGTH:
+            with self.subTest(row=row):
+                run, out = run_bounds(bounds_scene(**kwargs))
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stderr.strip(), "bounds: asset a has the wrong length")
+                self.assertNotIn("is not an integer", run.stderr)
+
+    def test_a_scene_that_is_not_the_live_one(self):
+        import gen_tables
+
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "scenes"))
+            with open(os.path.join(tmp, "scenes", "bounds.json"), "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(bounds_scene(panel=(0, 8))))
+            with self.assertRaises(SystemExit) as caught:
+                gen_tables.scene_tables([], tmp, "bounds", "bounds", {})
+            self.assertEqual(str(caught.exception), refusal("panel.width", 0, 1, 16384))
+
+
 if __name__ == "__main__":
     unittest.main()

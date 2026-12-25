@@ -5,7 +5,7 @@ import type { GitHubClient } from "../github/client.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { boardHeld, readBoard } from "./board.ts";
 import { workflowRunId } from "../standing/events.ts";
-import { failedTestNames, failedTests, failureLines, latestRun, parseHil, readHilReads, takeResult } from "./hil.ts";
+import { failedTestNames, failedTests, failureCause, failureLines, latestRun, parseHil, readHilReads, takeResult } from "./hil.ts";
 import { isFirmwarePr } from "./paths.ts";
 
 /** What stops a firmware PR's chain from verifying at all (AC-3, AC-5). */
@@ -23,7 +23,7 @@ export type HilVerdict =
   | { hil: "pass" }
   /** `rerun`: set while a result needs a re-run that GitHub has not accepted (spec 361 AC-2). */
   | { hil: "pending"; rerun?: HilRerun; cause?: "rig" | "stale" | "judged"; /** Spec 424 AC-4: why a judged invalid result cannot be re-run (no producing run in its `details_url`). */ rerunError?: string }
-  | { hil: "failed"; id: number; log: string; /** Spec 405 AC-4: names of the failed tests. */ tests: string | null; /** Spec 424 AC-1: the same names as a list. */ testNames?: string[] };
+  | { hil: "failed"; id: number; log: string; /** Spec 453 AC-2: the leading lines of `log` that say what failed. */ lead: string; /** Spec 405 AC-4: names of the failed tests. */ tests: string | null; /** Spec 424 AC-1: the same names as a list. */ testNames?: string[] };
 
 export interface GateInput {
   cfg: FirmwareConfig;
@@ -108,9 +108,11 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
     const bound = i.rigReruns ?? 3;
     const spoiled = (await readHilReads(i.paths)).filter((e) => e.sha === sha && e.outcome === "rig").length;
     if (spoiled <= bound) return rerun(read.parsed.result.run_id, "rig");
-    return { hil: "failed", id: done.id, log: `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's\n${failureLines(read.parsed)}`, tests: failedTests(read.parsed), testNames: failedTestNames(read.parsed) };
+    const first = `the rig's link was degraded in ${spoiled} runs of this head; the failures below are not known to be the diff's`;
+    const cause = failureCause(read.parsed);
+    return { hil: "failed", id: done.id, lead: cause ? `${first}\n${cause}` : first, log: `${first}\n${failureLines(read.parsed)}`, tests: failedTests(read.parsed), testNames: failedTestNames(read.parsed) };
   }
-  return { hil: "failed", id: done.id, log: failureLines(read.parsed), tests: failedTests(read.parsed), testNames: failedTestNames(read.parsed) };
+  return { hil: "failed", id: done.id, lead: failureCause(read.parsed), log: failureLines(read.parsed), tests: failedTests(read.parsed), testNames: failedTestNames(read.parsed) };
 }
 
 /**

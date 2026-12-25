@@ -5,7 +5,7 @@ import { Octokit } from "octokit";
 import { describe, expect, it } from "vitest";
 import { applyResult, confirmBoardBack, markBricked, readBoard } from "../src/firmware/board.ts";
 import { firmwareHold } from "../src/firmware/tick.ts";
-import { failedTests, failureLines, parseHil, readHilReads, recordRerun, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
+import { failedTests, failureCause, failureLines, parseHil, readHilReads, recordRerun, takeResult, type HilRead, type HilResult } from "../src/firmware/hil.ts";
 import { criteria } from "../src/firmware/promote.ts";
 import { derive, type FirmwareRelease } from "../src/firmware/releases.ts";
 import { defaultConfigPath, loadConfig } from "../src/config.ts";
@@ -151,6 +151,31 @@ describe("HIL results (spec 070 AC-2, AC-9)", () => {
     expect((await readBoard(p)).status).toBe("ok");
     await takeResult(p, at, { ...hilRun(8, "pass"), output_text: "nonsense" }, { sha: "a".repeat(40), pr: null });
     expect((await readHilReads(p))[1]).toMatchObject({ check_run_id: 8, kind: null, outcome: null, firmware_sha: null, resets: null });
+  });
+});
+
+describe("the lead of a HIL result's failed-check lines (spec 453 AC-1)", () => {
+  const res = (extra: Partial<HilResult>): HilResult => ({
+    ...hilResult("fail"),
+    tests: [{ name: "a", status: "fail", duration_ms: 1, message: "m1" }, { name: "b", status: "pass", duration_ms: 1 }, { name: "c", status: "fail", duration_ms: 1 }],
+    log: "l1\nl2\n", ...extra,
+  });
+  const p = (r: HilResult) => parseHil(JSON.stringify(r));
+  it("names each failed test in order, an absent message as empty", () => {
+    expect(failureCause(p(res({})))).toBe("a: m1\nc: ");
+    expect(failureLines(p(res({})))).toBe("a: m1\nc: \nl1\nl2");
+  });
+  it("adds no line for a reason equal to a failed test's message, and one for a reason no test repeats", () => {
+    expect(failureCause(p(res({ reason: "m1" })))).toBe("a: m1\nc: ");
+    expect(failureCause(p(res({ reason: "board hung" })))).toBe("a: m1\nc: \nreason: board hung");
+    expect(failureLines(p(res({ reason: "board hung" })))).toBe("a: m1\nc: \nreason: board hung\nl1\nl2");
+  });
+  it("gives the invalid line for an invalid output and the empty string for nothing failed", () => {
+    expect(failureCause(parseHil("{}"))).toMatch(/^HIL result invalid: \//);
+    expect(failureLines(parseHil("{}"))).toBe(failureCause(parseHil("{}")));
+    const none = res({ tests: [] });
+    expect(failureCause(p(none))).toBe("");
+    expect(failureLines(p(none))).toBe("l1\nl2");
   });
 });
 

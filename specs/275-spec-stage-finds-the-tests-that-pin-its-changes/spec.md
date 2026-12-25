@@ -164,9 +164,9 @@ assertions the change makes false or that must gain one.)*
   by `**Pull request.**` (the slice the spec 264 AC-5 test reads). Given the
   tests of `tools/scheduler/test/stages.test.ts` that exist on `main`, when
   they run against the changed prompt, then each passes unchanged; so the
-  new paragraph holds none of the texts those tests refuse in the prompt (a
-  `git checkout`, `git switch` or `git branch` command, "a user would
-  notice", or `` in `record` mode. ``).
+  new paragraph holds none of the texts those tests refuse in the prompt (among
+  them a `git checkout`, `git switch` or `git branch` command, "a user would
+  notice", `` in `record` mode. `` and "next free number").
 - AC-3. **A test pins the wording.** Given
   `tools/scheduler/test/stages.test.ts`, when it runs, then a test in the
   `describe` block that holds the spec 264 AC-5 test, whose title names
@@ -207,15 +207,23 @@ security criteria.
 
 The searches of AC-1, made for this spec on main at 649c173f. It amends no
 criterion. It changes one existing file other than a test, the spec stage's
-prompt. The tests that read that prompt are those of the stages test file
-listed above, which builds the prompt's path from the stage's name, so the
-search that finds them is the one for the readers of the directory
-agents/stages/ and not the one for the file's name. The scheduler's e2e and
+prompt. The tests that read that prompt and assert on its text are in four
+files of the scheduler's test directory: the stages test file listed above
+and three further ones. contacts.test.ts reads the prompt of each stage it
+names, spec among them, and asserts phrases of the paragraph Reach of the
+App's token; mentions.test.ts reads every .md file of agents/stages/ and
+requires its Mentions paragraph, with the mention-accounts placeholder and
+github-mention; prices.test.ts reads each prompt's front matter and requires
+a price for every Claude model it names. All four build the prompt's path
+from the directory and the stage's or file's name, so the search that finds
+them is the one for the readers of the directory agents/stages/ and not the
+one for the file's name. The scheduler's e2e and
 loop harnesses also load every stage definition and render every prompt, and
-assert nothing about this prompt's text. The existing tests of the stages
-test file assert phrases this spec leaves in place and slices of the prompt
-that this spec's paragraph lies outside of (AC-2), so none of them changes
-and no other test file is listed.
+assert nothing about this prompt's text. The three further tests and the existing
+tests of the stages test file assert the front matter, phrases and paragraphs
+this spec leaves in place, or slices of the prompt that this spec's paragraph
+lies outside of (AC-2), so none of them changes and no other test file is
+listed.
 
 ## 5. Verification
 
