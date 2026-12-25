@@ -24,6 +24,7 @@ class FakeGh implements ChildrenGh {
   failCreate = false;
   created: number[] = [];
   failComment = false;
+  failAdd = new Set<number>();
   eventCalls = 0;
   events = new Map<number, LabelEvent[]>();
   constructor(issues: Partial<IssueData>[] = []) {
@@ -53,6 +54,7 @@ class FakeGh implements ChildrenGh {
     return i.number;
   }
   async addLabels(n: number, labels: string[]) {
+    if (this.failAdd.has(n)) throw new Error("nope");
     this.get(n).labels.push(...labels);
     for (const l of labels) this.event(n, l, "labeled");
   }
@@ -557,5 +559,155 @@ describe("a sibling split into a sub-design is done only when its children are (
     const r = await run(gh, designs);
     expect(gh.get(r.filed[0]!).labels).not.toContain("blocked");
     expect(log).toContainEqual({ kind: "child-after-unknown", design: SPLIT_D, slug: "b", ref: "specs/300-z/spec.md" });
+  });
+});
+
+describe("the children of a split ranked issue hold its place (spec 454 AC-1 to AC-3)", () => {
+  const TOP = "docs/delivery-system-design.md";
+  const SUB = "docs/designs/sub.md";
+  const SUB2 = "docs/designs/sub2.md";
+  const RANK = [{ agent: "delivery", label: "bottleneck", maxOpen: 3 }];
+  let paths: ReturnType<typeof statePaths>;
+  let log: Record<string, unknown>[];
+  let removed: Set<string>;
+  beforeEach(async () => {
+    paths = statePaths(mkdtempSync(join(tmpdir(), "children-")));
+    await ensureStateDirs(paths);
+    log = [];
+    removed = new Set();
+  });
+  const tree = (extra: Record<string, string> = {}, top = `- \`${SUB}\` (issue #10)\n`) =>
+    new Map([
+      [TOP, `Parent: docs/charter.md\n## Children\n${top}`],
+      [SUB, `Parent: ${TOP}\n## Children\n${planned("a")}${planned("b")}${planned("c")}`],
+      ...Object.entries(extra),
+    ]);
+  const run = (gh: FakeGh, designs = tree(), ranking: typeof RANK | null = RANK) =>
+    fileDesignChildren({ gh, paths, botLogin: BOT, now: () => new Date("2026-12-25T00:00:00Z"), log: (r) => log.push(r), designs, ranking: ranking ?? undefined, rankRemoved: removed });
+  const parent = (o: Partial<IssueData> = {}) => ({ number: 10, state: "closed" as const, labels: ["bottleneck"], ...o });
+  const child = (slug: string, o: Partial<IssueData> = {}, d = SUB) => ({ author: BOT, body: childMarker(d, slug), labels: ["validated"], ...o });
+  const ranked = (gh: FakeGh) => gh.issues.filter((i) => i.number >= 100 && i.labels.includes("bottleneck")).map((i) => i.number);
+
+  it("(a)(b) files three children and labels only the first, once", async () => {
+    const gh = new FakeGh([parent({ number: 10 })]);
+    gh.next = 100;
+    const r = await run(gh);
+    expect(r.filed).toHaveLength(3);
+    expect(ranked(gh)).toEqual([r.filed[0]]);
+    expect(log).toContainEqual({ kind: "child-ranked", agent: "delivery", label: "bottleneck", issue: r.filed[0], parent: 10, design: SUB });
+    await run(gh);
+    expect(ranked(gh)).toEqual([r.filed[0]]);
+  });
+
+  const family = () => {
+    const gh = new FakeGh([parent(), child("a"), child("b"), child("c")]);
+    return { gh, a: gh.issues[1]!, b: gh.issues[2]!, c: gh.issues[3]! };
+  };
+
+  it("(c) labels b once a is closed", async () => {
+    const { gh, a, b } = family();
+    a.state = "closed";
+    await run(gh);
+    expect(b.labels).toContain("bottleneck");
+  });
+
+  it("(d) skips a blocked a, and does not add another after a is unblocked", async () => {
+    const { gh, a, b, c } = family();
+    a.labels.push("blocked");
+    await run(gh);
+    expect(b.labels).toContain("bottleneck");
+    a.labels = ["validated"];
+    await run(gh);
+    expect(a.labels).not.toContain("bottleneck");
+    expect(c.labels).not.toContain("bottleneck");
+  });
+
+  it("(e) adds nothing while three others carry the label, then labels a when one closes", async () => {
+    const { gh, a } = family();
+    const others = [1, 2, 3].map((n) => gh.add({ number: 500 + n, labels: ["bottleneck"] }));
+    await run(gh);
+    expect(a.labels).not.toContain("bottleneck");
+    others[0]!.state = "closed";
+    await run(gh);
+    expect(a.labels).toContain("bottleneck");
+  });
+
+  it("(f) labels no child of an open, abandoned or unlabelled parent", async () => {
+    for (const o of [{ state: "open" as const }, { labels: ["bottleneck", "abandoned"] }, { labels: [] }]) {
+      const gh = new FakeGh([parent(o), child("a"), child("b"), child("c")]);
+      await run(gh);
+      expect(gh.issues.slice(1).flatMap((i) => i.labels)).not.toContain("bottleneck");
+    }
+  });
+
+  it("(g) ranked:meta is labelled even when the bottleneck cap is full", async () => {
+    const gh = new FakeGh([parent({ labels: ["ranked:meta"] }), child("a"), child("b"), child("c")]);
+    for (const n of [1, 2, 3]) gh.add({ number: 500 + n, labels: ["bottleneck"] });
+    await run(gh, tree(), [...RANK, { agent: "meta", label: "ranked:meta", maxOpen: 3 }]);
+    expect(gh.issues[1]!.labels).toContain("ranked:meta");
+    expect(gh.issues[2]!.labels).not.toContain("ranked:meta");
+  });
+
+  it("(h) a spec file bullet with b's issue number gives the same order", async () => {
+    const gh = new FakeGh([parent(), child("a", { state: "closed" }), { number: 20, labels: ["validated"] }, child("c")]);
+    const designs = tree();
+    designs.set(SUB, `Parent: ${TOP}\n## Children\n${planned("a")}- \`specs/300-b/spec.md\` (issue #20)\n${planned("c")}`);
+    await run(gh, designs);
+    expect(gh.get(20).labels).toContain("bottleneck");
+    expect(gh.issues[3]!.labels).not.toContain("bottleneck");
+  });
+
+  it("(i) a nested sub-design that records a's issue: one label, not two", async () => {
+    const gh = new FakeGh([
+      parent(),
+      { number: 30, state: "closed", labels: ["bottleneck"] },
+      child("a1", {}, SUB2),
+      child("a2", {}, SUB2),
+      child("b"),
+    ]);
+    const designs = tree({ [SUB2]: `Parent: ${TOP}\n## Children\n${planned("a1")}${planned("a2")}` });
+    designs.set(SUB, `Parent: ${TOP}\n## Children\n- \`${SUB2}\` (issue #30)\n${planned("b")}`);
+    designs.set(TOP, `Parent: docs/charter.md\n## Children\n- \`${SUB}\` (issue #10)\n`);
+    await run(gh, designs);
+    const labelled = gh.issues.filter((i) => i.labels.includes("bottleneck")).map((i) => i.number);
+    expect(labelled).toEqual([10, 30, 102]);
+  });
+
+  it("(j) does nothing without ranking", async () => {
+    const { gh } = family();
+    await run(gh, tree(), null);
+    expect(gh.issues.flatMap((i) => i.labels).filter((l) => l === "bottleneck")).toHaveLength(1);
+  });
+
+  for (const actor of [BOT, "someone"]) {
+    it(`does not put back a label removed by ${actor}, and reads events once`, async () => {
+      const { gh, a } = family();
+      gh.event(a.number, "bottleneck", "labeled");
+      gh.event(a.number, "bottleneck", "unlabeled", actor);
+      await run(gh);
+      await run(gh);
+      expect(a.labels).not.toContain("bottleneck");
+      expect(gh.eventCalls).toBe(1);
+      expect(log.filter((r) => r.kind === "child-rank-skipped")).toEqual([
+        { kind: "child-rank-skipped", agent: "delivery", label: "bottleneck", issue: a.number, parent: 10, reason: "label removed" },
+      ]);
+    });
+  }
+
+  it("an unlabeled event for another label does not prevent labelling", async () => {
+    const { gh, a } = family();
+    gh.event(a.number, "blocked", "unlabeled");
+    await run(gh);
+    expect(a.labels).toContain("bottleneck");
+  });
+
+  it("reports a failing addLabels and still labels a second family", async () => {
+    const gh = new FakeGh([parent(), child("a"), { number: 40, state: "closed", labels: ["bottleneck"] }, child("x", {}, SUB2)]);
+    gh.failAdd.add(gh.issues[1]!.number);
+    const designs = tree({ [SUB2]: `Parent: ${TOP}\n## Children\n${planned("x")}` });
+    designs.set(TOP, `Parent: docs/charter.md\n## Children\n- \`${SUB}\` (issue #10)\n- \`${SUB2}\` (issue #40)\n`);
+    const r = await run(gh, designs);
+    expect(r.errors).toEqual([`${SUB}: rank: nope`]);
+    expect(gh.issues[3]!.labels).toContain("bottleneck");
   });
 });
