@@ -23,7 +23,7 @@ Parameters: {{parameters}}
 {{profile_instructions}}
 
 Limits. The input never holds a secret and none must be asked for; there is no plain-file list (a plain
-credential file is the scheduler's own weekly reminder, not yours). Every action needs a `why` of at
+credential file is the scheduler's own notice, sent once, not yours). Every action needs a `why` of at
 least 20 characters naming the evidence.
 - For each entry expiring within `warn_days` (see `days_left`) or whose check failed: when its `renew`
   is `command`, request `renew_credential` with `{ "name": <entry name> }`; otherwise add one item to
