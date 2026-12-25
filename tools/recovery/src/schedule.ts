@@ -39,3 +39,19 @@ export function lastSuccess(lines: RunLine[], dataset: string): string | null {
   }
   return best;
 }
+
+export type DueState = "on-creation" | "never-run" | "overdue" | "due" | "current";
+export interface DueCapture { dataset: string; interval_s: number | null; rpo_s: number }
+export interface DueRow { dataset: string; state: DueState; age_s: number | null; missed: number; last_success: string | null }
+
+/** For each capture of a plan, whether it is due or overdue, from the run log and the given time. It reads no clock. */
+export function due(captures: DueCapture[], lines: RunLine[], nowMs: number): DueRow[] {
+  return captures.map((c) => {
+    const last = lastSuccess(lines, c.dataset);
+    const age = last === null ? null : Math.max(0, Math.floor((nowMs - Date.parse(last)) / 1000));
+    if (c.interval_s === null) return { dataset: c.dataset, state: "on-creation", age_s: age, missed: 0, last_success: last };
+    if (age === null) return { dataset: c.dataset, state: "never-run", age_s: null, missed: 0, last_success: null };
+    const state: DueState = age > c.rpo_s ? "overdue" : age >= c.interval_s ? "due" : "current";
+    return { dataset: c.dataset, state, age_s: age, missed: Math.max(0, Math.floor(age / c.interval_s) - 1), last_success: last };
+  });
+}
