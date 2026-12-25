@@ -140,3 +140,33 @@ describe("spec 458 AC-22: inactive archive and export", () => {
     }
   });
 });
+
+describe("spec 465 AC-21: nothing calls the drill, and the entry says what it is", () => {
+  const src = join(repo, "tools/recovery/src");
+  const DRILL = ["drill.ts", "drill-checks.ts", "drill-record.ts", "drill-readiness.ts"];
+  it("is imported by no file of src/ other than the four drill files themselves", () => {
+    for (const n of readdirSync(src).filter((x) => x.endsWith(".ts") && !DRILL.includes(x))) {
+      const text = readFileSync(join(src, n), "utf8");
+      for (const d of DRILL) expect(text.includes(`./${d}`), `${n} imports ${d}`).toBe(false);
+    }
+  });
+  it("has the three phrases in the README entry, before the sentence on CI's typecheck", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("CI's `node-e2e` job runs `pnpm -F @panelator/recovery typecheck`");
+    expect(at).toBeGreaterThan(0);
+    for (const phrase of ["is a library that nothing runs", "it restores a recovery point into an empty work directory", "a synthetic drill is never a verification", "no drill is scheduled"]) {
+      const i = text.toLowerCase().lastIndexOf(phrase, at);
+      expect(i, phrase).toBeGreaterThan(text.indexOf("spec 465") - 1);
+      expect(i, phrase).toBeLessThan(at);
+    }
+  });
+  it("is named by no test file of this spec that imports a network module", () => {
+    const mine = readdirSync(join(repo, "tools/recovery/test")).filter((n) => /^drill-.*\.ts$/.test(n));
+    expect(mine.length).toBeGreaterThanOrEqual(8);
+    for (const n of mine) {
+      const text = readFileSync(join(repo, "tools/recovery/test", n), "utf8");
+      expect(/from "node:(net|http|https|http2|dns|dgram|tls)"|from "(undici|octokit|node-fetch)"/.test(text), n).toBe(false);
+      expect(/\bfetch\(/.test(text), n).toBe(false);
+    }
+  });
+});

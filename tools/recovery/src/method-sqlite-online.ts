@@ -2,6 +2,7 @@
 // into a staging name the engine generates, then checked. The paged backup starts again whenever another connection
 // writes; `VACUUM INTO` reads in one transaction, so its end is bounded. The only engine file that imports node:sqlite.
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { RunError } from "./stage.ts";
 import { DatasetError, copyRegular, emptyOutput, finish, guard, walkSources, type Found, type Method, type MethodContext, type MethodOutput, type SchemaInfo } from "./method.ts";
@@ -58,6 +59,37 @@ function inspect(path: string): SchemaInfo | null {
     const tables = names.map((name) => ({ name, rows: Number((db.prepare(`SELECT count(*) AS n FROM ${quote(name)}`).get() as { n: number | bigint }).n) }));
     return { path: "", user_version: uv, schema_sha256: createHash("sha256").update(sqls.join("\n")).digest("hex"), tables };
   } finally { db.close(); }
+}
+
+export interface RestoredDatabase {
+  /** `PRAGMA integrity_check` answered the single row `ok`. */
+  integrity_ok: boolean;
+  /** The rows of `PRAGMA foreign_key_check`. */
+  foreign_key_violations: number;
+  user_version: number;
+  schema_sha256: string;
+  tables: Array<{ name: string; rows: number }>;
+}
+
+/**
+ * What a drill compares of a restored database (spec 465 AC-7), read through an immutable read-only connection, so that
+ * no `-wal`, `-shm` or journal file appears beside it and no byte changes. A file that cannot be read as a database is
+ * `null`: the caller reports it as corrupt.
+ */
+export function readRestoredDatabase(path: string): RestoredDatabase | null {
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(`${pathToFileURL(path).href}?immutable=1`, { readOnly: true });
+    const check = db.prepare("PRAGMA integrity_check").all() as Array<Record<string, unknown>>;
+    const integrity_ok = check.length === 1 && Object.values(check[0]!)[0] === "ok";
+    if (!integrity_ok) return { integrity_ok, foreign_key_violations: 0, user_version: 0, schema_sha256: "", tables: [] };
+    const fk = (db.prepare("PRAGMA foreign_key_check").all() as unknown[]).length;
+    const uv = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+    const sqls = (db.prepare("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name, type").all() as Array<{ sql: string }>).map((r) => r.sql);
+    const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name);
+    const tables = names.map((name) => ({ name, rows: Number((db!.prepare(`SELECT count(*) AS n FROM ${quote(name)}`).get() as { n: number | bigint }).n) }));
+    return { integrity_ok, foreign_key_violations: fk, user_version: uv, schema_sha256: createHash("sha256").update(sqls.join("\n")).digest("hex"), tables };
+  } catch { return null; } finally { try { db?.close(); } catch { /* closed */ } }
 }
 
 function snapshot(ctx: MethodContext, f: Found, dest: string, out: MethodOutput): void {
