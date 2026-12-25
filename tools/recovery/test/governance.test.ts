@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { stringify } from "yaml";
 import { describe, expect, it } from "vitest";
 import { conform } from "../src/policy.ts";
+import { resolve } from "../src/catalog.ts";
 import { checkStores, loadStores, type Register } from "../src/governance.ts";
 import { statePaths } from "../../scheduler/src/state/paths.ts";
 import { dataset, excluded, fixtureCatalog, fixtureRegister, loaded, mainCatalog, mainPolicy, mainStores, mutatedStores, storesText } from "./helpers.ts";
@@ -136,6 +137,17 @@ describe("spec 448 AC-4, AC-6: the repository's own stores", () => {
     expect(s.rigObservations).toBe("scheduler-rig-observations");
     const d = mainCatalog().datasets.find((x) => x.id === "scheduler-rig-observations")!;
     expect([d.treatment, d.exclusion, d.privacy]).toEqual(["exclude", "disposable", "internal"]);
+  });
+  it("classifies the hardware console evidence file (spec 446 AC-18)", () => {
+    const s = mainStores().sources["scheduler-state-paths"]!;
+    expect(s.stores.hardwareConsoleEvidence).toBe("scheduler-hardware-console-evidence");
+    const cat = mainCatalog();
+    expect(resolve(cat, "scheduler-state", "hardware/console-evidence.json")).toBe("scheduler-hardware-console-evidence");
+    const d = cat.datasets.find((x) => x.id === "scheduler-hardware-console-evidence")!;
+    expect([d.treatment, d.exclusion, d.privacy]).toEqual(["exclude", "disposable", "internal"]);
+    expect(d.producers).toEqual(["tools/scheduler/src/state/paths.ts", "tools/scheduler/src/hardware/console-evidence.ts"]);
+    expect(cat.datasets.find((x) => x.id === "scheduler-rig-observations")!.producers).toContain("tools/hil/src/console-evidence.ts");
+    expect(resolve(cat, "scheduler-state", "hardware/reminders.json")).toBe("scheduler-work-state");
   });
   it("changes on main", () => {
     const c = mainCatalog();

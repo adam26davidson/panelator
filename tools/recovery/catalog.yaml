@@ -425,12 +425,30 @@ datasets:
     producers:
       - tools/scheduler/src/state/paths.ts
       - tools/hil/src/rig-context.ts
+      - tools/hil/src/console-evidence.ts
     match:
       - root: scheduler-state
         path: rig-observations.json
     treatment: exclude
     exclusion: disposable
     reason: A short history of what the rig host observed; the next readings replace it.
+  - id: scheduler-hardware-console-evidence
+    owner: scheduler
+    source_of_truth: local
+    privacy: internal
+    depends_on: []
+    growth: bounded
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+      - tools/scheduler/src/hardware/console-evidence.ts
+    match:
+      - root: scheduler-state
+        path: hardware/console-evidence.json
+    treatment: exclude
+    exclusion: disposable
+    reason: The last accepted reading of the hardware evidence for the console; the next step's reading replaces it.
   - id: hil-last-good
     owner: hil
     source_of_truth: local

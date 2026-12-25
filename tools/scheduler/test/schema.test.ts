@@ -4,6 +4,8 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { runConsoleEvidence } from "../../hil/src/console-evidence.ts";
+import { baseRecord, NOW as HW_NOW } from "../../hardware-check/test/fixtures/records.ts";
 import { splitFrontmatter } from "../src/stages/definition.ts";
 import { loadSchemas, schemaDir, validate } from "../src/schema/validate.ts";
 import { STAGE_PROFILES, implementationProfiles } from "../src/profiles/resolve.ts";
@@ -638,6 +640,37 @@ describe("host schema (spec 100)", () => {
   it("rejects an unknown field and a bad reason", () => {
     expect(validate("host", { ...good, extra: 1 }).ok).toBe(false);
     expect(validate("host", { ...good, downtime: [{ ...good.downtime[0], reason: "nap" }] }).ok).toBe(false);
+  });
+});
+
+describe("hardware console evidence schemas (spec 446 AC-4, AC-6)", () => {
+  const doc = () => {
+    const out: string[] = [];
+    runConsoleEvidence(["--history", "h"], {
+      env: {}, now: () => HW_NOW, port: { env: {}, prefixes: [], list: () => [], exists: () => false },
+      record: () => ({ ok: true, value: baseRecord() }), openHistory: () => ({ read: () => null, write: () => {} }), out: (s) => out.push(s), err: () => {},
+    });
+    return JSON.parse(out.join(""));
+  };
+  const snap = { generated_at: "t", repo: "a/b", tick_s: 45, questions: [], current: [], next_tick_at: null, up_next: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: null } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };
+  it("accepts a document and refuses an extra key, an unlisted string, a seventeenth observation and version 4", () => {
+    const d = doc();
+    expect(validate("hardware-console-evidence", d)).toEqual({ ok: true });
+    const bad = (f: (x: any) => void) => { const x = structuredClone(d); f(x); return validate("hardware-console-evidence", x).ok; };
+    expect(bad((x) => { x.extra = 1; })).toBe(false);
+    expect(bad((x) => { x.summary.prototype.stage = "CANARY"; })).toBe(false);
+    expect(bad((x) => { x.observations = Array.from({ length: 17 }, () => ({ observed_at: "2026-12-24T12:00:00.000Z", serial: "absent" })); })).toBe(false);
+    expect(bad((x) => { x.summary.version = 4; })).toBe(false);
+  });
+  it("the snapshot's hardware key is optional and strict", () => {
+    const d = doc();
+    const read = { state: "ok", at: "2026-12-24T12:00:00.000Z" };
+    expect(validate("console-state", snap).ok).toBe(true);
+    expect(validate("console-state", { ...snap, hardware: { read, evidence: d } }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, hardware: { read: { state: "failed", at: read.at, reason: "timeout" }, evidence: null } }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, hardware: { read: { state: "failed", at: read.at, reason: "other" }, evidence: null } }).ok).toBe(false);
+    expect(validate("console-state", { ...snap, hardware: { read, evidence: d, extra: 1 } }).ok).toBe(false);
+    expect(validate("console-state", { ...snap, hardware: { read } }).ok).toBe(false);
   });
 });
 

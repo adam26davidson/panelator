@@ -12,6 +12,7 @@ sources:
       firmwareHilRead: scheduler-firmware-ledger
       firmwareListed: scheduler-firmware-ledger
       rigObservations: scheduler-rig-observations
+      hardwareConsoleEvidence: scheduler-hardware-console-evidence
       host: scheduler-work-state
       telegramOffset: scheduler-notification-state
       plainFilesReminder: scheduler-work-state
@@ -129,6 +130,10 @@ classifications:
     treatment: exclude
     exclusion: disposable
   scheduler-rig-observations:
+    privacy: internal
+    treatment: exclude
+    exclusion: disposable
+  scheduler-hardware-console-evidence:
     privacy: internal
     treatment: exclude
     exclusion: disposable

@@ -260,6 +260,16 @@ acceptances:                    # the maintainer's own decision on an attempt's 
 
 **Commands.** `node tools/hardware-check/src/acceptance-summary.ts --register <dir> --zone <zone> --hour <hour> [--requirements <file>]` prints the version 5 summary as one line of JSON and exits 0, also when the register cannot be read. `node tools/hardware-check/src/readiness-report.ts` takes the same flags and prints the repeat-order readiness in fixed words: it exits 0 when every gate is met and 1 otherwise. Exit 2 for a usage error or a register directory inside this repository. They read; they flash, reset, order and accept nothing, and no CI workflow, stage or scheduler runs them.
 
+## The Hardware screen of the delivery console (spec 446)
+
+The maintainer console has a seventh screen, Hardware (`/hardware`). It shows the hardware evidence and changes nothing: it has no control, and no order, payment, approval, supplier message, acceptance, reset, flash or port choice can be made from it.
+
+**What feeds it.** `node tools/hil/src/console-evidence.ts --history <file> [--rig-host] [--register <dir> --zone <zone> --hour <hour>] [--requirements <file>]` prints one bounded line of JSON (at most 16384 bytes): the version 5 summary of this record, the host observation of the rig and, with a register, the register's projection, the supplier checks and the unit acceptance, then the kept observations (at most 16, oldest first). On a rig host it makes the same read-only observation as the rig paragraph and keeps the same history; elsewhere it probes and writes nothing. The scheduler runs it as a child on its first pass and then at most every ten minutes, when its configuration has a `console` block, with the register of its `hardware_reminders` block. It accepts the output only when the child exits 0 within 10 seconds and the line validates against `schemas/scheduler/hardware-console-evidence.json`, writes it to `hardware/console-evidence.json` in its state directory and carries it in the snapshot it pushes. A failed read keeps the earlier document and records the reason. The step delays no stage and sends no notification.
+
+**Old evidence.** The screen labels evidence old when the snapshot is more than 30 minutes (three missed steps) newer than the summary, or when the last read failed. Old evidence stays on the page with its time and the reason, every age is stated "as of" that time, and the screen says serial work is not established.
+
+**Unavailable.** A section the summary cannot fill shows as unavailable with the reason, and none of its gates, checks or counts: `no-producer` (nothing reads this source on this host: no `hardware_reminders` block, so no register), `source-missing`, `source-unreadable` or `source-malformed` (the file or register is absent, cannot be read or is not valid). The screen has no overall indicator, and a state has the success mark only when it is exactly `passed` or `met`.
+
 ## Unit acceptance checklist
 
 For the person at the bench, one board at a time. Write each entry in `register.yaml` by hand.

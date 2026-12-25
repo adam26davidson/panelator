@@ -426,3 +426,401 @@ export const blockedEndedIdle: ConsoleState = {
 };
 /** Spec 314 AC-2: the list is there and empty. */
 export const blockedNone: ConsoleState = { ...snapshot, blocked: [] };
+
+/* ------------------------------------------------------------------ hardware evidence (spec 446 AC-16)
+   The documents follow schemas/scheduler/hardware-console-evidence.json. Every value is invented. */
+
+type Json = Record<string, unknown>;
+const iso = (ms: number) => new Date(ms).toISOString();
+const MADE = NOW - 30_000;
+const unavailable = (reason: string) => ({ status: "unavailable", reason });
+const states = <T>(keys: string[], v: T | ((k: string) => T)) =>
+  Object.fromEntries(keys.map((k) => [k, typeof v === "function" ? (v as (k: string) => T)(k) : v]));
+const GATES = [
+  "local_design_checks",
+  "selected_bom_match",
+  "placement_preview",
+  "final_assembly_report",
+  "j4_four_contacts_and_two_anchors",
+  "j3_max_220C_10s_process",
+  "manual_placement_approval",
+  "receipt",
+  "fit_and_polarity",
+  "electrical_validation",
+  "optical_validation",
+];
+const KINDS = ["local_package", "submission_receipt", "selected_bom", "placement_preview", "final_engineering_report"];
+const CHECKS = [
+  "local_package",
+  "submitted_package",
+  "selected_bom",
+  "all_placements",
+  "matching_parts",
+  "orientations",
+  "connector_confirmations",
+  "process_confirmations",
+  "human_disposition",
+];
+const COUNTS = [
+  "required",
+  "selected",
+  "assembled",
+  "omitted",
+  "substituted",
+  "rotation_changes",
+  "exports_other_attempts",
+];
+const UNIT_CHECKS = ["inspection", "fit", "polarity", "power_up", "electrical", "firmware", "optical"];
+const UNIT_STATES = ["passed", "failed", "deferred", "untested", "unavailable", "unknown"];
+const PLACES = ["rig", "bench", "storage", "retired", "unassigned", "unknown"];
+const READINESS = [
+  "receipt_counted",
+  "units_identified",
+  "assembled_unit_passes_every_check",
+  "human_acceptance_recorded",
+  "acceptance_covers_evidence",
+  "unit_records_consistent",
+  "earlier_gates_passed",
+  "supplier_checks_met",
+  "no_open_action",
+];
+const action = (
+  category: string,
+  owner: string,
+  state: string,
+  due: string,
+  attempt = "current",
+  overdue_days: number | null = null,
+) => ({
+  category,
+  owner,
+  state,
+  due,
+  overdue_days,
+  attempt,
+  reminder: "automatic",
+});
+const seen = (serial: string, ageS: number) => ({ observed_at: iso(MADE - ageS * 1000), serial });
+
+export function evidenceDoc(
+  over: Json = {},
+  observations: { observed_at: string; serial: string }[] = [seen("candidate", 0)],
+): Json {
+  const summary: Json = {
+    schema: "panelator-hardware-evidence",
+    version: 5,
+    generated_at: iso(MADE),
+    reported_wiring: {
+      status: "available",
+      source: "maintainer",
+      reported_on: "2026-11-12",
+      age_days: 10,
+      freshness: "current",
+      devkit: "ESP32-S3-N16R8",
+      connection: "usb-only",
+      carrier_attached: false,
+      panel_attached: false,
+      optical_checks: "unavailable",
+    },
+    host_observation: {
+      status: "available",
+      serial: "candidate",
+      freshness: "current",
+      latest: { observed_at: iso(MADE), serial: "candidate", age_s: 14 },
+      last_candidate: { observed_at: iso(MADE), age_s: 14 },
+      rejected: 0,
+      other_host: 0,
+    },
+    prototype: {
+      status: "available",
+      revision: "A2",
+      stage: "awaiting-manufacturer",
+      checked_on: "2026-11-12",
+      age_days: 10,
+      freshness: "current",
+      requirements: { user_soldering: false, placements_per_board: 52, permitted_omissions: 0 },
+      gates: states(GATES, (g) =>
+        ["local_design_checks", "selected_bom_match"].includes(g)
+          ? "passed"
+          : g === "placement_preview"
+            ? "preliminary"
+            : g.endsWith("validation") || g === "fit_and_polarity"
+              ? "untested"
+              : "pending",
+      ),
+      gates_not_passed: 9,
+    },
+    actions: {
+      status: "available",
+      entries: [
+        action("engineering-report-review", "manufacturer", "open", "scheduled"),
+        action("follow-up", "maintainer", "open", "today"),
+        action("placement-review", "maintainer", "resolved", "none"),
+      ],
+      truncated: false,
+    },
+    units: { status: "available", fabricated: null, assembled: null, received: null, installed: null },
+    order: {
+      status: "available",
+      revision: "A2",
+      attempts: 1,
+      replaced: 0,
+      current: {
+        disposition: "under-investigation",
+        batch_label: "awaiting-review",
+        fabrication: "data-preparation",
+        assembly: "review",
+        shipment: "not-shipped",
+        replaces_earlier: false,
+        package: "matches-record",
+        evidence: states(KINDS, (k) => (k === "final_engineering_report" ? "pending" : "held")),
+        age_days: 3,
+        freshness: "current",
+      },
+    },
+    reconciliation: {
+      status: "available",
+      revision: "A2",
+      checks: states(CHECKS, (c) =>
+        ["local_package", "submitted_package", "selected_bom"].includes(c)
+          ? { state: "met", reasons: [] }
+          : { state: "open", reasons: ["preview-only"] },
+      ),
+      open_checks: 6,
+      counts: states(COUNTS, (c) =>
+        ["required", "selected"].includes(c) ? 52 : c === "substituted" || c === "exports_other_attempts" ? 0 : null,
+      ),
+      age_days: 3,
+      freshness: "current",
+    },
+    acceptance: {
+      status: "available",
+      revision: "A2",
+      other_attempts: 0,
+      current: null,
+      readiness: states(READINESS, "open"),
+      open_gates: 9,
+    },
+    conflicts: [],
+    issues: [],
+    ...over,
+  };
+  return { schema: "panelator-hardware-console", version: 1, summary, observations };
+}
+
+export const hw = (evidence: Json | null, read: Json = { state: "ok", at: iso(MADE + 2000) }): ConsoleState =>
+  ({ ...snapshot, hardware: { read, evidence } }) as ConsoleState;
+const withHost = (over: Json) => ({
+  status: "available",
+  serial: "candidate",
+  freshness: "current",
+  latest: null,
+  last_candidate: null,
+  rejected: 0,
+  other_host: 0,
+  ...over,
+});
+
+export const hwUsbOnly = hw(evidenceDoc());
+export const hwBoardAbsent = hw(
+  evidenceDoc(
+    {
+      host_observation: withHost({
+        serial: "absent",
+        latest: { observed_at: iso(MADE), serial: "absent", age_s: 20 },
+        last_candidate: { observed_at: iso(MADE - 7_200_000), age_s: 7200 },
+      }),
+      conflicts: ["reported-usb-observed-absent"],
+    },
+    [seen("candidate", 7200), seen("candidate", 7140), seen("absent", 60), seen("absent", 0)],
+  ),
+);
+export const hwAmbiguous = hw(
+  evidenceDoc(
+    {
+      host_observation: withHost({
+        serial: "ambiguous",
+        latest: { observed_at: iso(MADE), serial: "ambiguous", age_s: 20 },
+      }),
+    },
+    [seen("ambiguous", 0)],
+  ),
+);
+export const hwNotRigHost = hw(
+  evidenceDoc({ host_observation: withHost({ serial: "unknown", freshness: "unknown" }) }, []),
+);
+export const hwReaderFailed = hw(evidenceDoc(), { state: "failed", at: iso(MADE + 3_000_000), reason: "timeout" });
+export const hwReaderFailedNothing = hw(null, { state: "failed", at: iso(MADE), reason: "spawn-failed" });
+export const hwConflicting = hw(
+  evidenceDoc({
+    reported_wiring: {
+      ...((evidenceDoc().summary as Json).reported_wiring as Json),
+      carrier_attached: true,
+    },
+    conflicts: [
+      "wiring-usb-only-with-attachment",
+      "order-package-differs-from-record",
+      "acceptance-older-than-unit-evidence",
+    ],
+  }),
+);
+export const hwReplacement = hw(
+  evidenceDoc({
+    order: {
+      ...((evidenceDoc().summary as Json).order as Json),
+      attempts: 2,
+      replaced: 1,
+      current: { ...(((evidenceDoc().summary as Json).order as Json).current as Json), replaces_earlier: true },
+    },
+    actions: {
+      status: "available",
+      entries: [
+        action("hold", "maintainer", "open", "overdue", "earlier", 4),
+        action("follow-up", "manufacturer", "open", "scheduled", "current"),
+        action("investigation", "maintainer", "resolved", "none", "earlier"),
+      ],
+      truncated: false,
+    },
+  }),
+);
+const NO_REGISTER = ["actions", "units", "order", "reconciliation", "acceptance"];
+const noRegister = (reason: string) =>
+  hw(evidenceDoc(Object.fromEntries(NO_REGISTER.map((k) => [k, unavailable(reason)]))));
+export const hwNoRegister = noRegister("no-producer");
+export const hwMissingRegister = noRegister("source-missing");
+export const hwMalformedRegister = noRegister("source-malformed");
+export const hwNoHardware: ConsoleState = (() => {
+  const { hardware: _h, ...rest } = hwUsbOnly;
+  return rest as ConsoleState;
+})();
+const CONFLICTS_ALL = [
+  "wiring-usb-only-with-attachment",
+  "reported-usb-observed-absent",
+  "reported-disconnected-observed-candidate",
+  "host-observations-disagree",
+  "prototype-result-before-receipt",
+  "units-exceed-fabricated",
+  "units-installed-exceed-received",
+  "order-package-differs-from-record",
+  "order-gate-passed-without-evidence",
+  "reconciliation-open-for-passed-gate",
+  "reconciliation-revision-differs",
+  "acceptance-units-exceed-counts",
+  "acceptance-units-without-receipt",
+  "acceptance-rig-assigned-to-several",
+  "acceptance-rig-differs-from-reported-wiring",
+  "acceptance-recorded-without-passing-unit",
+  "acceptance-older-than-unit-evidence",
+  "acceptance-gate-passed-without-unit-result",
+];
+const acceptanceCurrent = (qualification: string, extra: Json = {}) => ({
+  registered: 5,
+  assembled: 2,
+  bare: 3,
+  assigned: states(PLACES, (p) => (p === "rig" ? 1 : p === "bench" ? 1 : 0)),
+  rig_panel: true,
+  reworked: 1,
+  checks: states(UNIT_CHECKS, () => states(UNIT_STATES, (s) => (s === "passed" ? 2 : 0))),
+  passing_units: 2,
+  supports: { fit_and_polarity: true, electrical_validation: true, optical_validation: true },
+  qualification,
+  accepted_passing: 2,
+  evidence_after_acceptance: false,
+  age_days: 2,
+  freshness: "current",
+  ...extra,
+});
+export const hwLargest = hw(
+  evidenceDoc(
+    {
+      actions: {
+        status: "available",
+        entries: Array.from({ length: 16 }, (_, i) =>
+          action(
+            ["follow-up", "hold", "unit-test", "other"][i % 4] as string,
+            ["maintainer", "manufacturer", "shipper"][i % 3] as string,
+            i % 4 === 3 ? "resolved" : "open",
+            ["overdue", "today", "scheduled", "none"][i % 4] as string,
+            ["current", "earlier"][i % 2] as string,
+            i % 4 === 0 ? 3 : null,
+          ),
+        ),
+        truncated: true,
+      },
+      reconciliation: {
+        status: "available",
+        revision: "A2",
+        checks: states(CHECKS, () => ({
+          state: "open",
+          reasons: ["rotation-basis-unknown", "confirmation-not-engineering", "export-incomplete"],
+        })),
+        open_checks: 9,
+        counts: states(COUNTS, () => 52),
+        age_days: 3,
+        freshness: "stale",
+      },
+      acceptance: {
+        status: "available",
+        revision: "A2",
+        other_attempts: 3,
+        current: acceptanceCurrent("rejected", { evidence_after_acceptance: true, freshness: "stale" }),
+        readiness: states(READINESS, "open"),
+        open_gates: 9,
+      },
+      units: { status: "available", fabricated: 5, assembled: 2, received: 5, installed: 1 },
+      conflicts: CONFLICTS_ALL,
+      issues: [
+        { section: "record", code: "unknown-key", count: 999 },
+        { section: "actions", code: "truncated", count: 4 },
+        { section: "acceptance", code: "entry-malformed", count: 2 },
+      ],
+    },
+    Array.from({ length: 16 }, (_, i) => seen(i % 3 === 0 ? "absent" : "candidate", (15 - i) * 600)),
+  ),
+);
+export const hwAccepted = hw(
+  evidenceDoc({
+    prototype: {
+      ...((evidenceDoc().summary as Json).prototype as Json),
+      stage: "received",
+      gates: states(GATES, "passed"),
+      gates_not_passed: 0,
+    },
+    reconciliation: {
+      ...((evidenceDoc().summary as Json).reconciliation as Json),
+      checks: states(CHECKS, { state: "met", reasons: [] }),
+      open_checks: 0,
+    },
+    units: { status: "available", fabricated: 5, assembled: 2, received: 5, installed: 1 },
+    acceptance: {
+      status: "available",
+      revision: "A2",
+      other_attempts: 0,
+      current: acceptanceCurrent("accepted", { evidence_after_acceptance: true }),
+      readiness: states(READINESS, "met"),
+      open_gates: 0,
+    },
+  }),
+);
+/** Canary strings in every position of a damaged snapshot (AC-8): unlisted strings, extra keys, wrong types. */
+export const CANARY = "CANARY-9f3a-do-not-render";
+export const hwDamaged: ConsoleState = (() => {
+  const ev = JSON.parse(JSON.stringify(evidenceDoc({}, [seen("candidate", 0)]))) as Json;
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (v !== null && typeof v === "object") {
+      const o = Object.fromEntries(Object.entries(v as Json).map(([k, x]) => [k, walk(x)]));
+      o[`extra_${CANARY}`] = CANARY;
+      return o;
+    }
+    return typeof v === "string" && !/^\d{4}-/.test(v) ? CANARY : v;
+  };
+  return {
+    ...snapshot,
+    hardware: {
+      read: { state: "failed", at: CANARY, reason: CANARY, extra: CANARY },
+      evidence: walk(ev),
+      extra: CANARY,
+    },
+  } as unknown as ConsoleState;
+})();
