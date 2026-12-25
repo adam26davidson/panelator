@@ -22,3 +22,6 @@ export function recordingGit(inner: GitRunner = hostGit, side?: "source" | "rest
   };
   return { calls, runner };
 }
+/** Runners for tests that need no call log: still checked on every request, per AC-1. */
+export const srcGit: GitRunner = recordingGit(hostGit, "source").runner;
+export const rstGit: GitRunner = recordingGit(hostGit, "restore").runner;

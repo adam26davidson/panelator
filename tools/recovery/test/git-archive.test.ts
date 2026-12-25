@@ -9,7 +9,7 @@ import { gitBundle } from "../src/method-git-bundle.ts";
 import { restoreGitArchive } from "../src/git-restore.ts";
 import { cleanTemp, tempDir, isRoot } from "./helpers.ts";
 import { runMethod } from "./method-helpers.ts";
-import { hostGit, recordingGit } from "./git-runner.ts";
+import { hostGit, recordingGit, srcGit } from "./git-runner.ts";
 afterEach(cleanTemp);
 const path = process.env.PATH!;
 function git(cwd: string, ...args: string[]) { const r = spawnSync("git", [...GIT_PREFIX, ...args], { cwd, env: { ...GIT_ENV, PATH: path, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.invalid" }, encoding: "utf8" }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); }
@@ -27,7 +27,7 @@ describe("458 Git boundary and explicit refs", () => {
   it("distinguishes empty, invalid, duplicate, unmatched and zero wildcard selections", () => {
     for (const [a, code] of [[[], "allow-empty"], [["refs/*"], "allow-invalid"], [["refs/stash"], "allow-invalid"], [["HEAD"], "allow-invalid"], [["refs/heads/a", "refs/heads/a"], "allow-duplicate"], [["refs/heads/a"], "allow-unmatched"]] as const) expect(selectRefs([...a], [])).toMatchObject({ status: "refused", code });
     expect(selectRefs(["refs/tags/*"], [])).toMatchObject({ status: "selected", refs: [], wildcards: [{ allow: "refs/tags/*", count: 0 }] });
-    expect(() => runMethod(gitBundle({ runner: hostGit, path, allow: ["refs/tags/*"] }), [fixture()]).run()).toThrow("snapshot-invalid");
+    expect(() => runMethod(gitBundle({ runner: srcGit, path, allow: ["refs/tags/*"] }), [fixture()]).run()).toThrow("snapshot-invalid");
   });
 });
 describe("458 Git capture and offline restore", () => {
@@ -43,10 +43,20 @@ describe("458 Git capture and offline restore", () => {
     const dir = fixture(); const tree = git(dir, "rev-parse", "HEAD^{tree}");
     if (annotated) { git(dir, "tag", "-a", "inner", tree, "-m", "tree"); git(dir, "tag", "-a", "a-tree", "inner", "-m", "nested"); git(dir, "tag", "-a", "b-commit", "HEAD", "-m", "commit"); }
     else { git(dir, "tag", "a-tree", tree); git(dir, "tag", "b-commit", "HEAD"); }
+    const listing = (d: string, names: string[]): string => git(d, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)", ...names);
     const c = capture(dir, ["refs/tags/a-tree", "refs/tags/b-commit"]); textRestore(c.dest); expect(readFileSync(join(c.dest, "restored/work/a"), "utf8")).toBe("first\n");
-    expect(restoreGitArchive({ fs: realCaptureFs, runner: recordingGit().runner, path }, { dir: c.dest, target: join(tempDir(), "r") }).status).toBe("verified");
-    git(dir, "tag", "a-blob", "HEAD:a"); const bare = capture(dir, ["refs/tags/a-tree", "refs/tags/a-blob"]); textRestore(bare.dest); expect(existsSync(join(bare.dest, "restored/work"))).toBe(false);
-    expect(restoreGitArchive({ fs: realCaptureFs, runner: recordingGit().runner, path }, { dir: bare.dest, target: join(tempDir(), "r") }).status).toBe("verified");
+    const t1 = join(tempDir(), "r"); const r1 = restoreGitArchive({ fs: realCaptureFs, runner: recordingGit(hostGit, "restore").runner, path }, { dir: c.dest, target: t1 });
+    expect(r1.status).toBe("verified"); expect(r1.refs).toEqual(c.archive.refs);
+    expect(listing(join(t1, "repository.git"), [])).toBe(listing(dir, ["refs/tags/a-tree", "refs/tags/b-commit"]));
+    expect(listing(join(c.dest, "restored/repository.git"), [])).toBe(listing(dir, ["refs/tags/a-tree", "refs/tags/b-commit"]));
+    git(dir, "tag", "a-blob", "HEAD:a"); git(dir, "tag", "-a", "z-blob", "HEAD:a", "-m", "blob");
+    const names = ["refs/tags/a-tree", "refs/tags/a-blob", "refs/tags/z-blob"];
+    const bare = capture(dir, names); textRestore(bare.dest); expect(existsSync(join(bare.dest, "restored/work"))).toBe(false);
+    const t2 = join(tempDir(), "r"); const r2 = restoreGitArchive({ fs: realCaptureFs, runner: recordingGit(hostGit, "restore").runner, path }, { dir: bare.dest, target: t2 });
+    expect(r2.status).toBe("verified"); expect(r2.refs).toEqual(bare.archive.refs); expect(r2.refs).toHaveLength(3);
+    const want = listing(dir, names); expect(want).toContain("blob"); expect(want).toContain("tag");
+    expect(listing(join(t2, "repository.git"), [])).toBe(want); expect(listing(join(bare.dest, "restored/repository.git"), [])).toBe(want);
+    expect(existsSync(join(t2, "work"))).toBe(false);
   });
   it("redacts credentials, reports work separately and leaves every source byte unchanged", () => {
     const dir = fixture(); git(dir, "config", "remote.origin.url", "https://user:SECRET@example.invalid/x?SECRET#SECRET"); git(dir, "config", "http.extraheader", "SECRET"); writeFileSync(join(dir, ".git/hooks/canary"), "SECRET"); writeFileSync(join(dir, ".git/credentials"), "SECRET");

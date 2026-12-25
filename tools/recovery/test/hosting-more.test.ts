@@ -61,6 +61,16 @@ describe("458 hosting export (more)", () => {
     const a = await run((p) => (n++ === 0 ? response({}, 403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": reset }) : base(p) ?? response([])));
     expect(a.clock.waits).toEqual([6]); expect(a.doc.complete).toBe(true);
   });
+  it("a rate limit in a per-parent list is rate-limited, never page-failed, with one or two parents", async () => {
+    const mk = (n: number, first429: boolean) => (p: string) => base(p) ?? (p.endsWith("/pulls") ? response(Array.from({ length: n }, (_, i) => ({ id: 20 + i, number: 5 + i }))) : p.endsWith("/pulls/5/reviews") ? (first429 ? response({}, 429, { "retry-after": "999" }) : response([{ id: 31 }])) : p.endsWith("/pulls/6/reviews") ? response([{ id: 33 }]) : response([]));
+    const one = await run(mk(1, true));
+    expect(kind(one.doc, "pull-reviews")).toMatchObject({ state: "rate-limited", codes: ["rate-limited"] });
+    const two = await run(mk(2, true));
+    expect(kind(two.doc, "pull-reviews")).toMatchObject({ state: "rate-limited", codes: ["rate-limited"] });
+    expect(kind(two.doc, "pull-review-comments")).toMatchObject({ state: "not-attempted", codes: ["rate-limited"] });
+    const late = await run((p) => (p.endsWith("/pulls/6/reviews") ? response({}, 429, { "retry-after": "999" }) : mk(2, false)(p)));
+    expect(kind(late.doc, "pull-reviews")).toMatchObject({ state: "partial", count: 1, codes: ["rate-limited"] });
+  });
   it("a wait-budget rate limit in a list is rate-limited, not page-failed", async () => {
     const a = await run((p) => base(p) ?? (p.endsWith("/labels") ? response({}, 429, { "retry-after": "999" }) : response([])));
     expect(kind(a.doc, "labels")).toMatchObject({ state: "rate-limited", codes: ["rate-limited"] });

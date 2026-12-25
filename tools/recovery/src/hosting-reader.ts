@@ -110,7 +110,7 @@ export async function readHosting(deps: HostingDeps, req: { owner: string; name:
         else if (res.fail === "rate-limited") r.codes.push("rate-limited");
         else if (res.fail === "denied" || res.fail === "not-found") r.codes.push(`http-${res.fail}`);
         else r.codes.push("page-failed");
-        if (pages === 0 && !into && acc.map.size === 0) r.state = res.fail === "denied" || res.fail === "not-found" ? "denied" : res.fail === "rate-limited" ? "rate-limited" : res.fail === "request-limit" ? "not-attempted" : "unavailable";
+        if (pages === 0 && r.pages === 0 && acc.map.size === 0) r.state = res.fail === "denied" || res.fail === "not-found" ? "denied" : res.fail === "rate-limited" ? "rate-limited" : res.fail === "request-limit" ? "not-attempted" : "unavailable";
         break;
       }
       pages++; r.pages++;
@@ -180,13 +180,13 @@ export async function readHosting(deps: HostingDeps, req: { owner: string; name:
     const r = blank("pull-reviews", "complete"); const map = new Map<string, Obj>(); let ok = pulls.state === "complete";
     if (!ok) for (const c of pulls.codes) if (["page-limit", "request-limit", "page-invalid", "page-failed"].includes(c)) r.codes.push(c);
     for (const p of pulls.objects) {
-      if (stop !== null) { ok = false; r.codes.push(stop === "request-limit" ? "request-limit" : "page-failed"); break; }
+      if (stop !== null) { ok = false; if (!r.codes.includes(stop)) r.codes.push(stop); break; }
       const n = p["number"] as number;
       const x = await restList("pull-reviews", `${base}/pulls/${n}/reviews`, {}, () => ({ pull_number: n }), { r, map });
       if (!x.complete) ok = false;
     }
     if (!ok && r.state === "complete") r.state = "partial";
-    if (r.state === "denied" && map.size > 0) r.state = "partial";
+    if (r.state !== "complete" && r.state !== "partial" && map.size > 0) r.state = "partial";
     return finish(r, map);
   });
   await simple("pull-review-comments", "/pulls/comments", { ...asc }, (o) => ({ pull_number: tail(o["pull_request_url"]) }));
@@ -213,7 +213,7 @@ export async function readHosting(deps: HostingDeps, req: { owner: string; name:
     const r = blank("discussion-comments", "complete"); const map = new Map<string, Obj>(); let ok = discussions.state === "complete";
     if (!ok) for (const c of discussions.codes) if (["page-limit", "request-limit", "page-invalid", "page-failed"].includes(c)) r.codes.push(c);
     for (const d of discussions.objects) {
-      if (stop !== null) { ok = false; r.codes.push(stop === "request-limit" ? "request-limit" : "page-failed"); break; }
+      if (stop !== null) { ok = false; if (!r.codes.includes(stop)) r.codes.push(stop); break; }
       const number = d["number"] as number;
       const x = await list("discussion-comments", (_n, cursor) => gql(DISCUSSION_COMMENTS, { owner, name, number, cursor })(), gqlParse((dd) => dig(dd, "repository.discussion.comments")), (o) => {
         const rep = o["replies"]; if (isObj(rep) && Array.isArray(rep["nodes"]) && typeof rep["totalCount"] === "number" && rep["totalCount"] > rep["nodes"].length) { r.codes.push("replies-truncated"); ok = false; }
@@ -222,6 +222,7 @@ export async function readHosting(deps: HostingDeps, req: { owner: string; name:
       if (!x.complete) ok = false;
     }
     if (!ok && r.state === "complete") r.state = "partial";
+    if (r.state !== "complete" && r.state !== "partial" && map.size > 0) r.state = "partial";
     return finish(r, map);
   });
   return { kinds: results, requests, waited_s: waited };

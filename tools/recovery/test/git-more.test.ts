@@ -14,7 +14,7 @@ import { exportMethod } from "../src/method-export.ts";
 import { exportHosting, readExport } from "../src/hosting-export.ts";
 import { planOf, world } from "./capture-helpers.ts";
 import { fakeClock, fakeHosting, response } from "./fake-hosting.ts";
-import { hostGit, recordingGit } from "./git-runner.ts";
+import { hostGit, recordingGit, srcGit, rstGit } from "./git-runner.ts";
 import { cleanTemp, isRoot, tempDir } from "./helpers.ts";
 import { hooked, runMethod } from "./method-helpers.ts";
 import { describeRestic } from "./restic-bin.ts";
@@ -94,7 +94,7 @@ describe("458 AC-5, AC-6, AC-7: source untouched, credentials, work report", () 
     const has = (o: string): boolean => spawnSync("git", ["cat-file", "-e", o], { cwd: join(target, "repository.git"), env }).status === 0;
     expect(has(main)).toBe(true); expect(has(feat)).toBe(false); expect(has(stash)).toBe(false); expect(has(git(dir, "hash-object", "UNTRACKED"))).toBe(false);
     const c2 = cap(dir, ["refs/heads/main", "refs/heads/feature"]); expect(c2.work.codes).not.toContain("unpushed-not-archived"); expect(c2.work.codes).toContain("unpushed-archived");
-    const t2 = join(tempDir(), "r"); restoreGitArchive({ fs: realCaptureFs, runner: hostGit, path }, { dir: c2.dest, target: t2 });
+    const t2 = join(tempDir(), "r"); restoreGitArchive({ fs: realCaptureFs, runner: rstGit, path }, { dir: c2.dest, target: t2 });
     expect(spawnSync("git", ["cat-file", "-e", feat], { cwd: join(t2, "repository.git"), env }).status).toBe(0);
   });
   it("counts commits of a detached HEAD that no ref reaches, and a bare source", () => {
@@ -126,13 +126,13 @@ describe("458 AC-9 clean clone", () => {
     for (const t of ["a-tree", "b-commit", "c-blob"]) { const ref = `refs/tags/${t}`; const got = join(d, "restored/repository.git");
       expect(git(got, "rev-parse", ref)).toBe(git(src, "rev-parse", ref)); expect(git(got, "cat-file", "-t", ref)).toBe(git(src, "cat-file", "-t", ref)); }
     expect(walkFiles(join(d, "restored/work"))).toEqual(["a"]);
-    const res = restoreGitArchive({ fs: realCaptureFs, runner: hostGit, path }, { dir: c.dest, target: join(tempDir(), "r") });
+    const res = restoreGitArchive({ fs: realCaptureFs, runner: rstGit, path }, { dir: c.dest, target: join(tempDir(), "r") });
     expect(res.refs).toEqual(c.archive.refs);
   });
 });
 
 describe("458 AC-10 restore codes", () => {
-  const prep = () => { const c = cap(repo(), ["refs/heads/main"]); return { ...c, deps: { fs: realCaptureFs, runner: hostGit, path } }; };
+  const prep = () => { const c = cap(repo(), ["refs/heads/main"]); return { ...c, deps: { fs: realCaptureFs, runner: rstGit, path } }; };
   const fresh = () => join(tempDir(), "t");
   it("refuses archive-invalid (keys out of order) and bundle-missing, creating nothing", () => {
     const p = prep(); const doc = p.archive; const t = fresh();
@@ -148,12 +148,12 @@ describe("458 AC-10 restore codes", () => {
     expect(calls).toEqual([["version"]]); expect(existsSync(t)).toBe(false);
   });
   it.each([["unbundle-failed", (a: string[]) => a.includes("unbundle")], ["fsck-failed", (a: string[]) => a.includes("fsck")]] as const)("%s keeps what was created and writes no restore.json", (code, when) => {
-    const p = prep(); const t = fresh(); const r: GitRunner = (q) => (when(q.args) ? { started: true, status: 1, stdout: "", stderr: "x" } : hostGit(q));
+    const p = prep(); const t = fresh(); const r: GitRunner = (q) => (when(q.args) ? { started: true, status: 1, stdout: "", stderr: "x" } : rstGit(q));
     expect(restoreGitArchive({ ...p.deps, runner: r }, { dir: p.dest, target: t })).toMatchObject({ status: "failed", codes: [code] });
     expect(existsSync(join(t, "repository.git"))).toBe(true); expect(existsSync(join(t, "restore.json"))).toBe(false);
   });
   it("ref-mismatch when the restored refs differ", () => {
-    const p = prep(); const t = fresh(); const r: GitRunner = (q) => { const o = hostGit(q); return q.args.includes("for-each-ref") ? { ...o, stdout: "" } : o; };
+    const p = prep(); const t = fresh(); const r: GitRunner = (q) => { const o = rstGit(q); return q.args.includes("for-each-ref") ? { ...o, stdout: "" } : o; };
     expect(restoreGitArchive({ ...p.deps, runner: r }, { dir: p.dest, target: t })).toMatchObject({ status: "failed", codes: ["ref-mismatch"] }); expect(existsSync(join(t, "restore.json"))).toBe(false);
   });
   it("runs no hook of a template directory and leaves no remote", () => {
@@ -189,7 +189,7 @@ describe("458 AC-20 and AC-21", () => {
     for (const r of reads) expect(r === e.dest || r.startsWith(e.dest + "/") || r.startsWith(m.stage.root), r).toBe(true);
     for (const w of writes) expect(w.startsWith(m.stage.root), w).toBe(true);
     const c = cap(repo(), ["refs/heads/main"]); reads.length = 0; writes.length = 0; const target = join(tempDir(), "r");
-    restoreGitArchive({ fs: rec, runner: hostGit, path }, { dir: c.dest, target }); expect(writes.length).toBeGreaterThan(0);
+    restoreGitArchive({ fs: rec, runner: rstGit, path }, { dir: c.dest, target }); expect(writes.length).toBeGreaterThan(0);
     for (const w of writes) expect(w === target || w.startsWith(target + "/"), w).toBe(true);
     for (const r of reads) expect(r === "/" || r === target || r.startsWith(target + "/") || r.startsWith(c.dest) || r === join(target, ".."), r).toBe(true);
   });
@@ -200,7 +200,7 @@ describe("458 AC-11 and AC-20 engine round trip on the test backend", () => {
     const w = world(); const src = repo();
     const caps = { consistency: "bundle", incomplete_tail: "none" };
     const p = planOf([{ dataset: "git-repository", sources: [src] }]) as { captures: Array<Record<string, unknown>> }; p.captures[0]!.snapshot = "git-bundle"; p.captures[0]!.contract = { source: "x", ...caps, manifest: [] };
-    const r = capture({ ...w.request([{ dataset: "git-repository", sources: [src] }]), plan: p }, { ...w.deps, methods: { ...w.deps.methods, "git-bundle": gitBundle({ runner: hostGit, path, allow: ["refs/heads/main"] }) } });
+    const r = capture({ ...w.request([{ dataset: "git-repository", sources: [src] }]), plan: p }, { ...w.deps, methods: { ...w.deps.methods, "git-bundle": gitBundle({ runner: srcGit, path, allow: ["refs/heads/main"] }) } });
     expect(r).toMatchObject({ outcome: "stored" });
     const target = join(w.base, "out"); expect(restoreSet({ fs: realCaptureFs, repository: w.repo }, (r as { point: string }).point, target)).toEqual({ outcome: "verified" });
     expect(walkFiles(join(target, "data/git-repository"))).toEqual(["0/repository.bundle", "RESTORE.txt", "archive.json", "work.json"]);
@@ -212,10 +212,10 @@ describeRestic("458 AC-11 and AC-20 on the pinned Restic", (bin) => {
     const root = tempDir(); const r = rig(bin, { root }); expect(r.repo.init().outcome).toBe("ok");
     const w = world({ repository: undefined }); const deps = { ...w.deps, repository: r.repo };
     const src = repo(); const plan = (id: string, snap: string, sources: string[], c: { consistency: string; incomplete_tail: string }) => { const p = planOf([{ dataset: id, sources }]) as { captures: Array<Record<string, unknown>> }; p.captures[0]!.snapshot = snap; p.captures[0]!.contract = { source: "x", ...c, manifest: [] }; return p; };
-    const g = capture({ ...w.request([{ dataset: "git-repository", sources: [src] }]), plan: plan("git-repository", "git-bundle", [src], { consistency: "bundle", incomplete_tail: "none" }) }, { ...deps, methods: { ...deps.methods, "git-bundle": gitBundle({ runner: hostGit, path, allow: ["refs/heads/main"] }) } });
+    const g = capture({ ...w.request([{ dataset: "git-repository", sources: [src] }]), plan: plan("git-repository", "git-bundle", [src], { consistency: "bundle", incomplete_tail: "none" }) }, { ...deps, methods: { ...deps.methods, "git-bundle": gitBundle({ runner: srcGit, path, allow: ["refs/heads/main"] }) } });
     expect(g).toMatchObject({ outcome: "stored" }); const t1 = join(w.base, "o1");
     expect(restoreSet({ fs: realCaptureFs, repository: r.repo }, (g as { point: string }).point, t1)).toEqual({ outcome: "verified" });
-    expect(restoreGitArchive({ fs: realCaptureFs, runner: hostGit, path }, { dir: join(t1, "data/git-repository"), target: join(w.base, "rg") }).status).toBe("verified");
+    expect(restoreGitArchive({ fs: realCaptureFs, runner: rstGit, path }, { dir: join(t1, "data/git-repository"), target: join(w.base, "rg") }).status).toBe("verified");
     const f = fakeHosting((p) => (p === "/repos/o/r" ? response({ id: 1, default_branch: "main", has_discussions: false }) : p.endsWith("/protection") ? response({ message: "Branch not protected" }, 404) : response([]))); const c = fakeClock(); const dest = join(tempDir(), "e");
     await exportHosting({ fs: realCaptureFs, transport: f.transport, ...c }, { owner: "o", name: "r", dataset: "github-hosting-metadata", dest, limits: { max_pages: 2, max_requests: 60, attempts: 2, max_wait_s: 10 }, accept_denied: [], marks: [] });
     const e = capture({ ...w.request([{ dataset: "github-hosting-metadata", sources: [] }]), plan: plan("github-hosting-metadata", "export", [], { consistency: "adapter-export", incomplete_tail: "none" }) }, { ...deps, methods: { ...deps.methods, export: exportMethod({ "github-hosting-metadata": { dir: dest, now: c.now, max_age_s: 3600 } }) } });
