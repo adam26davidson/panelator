@@ -276,6 +276,14 @@ export const claimClaimed: HilTest = test("claim-claimed", "reset-relay", false,
   return pass(board.lines()[claimAt]);
 });
 
+/** Spec 438 AC-4: the least bytes of the button task's stack the wipe may leave unused, under which reset-button and portal-screen fail. */
+export const WIPE_STACK_FLOOR = 1024;
+
+/** Fails a button reset line whose `stack_min` is absent or under the floor (spec 438 AC-4). */
+export function checkWipeStack(stackMin: number | null): void {
+  check(stackMin !== null && stackMin >= WIPE_STACK_FLOOR, `the wipe left stack_min=${stackMin ?? "none"} bytes of the button task's stack, under ${WIPE_STACK_FLOOR}`);
+}
+
 export const resetButton: HilTest = test("reset-button", "claim-claimed", true, async (board) => {
   const { timeouts_s, expected } = board.config;
   const { provisioning: p } = expected;
@@ -293,6 +301,7 @@ export const resetButton: HilTest = test("reset-button", "claim-claimed", true, 
   await board.holdBoot!(p.hold_long_s * 1000);
   const long = await expectRead(board, /panelator button /, parseButton, (b) => b.state === "held", mark, timeouts_s.reset, "button state=held line after the long hold");
   const reset = await expectRead(board, RESET_PATTERN, parseReset, (r) => r.source === "button" && r.nvs === "ok" && r.storage === "ok", long.at + 1, timeouts_s.reset, "reset source=button nvs=ok storage=ok line after the long hold");
+  checkWipeStack((reset.value as { stack_min: number | null }).stack_min);
   const banner = await bootAfter(board, reset.at + 1, timeouts_s.reset);
   const identity = await expectRead(board, IDENTITY_PATTERN, parseIdentity, () => true, banner, timeouts_s.reset, "identity line after the long hold");
   const key = (identity.value as { key?: string }).key;
