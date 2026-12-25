@@ -228,7 +228,8 @@ HIL harness:
 - `tools/hil/test/firmware-wipe.test.ts` (sensitive, new): the source
   checks of AC-1 and AC-2.
 - `tools/hil/test/` (sensitive): any other test file there whose fake
-  console feeds `reset-button` or `portal-screen` a button reset line.
+  console feeds `reset-button` or `portal-screen` a button reset line, and
+  any that asserts the end of a shared fake reset line of `fakes.ts`.
 - `tools/README.md`: where it describes the reset line or the log's cut,
   if a sentence there becomes false.
 
@@ -241,8 +242,12 @@ cases in the host test above; the literal reset lines in the HIL tests
 named above and in more files under the test directory (the portal-join,
 provision-claim-push and time tests among them), several of which run the
 whole suite on a fake console: each whose console feeds a button reset
-line to one of the two tests gains the field, under the directory entry
-above, and the others parse as before and need no change; and the
+line to one of the two tests gains the field, and a file that asserts the
+end of a shared fake reset line of `fakes.ts` changes too, because that
+line gains the field (`provision-claim-push.test.ts` is one: its
+assertion on the hold step's line, whose console is the fakes' portal
+chunk), both under the directory entry above; the others (the
+portal-join and time tests) parse as before and need no change; and the
 `cutLog` cases of spec 262
 AC-3 in the pure test and one in the run test, which hold no panic text
 and stay true.
