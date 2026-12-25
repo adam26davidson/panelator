@@ -497,4 +497,47 @@ describe("cutLog keeps a panic's text (spec 438 AC-5)", () => {
     expect(inTail.split(CUT_LINE).length).toBe(2);
     expect(inTail.endsWith("Rebooting...\n")).toBe(true);
   });
+
+  describe("a start line inside a block begun earlier starts no new block", () => {
+    const A = "Guru Meditation Error: Core 0 panic'ed (LoadProhibited)";
+    const lastLine = "z line 799 " + "x".repeat(60) + "\n";
+    const quiet = (b: string) => "q".repeat(b.length);
+    for (const B of ["abort() was called at PC 0x4037c5cd on core 0", "Guru Meditation Error: Core 1 panic'ed (StoreProhibited)"]) {
+      it(`leaves the result unchanged for ${B.slice(0, 12)} in the dropped part of a block begun in the head`, () => {
+        const mk = (second: string) => build([...filler(160, "a"), A, ...filler(20, "b")], [second, ...filler(100, "m")], filler(800, "z"));
+        const out = cutLog(mk(B));
+        expect(out.indexOf(A)).toBeGreaterThanOrEqual(0);
+        expect(out.indexOf(A)).toBeLessThan(out.indexOf(CUT_LINE));
+        expect(out).not.toContain(B);
+        expect(out.split(CUT_LINE).length).toBe(2);
+        expect(out.endsWith(lastLine)).toBe(true);
+        expect(out).toBe(cutLog(mk(quiet(B))));
+      });
+    }
+
+    it("holds for a block that starts before the console marker and runs past it", () => {
+      const B = "abort() was called at PC 0x4037c5cd on core 0";
+      const text = ["setup line\n", `${A}\n`, `${marker}\n`, ...filler(10, "a").map((l) => l + "\n"), `${B}\n`, ...filler(100, "z").map((l) => l + "\n")].join("");
+      const out = cutLog(text, 1024);
+      expect(out.startsWith(`${marker}\n`)).toBe(true);
+      expect(out).not.toContain(B);
+      expect(out.split(CUT_LINE).length).toBe(2);
+      expect(Buffer.byteLength(out)).toBeLessThanOrEqual(1024);
+    });
+
+    it("keeps a later block once when 40 lines have passed since the head's start line", () => {
+      const B = "abort() was called at PC 0x4037c5cd on core 0";
+      const out = cutLog(build([...filler(160, "a"), A], [...filler(45, "b"), B, ...filler(100, "m")], filler(800, "z")));
+      expect(count(out, B)).toBe(1);
+      expect(out.split(CUT_LINE).length).toBe(3);
+    });
+
+    it("keeps a later block once when the head's block ended at its Rebooting line", () => {
+      const B = "abort() was called at PC 0x4037c5cd on core 0";
+      const out = cutLog(build([...filler(160, "a"), A, "Rebooting...", ...filler(8, "b")], [...filler(10, "c"), B, ...filler(100, "m")], filler(800, "z")));
+      expect(out.indexOf(A)).toBeLessThan(out.indexOf(CUT_LINE));
+      expect(count(out, B)).toBe(1);
+      expect(out.split(CUT_LINE).length).toBe(3);
+    });
+  });
 });
