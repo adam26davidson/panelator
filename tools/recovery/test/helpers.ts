@@ -95,3 +95,11 @@ export function mutatedPolicy(fn: (p: any) => void): string {
   fn(p);
   return stringify(p);
 }
+
+import { custodyPath, loadCustody, type Custody } from "../src/custody-register.ts";
+export const registerText = (): string => readFileSyncP(custodyPath(), "utf8");
+export function mainRegister(): Custody {
+  const r = loadCustody(registerText());
+  if (!r.ok) throw new Error("register on main invalid");
+  return r.register;
+}

@@ -4,15 +4,9 @@ import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
 import { describe, expect, it } from "vitest";
 import { CHECKLIST_HEAD, conformCustody, custodyPath, loadCustody, renderChecklist, type Custody } from "../src/custody-register.ts";
-import { dataset, excluded, fixtureCatalog, loaded, mainCatalog } from "./helpers.ts";
+import { dataset, excluded, fixtureCatalog, loaded, mainCatalog, mainRegister, registerText } from "./helpers.ts";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-export const registerText = (): string => readFileSync(custodyPath(), "utf8");
-export function mainRegister(): Custody {
-  const r = loadCustody(registerText());
-  if (!r.ok) throw new Error("register on main invalid");
-  return r.register;
-}
 const changed = (fn: (r: any) => void): string => { const r = parse(registerText()); fn(r); return stringify(r); };
 const keys = (text: string): string[] => { const r = loadCustody(text); return r.ok ? [] : r.problems.map((p) => p.key); };
 const cls = (r: any, id: string): any => r.classes.find((c: any) => c.id === id);
