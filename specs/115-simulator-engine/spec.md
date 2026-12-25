@@ -406,7 +406,7 @@ are spec 112's.
 
 **The wiring**
 
-- AC-17. **`pnpm test` runs it.** `web/checks.test.ts` gains two tests,
+- AC-17. Amended by [467-web-check-limit-stops-its-processes](../467-web-check-limit-stops-its-processes/spec.md) AC-4: the failure message of a failing check is how its script ended and the end of each of its two streams, not its whole captured output. **`pnpm test` runs it.** `web/checks.test.ts` gains two tests,
   `simulator typecheck` and `simulator test`, which run those scripts of
   `@panelator/simulator` in the way the file runs the app's, placed after
   `knip` and before `test`. The file also writes the captured output of
