@@ -51,6 +51,22 @@ datasets:
     treatment: exclude
     exclusion: rebuildable
     reason: The index is rebuilt from the event store.
+  - id: scheduler-recovery-hold
+    owner: scheduler
+    source_of_truth: derived
+    privacy: internal
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: recovery-hold.json
+    treatment: exclude
+    exclusion: rebuildable
+    reason: The layout of a restored set writes the file anew, and a captured copy would hold a live scheduler.
   - id: scheduler-merges
     owner: scheduler
     source_of_truth: local

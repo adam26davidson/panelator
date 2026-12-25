@@ -87,7 +87,7 @@ describe("spec 431 AC-5: the scheduler's state paths", () => {
     actionsLog: "scheduler-actions", contactsLog: A, contactsParties: A, contactsScope: A, credentialsExpiryState: A, telegramAlerts: N, telegramOutbox: N, notifySent: N,
     agents: W, mainChecks: W, findingsCursor: F, findingsTriage: F, events: E, reflections: "scheduler-reflections", eventsIndex: "scheduler-events-index", eventsBackfilled: E,
     eligibleMarks: W, quota: S, designRelabelled: W, childrenFailures: W, diskSweep: W, patchesSweep: P, awsCost: S, awsLedger: S, awsNotices: S,
-    consoleChanges: A, consoleDeploy: A, consoleAutoDeploy: A, costCorrections: S, mergeWatch: W,
+    consoleChanges: A, consoleDeploy: A, consoleAutoDeploy: A, costCorrections: S, mergeWatch: W, recoveryHold: "scheduler-recovery-hold",
   };
   const c = mainCatalog();
   const root = "/state";
