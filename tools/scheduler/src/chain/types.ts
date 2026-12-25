@@ -192,6 +192,8 @@ export interface ChainState {
   checkFixes?: { check: string; tests: string[] | null; fixes: number } | null;
   /** Spec 405 AC-1: the id of the HIL check run the chain last counted as failed; absent in a claim written before the spec (no judged result). */
   hilJudged?: number | null;
+  /** Spec 440 AC-5: the tests each failed HIL run of an update head failed, for the bound head; absent in a claim written before the spec. */
+  hilUnconfirmed?: { head: string; runs: string[][] } | null;
   /** Spec 398 AC-3: main's head whose run was re-run for a stale result (null: none asked, or only waiting), and when the wait began. */
   mainRetest: { asked: string | null; since: string } | null;
   /** Spec 101 AC-4: the last fix for a failed required check returned the head unchanged without an `out_of_scope` verdict; the next fix's input says so. */

@@ -1158,6 +1158,18 @@ function refundFixes(s: ChainState, check: string, tests: string[] | null): Chai
 }
 
 /** Spec 424 AC-2, AC-3: the block of a counted HIL failure that main's latest run shares; the comment, the retest of main's run and the finding are its own. */
+/** Spec 440 AC-3: the finding for a HIL failure on an update head that is left uncounted. */
+function hilUncountedFinding(pr: number, head: string, name: string, tests: string[], run: number | undefined, mainSha: string, evidence: string): Action {
+  return {
+    type: "finding", stage: "fix",
+    finding: {
+      what: `HIL check ${name} failed ${tests.join(", ")} on a head whose patch passed it before the update from main`,
+      where: `PR #${pr} head ${head}, HIL check run ${run}`, evidence,
+      noticed_how: `verify of PR #${pr} on the issue track, after the scheduler's merge of origin/main ${mainSha}`,
+    },
+  };
+}
+
 function blockOnHil(failed: ChainState, name: string, mh: NonNullable<Extract<ChainEvent, { type: "checks" }>["mainHil"]>, common: string[]): Step {
   const tests = common.join(", ");
   const line = `check ${name} also fails ${tests} on origin/main's last run ${mh.run_id} (${mh.sha}); blocked until main's run passes them or main moves`;
@@ -1238,11 +1250,30 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       // Spec 424 AC-4: one re-run per failed check per head before any fix or block on main, whatever main shows.
       const rerunHead = state.pr?.head_sha ?? null;
       const rerunDone = rerunHead !== null && state.checkReruns?.head === rerunHead ? state.checkReruns.checks : [];
+      // Spec 440: an update head is one the scheduler built from an approved head by merging main, the patch unchanged.
+      const upd = state.mainUpdate;
+      const updateHead = !!state.pr && !!upd && upd.pr === state.pr.number && upd.head === state.pr.head_sha && upd.patch_unchanged === true;
+      const tests = event.hilTests ?? [];
+      const uncounted = (): Action[] => tests.length > 0 && state.pr && upd ? [hilUncountedFinding(state.pr.number, state.pr.head_sha, name, tests, event.hilRun, upd.main_sha, lastCheckFailure(failed).entry)] : [];
       if (rerunHead !== null && !rerunDone.includes(name)) {
         const asked: Action[] = !hilFailed && event.failedId !== undefined ? [{ type: "rerun_check", id: event.failedId }] : [];
+        // AC-1: the first failure on an update head is recorded and filed; a head that is not one has no record.
+        const record = !hilFailed ? {} : { hilUnconfirmed: updateHead ? { head: rerunHead, runs: [tests] } : null };
         return {
-          state: note({ ...failed, checkReruns: { head: rerunHead, checks: [...rerunDone, name] } }, `check ${name} failed; re-run requested once`),
-          actions: [...asked, { type: "wait", seconds: PENDING_WAIT_S }],
+          state: note({ ...failed, ...record, checkReruns: { head: rerunHead, checks: [...rerunDone, name] } }, `check ${name} failed; re-run requested once`),
+          actions: [...(hilFailed && updateHead ? uncounted() : []), ...asked, { type: "wait", seconds: PENDING_WAIT_S }],
+        };
+      }
+      // AC-2: a second failure in other tests than the first gets one more run, with no fix and no comparison with main.
+      const rec = state.hilUnconfirmed;
+      if (hilFailed && updateHead && rerunHead !== null && rec && rec.head === rerunHead && rec.runs.length === 1
+        && rec.runs[0].length > 0 && tests.length > 0 && !tests.some((t) => rec.runs[0].includes(t))) {
+        const kept = { ...failed, checkFixes: state.checkFixes };
+        if (state.checkFixes === undefined) delete kept.checkFixes;
+        return {
+          state: note({ ...kept, hilUnconfirmed: { head: rerunHead, runs: [...rec.runs, tests] } },
+            `check ${name} failed ${tests.join(", ")} on this head, which failed ${rec.runs[0].join(", ")} before and differs from an approved head only by the update from main; one more run requested`),
+          actions: [...uncounted(), { type: "wait", seconds: PENDING_WAIT_S }],
         };
       }
       // AC-2: the HIL check blocks only when main's latest result fails a test the PR fails too.
@@ -1523,7 +1554,7 @@ export function keyed(state: ChainState): ChainState {
   const off = (e: { pr: number; head_sha: string } | null | undefined) => !!e && (e.pr !== state.pr?.number || e.head_sha !== state.pr.head_sha);
   const staleUpdate = !!state.mainUpdate && (state.mainUpdate.pr !== state.pr?.number || state.mainUpdate.head !== state.pr.head_sha);
   return off(state.approvals) || off(state.refusal) || staleUpdate
-    ? { ...state, approvals: off(state.approvals) ? null : state.approvals, refusal: off(state.refusal) ? null : state.refusal, mainUpdate: staleUpdate ? null : state.mainUpdate }
+    ? { ...state, approvals: off(state.approvals) ? null : state.approvals, refusal: off(state.refusal) ? null : state.refusal, mainUpdate: staleUpdate ? null : state.mainUpdate, ...(staleUpdate ? { hilUnconfirmed: null } : {}) }
     : state;
 }
 
@@ -1538,7 +1569,7 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
    (event.type === "stage_ok" && event.stage === "review" &&
      (event.result.verdict !== "approve" || event.result.findings_on_pr.length > 0))
  );
- return {...step,state:withoutEndedHold(keyed(invalidated ? { ...step.state, mainUpdate: null } : step.state))};
+ return {...step,state:withoutEndedHold(keyed(invalidated ? { ...step.state, mainUpdate: null, hilUnconfirmed: null } : step.state))};
 }
 
 /** Spec 439 AC-5 (a), (b): a hold lives only on its pull request and head, in verify, review, merge, or a wait that resumes review. */
@@ -1694,7 +1725,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     case "verify":
       if (event.type === "verify_scope_failed") {
         const text = `Diff touches files outside the plan's file scope:\n${violationList(event.scope.violations)}`;
-        const noted = note({ ...state, mainUpdate: null, mainUpdateScope: null }, text);
+        const noted = note({ ...state, mainUpdate: null, hilUnconfirmed: null, mainUpdateScope: null }, text);
         if (state.scopeViolations >= 1) return escalate(noted, "fix", "scope violated a second time", text);
         return toFix(noted, text, { scopeViolations: 1 });
       }
@@ -1718,7 +1749,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         return { state: { ...state, stage: "verify", attempt: 1,
           pr: { ...state.pr, head_sha: event.after }, mainUpdate, mainUpdateScope: event.after,
           approvals: null, refusal: null, resumeSession: null, securityPass: false,
-          pendingSince: null, checksRerun: false, checkRerun: null, hilJudged: null,
+          pendingSince: null, checksRerun: false, checkRerun: null, hilJudged: null, hilUnconfirmed: null,
           mainRetest: null, unchangedWithoutVerdict: false,
           // Spec 439 AC-1: the update takes the hold; the holder's own earlier `since` is kept.
           mergeHold: { pr: state.pr.number, head: event.after, since: event.holdSince ?? event.at },
