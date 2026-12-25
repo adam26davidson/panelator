@@ -33,6 +33,23 @@ by the design stage: a change to it is a new spec with its own `design/`
 (ADR 0037), not an implementation choice. Product questions go through
 the question rules of the stage prompt.
 
+When the spec has no `design/` directory (its UI design section says
+`Screens: none`, or it has no such section), no design was made for it,
+and its absence is neither a gap nor a finding: the paragraph above has
+no design to apply to. Build what the spec's acceptance criteria ask on
+what is on `main`. Everything a person sees stays as it is on `main`,
+except what an acceptance criterion changes; where the spec's UI design
+section names a `design/` on `main` that shows the result, that design
+is the reference for the change, read as the paragraph above reads a
+spec's own. The package's stylesheet keeps its token set, and every
+value you add or change follows the rules above for colours, fixed
+sizes, radii and media-query conditions against that set. Write the
+tests the spec's acceptance criteria and verification ask; no other
+screen, state or viewport test is owed. Where building it would mean
+deciding how something looks that neither `main` nor that design shows,
+follow the nearest thing they show and record the gap as a finding; do
+not design.
+
 When your stage has a shell (implement and fix), run `pnpm test` from the
 repo root before writing your result, and the package's own `typecheck`
 and `lint` scripts when it has them. A stage without a shell (plan and

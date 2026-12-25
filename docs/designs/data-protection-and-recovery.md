@@ -159,25 +159,21 @@ alert while the laptop or network is down. No new cloud service is implied.
 - `specs/441-recovery-disk-headroom/spec.md` (issue #1207; sections 2 and 4: a read-only command that, for named source and staging directories and an inventory report of spec 431, reads each volume's free bytes and inodes with the scheduler's own reading against the scheduler's own floors, estimates source size, growth and the bounded peak workspace of one capture run, and answers proceed or defer with reason codes and the next check; shared volumes, missing readings and sudden pressure defer; it deletes, writes and creates nothing, adds no sweeper and changes no threshold; no live check)
 - `specs/442-recovery-dataset-policy/spec.md` (issue #1208; sections 2–4: a policy file of recovery targets by priority, modelled recovery points, the privacy classes that may be captured and a contract for each snapshot method; a check of the catalog against it, with the two undecided catalog entries decided; a command that reads the policy, the catalog and one inventory report, touches no root, denies by default what is unclassified, nonconforming, stale or evidenced under two roots, and prints a private capture plan or a redacted summary of a closed vocabulary; no store changes format; no capture and no live report)
 - `specs/447-recovery-secret-custody/spec.md` (issue #1209; sections 2, 3 and 5: a custody register that classifies each class of secret as recovered or reissued, joined to the catalog's secret datasets and checked against them, with each class's procedures as steps; a command that prints a redacted summary of the register or the operator checklist rendered from it; a key interface shaped as the scheduler's credential wrappers, which holds no key, with a test-only implementation carrying dummy keys; exercises of recovery with the laptop gone and no AWS access, a lost key, a staged rotation and redaction; no live key, credential request, account change or secret store)
-- planned: recovery-local-engine
-  title: Build an inactive encrypted incremental backup engine and consistent local snapshots
-  brief: Sections 2–5. Validate Restic locally with synthetic files, SQLite under writes and hardware evidence fixtures. Provide a bounded capture and repository interface, private manifests, dry-run retention and disabled scheduling examples. Test deduplication, encrypted restore, overlap, interruption, storage pressure and missed runs. No live datasets, remote writes, timer activation or pruning.
-  after: specs/441-recovery-disk-headroom/spec.md, specs/447-recovery-secret-custody/spec.md
-  class: class:tooling
+- `specs/449-recovery-local-engine/spec.md` (issue #1210; sections 2–5: a library with no command and no live key runner; a repository interface without any removing operation, with an adapter for Restic at one pinned version driven through the key interface of spec 447 and validated on a local repository for encryption of contents, names and manifest, deduplication, integrity, portable restore and the lost key, and a second test-only backend under the same interface; a capture that copies only what a plan of spec 442 and an explicit allow list both name, by `file-copy`, committed JSONL prefixes and SQLite online snapshots, into bounded private staging with a private manifest, deferring on the headroom of spec 441, never overlapping, recovering from an interrupted run and advancing last success only for a whole stored set; a dry retention model and a model of due and overdue datasets after missed runs; two schedule example files that cannot be enabled; no live dataset, remote repository, timer or removal of a recovery point)
 - planned: recovery-s3-plan
   title: Design and cost private S3 storage with independently recoverable history
   brief: Sections 2 and 4. Produce inactive infrastructure definitions, least-privilege policy tests, region and retention options, an offline cost model under spec 022 and a preflight approval checklist. Verify lock handling, version recovery, denied permanent deletion by routine writers and Object Lock tradeoffs against the chosen engine with fixtures. No apply, account calls, credentials, provisioning or cost-cap changes.
-  after: recovery-local-engine
+  after: specs/449-recovery-local-engine/spec.md
   class: class:tooling
 - planned: recovery-scheduler-checkpoint
   title: Export consistent scheduler checkpoints and reconcile restored state while paused
   brief: Sections 3–5. Use the scheduler's own checkpoint boundary for coherent synthetic state, not a live recursive copy. Test interrupted JSONL writes, rebuilding the index, restoring decisions and patches, divergent claims, uncertain external actions, stale approvals and duplicate outbox entries. Offline recovery remains paused with no side effects; no access to the actual scheduler state directory.
-  after: recovery-local-engine
+  after: specs/449-recovery-local-engine/spec.md
   class: class:tooling
 - planned: recovery-git-archive
   title: Recover repositories and issue history independently of GitHub availability
   brief: Sections 2–5. Archive allowlisted Git refs with a self-contained offline restore path and export issue, PR, discussion and decision metadata through a read-only adapter. Test a clean clone, missing prerequisites, unpushed work, incomplete pagination, rate limits and outages with temporary repos and fake APIs. Report unsupported objects and gaps explicitly. Do not copy tokens or remotes containing credentials or write to GitHub.
-  after: recovery-local-engine
+  after: specs/449-recovery-local-engine/spec.md
   class: class:tooling
 - planned: recovery-restore-drills
   title: Exercise isolated sample and full restores and measure actual recovery coverage

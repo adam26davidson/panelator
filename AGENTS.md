@@ -54,3 +54,14 @@ A manual PR skips some of the pipeline's controls:
 - GitHub's branch protection on `main` requires only the `test` check, and only of non-admins, so the maintainer can merge past it.
 - A manual merge writes no `merges.jsonl` line. The scheduler records it in the event store as a `merge` event with `pr_type: "outside"` (spec 253).
 - An interactive session therefore opens its PR and leaves the merge to the maintainer, whose reading is the PR's only review. It follows the same rules on `docs/charter.md` and the protected decisions as any agent (`docs/delivery-system-design.md` section 5).
+
+## Persistent data stores
+
+This section applies to every session. A reviewer cites it as `rule:AGENTS.md persistent data stores`.
+
+A persistent data store is anything the delivery system's code, or a procedure it documents, writes outside a worktree and expects to find again: a file or directory on the delivery host under the scheduler's state directory, under a cache or configuration directory or in a private register, a dataset in the delivery AWS account, or a new kind of record in one of these. This section covers the delivery system's data only. The hosted product's data (its databases, accounts and backups, #924), storage on a device (firmware NVS) and storage in a browser are outside it: a change that adds one of those is no store under this section and takes no entry in the recovery catalog.
+
+- The change that adds a store, moves it or changes what it holds classifies it in the same pull request. Its entry or rule in `tools/recovery/catalog.yaml` gives its sensitivity and either its snapshot method, frequency, retention, validation and restore procedure, or its exclusion and the reason; `tools/recovery/stores.yaml` holds its lines. Nothing is left `undecided`.
+- A new path is never enrolled by a broader rule that already covers it, by a script or by a default: its owner declares it. A store nobody has classified is a gap, neither protected nor excluded.
+- A spec whose implementation adds, moves or reclassifies a store names both files in its interfaces and files section, since both are sensitive paths, and gives the classification in an acceptance criterion.
+- The suite checks the stores it can see: the keys of `statePaths` and the classification of every catalog dataset (spec 448). It cannot see a store written any other way: a path built in place under the state directory, a file under the HIL cache or a configuration directory, a new directory under the delivery host's home directory, a bucket, table or parameter in the delivery AWS account, an export the maintainer keeps. A reviewer who reads such a write in a diff with no catalog change raises a finding, and so does a reviewer who reads a classification changed in the catalog or the register that the pull request's spec does not ask for.

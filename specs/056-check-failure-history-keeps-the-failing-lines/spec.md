@@ -142,7 +142,7 @@ its stack (`❯` lines), the `Test Files`/`Tests`/`Duration` summary, pnpm's
   the existing `jobLogExcerpt` tests (300 plain `line <i>` lines, as text and
   as an octet stream), then the excerpt is still the last 50 lines ending in
   `line 299`.
-- AC-2. **The history entry starts at the first failure marker.** Given a
+- AC-2. Amended by [453-hil-failure-history-entry-names-the-failed-tests](../453-hil-failure-history-entry-names-the-failed-tests/spec.md) AC-3: the entry of a `checks` failure that carries a `lead` (a counted HIL failure) begins with the lead after the header and the name, and no marker is searched for. **The history entry starts at the first failure marker.** Given a
   `checks` event with `status: "failed"` whose `log` is `<name>\n<excerpt>`
   with the excerpt of the real shape (cleaned as AC-1), when the machine
   processes it, then the new history entry begins
@@ -158,7 +158,7 @@ its stack (`❯` lines), the `Test Files`/`Tests`/`Duration` summary, pnpm's
   name, subject to AC-3. Given the existing tests' logs (`L<i>`, `FAIL
   x.test.ts`, `FAIL`), then the entries hold them as today (`L5` ends the
   oldest kept entry; `FAIL x.test.ts` is in the entry and in the fix input).
-- AC-3. **The clip keeps the cause.** Given the entry of AC-2 would exceed
+- AC-3. Amended by [453-hil-failure-history-entry-names-the-failed-tests](../453-hil-failure-history-entry-names-the-failed-tests/spec.md) AC-3: an over-long entry with a `lead` keeps the header, the name and the lead, then the omission line, then the last characters of the rest of the excerpt. **The clip keeps the cause.** Given the entry of AC-2 would exceed
   `HISTORY_ENTRY_MAX` characters, then it is at most `HISTORY_ENTRY_MAX`
   characters and: when a marker was found, it keeps the header, the name and
   the first characters from the marker onward, and its last line is

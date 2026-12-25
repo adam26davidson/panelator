@@ -1,0 +1,196 @@
+# The store register: public text (spec 448). Every store the code declares, assigned to a catalog dataset by name,
+# and every dataset's classification written a second time. Written by hand; tools/recovery/test/governance.test.ts compares it.
+version: 1
+sources:
+  scheduler-state-paths:
+    root: scheduler-state
+    declared_in: tools/scheduler/src/state/paths.ts
+    stores:
+      board: scheduler-firmware-ledger
+      firmwareAlert: scheduler-firmware-ledger
+      firmwareReleases: scheduler-firmware-ledger
+      firmwareHilRead: scheduler-firmware-ledger
+      firmwareListed: scheduler-firmware-ledger
+      rigObservations: scheduler-rig-observations
+      host: scheduler-work-state
+      telegramOffset: scheduler-notification-state
+      plainFilesReminder: scheduler-work-state
+      hardwareReminders: scheduler-work-state
+      telegramPending: scheduler-notification-state
+      parameters: scheduler-parameters
+      parametersHistory: scheduler-parameters
+      actionsLog: scheduler-actions
+      contactsLog: scheduler-approvals
+      contactsParties: scheduler-approvals
+      contactsScope: scheduler-approvals
+      credentialsExpiryState: scheduler-approvals
+      telegramAlerts: scheduler-notification-state
+      telegramOutbox: scheduler-notification-state
+      notifySent: scheduler-notification-state
+      agents: scheduler-work-state
+      mainChecks: scheduler-work-state
+      findingsCursor: scheduler-findings
+      findingsTriage: scheduler-findings
+      events: scheduler-events
+      reflections: scheduler-reflections
+      eventsIndex: scheduler-events-index
+      eventsBackfilled: scheduler-events
+      eligibleMarks: scheduler-work-state
+      claims: scheduler-work-state
+      runs: scheduler-run-records
+      usage: scheduler-spend
+      patches: scheduler-saved-patches
+      findingsQueue: scheduler-findings
+      findingsRejected: scheduler-findings
+      token: scheduler-app-token
+      log: scheduler-service-log
+      serviceLog: scheduler-service-log
+      worktrees: scheduler-worktrees
+      paused: scheduler-work-state
+      blocked: scheduler-work-state
+      escalations: scheduler-questions
+      questionsLog: scheduler-questions
+      quota: scheduler-spend
+      designRelabelled: scheduler-work-state
+      childrenFailures: scheduler-work-state
+      diskSweep: scheduler-work-state
+      patchesSweep: scheduler-saved-patches
+      awsCost: scheduler-spend
+      awsLedger: scheduler-spend
+      awsNotices: scheduler-spend
+      consoleChanges: scheduler-approvals
+      consoleDeploy: scheduler-approvals
+      consoleAutoDeploy: scheduler-approvals
+      costCorrections: scheduler-spend
+      mergeWatch: scheduler-work-state
+classifications:
+  scheduler-events:
+    privacy: internal
+    treatment: protect
+  scheduler-events-index:
+    privacy: internal
+    treatment: exclude
+    exclusion: rebuildable
+  scheduler-merges:
+    privacy: internal
+    treatment: protect
+  scheduler-questions:
+    privacy: internal
+    treatment: protect
+  scheduler-parameters:
+    privacy: internal
+    treatment: protect
+  scheduler-actions:
+    privacy: internal
+    treatment: protect
+  scheduler-findings:
+    privacy: internal
+    treatment: protect
+  scheduler-reflections:
+    privacy: internal
+    treatment: protect
+  scheduler-firmware-ledger:
+    privacy: internal
+    treatment: protect
+  scheduler-spend:
+    privacy: internal
+    treatment: protect
+  scheduler-work-state:
+    privacy: internal
+    treatment: protect
+  scheduler-saved-patches:
+    privacy: internal
+    treatment: protect
+  scheduler-notification-state:
+    privacy: internal
+    treatment: protect
+  scheduler-approvals:
+    privacy: internal
+    treatment: protect
+  scheduler-app-token:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-reissue
+  scheduler-run-records:
+    privacy: internal
+    treatment: exclude
+    exclusion: disposable
+  scheduler-service-log:
+    privacy: internal
+    treatment: exclude
+    exclusion: disposable
+  scheduler-worktrees:
+    privacy: internal
+    treatment: exclude
+    exclusion: disposable
+  scheduler-rig-observations:
+    privacy: internal
+    treatment: exclude
+    exclusion: disposable
+  hil-last-good:
+    privacy: internal
+    treatment: protect
+  hil-soak-count:
+    privacy: internal
+    treatment: exclude
+    exclusion: disposable
+  hil-cache-transient:
+    privacy: internal
+    treatment: exclude
+    exclusion: disposable
+  hil-rig-network:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-independent-recovery
+  hil-rig-ca:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-reissue
+  scheduler-app-key:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-reissue
+  delivery-service-credentials:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-reissue
+  credential-store:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-independent-recovery
+  hardware-private-register:
+    privacy: private
+    treatment: protect
+  git-repository:
+    privacy: internal
+    treatment: protect
+  git-working-tree:
+    privacy: internal
+    treatment: exclude
+    exclusion: rebuildable
+  github-hosting-metadata:
+    privacy: internal
+    treatment: protect
+  host-tool-versions:
+    privacy: internal
+    treatment: protect
+  delivery-service-definitions:
+    privacy: internal
+    treatment: exclude
+    exclusion: rebuildable
+  aws-sso-session:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-reissue
+  account-recovery:
+    privacy: secret
+    treatment: exclude
+    exclusion: secret-independent-recovery
+  delivery-console-cloud-data:
+    privacy: internal
+    treatment: exclude
+    exclusion: out-of-scope
+  agent-sessions:
+    privacy: internal
+    treatment: exclude
+    exclusion: out-of-scope
