@@ -5,6 +5,7 @@ for stacked merge updates. Nothing creates a stack yet, so nothing a chain
 does changes when this is built. It marks, all on built specs:
 [006-no-human-stops](../006-no-human-stops/spec.md) AC-9, AC-22 and the
 paragraph "A citation counts only if the scheduler verifies it" of AC-10;
+[052-spec-pr-lists-its-new-sub-design](../052-spec-pr-lists-its-new-sub-design/spec.md) AC-4;
 [065-scheduler-reserves-spec-and-adr-numbers](../065-scheduler-reserves-spec-and-adr-numbers/spec.md)
 AC-3 and AC-4; [070-test-board](../070-test-board/spec.md) AC-2;
 [228-re-review-reuses-first-review-record](../228-re-review-reuses-first-review-record/spec.md)
@@ -137,6 +138,11 @@ the GitHub request `main` uses before this spec.
   the scope failure it returns today and `judged_paths` stays `null`.
   A file that only a pull request ahead changes is in the worktree and is
   neither judged nor listed.
+  Given a stacked spec-track claim, when the gate compares the parent
+  design's and the top design's earlier text with their text in the worktree
+  (spec 052 AC-4), then the earlier text is the file's text at B, not on
+  `origin/main` (the empty string when absent at B), so that an edit only
+  a pull request ahead made is not reported as a change outside `## Children`.
 
 - AC-5. **Whether the diff is sensitive.** Given a stacked claim, when the
   verify step and the preparation of a review decide whether the diff
@@ -290,6 +296,10 @@ carries it; they live under the test directory section 4 names.
   holder changed a file outside the plan's scope passes the scope gate and
   leaves the sorted own paths in the claim file; one whose own patch holds
   such a file returns the scope failure and leaves `null`.
+- AC-4, parent and top text: a spec-track gate on a stacked claim whose
+  holder edited the parent design outside `## Children` and whose own patch
+  adds only the `## Children` bullet passes, with the earlier text read at B;
+  the same claim with the own patch editing the parent elsewhere fails.
 - AC-5 to AC-8, AC-11, AC-12: one test each with the holder touching what
   the own patch does not (a sensitive path, an added spec number and a
   cited id, a firmware path with a failed HIL check on H, a product path

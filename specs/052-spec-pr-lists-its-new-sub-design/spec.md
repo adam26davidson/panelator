@@ -142,7 +142,7 @@ is no top. A parent that is itself a top design has no top.
   such line) returns `ok: true`. Given the same tree without the top
   design's line, `checkDesignTree` reports `docs/designs/new.md: not listed
   in the Children of its parent docs/delivery-system-design.md`.
-- AC-4. **The driver finds the top.** Given the spec-track scope check runs
+- AC-4. **The driver finds the top.** Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-4: for a stacked claim the earlier text is the text at the stacked-on head, not on `origin/main`. Given the spec-track scope check runs
   (`specTrackScope` in `tools/scheduler/src/chain/driver.ts`) and the parent
   is under `docs/designs/`, then it finds the top by the walk above, over
   the worktree's files, and passes the gate the top's path, its text on
