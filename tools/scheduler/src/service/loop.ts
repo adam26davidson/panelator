@@ -1,3 +1,4 @@
+import {heldOrUnknown} from '../recovery/hold.ts';
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
 import { setImmediate } from "node:timers/promises";
@@ -1148,6 +1149,8 @@ export class Scheduler {
   }
 
   async tick(): Promise<TickInfo> {
+    // Spec 457 AC-9: a recovery hold stops everything, before any read or write.
+    if (heldOrUnknown(this.#deps.paths)) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["recovery hold"], restartPending: this.#restart.draining };
     if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restart.draining };
     this.#ticking = true;
     this.#unreadable.newTick();
