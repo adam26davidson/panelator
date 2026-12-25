@@ -71,6 +71,8 @@ decision, gets the design stage exactly as before.
 
 ## 2. Out of scope
 
+> Amended by [451-web-ui-profile-covers-a-spec-with-no-design](../451-web-ui-profile-covers-a-spec-with-no-design/spec.md) AC-2: for the web-ui profile, the reading in the bullet on the implementation profiles is replaced by the profile's own paragraph and its criterion 9, which keep the token rules and the thresholds for what a PR changes.
+
 - **The `Domain:` lines of specs already on `main`.** Specs 116, 130, 256,
   266, 270, 271 and 272 keep their lines and their explanations: they are
   built, nothing reads the line of a built spec, and a spec PR may only mark
