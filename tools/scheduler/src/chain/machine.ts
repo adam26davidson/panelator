@@ -187,12 +187,26 @@ function invalid(state: ChainState, event: ChainEvent): never {
 export const FAILURE_MARKER = /^\s*(FAIL\b|[×✗✖]|⎯{3,}|##\[error\]|ELIFECYCLE|ERR_|npm ERR!|Error:|\w+Error:)|\berror TS\d+:/;
 
 /** The history entry of a failed check from the event's `log` (`<name>\n<excerpt>`): from the first failure marker on, cut to HISTORY_ENTRY_MAX from the end that holds the cause. */
-export function checkFailureEntry(log: string): string {
+export function checkFailureEntry(log: string, lead?: string): string {
   const nl = log.indexOf("\n");
   const name = nl < 0 ? log : log.slice(0, nl);
   const excerpt = nl < 0 ? "" : log.slice(nl + 1);
   const head = `A required check failed:\n${name}`;
   if (!excerpt) return head.slice(0, HISTORY_ENTRY_MAX);
+  // Spec 453 AC-3: an excerpt that begins with the lead keeps the lead first, with no search for a marker.
+  if (lead && (excerpt === lead || excerpt.startsWith(`${lead}\n`))) {
+    if (`${head}\n${excerpt}`.length <= HISTORY_ENTRY_MAX) return `${head}\n${excerpt}`;
+    const omit = (n: number) => `[… ${n} characters of the excerpt omitted]`;
+    const om = omit(excerpt.length);
+    if (head.length + 1 + lead.length + 1 + om.length <= HISTORY_ENTRY_MAX) {
+      const console_ = excerpt.slice(lead.length + 1);
+      const room = HISTORY_ENTRY_MAX - head.length - lead.length - om.length - 3;
+      const kept = room > 0 ? console_.slice(-room) : "";
+      return `${head}\n${lead}\n${omit(excerpt.length - lead.length - kept.length)}${kept ? `\n${kept}` : ""}`;
+    }
+    const keptLead = lead.slice(0, Math.max(0, HISTORY_ENTRY_MAX - head.length - 2 - om.length));
+    return `${head}\n${keptLead}\n${omit(excerpt.length - keptLead.length)}`;
+  }
   const exLines = excerpt.split("\n");
   const at = exLines.findIndex((l) => FAILURE_MARKER.test(l));
   const body = at < 0 ? excerpt : exLines.slice(at).join("\n");
@@ -1232,7 +1246,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
     if (event.hilRun !== undefined) moved.hilJudged = event.hilRun;
     const log = event.log ?? "(no log excerpt)";
     const name = log.split("\n")[0];
-    let failed = note(moved, checkFailureEntry(log));
+    let failed = note(moved, checkFailureEntry(log, event.lead));
     // Spec 404 AC-2: on every track. Spec 060 AC-2: failed on main too, so the PR cannot clear it. Spec 126 AC-1: at MAX_BLOCKS the chain does not block
     // again; the re-run and the fix below run, so every path still ends.
     const main = event.main?.failed.includes(name) ? event.main : null;
