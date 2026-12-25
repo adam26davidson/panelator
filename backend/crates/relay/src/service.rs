@@ -32,7 +32,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use tokio::sync::{Notify, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
-use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep_until, timeout, timeout_at};
 
 pub use crate::assets::{Applied, AppliedFrames};
 use crate::assets::{AssetState, Plan};
@@ -199,6 +199,8 @@ pub struct RelayConfig {
     pub idle_timeout: Duration,
     /// For a close frame to be written before the writer is given up.
     pub close_grace: Duration,
+    /// For the board's close after our close frame was written (1 s).
+    pub close_wait: Duration,
     /// Between a connection's `time` frames (3600 s, spec 233 AC-11).
     pub time_interval: Duration,
     /// How long a log line is kept (1 hour, spec 348 AC-4).
@@ -218,6 +220,7 @@ impl Default for RelayConfig {
             ping_interval: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(30),
             close_grace: Duration::from_secs(1),
+            close_wait: Duration::from_secs(1),
             time_interval: Duration::from_secs(3600),
             report_retention: Duration::from_secs(3600),
             stream_lifetime: Duration::from_secs(300),
@@ -243,7 +246,8 @@ impl Push {
 enum Ctl {
     Ping,
     Send(Bytes),
-    Close(u16),
+    /// Return the sink after all preceding control frames, without writing the close yet.
+    Finish,
 }
 
 struct Entry {
@@ -526,7 +530,8 @@ impl Relay {
     pub async fn shutdown(&self) {
         self.inner.stop.send_replace(true);
         let all = u32::try_from(self.inner.cfg.max_boards).unwrap_or(u32::MAX);
-        let wait = self.inner.cfg.close_grace + Duration::from_millis(500);
+        let wait =
+            self.inner.cfg.close_grace + self.inner.cfg.close_wait + Duration::from_millis(500);
         let _ = timeout(wait, self.inner.slots.acquire_many(all)).await;
     }
 
@@ -651,16 +656,97 @@ fn read_error_status(e: &axum::Error) -> Option<u16> {
     }
 }
 
+/// Why application reads stopped. A size-limit error leaves the library unable to drain.
+#[derive(Clone, Copy)]
+enum End {
+    Peer,
+    Local { code: u16, readable: bool },
+    Lost,
+}
+
+impl End {
+    fn local(code: u16) -> Self {
+        Self::Local {
+            code,
+            readable: true,
+        }
+    }
+
+    fn read_error(error: &axum::Error) -> Self {
+        read_error_status(error).map_or(Self::Lost, |code| Self::Local {
+            code,
+            readable: false,
+        })
+    }
+}
+
+/// Axum erases the WebSocket error type. As in the stub, distinguish transport loss from a
+/// terminal protocol/size error by the library's error descriptions, without another dependency.
+fn transport_ended(error: &axum::Error) -> bool {
+    let text = error.to_string();
+    text.contains("IO error")
+        || text.contains("without closing handshake")
+        || text.contains("Connection closed")
+        || text.contains("already closed")
+}
+
+/// After a successful close write, discard uplink until the echo or one absolute deadline.
+/// A terminal protocol error cannot be retried: hold the socket for the remainder instead.
+async fn wait_for_close(socket: &mut WebSocket, mut readable: bool, wait: Duration) {
+    let deadline = Instant::now() + wait;
+    if readable {
+        loop {
+            match timeout_at(deadline, socket.recv()).await {
+                Ok(None | Some(Ok(Message::Close(_)))) | Err(_) => return,
+                Ok(Some(Err(error))) if transport_ended(&error) => return,
+                Ok(Some(Err(_))) => {
+                    readable = false;
+                    break;
+                }
+                Ok(Some(Ok(_))) => {}
+            }
+        }
+    }
+    if !readable {
+        sleep_until(deadline).await;
+    }
+}
+
+/// Both unsplit and reunited sockets finish here. The caller starts the grace at the decision,
+/// not after handing over the writer (or sending a preceding `factory_reset`).
+async fn finish_close(mut socket: WebSocket, end: End, cfg: RelayConfig, deadline: Instant) {
+    match end {
+        End::Peer => {
+            // Reading Close queued tungstenite's exact reply, including its status validation.
+            let _ = timeout_at(deadline, socket.flush()).await;
+        }
+        End::Local { code, readable } => {
+            if matches!(
+                timeout_at(deadline, socket.send(close_message(code))).await,
+                Ok(Ok(()))
+            ) {
+                wait_for_close(&mut socket, readable, cfg.close_wait).await;
+            }
+        }
+        End::Lost => {}
+    }
+}
+
 /// Sends a close directly, when no writer task exists yet.
-async fn close_now(mut socket: WebSocket, code: u16, grace: Duration) {
-    let _ = timeout(grace, socket.send(close_message(code))).await;
+async fn close_now(socket: WebSocket, code: u16, cfg: RelayConfig) {
+    finish_close(
+        socket,
+        End::local(code),
+        cfg,
+        Instant::now() + cfg.close_grace,
+    )
+    .await;
 }
 
 /// What happened to a frame read before the connection has a writer.
 enum First<T> {
     Got(T),
-    Close(u16),
-    Gone,
+    End(End),
 }
 
 /// Reads the first binary frame within `limit`, decoded by `decode`.
@@ -673,17 +759,18 @@ async fn next_frame<T>(
     loop {
         let msg = tokio::select! {
             msg = socket.recv() => msg,
-            () = sleep_until(deadline) => return First::Close(1008),
+            () = sleep_until(deadline) => return First::End(End::local(1008)),
         };
         match msg {
-            None | Some(Ok(Message::Close(_))) => return First::Gone,
-            Some(Err(e)) => return read_error_status(&e).map_or(First::Gone, First::Close),
-            Some(Ok(Message::Text(_))) => return First::Close(1003),
+            None => return First::End(End::Lost),
+            Some(Ok(Message::Close(_))) => return First::End(End::Peer),
+            Some(Err(e)) => return First::End(End::read_error(&e)),
+            Some(Ok(Message::Text(_))) => return First::End(End::local(1003)),
             Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
             Some(Ok(Message::Binary(b))) => {
                 return match decode(&b) {
                     Ok(v) => First::Got(v),
-                    Err(code) => First::Close(code),
+                    Err(code) => First::End(End::local(code)),
                 };
             }
         }
@@ -785,6 +872,13 @@ struct Writer {
     /// hourly `time` carries it, so every place that reads the zone, between two chunks of an
     /// asset included, writes it here (spec 233 AC-10).
     zone: Zone,
+    /// Reached the ordered close boundary, rather than returning after a failed write.
+    at_close_boundary: bool,
+}
+
+struct WriterExit {
+    sink: SplitSink<WebSocket, Message>,
+    at_close_boundary: bool,
 }
 
 /// How a delivery of an applied screen ended.
@@ -1090,8 +1184,8 @@ impl Writer {
                         return Some(Step::Gone);
                     }
                 }
-                Ok(Ctl::Close(code)) => {
-                    let _ = self.sink.send(close_message(code)).await;
+                Ok(Ctl::Finish) => {
+                    self.at_close_boundary = true;
                     return Some(Step::Gone);
                 }
                 Err(mpsc::error::TryRecvError::Disconnected) => return Some(Step::Gone),
@@ -1140,7 +1234,26 @@ impl Writer {
         self.sink.send(Message::Binary(frame)).await.is_ok()
     }
 
-    async fn run(mut self, first: Bytes, initial: Option<Applied>) {
+    async fn run(
+        mut self,
+        first: Bytes,
+        initial: Option<Applied>,
+        interrupt: Arc<Notify>,
+    ) -> WriterExit {
+        tokio::select! {
+            biased;
+            // A peer close must interrupt even pending store/asset work. Reuniting drops any
+            // pending SplitSink application frame; the library's queued close reply is retained.
+            () = interrupt.notified() => {}
+            () = self.run_inner(first, initial) => {}
+        }
+        WriterExit {
+            sink: self.sink,
+            at_close_boundary: self.at_close_boundary,
+        }
+    }
+
+    async fn run_inner(&mut self, first: Bytes, initial: Option<Applied>) {
         if self.sink.send(Message::Binary(first)).await.is_err() {
             return;
         }
@@ -1179,8 +1292,8 @@ impl Writer {
                     Some(Ctl::Send(frame)) => {
                         if self.sink.send(Message::Binary(frame)).await.is_err() { return }
                     }
-                    Some(Ctl::Close(code)) => {
-                        let _ = self.sink.send(close_message(code)).await;
+                    Some(Ctl::Finish) => {
+                        self.at_close_boundary = true;
                         return;
                     }
                     None => return,
@@ -1350,16 +1463,17 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     let mut stop = relay.inner.stop.subscribe();
     let first = tokio::select! {
         first = next_frame(&mut socket, cfg.hello_timeout, decode_hello) => first,
-        _ = stop.wait_for(|s| *s) => First::Close(1001),
+        _ = stop.wait_for(|s| *s) => First::End(End::local(1001)),
     };
     let hello = match first {
         First::Got(hello) => hello,
-        First::Close(code) => return close_now(socket, code, cfg.close_grace).await,
-        First::Gone => return,
+        First::End(end) => {
+            return finish_close(socket, end, cfg, Instant::now() + cfg.close_grace).await;
+        }
     };
     let mut nonce = [0u8; 32];
     if relay.inner.rng.fill(&mut nonce).is_err() {
-        return close_now(socket, 1011, cfg.close_grace).await;
+        return close_now(socket, 1011, cfg).await;
     }
     let challenge = Challenge {
         nonce: base64url(&nonce),
@@ -1376,15 +1490,22 @@ async fn run(relay: Relay, mut socket: WebSocket) {
     }
     let second = tokio::select! {
         second = next_frame(&mut socket, cfg.auth_timeout, decode_auth) => second,
-        _ = stop.wait_for(|s| *s) => First::Close(1001),
+        _ = stop.wait_for(|s| *s) => First::End(End::local(1001)),
     };
     let auth = match second {
         First::Got(auth) => auth,
-        First::Close(code) => return close_now(socket, code, cfg.close_grace).await,
-        First::Gone => return,
+        First::End(end) => {
+            return finish_close(socket, end, cfg, Instant::now() + cfg.close_grace).await;
+        }
     };
     let Some(key) = verify_auth(&auth, &nonce) else {
-        return close_now(socket, CLOSE_BAD_SIGNATURE, cfg.close_grace).await;
+        return close_now(socket, CLOSE_BAD_SIGNATURE, cfg).await;
+    };
+    // PendingHello's drop removes its generation ownership if a stop cancels the store read.
+    let registration = tokio::select! {
+        biased;
+        () = async { let _ = stop.wait_for(|s| *s).await; } => return close_now(socket, 1001, cfg).await,
+        result = relay.authenticated_hello(&key, &hello) => result,
     };
     let Registration {
         board,
@@ -1399,12 +1520,12 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         ctl_tx,
         ctl_rx,
         first_frame,
-    } = match relay.authenticated_hello(&key, &hello).await {
+    } = match registration {
         Ok(Some(registration)) => registration,
-        Ok(None) => return send_reset(&relay, &key, socket, cfg.close_grace).await,
+        Ok(None) => return send_reset(&relay, &key, socket, cfg).await,
         Err(e) => {
             tracing::warn!("recording a hello failed: {e}");
-            return close_now(socket, 1011, cfg.close_grace).await;
+            return close_now(socket, 1011, cfg).await;
         }
     };
     let assets = (name.is_some() && hello.assets.is_some()).then(|| {
@@ -1422,7 +1543,8 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         hello.panel.width,
         hello.panel.height
     );
-    let (sink, stream) = socket.split();
+    let (sink, mut stream) = socket.split();
+    let interrupt = Arc::new(Notify::new());
     let writer = tokio::spawn(
         Writer {
             relay: relay.clone(),
@@ -1437,17 +1559,18 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             store_failed: store_failed.clone(),
             assets: assets.clone(),
             zone,
+            at_close_boundary: false,
         }
-        .run(first_frame, initial),
+        .run(first_frame, initial, interrupt.clone()),
     );
-    let code = read_loop(
+    let end = read_loop(
         &relay,
         &Sender {
             key: &key,
             id,
             board: &board,
         },
-        stream,
+        &mut stream,
         &ctl_tx,
         &Signals {
             replaced: &replaced,
@@ -1458,6 +1581,7 @@ async fn run(relay: Relay, mut socket: WebSocket) {
         &mut stop,
     )
     .await;
+    let deadline = Instant::now() + cfg.close_grace;
     {
         let mut boards = relay.boards();
         if boards.connected.get(&key).is_some_and(|e| e.id == id)
@@ -1467,33 +1591,62 @@ async fn run(relay: Relay, mut socket: WebSocket) {
             boards.codes.remove(&code);
         }
     }
-    finish(writer, ctl_tx, code, cfg.close_grace).await;
+    finish(writer, stream, ctl_tx, &interrupt, end, cfg, deadline).await;
     tracing::info!(board = %board, "board disconnected");
 }
 
 /// Sends `factory_reset`, records it as sent and closes with 1000.
-async fn send_reset(relay: &Relay, key: &BoardKey, mut socket: WebSocket, grace: Duration) {
+async fn send_reset(relay: &Relay, key: &BoardKey, mut socket: WebSocket, cfg: RelayConfig) {
+    let deadline = Instant::now() + cfg.close_grace;
     let frame = Bytes::from(encode(&BackendMessage::FactoryReset));
-    let _ = timeout(grace, socket.send(Message::Binary(frame))).await;
-    if let Err(e) = relay.inner.store.reset_sent(key).await {
-        tracing::warn!("recording a reset failed: {e}");
-    }
-    close_now(socket, 1000, grace).await;
+    let _ = timeout_at(deadline, socket.send(Message::Binary(frame))).await;
+    // The record runs beside the close exchange and is never cancelled by the
+    // close grace (spec 232 AC-5, AC-13); a spawned task keeps it off the
+    // close's critical path.
+    let relay = relay.clone();
+    let key = *key;
+    tokio::spawn(async move {
+        if let Err(e) = relay.inner.store.reset_sent(&key).await {
+            tracing::warn!("recording a reset failed: {e}");
+        }
+    });
+    finish_close(socket, End::local(1000), cfg, deadline).await;
 }
 
 async fn finish(
-    mut writer: JoinHandle<()>,
+    mut writer: JoinHandle<WriterExit>,
+    stream: SplitStream<WebSocket>,
     ctl_tx: mpsc::Sender<Ctl>,
-    code: Option<u16>,
-    grace: Duration,
+    interrupt: &Notify,
+    end: End,
+    cfg: RelayConfig,
+    deadline: Instant,
 ) {
-    if let Some(code) = code {
-        // The writer may be stuck on a peer that stopped reading; the grace bounds the wait.
-        let _ = timeout(grace, ctl_tx.send(Ctl::Close(code))).await;
+    match end {
+        End::Local { .. } => {
+            // One grace span covers queuing, the ordered writer handoff and the close write.
+            let _ = timeout_at(deadline, ctl_tx.send(Ctl::Finish)).await;
+        }
+        End::Peer | End::Lost => interrupt.notify_one(),
     }
     drop(ctl_tx);
-    if timeout(grace, &mut writer).await.is_err() {
-        writer.abort();
+    let exit = match timeout_at(deadline, &mut writer).await {
+        Ok(Ok(exit)) => exit,
+        Ok(Err(_)) => return,
+        Err(_) => {
+            writer.abort();
+            // Do not detach a task still holding the sink and hence a connection slot.
+            let _ = writer.await;
+            return;
+        }
+    };
+    if matches!(end, End::Local { .. }) && !exit.at_close_boundary {
+        return;
+    }
+    if let Ok(socket) = exit.sink.reunite(stream) {
+        // Also flush on Peer after a writer failed: a write refused because Close was read
+        // must not lose the library's queued reply.
+        finish_close(socket, end, cfg, deadline).await;
     }
 }
 
@@ -1540,15 +1693,15 @@ struct Sender<'a> {
     board: &'a str,
 }
 
-/// Reads until the connection ends; returns the close status to send, if any.
+/// Reads until application handling ends, retaining the read half for the closing handshake.
 async fn read_loop(
     relay: &Relay,
     from: &Sender<'_>,
-    mut stream: SplitStream<WebSocket>,
+    stream: &mut SplitStream<WebSocket>,
     ctl: &mpsc::Sender<Ctl>,
     signals: &Signals<'_>,
     stop: &mut watch::Receiver<bool>,
-) -> Option<u16> {
+) -> End {
     let cfg = relay.inner.cfg;
     let mut ping = interval_at(Instant::now() + cfg.ping_interval, cfg.ping_interval);
     let mut idle = Instant::now() + cfg.idle_timeout;
@@ -1557,9 +1710,10 @@ async fn read_loop(
             msg = stream.next() => {
                 idle = Instant::now() + cfg.idle_timeout;
                 match msg {
-                    None | Some(Ok(Message::Close(_))) => return None,
-                    Some(Err(e)) => return read_error_status(&e),
-                    Some(Ok(Message::Text(_))) => return Some(1003),
+                    None => return End::Lost,
+                    Some(Ok(Message::Close(_))) => return End::Peer,
+                    Some(Err(e)) => return End::read_error(&e),
+                    Some(Ok(Message::Text(_))) => return End::local(1003),
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                     Some(Ok(Message::Binary(b))) => {
                         // A second hello or auth, or any failure but an unknown type, ends the
@@ -1579,17 +1733,17 @@ async fn read_loop(
                                     "ignored a frame of the unknown type {kind:?}"
                                 );
                             }
-                            _ => return Some(1007),
+                            _ => return End::local(1007),
                         }
                     }
                 }
             }
             _ = ping.tick() => { let _ = ctl.try_send(Ctl::Ping); }
-            () = sleep_until(idle) => return Some(1000),
-            () = signals.replaced.notified() => return Some(CLOSE_REPLACED),
-            () = signals.released.notified() => return Some(1000),
-            () = signals.store_failed.notified() => return Some(1011),
-            _ = stop.wait_for(|s| *s) => return Some(1001),
+            () = sleep_until(idle) => return End::local(1000),
+            () = signals.replaced.notified() => return End::local(CLOSE_REPLACED),
+            () = signals.released.notified() => return End::local(1000),
+            () = signals.store_failed.notified() => return End::local(1011),
+            _ = stop.wait_for(|s| *s) => return End::local(1001),
         }
     }
 }
