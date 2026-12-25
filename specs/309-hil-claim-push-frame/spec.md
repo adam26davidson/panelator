@@ -230,7 +230,7 @@ preservation stay in force when AC-1 is added.
 
 **The test**
 
-- AC-6. **`provision-claim-push`, after `portal-join`, the suite's last test**
+- AC-6. Amended by [444-internal-ram-margin](../444-internal-ram-margin/spec.md) AC-6: `internal-ram` follows `provision-claim-push`, which is no longer the suite's last test. **`provision-claim-push`, after `portal-join`, the suite's last test**
   (spec 246 AC-5 and AC-6; amending spec 294 AC-6). It is skipped with a
   message, doing nothing to the board, when `portal-join` did not pass, when
   the run has no relay rig, or when AC-5's options were not given. Otherwise
@@ -403,7 +403,7 @@ preservation stay in force when AC-1 is added.
 
 **Tests, the run and the documents**
 
-- AC-11. **Unit tests with the harness's fakes,** run by `pnpm test` (taken
+- AC-11. Amended by [444-internal-ram-margin](../444-internal-ram-margin/spec.md) AC-7: the suite's order ends with `internal-ram` after `provision-claim-push`, which is no longer last. **Unit tests with the harness's fakes,** run by `pnpm test` (taken
   over from spec 246 AC-10, for what this spec builds; amending spec 294
   AC-7's last place in the suite):
   - `build.sh`'s refusal of each bad `PANELATOR_EXTRA_CA_FILE` of AC-1,
