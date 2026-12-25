@@ -1,0 +1,7 @@
+# EXAMPLE ONLY: not installed, not enabled. The engine has no command, so the line below names none.
+[Unit]
+Description=Panelator recovery capture (example)
+
+[Service]
+Type=oneshot
+ExecStart=@PANELATOR_RECOVERY_CAPTURE_COMMAND@

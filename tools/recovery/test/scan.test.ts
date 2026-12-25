@@ -52,6 +52,11 @@ describe("spec 431 AC-8: metadata only", () => {
       expect(/from\s+["']node:fs["']/.test(text) && fsImports.length === 0, `${f} imports node:fs as a whole`).toBe(false);
       expect(/import\s+\*?\s*as?\s*\w*\s*from\s+["']node:fs["']/.test(text), f).toBe(false);
       if (f === "scan.ts") expect(fsImports.sort()).toEqual(["lstatSync", "opendirSync"]);
+      else if (f === "capture-fs.ts") {
+        expect(fsImports.sort()).toEqual(["closeSync", "constants", "fstatSync", "lstatSync", "mkdirSync", "openSync", "readFileSync", "readSync", "readdirSync", "renameSync", "rmdirSync", "unlinkSync", "writeSync"]);
+        for (const n of ["statSync", "realpathSync", "readlinkSync", "symlinkSync", "linkSync", "copyFileSync", "cpSync", "chownSync", "truncateSync", "watch", "watchFile"]) expect(fsImports, n).not.toContain(n);
+        expect((text.match(/from\s+["']node:fs["']/g) ?? []).length).toBe(1);
+      }
       else if (f === "catalog.ts" || f === "custody.ts" || f === "headroom.ts" || f === "plan.ts") expect(fsImports).toEqual(["readFileSync"]);
       else expect(fsImports, f).toEqual([]);
       expect(banned.test(text), f).toBe(false);

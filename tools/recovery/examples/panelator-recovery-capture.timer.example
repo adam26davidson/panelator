@@ -1,0 +1,7 @@
+# EXAMPLE ONLY: not installed, not enabled. It has no install section, so it cannot be enabled as it stands.
+[Unit]
+Description=Panelator recovery capture schedule (example)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
