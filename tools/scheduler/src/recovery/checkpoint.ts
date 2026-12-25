@@ -2,7 +2,7 @@
 // datasets at one stable generation into a directory the caller names. Nothing calls it (AC-5); it writes, removes and
 // locks nothing under the state root.
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
+import { type Stats, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /** The state-relative paths of the `scheduler-state` matches of every catalog dataset whose snapshot is `writer-checkpoint`. */
@@ -66,16 +66,16 @@ interface Walk {
 }
 
 const kindOf = (s: { isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean }): Entry["kind"] => (s.isFile() ? "file" : s.isDirectory() ? "dir" : s.isSymbolicLink() ? "link" : "other");
-const entryOf = (rel: string, s: ReturnType<typeof lstatSync>): Entry => ({ rel, kind: kindOf(s), size: s.size, mtimeMs: s.mtimeMs, ino: s.ino, dev: s.dev });
+const entryOf = (rel: string, s: Stats): Entry => ({ rel, kind: kindOf(s), size: s.size, mtimeMs: s.mtimeMs, ino: s.ino, dev: s.dev });
 const missing = (e: unknown): boolean => (e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR";
-const lstatOrNull = (p: string): ReturnType<typeof lstatSync> | null => { try { return lstatSync(p); } catch (e) { if (missing(e)) return null; throw e; } };
+const lstatOrNull = (p: string): Stats | null => { try { return lstatSync(p) as Stats; } catch (e) { if (missing(e)) return null; throw e; } };
 
 function walk(root: string, limits: CheckpointLimits): Walk {
   const w: Walk = { entries: [], copy: [], positions: [], paths: [], skipped: { links: 0, others: 0, in_flight: 0 } };
   let count = 0;
   let bytes = 0;
   const seen = (): void => { if (++count > limits.max_entries) throw new TooLarge(); };
-  const visit = (rel: string, st: ReturnType<typeof lstatSync>, depth: number, topDev: number): void => {
+  const visit = (rel: string, st: Stats, depth: number, topDev: number): void => {
     seen();
     const e = entryOf(rel, st);
     w.entries.push(e);
