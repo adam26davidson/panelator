@@ -282,10 +282,11 @@ is scoped the same way. When the patch did change, the review is as on any
 new head (maintainer answer, question #8003529078).
 
 **A review after a stacked update.** While one pull request holds the next
-merge, the scheduler may merge that pull request's head, which is `main`
-plus pull requests that are approved and not yet merged, into the branch of
-an approved pull request that waits, so that its checks and reviews run
-while the holder's run. The paragraph above holds for such an update:
+merge, the scheduler may merge the head of the pull request ahead of an
+approved pull request that waits (the holder's head, or the head of one
+already stacked behind it, each of which is `main` plus pull requests that
+are approved and not yet merged) into that pull request's branch, so that
+its checks and reviews run while the holder's run. The paragraph above holds for such an update:
 approvals stay bound to the reviewed head, verify and every required review
 run again on the new head, and each review is told how the head moved
 (through the scheduler's own merge of that head, not of `main` alone),
