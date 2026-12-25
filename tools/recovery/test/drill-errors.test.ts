@@ -93,7 +93,11 @@ onBothBackends("spec 465 AC-18: damage", (make) => {
     two(b);
     const opened: string[] = [];
     const fs = hooked((name, args) => { if (name === "openRead" || name === "readFile") opened.push(String(args[0])); });
-    const r = await drill(once(b.again(), (t) => symlinkSync(outside, join(t, "data", "alpha-files", "0", "link"))), CAT, [recorder("noop")], {}, { fs });
+    const sets: string[] = [];
+    const spy: Check = { name: "spy", applies: () => true, run: (ctx) => { sets.push(ctx.set); return { status: "passed", codes: [] }; } };
+    const r = await drill(once(b.again(), (t) => symlinkSync(outside, join(t, "data", "alpha-files", "0", "link"))), CAT, [spy], {}, { fs });
+    expect(sets).toHaveLength(1);
+    expect(sets[0]!.endsWith("attempt-1")).toBe(true);
     expect(r.outcome).toBe("fallback");
     expect(r.attempts[0]!.codes).toHaveProperty("unsafe-entry");
     expect(opened.some((p) => p === outside || p.endsWith("/link"))).toBe(false);

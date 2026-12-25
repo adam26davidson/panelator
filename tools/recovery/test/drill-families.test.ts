@@ -164,6 +164,7 @@ onBothBackends("spec 465 AC-17 repository family", (make) => {
     expect(compared).toBe(sourceRefs);
     const sample = await drill(b.again(), cat, checks, { kind: "sample", sample: { count: 2, seed: "s" } });
     expect(sample.outcome).toBe("verified");
+    expect(sample.datasets.map((d) => [d.id, d.state])).toEqual([["git-repository", "restore-verified"], ["github-hosting-metadata", "restore-verified"]]);
     // AC-20: no command of the recording runner contacts a remote.
     expect(recorder.calls.length).toBeGreaterThan(3);
     for (const call of recorder.calls) {

@@ -125,7 +125,11 @@ onBothBackends("spec 465 AC-2 to AC-5, AC-12 to AC-14", (make) => {
     files(w, 2); captureAt(w, caps(w), AT[1]!);
     files(w, 3); b.mark(); captureAt(w, caps(w), AT[2]!);
     b.damageSinceMark();
-    const r = await drill(b.again(), CAT, [recorder("noop")]);
+    const sets: string[] = [];
+    const spy: Check = { name: "spy", applies: () => true, run: (ctx) => { sets.push(ctx.set); return { status: "passed", codes: [] }; } };
+    const r = await drill(b.again(), CAT, [spy]);
+    expect(sets).toHaveLength(1);
+    expect(sets[0]!.endsWith("attempt-1")).toBe(true);
     expect(r.outcome).toBe("fallback");
     expect(r.used_rank).toBe(1);
     expect(r.checkpoint).toBe(AT[1]);

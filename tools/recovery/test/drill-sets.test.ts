@@ -69,6 +69,7 @@ onBothBackends("spec 465 AC-18: stored sets that cannot be used", (make) => {
     const set = handSet();
     const c = await stored(set, be, {}, { ...CAT, version: 2 } as never);
     expect(c.attempts[0]!.codes).toEqual({ "catalog-mismatch": 1 });
+    expect(seen.ran).toEqual([]);
     const p = await drill(be.again(), CAT, [], { max_fallback: 0, policy: { ...POLICY, version: 2 } as never });
     expect(p.attempts[0]!.codes).toEqual({ "policy-mismatch": 1 });
     expect(p.gaps).toEqual([{ code: "policy-mismatch", count: 1 }]);
