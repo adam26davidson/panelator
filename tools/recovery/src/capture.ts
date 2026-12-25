@@ -128,13 +128,58 @@ function readLock(fs: CaptureFs, dir: string): LockInfo | null {
   } catch { /* torn or missing */ }
   return null;
 }
+/** Removes a lock this run holds: its info, any claim left in it, and the directory. */
 function removeLock(fs: CaptureFs, dir: string): void {
-  try { fs.unlink(join(dir, "info.json")); } catch { /* absent */ }
-  fs.rmdir(dir);
+  for (let attempt = 0; ; attempt++) {
+    for (const n of fs.readdir(dir)) { try { fs.unlink(join(dir, n)); } catch { /* absent */ } }
+    try { fs.rmdir(dir); return; } catch (e) { if (errCode(e) !== "ENOTEMPTY" || attempt >= 8) throw e; }
+  }
 }
 function writeText(fs: CaptureFs, path: string, text: string): void {
   const fd = fs.createExclusive(path);
   try { const b = Buffer.from(text); fs.write(fd, b, b.length); } finally { fs.close(fd); }
+}
+
+// A lock without its info, or a claim, is taken as held until it is this old: the time between the two calls that make
+// a lock and write its info is far below it. The age is `deps.now()` minus the entry's modification time.
+const LOCK_GRACE_MS = 60_000;
+const CLAIMS = 16;
+const sameLock = (a: LockInfo | null, b: LockInfo | null): boolean => (a === null || b === null ? a === b : a.run === b.run && a.pid === b.pid && a.started_at === b.started_at);
+
+/**
+ * Takes over a lock that is held by no live run (spec 449 AC-13, AC-14). The lock directory is never removed or
+ * replaced by a run that does not hold it: a taker creates a claim file in it, exclusively, so that of several takers
+ * one wins, and then looks again; when the lock is no longer the one it judged, it withdraws. Returns the claim's
+ * path and the earlier run's info, or null when another run holds the lock or is taking it over.
+ */
+function takeOver(fs: CaptureFs, dir: string, deps: CaptureDeps): { claim: string; earlier: LockInfo | null } | null {
+  const age = (p: string): number => deps.now() - fs.lstat(p).mtimeMs;
+  let claim: string | null = null;
+  try {
+    const before = fs.lstat(dir);
+    const earlier = readLock(fs, dir);
+    if (earlier !== null ? deps.isAlive(earlier.pid) : age(dir) < LOCK_GRACE_MS) return null;
+    for (let k = 0; k < CLAIMS && claim === null; k++) {
+      const p = join(dir, `claim-${k}`);
+      try { fs.close(fs.createExclusive(p)); claim = p; } catch (e) {
+        if (errCode(e) !== "EEXIST") throw e;
+        // A claim that is not old belongs to a taker at work; an old one was left by a taker that died.
+        if (age(p) < LOCK_GRACE_MS) return null;
+      }
+    }
+    if (claim === null) return null;
+    const after = fs.lstat(dir);
+    if (after.ino !== before.ino || after.dev !== before.dev || !sameLock(readLock(fs, dir), earlier)) {
+      try { fs.unlink(claim); } catch { /* removed with the lock */ }
+      return null;
+    }
+    return { claim, earlier };
+  } catch (e) {
+    // The lock went away under us: its run ended, or another took it.
+    if (errCode(e) === "ENOENT" || errCode(e) === "ENOTDIR") return null;
+    if (claim !== null) { try { fs.unlink(claim); } catch { /* gone */ } }
+    throw e;
+  }
 }
 
 export function capture(req: CaptureRequest, deps: CaptureDeps): CaptureResult {
@@ -148,20 +193,25 @@ export function capture(req: CaptureRequest, deps: CaptureDeps): CaptureResult {
   const lockDir = join(req.state, LOCK);
   let earlier: LockInfo | null = null;
   let tookOver = false;
+  let claim: string | null = null;
   try { fs.mkdir(lockDir); } catch (e) {
     if (errCode(e) !== "EEXIST") throw e;
-    earlier = readLock(fs, lockDir);
-    if (earlier !== null && deps.isAlive(earlier.pid)) return { outcome: "overlap" };
+    const taken = takeOver(fs, lockDir, deps);
+    if (taken === null) return { outcome: "overlap" };
     tookOver = true;
-    removeLock(fs, lockDir);
-    try { fs.mkdir(lockDir); } catch (e2) { if (errCode(e2) === "EEXIST") return { outcome: "overlap" }; throw e2; }
+    earlier = taken.earlier;
+    claim = taken.claim;
   }
   const startMs = deps.now();
   const checkpoint = iso(startMs);
   const id = deps.randomId();
   if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("randomId must give 32 lowercase hexadecimal characters");
   const run = `run-${id}`;
-  writeText(fs, join(lockDir, "info.json"), JSON.stringify({ run, pid: process.pid, started_at: checkpoint }));
+  // The info replaces an earlier run's in one rename; the claim is given up only once the lock names this run.
+  const infoNew = join(lockDir, `info.${run}.new`);
+  writeText(fs, infoNew, JSON.stringify({ run, pid: process.pid, started_at: checkpoint }));
+  fs.rename(infoNew, join(lockDir, "info.json"));
+  if (claim !== null) fs.unlink(claim);
   const logPath = join(req.state, LOG);
   const append = (l: RunLine): void => fs.append(logPath, `${JSON.stringify(l)}\n`);
 

@@ -16,6 +16,14 @@ import { hooked } from "./method-helpers.ts";
 afterEach(cleanTemp);
 const sha = (b: Buffer | string): string => createHash("sha256").update(b).digest("hex");
 const ls = (d: string): string[] => readdirSync(d).sort();
+/** Every entry under a directory with its kind and, for a file, its bytes' digest: what "byte for byte as they were" compares. */
+const tree = (d: string, rel = "", out: Record<string, string> = {}): Record<string, string> => {
+  for (const e of readdirSync(join(d, rel), { withFileTypes: true })) {
+    const r = rel === "" ? e.name : `${rel}/${e.name}`;
+    if (e.isDirectory()) { out[r] = "dir"; tree(d, r, out); } else out[r] = e.isFile() ? sha(readFileSync(join(d, r))) : "other";
+  }
+  return out;
+};
 const log = (w: World) => parseRunLog(readFileSync(join(w.state, "runs.jsonl"), "utf8")).lines;
 const simple = (w: World, name = "alpha"): CapSpec => { mkdirSync(join(w.src, name), { recursive: true }); writeFileSync(join(w.src, name, "f.txt"), `${name}-data`); return { dataset: name, sources: [join(w.src, name)] }; };
 const must = (r: CaptureResult): Exclude<CaptureResult, { outcome: "refused" | "overlap" }> => { if (r.outcome === "refused" || r.outcome === "overlap") throw new Error(r.outcome); return r; };
@@ -133,16 +141,22 @@ describe("spec 449 AC-10 and AC-15: whole or nothing, and the run log", () => {
       const w = world();
       mkdirSync(join(w.src, "big"));
       for (const n of ["a", "b", "c"]) writeFileSync(join(w.src, "big", n), n.repeat(100_000));
+      const before = tree(w.src);
       const r = must(capture(w.request([{ dataset: "big", sources: [join(w.src, "big")] }], undefined, { limits: { ...LIMITS, ...limits } }), w.deps));
       expect(r).toMatchObject({ outcome: "failed", reasons: [want] });
       expect(ls(w.staging)).toEqual([]);
       expect(readFileSync(join(w.src, "big", "a"), "utf8")).toBe("a".repeat(100_000));
+      expect(tree(w.src)).toEqual(before);
     }
     let armed = false;
     const w = world({ fs: hooked((name, a) => { if (name === "createExclusive" && String(a[0]).includes("/staging/")) armed = true; if (armed && name === "write") throw Object.assign(new Error("full"), { code: "ENOSPC" }); }) });
-    const r = must(capture(w.request([simple(w)]), w.deps));
+    const caps = [simple(w)];
+    const before = tree(w.src);
+    expect(Object.keys(before)).toEqual(["alpha", "alpha/f.txt"]);
+    const r = must(capture(w.request(caps), w.deps));
     expect(r).toMatchObject({ outcome: "failed", reasons: ["staging-write-failed"] });
     expect(ls(w.staging)).toEqual([]);
+    expect(tree(w.src)).toEqual(before);
   });
 });
 
@@ -151,12 +165,15 @@ describe("spec 449 AC-12: staging and storage pressure", () => {
     for (const at of [1, 2, 3]) {
       const w = world();
       const caps = [simple(w, "alpha"), simple(w, "beta")];
+      const before = tree(w.src);
+      expect(Object.keys(before)).toHaveLength(4);
       let n = 0;
       w.headroom.next = () => (++n === at ? { decision: "defer", reasons: ["volume-low", "x"], next_check_at: "2026-03-02T00:00:00Z" } : { decision: "proceed", reasons: [], next_check_at: null });
       const r = must(capture(w.request(caps), w.deps));
       expect(r).toMatchObject({ outcome: "deferred", reasons: ["volume-low", "x"], next_check_at: "2026-03-02T00:00:00Z" });
       expect(w.repo.calls).toEqual(["init"]);
       expect(ls(w.staging)).toEqual([]);
+      expect(tree(w.src)).toEqual(before);
     }
   });
   it("creates the run's staging with modes 0700 and 0600 and a marker, and removes nothing else", () => {
@@ -207,6 +224,86 @@ describe("spec 449 AC-13: runs are serialized", () => {
     expect(p.outcome === "ok" && p.points).toHaveLength(1);
     expect(log(w)).toHaveLength(1);
     expect(existsSync(join(w.state, "lock"))).toBe(false);
+  });
+
+  const DEAD = { run: `run-${"e".repeat(32)}`, pid: 999_999, started_at: "2026-03-01T11:00:00Z" };
+  const staleLock = (w: World): string => {
+    const lock = join(w.state, "lock");
+    mkdirSync(lock);
+    writeFileSync(join(lock, "info.json"), JSON.stringify(DEAD));
+    return lock;
+  };
+  it("lets one of two captures take a dead lock over: the second, started while the first holds its claim, is overlap", () => {
+    let w!: World;
+    let inner: CaptureResult | null = null;
+    let during: string[] = [];
+    const fs = hooked((name, args) => {
+      // The first taker holds its claim and is about to put its info in place.
+      if (name === "rename" && String(args[1]).endsWith("/lock/info.json") && inner === null) {
+        during = ls(join(w.state, "lock"));
+        inner = capture(w.request([{ dataset: "alpha", sources: [join(w.src, "alpha")] }]), { ...w.deps, fs: realCaptureFs });
+        expect(ls(join(w.state, "lock"))).toEqual(during);
+      }
+    });
+    w = world({ fs });
+    const lock = staleLock(w);
+    const caps = [simple(w)];
+    const r = must(capture(w.request(caps), w.deps));
+    expect(during).toContain("claim-0");
+    expect(inner).toEqual({ outcome: "overlap" });
+    expect(r.outcome).toBe("stored");
+    expect(log(w).map((l) => l.outcome)).toEqual(["interrupted", "stored"]);
+    expect(log(w)[0]!.run).toBe(DEAD.run);
+    const p = w.repo.points();
+    expect(p.outcome === "ok" && p.points).toHaveLength(1);
+    expect(existsSync(lock)).toBe(false);
+  });
+  it("withdraws when the lock it judged dead names a live run by the time it holds the claim", () => {
+    let w!: World;
+    const LIVE = { run: `run-${"a".repeat(32)}`, pid: 424_242, started_at: "2026-03-01T11:59:59Z" };
+    const calls: string[] = [];
+    const fs = hooked((name, args) => {
+      calls.push(`${name} ${String(args[0])}`);
+      // Between this capture's reading of the dead lock and its claim, another capture took the lock over.
+      if (name === "createExclusive" && String(args[0]).endsWith("/lock/claim-0")) writeFileSync(join(w.state, "lock", "info.json"), JSON.stringify(LIVE));
+    });
+    w = world({ fs });
+    const lock = staleLock(w);
+    const caps = [simple(w)];
+    const r = capture(w.request(caps), { ...w.deps, isAlive: (pid) => pid === LIVE.pid });
+    expect(r).toEqual({ outcome: "overlap" });
+    // The live run's lock is as it was: not removed, not renamed, its info intact, no claim left in it.
+    expect(ls(lock)).toEqual(["info.json"]);
+    expect(JSON.parse(readFileSync(join(lock, "info.json"), "utf8"))).toEqual(LIVE);
+    expect(calls.some((c) => c === `rmdir ${lock}` || c === `rename ${lock}` || c === `unlink ${join(lock, "info.json")}`)).toBe(false);
+    expect(ls(w.state)).toEqual(["lock"]);
+    expect(ls(w.staging)).toEqual([]);
+    expect(w.repo.calls).toEqual(["init"]);
+  });
+  it("takes a lock that has no info yet as held, and takes it over only once it is old", () => {
+    const w = world();
+    const lock = join(w.state, "lock");
+    mkdirSync(lock);
+    const caps = [simple(w)];
+    // Another capture is between making the lock and writing its info: the injected clock is not past the lock's time.
+    w.clock.ms = statSync(lock).mtimeMs + 1000;
+    expect(capture(w.request(caps), w.deps)).toEqual({ outcome: "overlap" });
+    expect(ls(lock)).toEqual([]);
+    expect(ls(w.state)).toEqual(["lock"]);
+    expect(ls(w.staging)).toEqual([]);
+    expect(w.repo.calls).toEqual(["init"]);
+    // A claim left by a taker that is still at work holds it too, however old the lock.
+    w.clock.ms = statSync(lock).mtimeMs + 3_600_000;
+    writeFileSync(join(lock, "claim-0"), "");
+    w.clock.ms = statSync(join(lock, "claim-0")).mtimeMs + 1000;
+    expect(capture(w.request(caps), w.deps)).toEqual({ outcome: "overlap" });
+    expect(ls(lock)).toEqual(["claim-0"]);
+    // Its maker died before writing the info: once old, the lock and the claim are passed over.
+    w.clock.ms = statSync(join(lock, "claim-0")).mtimeMs + 3_600_000;
+    const r = must(capture(w.request(caps), w.deps));
+    expect(r.outcome).toBe("stored");
+    expect(log(w).map((l) => [l.outcome, l.run])).toEqual([["interrupted", "unknown"], ["stored", r.run]]);
+    expect(existsSync(lock)).toBe(false);
   });
 });
 
@@ -293,16 +390,18 @@ describe("spec 449 AC-11 and AC-16: the manifest and the restore", () => {
     return refs;
   };
   it.each([
-    ["all present", undefined, 0],
+    ["all present", undefined, null],
     ["one removed", (a: any[]) => unlinkSync(a[1].file), 1],
-    ["one changed by a byte", (a: any[]) => appendFileSync(a[2].file, "x"), 1],
-  ])("matches the references of a hardware evidence fixture: %s", (_n, mutate, missing) => {
+    ["one changed by a byte", (a: any[]) => appendFileSync(a[2].file, "x"), 2],
+  ])("matches the references of a hardware evidence fixture: %s", (_n, mutate, altered) => {
     const w = world();
     const refs = evidence(w, mutate as any);
     const r = must(capture(w.request([{ dataset: "hw", sources: [join(w.src, "hw")] }]), w.deps));
     const man = parseManifest(readFileSync(join(w.repoDir, "points", r.point!, "set", "manifest.json"), "utf8"))!;
     const miss = missingReferences(man, refs);
-    expect(miss).toHaveLength(missing);
+    // Exactly the altered attachment's reference, and no other.
+    expect(refs).toHaveLength(4);
+    expect(miss).toEqual(altered === null ? [] : [refs[altered]]);
     const target = join(w.base, "restored");
     expect(restoreSet({ fs: realCaptureFs, repository: w.repo }, r.point!, target)).toEqual({ outcome: "verified" });
     const back = parseManifest(readFileSync(join(target, "manifest.json"), "utf8"))!;

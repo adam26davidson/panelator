@@ -3,6 +3,7 @@
 // writes; `VACUUM INTO` reads in one transaction, so its end is bounded. The only engine file that imports node:sqlite.
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { RunError } from "./stage.ts";
 import { DatasetError, copyRegular, emptyOutput, finish, guard, walkSources, type Found, type Method, type MethodContext, type MethodOutput, type SchemaInfo } from "./method.ts";
 
 const HEADER = Buffer.from("SQLite format 3\0");
@@ -20,6 +21,30 @@ function isSqlite(ctx: MethodContext, abs: string): boolean {
 
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 const busy = (e: unknown): boolean => /locked|busy/i.test(String((e as { message?: unknown })?.message ?? ""));
+// SQLite's result codes for a write the file system refuses: READONLY, FULL, CANTOPEN. The source's connection is
+// read-only and was read before the snapshot began, so during `VACUUM INTO` these are about the target in the staging.
+const TARGET_REFUSED = [8, 13, 14];
+
+/**
+ * What a failed `VACUUM INTO` is, after the source was read: `busy` to try again, a refused staging write (the run's
+ * failure, spec 449 AC-12), or a source that cannot be read.
+ */
+export function vacuumFailure(e: unknown): "busy" | "staging-write-failed" | "source-denied" {
+  if (busy(e)) return "busy";
+  const code = (e as { errcode?: unknown } | null)?.errcode;
+  return typeof code === "number" && TARGET_REFUSED.includes(code & 0xff) ? "staging-write-failed" : "source-denied";
+}
+
+/**
+ * An upper bound of the snapshot's size: every page of the database is in the main file or in its write-ahead log, and
+ * the snapshot is a compacted copy of those pages. Read just before the snapshot, not at the walk.
+ */
+function upperBound(ctx: MethodContext, abs: string): number {
+  const main = guard(() => ctx.fs.lstat(abs)).size;
+  let wal = 0;
+  try { const st = ctx.fs.lstat(`${abs}-wal`); if (st.kind === "file") wal = st.size; } catch { /* no log: rollback-journal mode */ }
+  return main + wal;
+}
 
 /** Checks the staged snapshot and reads what the manifest records of it. */
 function inspect(path: string): SchemaInfo | null {
@@ -37,7 +62,9 @@ function inspect(path: string): SchemaInfo | null {
 
 function snapshot(ctx: MethodContext, f: Found, dest: string, out: MethodOutput): void {
   const { stage, fs } = ctx;
-  const reserved = f.stat.size;
+  // Set aside before anything is written (AC-12): the tool, not the stage, writes the snapshot, so a snapshot that
+  // could pass the limit is not begun.
+  const reserved = upperBound(ctx, f.abs);
   stage.reserve(reserved);
   let tmp: string | null = null;
   try {
@@ -47,11 +74,21 @@ function snapshot(ctx: MethodContext, f: Found, dest: string, out: MethodOutput)
     for (let attempt = 0; attempt < ctx.limits.file_attempts && !done; attempt++) {
       let db: DatabaseSync | null = null;
       try {
-        db = new DatabaseSync(f.abs, { readOnly: true, timeout: BUSY_MS });
-        db.prepare("VACUUM INTO ?").run(tmp);
+        let reading = true;
+        try {
+          db = new DatabaseSync(f.abs, { readOnly: true, timeout: BUSY_MS });
+          db.prepare("PRAGMA schema_version").get();
+          reading = false;
+          db.prepare("VACUUM INTO ?").run(tmp);
+        } catch (e) {
+          const what = reading ? (busy(e) ? "busy" : "source-denied") : vacuumFailure(e);
+          if (what === "staging-write-failed") throw new RunError(what);
+          if (what === "source-denied") throw new DatasetError(what);
+          throw e;
+        }
         done = true;
       } catch (e) {
-        if (!busy(e)) throw new DatasetError("source-denied");
+        if (e instanceof DatasetError || e instanceof RunError) throw e;
         lastBusy = true;
         // The target must be empty for the next attempt.
         fs.unlink(tmp);
