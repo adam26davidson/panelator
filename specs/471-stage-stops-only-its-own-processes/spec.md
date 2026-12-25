@@ -262,9 +262,9 @@ started" in every test file of the repository, and `AGENTS.md` in the
 tests of every package under tools/ and of web/). The hits are assertions that a text is
 contained: tools/scheduler/test/stage-prompts-time.test.ts for the two
 prompts, and the tests of profiles, workspace-config and rustc-faults under
-tools/scheduler/test/ for `AGENTS.md`, `tools/test-affected/test/wiring.test.ts`
+tools/scheduler/test/ for `AGENTS.md`, tools/test-affected/test/wiring.test.ts
 (it reads paragraphs of `AGENTS.md` by content) and
-`tools/recovery/test/governance.test.ts` ("AGENTS.md ends with the section"
+tools/recovery/test/governance.test.ts ("AGENTS.md ends with the section"
 requires the last `## ` heading to be `## Persistent data stores`). None
 becomes false, because this spec only adds text and AC-10 places the new
 section before `## Manual work beside the scheduler`, not at the end; no test
