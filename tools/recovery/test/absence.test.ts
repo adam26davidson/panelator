@@ -69,3 +69,30 @@ describe("spec 431 AC-17: nothing calls the inventory", () => {
     expect(entry.indexOf(cmd)).toBeLessThan(entry.indexOf("CI's `node-e2e` job runs"));
   });
 });
+
+describe("spec 449 AC-21: nothing calls the engine, and the entry says what it is", () => {
+  it("has the three phrases in the README entry, before the sentence on CI's typecheck", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    const ci = entry.indexOf("CI's `node-e2e` job runs");
+    for (const phrase of ["has no command", "the only key runner is test-only", "restic 0.20.0"]) {
+      expect(entry, phrase).toContain(phrase);
+      expect(entry.indexOf(phrase), phrase).toBeLessThan(ci);
+    }
+    expect(entry).toContain("fetched by checksum for the tests alone");
+    expect(entry).toContain("a plan and an allow list together name what a capture copies".replace("a plan", "A plan"));
+    expect(entry).toContain("removes no recovery point");
+    expect(entry).toContain("tools/recovery/examples/");
+  });
+  it("is imported by no source file of the package that this spec did not add", () => {
+    const src = join(repo, "tools/recovery/src");
+    const before = ["catalog.ts", "custody-register.ts", "custody.ts", "governance.ts", "headroom-assess.ts", "headroom.ts", "inventory.ts", "key-binding.ts", "plan-build.ts", "plan.ts", "policy.ts", "report.ts", "roots.ts", "scan.ts"];
+    const added = readdirSync(src).filter((f) => !before.includes(f)).map((f) => f.replace(/\.ts$/, ""));
+    expect(added.length).toBeGreaterThan(8);
+    for (const f of before) {
+      const text = readFileSync(join(src, f), "utf8");
+      for (const a of added) expect(new RegExp(`from\\s+["']\\./${a}(\\.ts)?["']`).test(text), `${f} imports ${a}`).toBe(false);
+    }
+  });
+});
