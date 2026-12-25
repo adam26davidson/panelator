@@ -38,11 +38,13 @@ function top3(entries: Array<[string, number]>): Array<[string, number]> {
   const rest = sorted.filter((e) => !keep.includes(e)).reduce((a, e) => a + e[1], 0);
   return [...keep, ["other", rest]];
 }
-const list = (entries: Array<[string, number]>): string => top3(entries).map(([k, n]) => `${k} ${n}`).join(", ");
+/** A number of the text: a very large one is written as a bound, so that the text stays short. */
+const num = (n: number): string => (n > 999_999 ? "over 999999" : String(n));
+const list = (entries: Array<[string, number]>): string => top3(entries).map(([k, n]) => `${k} ${num(n)}`).join(", ");
 
 function textOf(c: Condition): string {
-  const parts = [`Recovery health: ${SENTENCES[c.code]}.`, c.total > 0 ? `Count ${c.count} of ${c.total}.` : `Count ${c.count}.`];
-  if (c.age_s !== null) parts.push(`Age ${Math.floor(c.age_s / 3600)} hours.`);
+  const parts = [`Recovery health: ${SENTENCES[c.code]}.`, c.total > 0 ? `Count ${num(c.count)} of ${num(c.total)}.` : `Count ${num(c.count)}.`];
+  if (c.age_s !== null) parts.push(`Age ${num(Math.floor(c.age_s / 3600))} hours.`);
   const prios = Object.entries(c.by_priority);
   if (prios.length > 0) parts.push(`Priorities: ${list(prios)}.`);
   if (c.reasons.length > 0) parts.push(`Reasons: ${list(c.reasons.map((r): [string, number] => [r.code, r.count]))}.`);

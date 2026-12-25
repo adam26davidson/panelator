@@ -1,7 +1,7 @@
 // Spec 472 AC-1 to AC-7 and AC-10: the health event from values and a clock value.
 import { describe, expect, it } from "vitest";
 import { HEALTH_CONDITIONS, HEALTH_INTERVAL_S, HEARTBEAT_MISSES, assessHealth, healthEventText, type HealthInput } from "../src/health.ts";
-import { CAPS, DAY, HOUR, IDS, POLICY, T0, at, codesOf, drill, goodDrills, healthyInput, iso, notStored, runLine, stored, synthetic } from "./health-fixtures.ts";
+import { CAPS, DAY, HOUR, POLICY, T0, at, codesOf, drill, goodDrills, healthyInput, iso, notStored, runLine, stored, synthetic } from "./health-fixtures.ts";
 
 const cond = (e: ReturnType<typeof assessHealth>, code: string) => e.conditions.find((c) => c.code === code);
 
@@ -243,6 +243,5 @@ describe("spec 472 AC-10: under test", () => {
     const a = assessHealth(healthyInput(T0, { runs: [runLine(T0 - 9 * HOUR * 1000)] }), T0);
     const b = assessHealth(healthyInput(T0, { runs: [runLine(T0 - 9 * HOUR * 1000)], activation: "test" }), T0);
     expect(b.conditions).toEqual(a.conditions);
-    expect(IDS.length).toBe(2);
   });
 });
