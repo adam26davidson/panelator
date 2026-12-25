@@ -277,11 +277,17 @@ no persistent data store.
 - Tests: the tests of AC-9 are part of the suite that `pnpm test` runs, so
   CI's required `test` check carries them, with the scheduler package's
   typecheck.
-- The implement stage runs the new AC-3 and AC-6 tests once against the
-  machine before its change and reports in the pull request's description
-  that they fail there (the entry begins with the omission line, not the
-  lead). This is the implement stage's command and a claim, not evidence;
-  no criterion rests on it.
+- The implement stage runs the new tests once against the machine before
+  its change and reports in the pull request's description which fail
+  there. Expected to fail on `main`: the AC-3 test whose console is longer
+  than the cap (the entry begins with the omission line, not the lead), the
+  test of a lead longer than the cap, the two AC-6 cases, and the test that a
+  console line `Error: x` does not move the start (the entry on `main`
+  starts at that line and drops the lead before it). Expected to pass on
+  `main`: the AC-3 test of an excerpt with a lead that fits, whose entry is
+  the header and the whole excerpt on `main` too. The implement stage
+  reports each test's actual outcome. This is the implement stage's command
+  and a claim, not evidence; no criterion rests on it.
 - The review stage, by reading the head: `failureLines` is built from
   `failureCause` and its test-line format is unchanged (AC-1); both
   `failed` returns of `boardGate` set `lead` and `log` begins with it
