@@ -87,7 +87,7 @@ describe("spec 449 AC-21: nothing calls the engine, and the entry says what it i
   });
   it("is imported by no source file of the package that this spec did not add", () => {
     const src = join(repo, "tools/recovery/src");
-    const before = ["catalog.ts", "custody-register.ts", "custody.ts", "governance.ts", "headroom-assess.ts", "headroom.ts", "inventory.ts", "key-binding.ts", "plan-build.ts", "plan.ts", "policy.ts", "report.ts", "roots.ts", "scan.ts"];
+    const before = ["catalog.ts", "custody-register.ts", "custody.ts", "governance.ts", "headroom-assess.ts", "headroom.ts", "inventory.ts", "key-binding.ts", "plan-build.ts", "plan.ts", "policy.ts", "report.ts", "roots.ts", "s3-mirror.ts", "s3-versions.ts", "scan.ts"];
     const added = readdirSync(src).filter((f) => !before.includes(f)).map((f) => f.replace(/\.ts$/, ""));
     expect(added.length).toBeGreaterThan(8);
     for (const f of before) {
