@@ -176,6 +176,7 @@ describe("driveChain", () => {
     expect(w0.emitted).toEqual([{ issue: 7, pr: 9, sha }]);
     expect(w0.stored()).toEqual([expect.objectContaining({ issue: 7, pr: 9 })]);
     expect(w0.stored()[0]).not.toHaveProperty("pr_type");
+    expect(w0.stored()[0]).not.toHaveProperty("split_into");
     expect(w0.jsonl()).toBe(1);
     expect(r.claim.state.stage).toBe("done");
     expect(r.status).toBe("ended");

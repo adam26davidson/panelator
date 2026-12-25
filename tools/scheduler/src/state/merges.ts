@@ -16,6 +16,8 @@ export interface MergeRecord {
   pr_type?: "spec" | "design" | "outside";
   /** Spec 253 AC-5: the account that merged an outside PR. */
   merged_by?: string | null;
+  /** Spec 454 AC-5: only on the merge of a split's spec PR: the sub-designs its issue was split into (`[]` for a flat split). */
+  split_into?: string[];
   at: string;
 }
 

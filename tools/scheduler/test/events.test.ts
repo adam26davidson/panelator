@@ -31,6 +31,14 @@ describe("recordEvent (spec 026 AC-1)", () => {
     expect(existsSync(join(p.events, "2026-10.jsonl"))).toBe(true);
   });
 
+  it("accepts a merge payload whose split_into is an array of strings and refuses a string (spec 454 AC-5)", async () => {
+    const p = await fresh();
+    const payload = { issue: 7, pr: 9, cls: "debt", work: "system", at: "2026-12-25T00:00:00.000Z" };
+    const merge = (value: unknown) => recordEvent(p, ev({ kind: "merge", issue: 7, payload: value }));
+    expect((await merge({ ...payload, split_into: ["docs/designs/x.md"] })).payload).toEqual({ ...payload, split_into: ["docs/designs/x.md"] });
+    await expect(merge({ ...payload, split_into: "x" })).rejects.toThrow(/invalid merge event/);
+  });
+
   it("records a main update and requires all payload fields and an issue (spec 403)", async () => {
     const p = await fresh();
     const payload = { pr: 9, before: "a".repeat(40), after: "b".repeat(40), base: "c".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true };
