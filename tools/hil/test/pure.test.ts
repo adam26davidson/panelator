@@ -447,3 +447,54 @@ describe("the carried count (spec 255 AC-1 to AC-3)", () => {
     expect(closeNetConfig(ok(), { sha: B, resets: 1 })).toEqual({ sha: A, carried: -1, seen: 0, open: false });
   });
 });
+
+describe("cutLog keeps a panic's text (spec 438 AC-5)", () => {
+  const marker = consoleMarker(SHA);
+  const filler = (n: number, tag = "console") => Array.from({ length: n }, (_, i) => `${tag} line ${i} ${"x".repeat(60)}`);
+  const build = (before: string[], middle: string[], after: string[]): string => [marker, ...before, ...middle, ...after].join("\n") + "\n";
+  const evidence = [
+    "***ERROR*** A stack overflow in task button has been detected.",
+    "Backtrace: 0x4037c5cd:0x3fca74c0 0x4037c599:0x3fca74e0 0x4037cda2:0x3fca7500 |<-CORRUPTED",
+    "Rebooting...",
+  ];
+  const count = (out: string, line: string): number => out.split("\n").filter((l) => l === line).length;
+
+  it("keeps the three lines of a stack overflow from the dropped part, once each", () => {
+    const text = build(filler(200, "a"), [...evidence, ...filler(100, "m")], filler(800, "z"));
+    const out = cutLog(text);
+    for (const l of evidence) expect(count(out, l)).toBe(1);
+    expect(out.startsWith(`${marker}\n`)).toBe(true);
+    expect(out.endsWith("z line 799 " + "x".repeat(60) + "\n")).toBe(true);
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(32768);
+    expect(out.split(CUT_LINE).length).toBe(3);
+  });
+  it("keeps a block with no Rebooting line to 40 lines", () => {
+    const numbered = Array.from({ length: 99 }, (_, i) => `n${i} ${"y".repeat(50)}`);
+    const text = build(filler(200, "a"), ["Guru Meditation Error: Core 0 panic'ed", ...numbered, ...filler(100, "m")], filler(800, "z"));
+    const out = cutLog(text);
+    expect(out).toContain("Guru Meditation Error:");
+    expect(out).toContain(numbered[38]!);
+    expect(out).not.toContain(numbered[39]!);
+  });
+  it("keeps at most an eighth of the limit, in whole lines", () => {
+    const block = (k: number) => [`assert failed: task ${k}`, ...Array.from({ length: 38 }, (_, i) => `b${k}.${i} ${"w".repeat(50)}`), "Rebooting..."];
+    const text = build(filler(200, "a"), [0, 1, 2].flatMap((k) => [...block(k), ...filler(5, "m")]), filler(800, "z"));
+    const out = cutLog(text);
+    const middle = out.slice(out.indexOf(CUT_LINE));
+    const kept = middle.slice(0, middle.indexOf("z line"));
+    const keptLines = kept.split("\n").filter((l) => /^(assert failed|b\d\.\d+ |Rebooting)/.test(l));
+    expect(keptLines.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(keptLines.map((l) => l + "\n").join(""))).toBeLessThanOrEqual(4096);
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(32768);
+    for (const l of keptLines) expect(count(out, l)).toBe(1);
+  });
+  it("leaves the result as spec 262 gives it for a panic only in the head or the tail, or none", () => {
+    const plain = cutLog(build(filler(200, "a"), filler(100, "m"), filler(800, "z")));
+    expect(plain.split(CUT_LINE).length).toBe(2);
+    const inHead = cutLog(build([...evidence, ...filler(199, "a")], filler(100, "m"), filler(800, "z")));
+    expect(inHead.split(CUT_LINE).length).toBe(2);
+    const inTail = cutLog(build(filler(200, "a"), filler(100, "m"), [...filler(800, "z"), ...evidence]));
+    expect(inTail.split(CUT_LINE).length).toBe(2);
+    expect(inTail.endsWith("Rebooting...\n")).toBe(true);
+  });
+});

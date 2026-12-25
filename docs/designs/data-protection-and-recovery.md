@@ -157,15 +157,11 @@ alert while the laptop or network is down. No new cloud service is implied.
 
 - `specs/431-recovery-data-inventory/spec.md` (issue #1206; sections 2–3: a versioned catalog that maps each dataset to the paths its producer writes, taken from the repository's code, with owner, privacy class and protect-or-exclude treatment; a read-only command that walks explicitly named roots by directory listing and file metadata alone, never following a link or crossing a mount, within depth and entry limits; a report of coverage states, sizes, unique work and gaps that holds no file name, path or content; the tooling under `tools/recovery/`, added to the sensitive paths; no live scan)
 - `specs/441-recovery-disk-headroom/spec.md` (issue #1207; sections 2 and 4: a read-only command that, for named source and staging directories and an inventory report of spec 431, reads each volume's free bytes and inodes with the scheduler's own reading against the scheduler's own floors, estimates source size, growth and the bounded peak workspace of one capture run, and answers proceed or defer with reason codes and the next check; shared volumes, missing readings and sudden pressure defer; it deletes, writes and creates nothing, adds no sweeper and changes no threshold; no live check)
-- planned: recovery-dataset-policy
-  title: Define per-dataset recovery priorities, privacy, retention and snapshot contracts
-  brief: Sections 2–4. Validate the catalog against an explicit policy, default deny unclassified inputs, and produce a private capture plan and redacted summary. Include existing JSONL, SQLite, hardware evidence and file datasets, documented rebuild or exclusion reasons and recovery targets. Test invalid policies, stale evidence, unknown stores, conflicting roots and redaction. No forced database migration.
-  after: specs/431-recovery-data-inventory/spec.md
-  class: class:tooling
+- `specs/442-recovery-dataset-policy/spec.md` (issue #1208; sections 2–4: a policy file of recovery targets by priority, modelled recovery points, the privacy classes that may be captured and a contract for each snapshot method; a check of the catalog against it, with the two undecided catalog entries decided; a command that reads the policy, the catalog and one inventory report, touches no root, denies by default what is unclassified, nonconforming, stale or evidenced under two roots, and prints a private capture plan or a redacted summary of a closed vocabulary; no store changes format; no capture and no live report)
 - planned: recovery-secret-custody
   title: Plan independent recovery of backup keys, accounts and non-reissuable secrets
   brief: Sections 2, 3 and 5. Classify recovery vs reissue, define the operator checklist and a test-only credential interface compatible with existing wrappers. Exercise dummy-key recovery without laptop or AWS access, loss, rotation and log redaction. No live keys, credential requests, account changes or new secret store.
-  after: recovery-dataset-policy
+  after: specs/442-recovery-dataset-policy/spec.md
   class: class:tooling
 - planned: recovery-local-engine
   title: Build an inactive encrypted incremental backup engine and consistent local snapshots
@@ -205,7 +201,7 @@ alert while the laptop or network is down. No new cloud service is implied.
 - planned: recovery-store-governance
   title: Require classification and recovery instructions for new persistent data stores
   brief: Sections 2–3. Integrate the catalog into repository review and checks. Require owners of new persistent stores to document sensitivity, retention, snapshot consistency, validation, recovery or a justified rebuild/exclusion. Test declared, missing and changed classifications and reviewer guidance for stores static checks cannot detect. Never auto-enrol a new path or weaken existing gates.
-  after: recovery-dataset-policy
+  after: specs/442-recovery-dataset-policy/spec.md
   class: class:tooling
 - planned: recovery-host-runbook
   title: Rehearse replacement-laptop recovery and prepare a separate activation decision

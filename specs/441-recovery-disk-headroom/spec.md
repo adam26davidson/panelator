@@ -125,7 +125,7 @@ refuses, with exit status 2, an empty standard output and the one line
 No line it writes in any case echoes an argument's value or the text of an
 error, and an unexpected failure prints `headroom: internal` and exits 2.
 
-AC-3. **What it touches.** Given a run of the command, then the only
+AC-3. Amended by [442-recovery-dataset-policy](../442-recovery-dataset-policy/spec.md) AC-5: the plan command's file also imports `readFileSync`, so the headroom command is not the only file beside the catalog's that reads a file. **What it touches.** Given a run of the command, then the only
 file-system calls it makes are: one `lstat` on each named source and staging
 path; one `statfsFreeSpace` (AC-1) for each volume (AC-4); and one read of each
 input file named by `--inventory`, `--previous-inventory` and `--previous`. It

@@ -227,7 +227,7 @@ A portable function chooses, before each frame, the first of: `reset` (the butto
 
 ### Factory reset (spec 235)
 
-A `factory_reset` from the relay, or the button's hold, erases NVS namespaces `identity`, `net` and `time` and every file under `/storage` (the stored screen too), prints `panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>` and restarts: at once from the relay, once the button is released from the button. A wipe that fails in part still restarts. `diag` and the rest of NVS are kept. The next boot makes a new key, has no stored screen and runs the portal.
+A `factory_reset` from the relay, or the button's hold, erases NVS namespaces `identity`, `net` and `time` and every file under `/storage` (the stored screen too), prints `panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none> stack_min=<n>` and restarts: at once from the relay, once the button is released from the button. `stack_min` is the least number of bytes of the wiping task's stack that were never used, read after the wipe; the HIL tests `reset-button` and `portal-screen` fail when the button's wipe leaves under 1024 (spec 438). A wipe that fails in part still restarts. `diag` and the rest of NVS are kept. The next boot makes a new key, has no stored screen and runs the portal.
 
 The button is `BOARD_RESET_BUTTON_GPIO` of the board definition (GPIO 0, the devkit's BOOT button, pressed low, internal pull-up for `devkit_carrier_a1`). It is read every 50 ms from when the content loop has started (not at boot, where BOOT held enters the ROM's download mode). Held 2 s: `button state=held` and the `reset` screen. Released before 10 s: `button state=released held_ms=<n>`, nothing wiped. Held 10 s: the wipe at once, `Release` on the panel, the restart on release.
 
@@ -267,7 +267,7 @@ panelator portal state=join-failed reason=<wrong-password|not-found|timeout|othe
 panelator setup screen=<none|portal|code|claimed|reset>
 panelator button state=held
 panelator button state=released held_ms=<n>
-panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none>
+panelator reset source=<relay|button> nvs=<ok|failed> storage=<ok|failed|none> stack_min=<n>
 ```
 
 The status line gains at its end `setup=<none|portal|code|claimed|reset>` and `msg_refused=<n>`, then `clock=<unset|set> unix_s=<n> utc_offset_s=<n>` (spec 247 AC-10): the clock's state, its time in whole seconds and `time_utc_offset_s`'s value at that time. `claim state=code` is printed for each `claim_code` and `claim state=claimed` for each `claimed`; `setup screen=` on every change of the choice, from one setup screen to another included. No line holds a private key, a nonce, a signature, a claim code, a board name, the portal's password or a network name, password or address entered in the portal.

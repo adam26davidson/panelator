@@ -468,6 +468,8 @@ export interface ResetLine {
   source: "relay" | "button";
   nvs: "ok" | "failed";
   storage: "ok" | "failed" | "none";
+  /** Least bytes of the wiping task's stack never used (spec 438 AC-3); null for a line of an image without the field. */
+  stack_min: number | null;
 }
 
 const IDENTITY = /^panelator identity state=(created|loaded|replaced) key=([0-9a-f]{16})(?:\s.*)?$/;
@@ -483,7 +485,7 @@ const PORTAL_JOIN = /^panelator portal state=join-failed reason=(wrong-password|
 const SETUP = /^panelator setup screen=(none|portal|code|claimed|reset)(?:\s.*)?$/;
 const BUTTON_HELD = /^panelator button state=held(?:\s.*)?$/;
 const BUTTON_RELEASED = /^panelator button state=released held_ms=(\d+)(?:\s.*)?$/;
-const RESET = /^panelator reset source=(relay|button) nvs=(ok|failed) storage=(ok|failed|none)(?:\s.*)?$/;
+const RESET = /^panelator reset source=(relay|button) nvs=(ok|failed) storage=(ok|failed|none)(?: stack_min=(\d+))?(?!\S| stack_min=)(?:\s.*)?$/;
 
 export function parseIdentity(line: string): IdentityLine | null {
   const m = match(IDENTITY, line);
@@ -532,7 +534,7 @@ export function parseButton(line: string): ButtonLine | null {
 
 export function parseReset(line: string): ResetLine | null {
   const m = match(RESET, line);
-  return m ? { source: m[1] as ResetLine["source"], nvs: m[2] as ResetLine["nvs"], storage: m[3] as ResetLine["storage"] } : null;
+  return m ? { source: m[1] as ResetLine["source"], nvs: m[2] as ResetLine["nvs"], storage: m[3] as ResetLine["storage"], stack_min: m[4] === undefined ? null : Number(m[4]) } : null;
 }
 
 export interface DiagHeapLine {
