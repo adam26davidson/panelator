@@ -72,9 +72,7 @@ describe("scriptFailureMessage (spec 468)", () => {
     expect(e).toBeGreaterThan(0);
     expect(lines.slice(e + 1, o)).toEqual(Array.from({ length: 25 }, (_, i) => `line ${76 + i}`));
     const outPart = lines.slice(o + 1);
-    expect(outPart[0]).toBe("line 86");
-    expect(outPart).not.toContain("line 85");
-    expect(outPart[4].length).toBe(160);
+    expect(outPart).toEqual(Array.from({ length: 15 }, (_, i) => (i + 86 === 90 ? `line 90 ${"q".repeat(300)}`.slice(0, 160) : `line ${86 + i}`)));
     const empty = scriptFailureMessage(CMD, err1, "", "x").split("\n");
     expect(empty.at(-1)).toBe("--- stdout, empty ---");
   });
