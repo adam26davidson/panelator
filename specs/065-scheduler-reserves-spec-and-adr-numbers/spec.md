@@ -183,7 +183,7 @@ claim file like every other field.
   then it is kept until the PR exists. An unused ADR number is therefore
   free again for the next run, and the ADR sequence has no gaps from
   reservations alone.
-- AC-3. **A spec result with a wrong or held number fails before the `Spec:`
+- AC-3. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-6: for a stacked head the files the branch adds are those its own patch adds. **A spec result with a wrong or held number fails before the `Spec:`
   line is written** (spec 006 AC-21, amended). Given a spec result with
   verdict `revised` for an issue without a `Spec:` line, when `specEvent`
   checks it, then after the `pr mismatch` and closing-keyword checks and
@@ -201,7 +201,7 @@ claim file like every other field.
   the reservation in its input. Given the numbers agree and collide with
   nothing, then the `Spec:` line is appended as today and `reserved.spec`
   is cleared (the issue body and the open PR now hold the number).
-- AC-4. **An implement or fix result that adds a held ADR number fails.**
+- AC-4. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-6: for a stacked head the files the branch adds are those its own patch adds. **An implement or fix result that adds a held ADR number fails.**
   Given an implement or fix result with a PR, when `codeEvent` checks it,
   then after the `pr mismatch` check and before the scope check, an added
   `docs/decisions/NNNN-*.md` whose number is held by `origin/main`, another

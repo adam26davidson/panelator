@@ -170,7 +170,7 @@ reading and reasoning through the whole pull request again.
   run, a conversation turn, and a run that does not end `ok` leave it as it is.
   `schemas/scheduler/claim.json` accepts the field and a claim without it.
 
-- **AC-4. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-3: `re_review` also holds, after the record's `criteria`, a `Per criterion:` part saying for each criterion whether it is judged again or may be carried, and the log line also has `criteria` and `may_carry`. A re-review gets the record and the diff since the reviewed head.**
+- **AC-4. Amended by [473-stacked-head-own-patch](../473-stacked-head-own-patch/spec.md) AC-9: the files changed at a head the claim binds as stacked are those of its own patch. Amended by [288-re-review-judges-only-what-the-diff-touches](../288-re-review-judges-only-what-the-diff-touches/spec.md) AC-3: `re_review` also holds, after the record's `criteria`, a `Per criterion:` part saying for each criterion whether it is judged again or may be carried, and the log line also has `criteria` and `may_carry`. A re-review gets the record and the diff since the reviewed head.**
   Given a claim whose `review_record` has the `pr` of the chain's pull request
   and the `profile` the run will use, when the driver builds the input of a
   normal-pass review run that is not a rescue run and not a conversation turn,
