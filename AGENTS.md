@@ -36,6 +36,15 @@ This section applies to every session with a shell.
 - Low disk space is no reason to build elsewhere. The scheduler starts a stage that builds only when its volume has room (spec 362). When a build still fails for lack of space, stop building and report it; a pipeline stage records it in `findings`.
 - Remove what you create outside the worktree before the session ends, also when the work failed: a temporary file or directory (from `mktemp`, or anywhere under `/tmp` or `$TMPDIR`) is yours to delete. The test suite removes its own `panelator-test-*` roots.
 
+## A compiler that dies with a signal
+
+This section applies to every session with a shell. Between 2026-12-15 and 2026-12-18 `rustc` died with a signal on the pipeline host while CI built the same commits; the record is issue #1273 and spec 461.
+
+- When `rustc`, or a linker it starts, ends on a signal (`SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGABRT`), run the same command once more.
+- If it dies again, run `node tools/scheduler/src/host-check/rustc-faults.ts`, put its output in the pull request's description and, in a pipeline stage, in `findings`, naming issue #1273's record in spec 461. Then stop building that target on the host: CI's build of the pull request is the evidence for the diff.
+- Do not change what is built to get past it: no profile, optimization level, LTO setting or toolchain changed for that reason, and never a Cargo or rustup configuration file outside the worktree (`CARGO_HOME`, `~/.cargo/config.toml`), because it changes every other build on the host.
+- An override by environment variable for a single command is allowed for a local check. The result names it, and it is not evidence of what CI builds. `RUST_MIN_STACK` did not help.
+
 ## Manual work beside the scheduler
 
 This section applies to an interactive agent session and to the maintainer's own work, while the scheduler runs.
