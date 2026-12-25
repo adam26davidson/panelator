@@ -18,7 +18,6 @@ describe("the default children scan ranks a split issue's first child (spec 454 
       "Parent: docs/delivery-system-design.md\n## Children\n- planned: a\n  title: A\n  brief: Brief a.\n- planned: b\n  title: B\n  brief: Brief b.\n",
     );
     delete (h.deps as { scanChildren?: unknown }).scanChildren;
-    h.allowErrors();
     await h.s.tick();
     const posts = h.gh.calls.filter((c) => c.method === "POST");
     expect(posts.filter((c) => c.url === "/repos/o/r/issues")).toHaveLength(2);
