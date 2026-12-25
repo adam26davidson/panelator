@@ -7,6 +7,21 @@ import {
   blockedThree,
   emptySnapshot,
   fixAfterRedVerify,
+  hwAccepted,
+  hwAmbiguous,
+  hwBoardAbsent,
+  hwConflicting,
+  hwDamaged,
+  hwLargest,
+  hwMalformedRegister,
+  hwMissingRegister,
+  hwNoHardware,
+  hwNoRegister,
+  hwNotRigHost,
+  hwReaderFailed,
+  hwReaderFailedNothing,
+  hwReplacement,
+  hwUsbOnly,
   mergeAfterFix,
   noRunningStage,
   snapshot,
@@ -23,5 +38,27 @@ describe("fixture snapshots", () => {
   it("with blocked PRs are valid console-state documents (spec 314)", () => {
     for (const s of [blockedThree, blockedFive, blockedEndedIdle, blockedNone])
       expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("every hardware evidence case is a valid console-state document (spec 446 AC-16)", () => {
+    for (const s of [
+      hwUsbOnly,
+      hwBoardAbsent,
+      hwAmbiguous,
+      hwNotRigHost,
+      hwReaderFailed,
+      hwReaderFailedNothing,
+      hwConflicting,
+      hwReplacement,
+      hwNoRegister,
+      hwMissingRegister,
+      hwMalformedRegister,
+      hwNoHardware,
+      hwLargest,
+      hwAccepted,
+    ])
+      expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("the damaged snapshot is not valid, so no scheduler would push it", () => {
+    expect(validate("console-state", hwDamaged).ok).toBe(false);
   });
 });
