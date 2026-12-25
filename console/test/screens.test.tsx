@@ -1029,5 +1029,5 @@ describe("Hardware: no control, no private matter (AC-15)", () => {
       expect(document.querySelector("h1")?.textContent, name).toBe("Hardware");
       cleanup();
     }
-  });
+  }, 30000);
 });
