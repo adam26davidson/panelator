@@ -97,6 +97,25 @@ export function tailCut(text: string, limit = LOG_LIMIT): string {
   return buf.subarray(start).toString("utf8");
 }
 
+const PANIC_START = ["Guru Meditation Error:", "***ERROR*** A stack overflow in task", "abort() was called at PC", "assert failed:"];
+const PANIC_LINES_MAX = 40;
+
+/** The panic blocks that start in lines[from, to): [start, end) pairs, a block running through its `Rebooting...` line or 40 lines (spec 438 AC-5). */
+function panicBlocks(lines: string[], from: number, to: number): Array<[number, number]> {
+  const blocks: Array<[number, number]> = [];
+  for (let j = from; j < to; ) {
+    if (!PANIC_START.some((t) => lines[j]!.includes(t))) {
+      j++;
+      continue;
+    }
+    let end = j + 1;
+    while (end < lines.length && end - j < PANIC_LINES_MAX && !(end - 1 > j && lines[end - 1]!.includes("Rebooting..."))) end++;
+    blocks.push([j, end]);
+    j = end;
+  }
+  return blocks;
+}
+
 /** The log cut to `limit` bytes: the head of the image under test's console and the tail, or the tail alone (spec 262 AC-3). */
 export function cutLog(text: string, limit = LOG_LIMIT): string {
   if (bytes(text) <= limit) return text;
@@ -110,7 +129,33 @@ export function cutLog(text: string, limit = LOG_LIMIT): string {
   while (i < lines.length && bytes(head) + bytes(lines[i]!) <= headLimit) head += lines[i++]!;
   const cut = `${CUT_LINE}\n`;
   const rest = lines.slice(i).join("");
-  return head + cut + tailCut(rest, limit - bytes(head) - bytes(cut));
+  const tail = tailCut(rest, limit - bytes(head) - bytes(cut));
+  // A panic's text in the dropped part is kept (spec 438 AC-5).
+  const tailLines = tail === "" ? 0 : tail.split(/(?<=\n)/).length;
+  const blocks = panicBlocks(lines, i, lines.length - tailLines);
+  if (blocks.length === 0) return head + cut + tail;
+  const budget = Math.floor(limit / 8);
+  let kept = 0;
+  let last = -1;
+  const parts: string[] = [];
+  scan: for (const [start, end] of blocks) {
+    let part = "";
+    for (let j = start; j < end; j++) {
+      const size = bytes(lines[j]!);
+      if (kept + size > budget) {
+        if (part !== "") parts.push(part);
+        break scan;
+      }
+      kept += size;
+      part += lines[j]!;
+      last = j;
+    }
+    parts.push(part);
+  }
+  if (last === -1) return head + cut + tail;
+  const keptText = parts.map((part) => part + cut).join("");
+  const room = limit - bytes(head) - bytes(cut) - bytes(keptText);
+  return head + cut + keptText + tailCut(lines.slice(last + 1).join(""), room);
 }
 
 const schemaUrl = new URL("../../../schemas/scheduler/hil-result.json", import.meta.url);

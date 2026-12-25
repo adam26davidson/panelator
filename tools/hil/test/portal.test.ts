@@ -258,7 +258,7 @@ describe("the portal driver and the probe (AC-5, AC-7)", () => {
 async function scenario(over: { nm?: NmOptions; extra?: string[]; during?: string[]; probe?: string[]; after?: string[]; noDiag?: boolean; frame?: ReturnType<typeof portalFrame> | null; relay?: boolean; resetButton?: string; host?: string; mutate?: (lines: string[]) => string[] } = {}) {
   const clock = new FakeClock();
   const portal = provisioning(SHA).portal.filter((l) => l !== "reboot" && !(over.noDiag && l.includes("portal-diag")));
-  let lines = [panelLine(), "panelator reset source=button nvs=ok storage=ok", ...portal, ...(over.extra ?? []), `panelator status sha=${SHA} uptime_s=40 resets=0 free_heap=1 free_psram=1 frames=1 late=0 fps=60.00 frame_us_max=1`];
+  let lines = [panelLine(), "panelator reset source=button nvs=ok storage=ok stack_min=1536", ...portal, ...(over.extra ?? []), `panelator status sha=${SHA} uptime_s=40 resets=0 free_heap=1 free_psram=1 frames=1 late=0 fps=60.00 frame_us_max=1`];
   if (over.mutate) lines = over.mutate(lines);
   const serial = new FakeSerial(clock, [lines]);
   serial.frame = over.frame === null ? undefined : (over.frame ?? portalFrame());
@@ -391,6 +391,17 @@ describe("portal-screen (AC-6, AC-7, AC-8)", () => {
     const none = await scenario({ nm: { portalError: "Error: x" }, noDiag: true });
     expect(msg(none)).toContain("diag=off");
     expect(msg(none)).toContain("cause=board reason=no-diag");
+  });
+
+  it("holds the wipe's stack margin (spec 438 AC-4)", async () => {
+    const stack = (to: string) => (l: string[]) => l.map((x) => (x.startsWith("panelator reset source=button") ? `panelator reset source=button nvs=ok storage=ok${to}` : x));
+    for (const ok of [" stack_min=1536", " stack_min=1024"]) expect((await scenario({ mutate: stack(ok) })).outcome.status).toBe("pass");
+    const low = await scenario({ mutate: stack(" stack_min=1023") });
+    expect(low.outcome.status).toBe("fail");
+    expect(msg(low)).toContain("the wipe left stack_min=1023 bytes of the button task's stack, under 1024");
+    const none = await scenario({ mutate: stack("") });
+    expect(none.outcome.status).toBe("fail");
+    expect(msg(none)).toContain("the wipe left stack_min=none bytes of the button task's stack, under 1024");
   });
 
   it("fails naming the step, with the board's lines and no dump", async () => {
