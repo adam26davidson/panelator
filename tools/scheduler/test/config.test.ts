@@ -123,6 +123,20 @@ describe("loadConfig", () => {
       expect(() => loadConfig(p), block).toThrow(/console/);
     }
   });
+  it("reads the hardware block and refuses bad ones (spec 426 AC-13)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "cfg-"));
+    const p = join(dir, "s.yaml");
+    const base = "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\n";
+    writeFileSync(p, base);
+    expect(loadConfig(p).hardware).toBeUndefined();
+    writeFileSync(p, base + "hardware: {rig_host: true}\n");
+    expect(loadConfig(p).hardware).toEqual({ rig_host: true });
+    for (const block of ["hardware: []", "hardware: 3", "hardware: {other: true}", "hardware: {rig_host: 'yes'}", "hardware: {rig_host: 1}"]) {
+      writeFileSync(p, base + block + "\n");
+      expect(() => loadConfig(p), block).toThrow(/hardware/);
+    }
+    expect(loadConfig(defaultConfigPath).hardware?.rig_host).toBe(true);
+  });
   it("reads the firmware block with defaults, off when absent, and rejects bad ones (spec 070 AC-1)", () => {
     const dir = mkdtempSync(join(tmpdir(), "cfg-"));
     const p = join(dir, "s.yaml");

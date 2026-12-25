@@ -36,6 +36,8 @@ The pull requests the claim names as merged (number, title, changed paths):
 The chain's history, oldest first:
 {{history}}
 
+{{rig_evidence}}
+
 **How to judge.** Judge by your own reading of `main`, not by the claim's word. Search `main` for what the
 issue names (the files, functions, designs, specs and planned bullets it mentions) and do not stop at the
 claim's evidence paths: the claim may have missed a part of the issue that is still to do. Confirm only when

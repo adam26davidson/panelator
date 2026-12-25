@@ -438,6 +438,11 @@ describe("spec 029 schemas", () => {
     expect(validate("stage-input", { ...base, spec_path: "specs/030-console/spec.md", design_problem: "missing", viewports: "mobile 390x844" }).ok).toBe(true);
     expect(validate("stage-input", { ...base, spec_path: 3 }).ok).toBe(false);
   });
+  it("stage-input accepts rig_evidence as a string only (spec 426)", () => {
+    const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
+    expect(validate("stage-input", { ...base, rig_evidence: "Rig evidence (x" }).ok).toBe(true);
+    expect(validate("stage-input", { ...base, rig_evidence: 3 }).ok).toBe(false);
+  });
   it("stage-input accepts named_answers as a string only (spec 395)", () => {
     const base = { issue: { number: 1, title: "t", body: "b" }, spec: "s", result_path: "/r", profile_instructions: "p" };
     expect(validate("stage-input", { ...base, named_answers: "#101 (asked on #447): NOT verified (x)" }).ok).toBe(true);

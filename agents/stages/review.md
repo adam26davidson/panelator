@@ -58,6 +58,8 @@ failed or pending check as the summary reports it):
 
 {{profile_instructions}}
 
+{{rig_evidence}}
+
 A scheduler-owned update from main, or `(none)`:
 {{main_update}}
 When this context is present, this run is a fresh review with its own verdict on the current

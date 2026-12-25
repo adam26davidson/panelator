@@ -47,4 +47,15 @@ describe("spec 431 AC-17: nothing calls the inventory", () => {
     expect(entry).toContain("which no stage performs");
     expect(entry.indexOf(cmd)).toBeLessThan(entry.indexOf("CI's `node-e2e` job runs"));
   });
+  it("has the plan command in the README entry, before the sentence on CI's typecheck (spec 442 AC-11)", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    const cmd = "node tools/recovery/src/plan.ts --inventory <file> --root <kind>=<path>";
+    expect(entry).toContain(cmd);
+    expect(entry).toContain("the plan is private");
+    expect(entry).toContain("a plan authorizes no copy");
+    expect(entry).toContain("tools/recovery/policy.yaml");
+    expect(entry.indexOf(cmd)).toBeLessThan(entry.indexOf("CI's `node-e2e` job runs"));
+  });
 });
