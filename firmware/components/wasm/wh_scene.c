@@ -1,4 +1,4 @@
-/* Placements, stepping, composition and the budget (spec 128 AC-4, AC-7, AC-8). */
+/* Placements, stepping, composition and the budget (spec 128 AC-4, AC-7, AC-8; spec 445). */
 #include <string.h>
 
 #include "pc_compose.h"
@@ -26,6 +26,7 @@ typedef struct {
   wh_call_state_t state;
   wh_error_t error;
   uint32_t hz;
+  uint32_t first[4]; /* the answers of the first instance's declarations, in the table's order (spec 445 AC-3) */
   uint32_t overruns;
   uint32_t calls;      /* pn_update calls that returned within the budget, since the scene was created */
   uint64_t sum_us;     /* of those calls since wh_scene_take_interval */
@@ -260,6 +261,7 @@ static wh_error_t declarations(const wh_scene_t* scene, placement_t* placement) 
   if ((value >> 16U) != 0U || (value & 0xFFFFU) > 1U) {
     return WH_ERR_VERSION;
   }
+  placement->first[0] = value;
   error = declaration(scene, placement, "pn_update_hz", &value);
   if (error != WH_OK) {
     return error;
@@ -268,6 +270,7 @@ static wh_error_t declarations(const wh_scene_t* scene, placement_t* placement) 
     return WH_ERR_DECLARATION;
   }
   placement->hz = value;
+  placement->first[1] = value;
   static const char* const k_sides[] = {"pn_width", "pn_height"};
   for (size_t i = 0; i < 2U; i++) {
     error = declaration(scene, placement, k_sides[i], &value);
@@ -275,6 +278,24 @@ static wh_error_t declarations(const wh_scene_t* scene, placement_t* placement) 
       return error;
     }
     if (value < 1U || value > PC_LAYER_MAX_SIDE) {
+      return WH_ERR_DECLARATION;
+    }
+    placement->first[2U + i] = value;
+  }
+  return WH_OK;
+}
+
+/* The four declarations on a fresh instance, in the table's order, each answer compared with the first instance's
+ * (spec 445 AC-1 to AC-3). Nothing is taken from the fresh instance. */
+static wh_error_t redeclare(const wh_scene_t* scene, placement_t* placement) {
+  static const char* const k_names[] = {"pn_abi_version", "pn_update_hz", "pn_width", "pn_height"};
+  for (size_t i = 0; i < 4U; i++) {
+    uint32_t value = 0;
+    const wh_error_t error = declaration(scene, placement, k_names[i], &value);
+    if (error != WH_OK) {
+      return error;
+    }
+    if (value != placement->first[i]) {
       return WH_ERR_DECLARATION;
     }
   }
@@ -406,8 +427,12 @@ void wh_scene_destroy(wh_scene_t* scene) {
 /* One due update; the placement's error, when it gets one, is reported by the caller. */
 static void update(wh_scene_t* scene, placement_t* placement, uint64_t tick) {
   if (placement->instance == NULL) {
-    /* The fresh instance after an overrun: pn_init before its first update. */
-    const wh_error_t error = make_instance(placement);
+    /* The fresh instance after an overrun: the four declarations in the table's order, their answers equal to the first
+     * instance's, then pn_init, before its first update (spec 445 AC-1 to AC-3). */
+    wh_error_t error = make_instance(placement);
+    if (error == WH_OK) {
+      error = redeclare(scene, placement);
+    }
     if (error != WH_OK) {
       end_placement(placement, error);
       return;
