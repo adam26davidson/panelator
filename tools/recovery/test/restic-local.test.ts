@@ -1,36 +1,19 @@
 // Spec 449 AC-5: Restic validated against a local repository, through the adapter alone.
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { DummyKeyStore, DummyRunner, generateDummyKey } from "./dummy-keys.ts";
+import { rig } from "./restic-rig.ts";
 import { cleanTemp, tempDir } from "./helpers.ts";
 import { describeRestic, reportRestic } from "./restic-bin.ts";
-import type { Repository } from "../src/repository.ts";
-import { resticRepository } from "../src/restic-repository.ts";
 
 afterEach(cleanTemp);
 const T = 120_000;
-const BINDING = { command: "restic", env: "RESTIC_PASSWORD" };
-
 function walk(dir: string, out: string[] = []): string[] {
   for (const n of readdirSync(dir)) { const p = join(dir, n); if (statSync(p).isDirectory()) walk(p, out); else out.push(p); }
   return out;
 }
 
-interface Rig { repo: Repository; key: string; store: DummyKeyStore; root: string; location: string }
-export function rig(bin: string, over: { root?: string; location?: string; key?: string } = {}): Rig {
-  const root = over.root ?? tempDir();
-  const cmds = join(root, `bin-${Math.random().toString(36).slice(2)}`);
-  mkdirSync(cmds, { recursive: true });
-  symlinkSync(bin, join(cmds, "restic"));
-  const store = new DummyKeyStore(join(root, `keys-${Math.random().toString(36).slice(2)}`));
-  const key = over.key ?? generateDummyKey();
-  store.set(key);
-  const location = over.location ?? join(root, "repo");
-  const repo = resticRepository(new DummyRunner({ store, binding: BINDING, name: "restic-repo", commandDir: cmds }), location);
-  return { repo, key, store, root, location };
-}
 const CP = "2026-02-03T04:05:06Z";
 
 reportRestic();
