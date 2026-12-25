@@ -125,6 +125,20 @@ actions:
 
 Spec 427 approves no off-host destination, cloud sync or supplier access. An off-host copy needs the maintainer's approval through the access process; until then the drill's last line is the register's true state.
 
+## The Hardware screen of the console (spec 446)
+
+The maintainer console has a seventh screen, Hardware (`/hardware`). It shows what the hardware evidence summary holds and changes nothing: it has no control, makes no request but `GET /state`, and links only to `hardware/status.yaml` and this guide on GitHub.
+
+**What feeds it.** The public record (`hardware/status.yaml`), the rig host's one read-only observation of the serial listing, and, when the scheduler's configuration has a `hardware_reminders` block, the private register that block names (the same register and the same due rule as the reminders, so the two cannot disagree about what is due today). Nothing is copied from the register but the version 5 summary's closed fields; no path, free text, date to the minute or price reaches the console.
+
+**The ten-minute step.** When the configuration has a `console` block, the scheduler runs `node tools/hil/src/console-evidence.ts` on its first pass and then at most every ten minutes, validates the one line it prints against `schemas/scheduler/hardware-console-evidence.json`, and keeps the accepted document in `hardware/console-evidence.json` of its state directory. The snapshot carries that file whole or not at all. A failed read keeps the earlier document and records the reason; the step never delays or gates a stage and sends no notification.
+
+**What the screen answers.** First, what the rig can establish today: serial work needs a current serial candidate on the rig host and no conflict between the report and the observation; optical and on-panel checks are only ever what the maintainer reported. A serial candidate and a green HIL run do not establish the board's identity, the carrier, the ribbon, the panel, external power or optical output. The result of the last HIL run is not on this screen (the design's planned child `hardware-hil-run-evidence` carries it). Then the prototype's gates, the order's separate job states, each action's owner and due state, the supplier checks, the units and their acceptance, and a bounded history of the kept observations.
+
+**Old evidence.** Evidence is old when the snapshot is more than 30 minutes newer than the summary, when the last read failed, or when the console's own snapshot is stale. Old evidence stays on the page under a notice that says when it was made and, for a failed read, why; every age is then stated as of that instant and the serial answer is "Not established". Three missed steps make the evidence old, since an observation of the rig host is current for 15 minutes.
+
+**What `unavailable` means.** A section the reader could not fill shows its heading, "Unavailable" and one sentence, and none of its gates, checks or counts: `no-producer` means nothing reads that source on this host yet (for example, no `hardware_reminders` block, so no register); `source-missing` means the register file is not there; `source-unreadable` means it could not be read; `source-malformed` means it is not a valid register, so nothing of it is shown. None of these is shown as a pass, and the screen has no overall "ready" indicator.
+
 ## Supplier reconciliation (spec 429)
 
 A selected BOM, a placement preview and a final engineering report are different stages of evidence, and a cancelled job's report says nothing of its replacement. The reconciliation compares, offline and read only, the package of this repository, the files the supplier returned and what the maintainer transcribed, and gives nine checks, each `met` or `open`. It reads no network, writes nothing, sets no gate and approves nothing: only the maintainer changes a gate in `status.yaml`, and a `met` check is not that change.
