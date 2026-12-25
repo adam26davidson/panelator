@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,27 @@ function walk(dir: string, out: string[] = []): string[] {
   }
   return out;
 }
+
+describe("spec 449 AC-5: the runner starts a command not ending .ts directly", () => {
+  it("runs the file in the command directory with exactly one environment variable", () => {
+    const d = tempDir();
+    const cmds = join(d, "bin");
+    mkdirSync(cmds);
+    writeFileSync(join(cmds, "tool"), `#!${process.execPath}\nconsole.log(JSON.stringify({ env: Object.keys(process.env), args: process.argv.slice(2), cwd: process.cwd() }));\n`, { mode: 0o755 });
+    chmodSync(join(cmds, "tool"), 0o755);
+    const store = new DummyKeyStore(join(d, "s"));
+    store.set(generateDummyKey());
+    const runner = new DummyRunner({ store, binding: { command: "tool", env: "TOOL_KEY" }, name: "n", commandDir: cmds });
+    const r = runner.run(["a", "b"], { cwd: d });
+    expect(r.code).toBe(0);
+    const out = JSON.parse(r.stdout);
+    expect(out.env).toEqual(["TOOL_KEY"]);
+    expect(out.args).toEqual(["a", "b"]);
+    expect(out.cwd).toBe(d);
+    store.clear();
+    expect(runner.run([]).code).toBe(1);
+  });
+});
 
 describe("spec 447 AC-7: the dummy implementation", () => {
   it("generates keys of the form", () => {
