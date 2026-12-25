@@ -55,7 +55,7 @@ function buildCommand(run: ClaudeStageRun): Command {
   argv.push("--allowedTools", [...tools, writeResult].join(","));
   if (readOnly) argv.push("--tools", READ_ONLY_TOOL_SET);
   // The prompt goes on stdin: a standing agent's input can pass the 128 KiB a single argument may hold (spawn E2BIG).
-  return { argv, stdin: run.prompt, env: { CI: "true", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Math.min(BG_WAIT_CEILING_MS, run.bounds.timeout_min * 60_000)) } };
+  return { argv, stdin: run.prompt, env: { CI: "true", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Math.min(BG_WAIT_CEILING_MS, run.bounds.timeout_min * 60_000)), BASH_MAX_TIMEOUT_MS: String(run.bounds.timeout_min * 60_000) } };
 }
 
 const isRetry = (e: Rec): boolean => e.type === "system" && e.subtype === "api_retry";

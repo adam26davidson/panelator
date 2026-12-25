@@ -55,3 +55,25 @@ describe("test:affected wiring (spec 263 AC-16)", () => {
     }
   });
 });
+
+const AC3_PARAGRAPH = `A whole run takes 15 to 30 minutes on the pipeline host, longer than an
+agent harness lets a command run by default (Claude Code: 2 minutes, and
+at most the milliseconds in \`BASH_MAX_TIMEOUT_MS\` of the harness's
+environment or settings, which the scheduler sets to a pipeline stage's
+whole time). Give the command an explicit time limit that holds it and
+write its output to a file as well. When the harness moves it to the
+background, let that one run go on, wait for it and start no second one.
+A run that a limit ended has no result: report it as stopped, never as
+passed. The implement and fix prompts give the steps under **The whole
+run and the command limit.**`;
+
+describe("whole run and the command limit (spec 464 AC-3)", () => {
+  it("AGENTS.md carries the paragraph after the test:affected paragraph", () => {
+    const agents = norm(read("AGENTS.md"));
+    const para = norm(AC3_PARAGRAPH);
+    expect(agents).toContain(para);
+    const at = agents.indexOf(para);
+    expect(at).toBeGreaterThanOrEqual(agents.indexOf(norm(PARAGRAPH)) + norm(PARAGRAPH).length);
+    expect(at).toBeLessThan(agents.indexOf("The repository's rules for who decides what"));
+  });
+});

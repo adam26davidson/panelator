@@ -22,6 +22,17 @@ Include its output, and say in your final message which mode it ran and
 that CI's required `test` check runs the whole suite on every pull request
 that is not documentation only and on every push to `main`.
 
+A whole run takes 15 to 30 minutes on the pipeline host, longer than an
+agent harness lets a command run by default (Claude Code: 2 minutes, and
+at most the milliseconds in `BASH_MAX_TIMEOUT_MS` of the harness's
+environment or settings, which the scheduler sets to a pipeline stage's
+whole time). Give the command an explicit time limit that holds it and
+write its output to a file as well. When the harness moves it to the
+background, let that one run go on, wait for it and start no second one.
+A run that a limit ended has no result: report it as stopped, never as
+passed. The implement and fix prompts give the steps under **The whole
+run and the command limit.**
+
 The repository's rules for who decides what are in `docs/charter.md` and `docs/delivery-system-design.md` section 3. This file is not one of the maintainer's decisions: agents may change it through an ordinary reviewed PR (it is on the sensitive-path list only so the security review checks that `pnpm test` is not weakened).
 
 ## Physical rig and carrier

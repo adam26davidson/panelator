@@ -52,6 +52,10 @@ describe("claudeAdapter.buildCommand (AC-18)", () => {
     expect(env.CI).toBe("true");
     expect(env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe("300000");
     expect(claudeAdapter.buildCommand({ ...run, bounds: { ...run.bounds, timeout_min: 2 } }).env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe("120000");
+    expect(env.BASH_MAX_TIMEOUT_MS).toBe(String(run.bounds.timeout_min * 60000));
+    expect(claudeAdapter.buildCommand({ ...run, bounds: { ...run.bounds, timeout_min: 2 } }).env.BASH_MAX_TIMEOUT_MS).toBe("120000");
+    expect(claudeAdapter.buildCommand({ ...run, bounds: { ...run.bounds, timeout_min: 90 } }).env.BASH_MAX_TIMEOUT_MS).toBe("5400000");
+    expect("BASH_DEFAULT_TIMEOUT_MS" in env).toBe(false);
   });
   it("passes the profile tool allowlist and a fallback model when given (AC-26, AC-25)", () => {
     const { argv } = claudeAdapter.buildCommand({ ...run, stage: "implement", profile: { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Bash"] }, fallbackModel: "claude-opus-5-5" } as StageRun & { fallbackModel: string });
