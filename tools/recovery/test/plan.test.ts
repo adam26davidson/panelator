@@ -145,6 +145,45 @@ describe("spec 442 AC-10: redaction", () => {
       expect(ch.out + ch.err).not.toContain(c);
     }
   });
+  it("prints no canary for policy-invalid, roots-mismatch and every reason code, through main and as a child", () => {
+    const { p, c } = files("canaryzz9", tempDir());
+    const k = `${c}kind`;
+    const ids = ["nc", "no", "su", "sd", "sk", "cf", "ei", "ok"].map((n) => `${c}-${n}`);
+    const [nc, no, su, sd, sk, cf, ei, ok] = ids as [string, string, string, string, string, string, string, string];
+    const catalog = fixtureCatalog(
+      [dataset(nc, [[k, "nc"]], { snapshot: "undecided" }), ...[no, su, sd, sk, cf, ei, ok].map((id) => dataset(id, [[k, id.slice(c.length + 1)]]))],
+      [k],
+    );
+    writeFileSync(p("multi.yaml"), catalog);
+    writeFileSync(p("badpol.yaml"), mutatedPolicy((q) => { q.evidence.max_age_s = 1; }));
+    const rep = (observed: string) => report([
+      { kind: k, datasets: [row(su, { state: "remotely-protected" }), row(sd, { state: "denied" }), row(sk, { state: "unknown" }), row(cf), row(ei, { complete: false }), row(ok), row(`${c}-zz`)], unclassified: { entries: 3 } },
+      { kind: k, datasets: [row(cf)] },
+    ], { host_label: c, observed_at: observed });
+    const now = new Date();
+    writeFileSync(p("mix.json"), JSON.stringify(rep(`${now.toISOString().slice(0, 19)}Z`)));
+    writeFileSync(p("stale.json"), JSON.stringify(rep("2020-01-01T00:00:00Z")));
+    writeFileSync(p("future.json"), JSON.stringify(rep("2099-01-01T00:00:00Z")));
+    const two = [`--root`, `${k}=/srv/${c}/one`, "--root", `${k}=/srv/${c}/two`];
+    const a = (inv: string, emit: string, cat = "multi.yaml", pol = "pol.yaml", roots = two) =>
+      ["--inventory", p(inv), "--catalog", p(cat), "--policy", p(pol), ...roots, "--emit", emit];
+    const runs = [
+      a("mix.json", "summary"), a("stale.json", "summary"), a("future.json", "summary"),
+      a("mix.json", "summary", "multi.yaml", "badpol.yaml"), a("mix.json", "summary", "multi.yaml", "pol.yaml", two.slice(0, 2)),
+      a("mix.json", "plan", "multi.yaml", "badpol.yaml"),
+    ];
+    const codes = new Set<string>();
+    for (const argv of runs) {
+      let outs = "";
+      let errs = "";
+      main(argv, { stdout: { write: (x) => { outs += x; } }, stderr: { write: (x) => { errs += x; } }, now: () => now, home: "/home/x", env: {}, readFile: (f) => readFileSync(f, "utf8") });
+      expect(outs + errs).not.toContain(c);
+      const ch = child(argv);
+      expect(ch.out + ch.err).not.toContain(c);
+      if (outs.startsWith("{") && argv[argv.length - 1] === "summary") for (const r of JSON.parse(outs).reasons) codes.add(r.code);
+    }
+    expect([...codes].sort()).toEqual(["conflicting-roots", "evidence-from-future", "evidence-incomplete", "no-evidence", "nonconforming", "stale-evidence", "state-denied", "state-unknown", "state-unsupported", "unclassified-entries", "unknown-dataset"]);
+  });
   it("prints exactly the fixed lines for a bad growth in a canary-named dataset", () => {
     const { p, c } = files("canaryzz9", tempDir());
     const a = ["--inventory", p("inv.json"), "--catalog", p("badcat.yaml"), "--policy", p("pol.yaml"), "--root", `${c}kind=/srv/${c}`];

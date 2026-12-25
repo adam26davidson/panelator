@@ -28,6 +28,7 @@ describe("spec 442 AC-6: evidence", () => {
 
 describe("spec 442 AC-5: the report parser", () => {
   it("accepts a report and reads no other key", () => { expect(parseReport(report([{}]), 1)).not.toBeNull(); });
+  it("refuses an observed_at outside years 0000 to 9999", () => { for (const t of ["+010000-01-01T00:00:00Z", "-000001-01-01T00:00:00Z"]) expect(parseReport(report([{}], { observed_at: t }), 1)).toBeNull(); });
   const bad: Array<[string, unknown]> = [
     ["not an object", []], ["format", report([{}], { format: "x" })], ["version", report([{}], { version: 2 })], ["catalog_version", report([{}], { catalog_version: 2 })],
     ["time", report([{}], { observed_at: "never" })], ["label", report([{}], { host_label: 1 })], ["roots", report([{}], { roots: {} })], ["not_scanned", report([{}], { not_scanned: null })],

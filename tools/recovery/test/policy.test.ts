@@ -16,8 +16,8 @@ describe("spec 442 AC-1: the policy", () => {
     expect(p.version).toBe(1);
     expect(p.evidence).toEqual({ max_age_s: 86400, max_future_s: 300 });
     expect(p.capture_privacy).toEqual(["public", "internal", "private"]);
-    expect(p.frequencies.hourly).toMatchObject({ interval_s: 3600 });
-    expect(p.frequencies.daily).toMatchObject({ interval_s: 86400 });
+    expect(p.frequencies.hourly).toEqual({ interval_s: 3600, growth: ["append", "bounded", "static", "churn"] });
+    expect(p.frequencies.daily).toEqual({ interval_s: 86400, growth: ["append", "bounded", "static", "churn"] });
     expect(p.frequencies["on-creation"]).toEqual({ interval_s: null, growth: ["append", "static"] });
     expect(p.priorities.critical).toEqual({ rpo_s: 3600, rto_s: 14400, frequencies: ["hourly"] });
     expect(p.priorities.standard).toEqual({ rpo_s: 86400, rto_s: null, frequencies: ["daily", "on-creation"] });

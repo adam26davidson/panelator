@@ -16,7 +16,7 @@ export function parseReport(raw: unknown, catalogVersion: number): Report | null
   if (!isObj(raw) || raw.format !== "panelator-recovery-inventory" || raw.version !== 1 || raw.catalog_version !== catalogVersion) return null;
   if (typeof raw.observed_at !== "string" || typeof raw.host_label !== "string" || !Array.isArray(raw.roots) || !Array.isArray(raw.not_scanned)) return null;
   const observedMs = Date.parse(raw.observed_at);
-  if (!Number.isFinite(observedMs)) return null;
+  if (!Number.isFinite(observedMs) || !/^\d{4}-/.test(new Date(observedMs).toISOString())) return null;
   const roots: ReportRoot[] = [];
   for (let i = 0; i < raw.roots.length; i++) {
     const r: unknown = raw.roots[i];

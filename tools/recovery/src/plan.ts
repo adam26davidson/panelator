@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { catalogPath, loadCatalog, type Catalog } from "./catalog.ts";
 import { buildPlan, parseReport, summarize } from "./plan-build.ts";
 import { loadPolicy, policyPath, type Policy } from "./policy.ts";
-import { rootsRefused } from "./roots.ts";
+import { checkRoots } from "./roots.ts";
 
 export interface Io {
   stdout: { write(s: string): unknown };
@@ -88,7 +88,7 @@ export function main(argv: string[], io: Io): number {
       throw new Refusal("policy-invalid");
     }
     for (const r of args.roots) if (!Object.hasOwn(catalog.root_kinds, r.kind)) throw new Refusal("usage");
-    if (rootsRefused(args.roots.map((r) => r.path), [io.home, io.env.HOME])) throw new Refusal("root-refused");
+    if (checkRoots(args.roots.map((r) => r.path), [io.home, io.env.HOME])) throw new Refusal("root-refused");
     let report;
     try { report = parseReport(JSON.parse(io.readFile(args.inventory)), catalog.version); } catch { report = null; }
     if (report === null) throw new Refusal("inventory-invalid");
