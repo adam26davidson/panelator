@@ -1,3 +1,4 @@
+import { fakeRigReader } from "./rig.ts";
 import { unavailableOpenAIReader } from '../../src/quota/openai-reader.ts';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -123,7 +124,7 @@ export async function setup(
     cfg, paths, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r"),
     notifier: { notify: async (n) => { notifications.push(n); } },
     stages: loadStageDefinitions(join(agentsDir, "stages")), agentsDir, repoDir: pair.repo, binDir: join(pair.root, "bin"),
-    adapterFor: () => adapter, systemdScope: false, now: () => new Date(), log: () => {}, fetchOrigin: async () => { git(pair.repo, "fetch", "-q", "origin"); },
+    rigEvidence: fakeRigReader(), adapterFor: () => adapter, systemdScope: false, now: () => new Date(), log: () => {}, fetchOrigin: async () => { git(pair.repo, "fetch", "-q", "origin"); },
     unitActive: async () => false, stopUnit: async () => {},
     freeSpace: async () => ({ bytes: 20 * 2 ** 30, inodes: 1e6 }),
   };

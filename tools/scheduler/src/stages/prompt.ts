@@ -1,4 +1,5 @@
 import type { NonWaitingPlanResult, SpecMode } from "../types.ts";
+import { RIG_NOT_SUPPLIED, RIG_RESUME_LEAD } from "./rig-evidence.ts";
 
 export interface StageInput {
   issue: { number: number; title: string; body: string };
@@ -56,6 +57,8 @@ export interface StageInput {
   claim_stage?: string;
   /** Spec 175 AC-3: the accounts this run may `@`-mention. */
   mention_accounts: string;
+  /** Spec 426 AC-10: the dated rig paragraph of a run that concerns the rig; unset otherwise. */
+  rig_evidence?: string;
   result_path: string;
   profile_instructions: string;
 }
@@ -82,7 +85,10 @@ interface ContinuationInput {
  review_tree?: string;
  spec_number?: string;
  adr_number?: string;
+ rig_evidence?: string;
 }
+/** Spec 426 AC-11: after the reply, the tree note and the review notes, and before the instruction to continue. */
+const rigNote = (input: ContinuationInput): string[] => (input.rig_evidence ? [`${RIG_RESUME_LEAD} ${input.rig_evidence}`] : []);
 const reservationNote = (input: ContinuationInput): string[] => {
  const spec = input.stage === 'spec' ? input.spec_number : undefined;
  const adr = ['spec', 'implement', 'fix'].includes(input.stage) ? input.adr_number : undefined;
@@ -96,11 +102,11 @@ const reservationNote = (input: ContinuationInput): string[] => {
 };
 export function renderReplyPrompt(input:ContinuationInput & {answer:string;conversation?:boolean}):string {
  // Spec 205 AC-4: the tree note is its own paragraph after the answer; without it the prompt is unchanged.
- return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),...reviewNotes(input),`Continue ${input.stage} in ${input.mode} mode.`,...(input.conversation?[]:reservationNote(input)),...(input.conversation?[]:noDraft(input.stage)),input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+ return [input.answer,...(input.resume_tree?[input.resume_tree]:[]),...reviewNotes(input),...rigNote(input),`Continue ${input.stage} in ${input.mode} mode.`,...(input.conversation?[]:reservationNote(input)),...(input.conversation?[]:noDraft(input.stage)),input.conversation?'This is a conversation turn: read only; change nothing in the worktree. Answer using what you learned before asking. Return a follow-up escalation only when the reply asks a question or requests detail (follow_up: true, reply_quote copied exactly, at least 15 characters); otherwise return {"conversation":"settled","decision":"the decision in the maintainer’s terms, with its reasons","findings":[]}.':'Continue your work with the answer, following the stage result schema.',`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
 /** Spec 260 AC-6: the prompt of a session a usage limit stopped, resumed after the reset; it carries no answer and no conversation instruction. */
 export function renderCutResumePrompt(input:ContinuationInput):string {
- return ['The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.',...(input.resume_tree?[input.resume_tree]:[]),...reviewNotes(input),`Continue ${input.stage} in ${input.mode} mode.`,...reservationNote(input),...noDraft(input.stage),`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
+ return ['The earlier run of this stage was stopped by a usage limit that has now reset. This session continues from where it stopped.',...(input.resume_tree?[input.resume_tree]:[]),...reviewNotes(input),...rigNote(input),`Continue ${input.stage} in ${input.mode} mode.`,...reservationNote(input),...noDraft(input.stage),`Write the result to ${input.result_path}. If you have no write tool return the JSON as your final response.`].join('\n\n');
 }
 const NONE = "(none)";
 
@@ -151,6 +157,7 @@ export function renderPrompt(template: string, input: StageInput): string {
     no_change_claim: input.no_change_claim ?? NONE,
     merged_prs: input.merged_prs ?? NONE,
     claim_stage: input.claim_stage ?? NONE,
+    rig_evidence: input.rig_evidence ?? RIG_NOT_SUPPLIED,
     result_path: input.result_path,
     profile_instructions: input.profile_instructions,
   };

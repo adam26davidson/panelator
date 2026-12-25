@@ -7,6 +7,7 @@ import { implementationProfiles, resolveProfile } from "../src/profiles/resolve.
 import { renderCutResumePrompt,renderReplyPrompt,renderPrompt } from "../src/stages/prompt.ts";
 import { validate } from "../src/schema/validate.ts";
 import { checkRequest } from "../src/chain/question.ts";
+import { RIG_NOT_SUPPLIED, RIG_RESUME_LEAD, RIG_UNAVAILABLE } from "../src/stages/rig-evidence.ts";
 
 const minimal = `---
 name: review
@@ -1151,6 +1152,43 @@ describe("current reservations in short continuations (spec 400 AC-1, AC-2)", ()
       expect(text).toContain('"conversation":"settled"');
       expect(text).toContain("read only; change nothing");
       expect(text).toContain("/new/result.json");
+    }
+  });
+});
+
+describe("spec 426 rig evidence in prompts", () => {
+  const stages = ["spec", "plan", "design", "implement", "review", "fix", "question-check", "no-change-check"];
+  const input = { mention_accounts: "`@m`", issue: { number: 1, title: "t", body: "b" }, spec: "S", result_path: "/r", profile_instructions: "p" };
+  it.each(stages)("%s template holds the placeholder once, as a paragraph of its own", (stage) => {
+    const raw = readFileSync(join(agentsDir, "stages", `${stage}.md`), "utf8");
+    expect(raw.split("{{rig_evidence}}")).toHaveLength(2);
+    expect(raw).toMatch(/(^|\n)\n\{\{rig_evidence\}\}\n\n/);
+    const body = raw.replace(/^---\n[\s\S]*?\n---\n/, "");
+    const withoutField = renderPrompt(body, input as never);
+    expect(withoutField).toContain(RIG_NOT_SUPPLIED);
+    expect(withoutField).not.toContain("{{rig_evidence}}");
+    expect(renderPrompt(body, { ...input, rig_evidence: "Rig evidence (X" } as never)).toContain("\n\nRig evidence (X\n\n");
+  });
+  it("defaults to RIG_NOT_SUPPLIED, never (none)", () => {
+    expect(renderPrompt("{{rig_evidence}}", input as never)).toBe(RIG_NOT_SUPPLIED);
+    expect(RIG_NOT_SUPPLIED).toMatch(/nothing in this run's input concerns the rig/);
+    expect(RIG_NOT_SUPPLIED).toMatch(/hardware\/status\.yaml/);
+    expect(RIG_UNAVAILABLE).toMatch(/not evidence of any wiring or of a disconnected board/);
+    expect(RIG_UNAVAILABLE).toMatch(/No optical or on-panel check is requested/);
+  });
+  it("continuation prompts carry the lead and text after the notes and before the instruction, and are unchanged without it", () => {
+    const base = { stage: "review", mode: "work", result_path: "/r.json", resume_tree: "TREE", review_tree: "RT", pr_diff_path: "/d" };
+    for (const [render, extra] of [[renderReplyPrompt, { answer: "the reply", conversation: true }], [renderReplyPrompt, { answer: "the reply" }], [renderCutResumePrompt, {}]] as const) {
+      const args = { ...base, ...extra } as never;
+      const without = (render as (i: never) => string)(args);
+      const text = (render as (i: never) => string)({ ...(args as object), rig_evidence: "Rig evidence (X" } as never);
+      const lead = `${RIG_RESUME_LEAD} Rig evidence (X`;
+      expect(text).toContain(`\n\n${lead}\n\nContinue review in work mode.`);
+      expect(text.indexOf("TREE")).toBeLessThan(text.indexOf(lead));
+      expect(text.indexOf(lead)).toBeLessThan(text.indexOf("Continue review"));
+      if ("answer" in extra) expect(text.indexOf("the reply")).toBeLessThan(text.indexOf(lead));
+      expect(text.replace(`${lead}\n\n`, "")).toBe(without);
+      expect((render as (i: never) => string)({ ...(args as object), rig_evidence: undefined } as never)).toBe(without);
     }
   });
 });

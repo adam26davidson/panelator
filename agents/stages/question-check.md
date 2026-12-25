@@ -130,6 +130,8 @@ earlier reasoning; judge a genuinely new question as any other.
 Spec:
 {{spec}}
 
+{{rig_evidence}}
+
 History of earlier attempts: {{history}}
 
 The product and technical answers the maintainer has already given on this issue, and on the predecessors it replaced by
