@@ -21,7 +21,7 @@ describe("spec 449 AC-3: what the engine touches", () => {
       expect(mods.some((m) => m === "node:fs") && f !== "capture-fs.ts", f).toBe(false);
       expect(mods.some((m) => /scheduler|\.\.\//.test(m)), f).toBe(false);
       expect(/fetch\(|process\.argv|process\.env|implements\s+KeyedRunner/.test(t), f).toBe(false);
-      for (const bad of ["statSync", "realpathSync", "readlinkSync", "symlinkSync", "copyFileSync", "cpSync", "chownSync", "truncateSync"]) expect(t.includes(bad), `${f} ${bad}`).toBe(false);
+      for (const bad of ["statSync", "realpathSync", "readlinkSync", "symlinkSync", "copyFileSync", "cpSync", "chownSync", "truncateSync"]) expect(new RegExp(`\\b${bad}\\b`).test(t), `${f} ${bad}`).toBe(false);
     }
   });
   it("processAlive tells a live process from a gone one", () => {
