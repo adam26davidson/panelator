@@ -56,6 +56,8 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 # Internal RAM: the panel's DMA buffers and the render task's stack need most of it, so networking takes as little as
 # it can. The WiFi code stays in flash (its IRAM placement is for throughput this traffic does not need), and the
 # buffers of WiFi, lwIP and mbedTLS may be in PSRAM. The relay's own frame buffers stay internal (spec 182 AC-7).
+# The status line's `free_internal` and `min_internal` report what is left, and the rig test `internal-ram` holds it above a
+# floor (spec 444).
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6

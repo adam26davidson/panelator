@@ -315,6 +315,28 @@ The tasks line, printed once after WiFi first comes up, names every task pinned 
 
 The relay task (`main/tasks.h`), ESP-IDF's WiFi, `tcpip`, event loop and timer tasks are on core 0.
 
+## Internal RAM with WiFi up (spec 444)
+
+The panel's DMA buffers, the render task's stack (32768 bytes) and the WiFi driver take most of the ESP32-S3's internal RAM; what is left once WiFi is up is a few kilobytes. A task stack of 6144 bytes in internal RAM once stopped the portal's access point (`wifi start: ESP_ERR_NO_MEM`).
+
+**Reading the margin.** Every status line carries `free_internal` and `min_internal` (above). The rig test `internal-ram` is the suite's last test: it reads the lowest `min_internal` of every boot of the run that had WiFi up, as a station (`net=wifi` or `net=up`) and as the portal's access point (`setup=portal`; a boot that showed the portal and then joined counts as a portal boot), and fails with `internal RAM under the floor: ...` when a mode's figure is under its floor. The floors are `expected.memory.station_min_internal` and `expected.memory.portal_min_internal` in `tools/hil/board.json`, 8192 bytes each: one more ordinary task stack must still leave WiFi starting. A floor is never lowered to make a run pass. The message of `internal-ram` in each `hil` result (`<mode> min_internal=<n> free_internal=<m> floor=<f> boots=<k>`) is where the current margin is read.
+
+**Which stack may be in PSRAM** (`psram_stack` in `main/tasks.h`): a task whose stack never needs the cache off, that is (a) it never calls a flash API, reading or writing (NVS, the LittleFS volume, a partition), since the cache is off during a flash operation; (b) it is not on the render core; (c) it is not a pthread (`posix`); and (d) it never deletes itself. The control block stays in internal RAM.
+
+**How such a task ends.** A plain `vTaskDelete` leaves the PSRAM stack and the control block allocated for the rest of the boot, and `vTaskDeleteWithCaps` called by the task on itself starts a helper task with an internal stack (and aborts when it cannot). So a task of the table with a PSRAM stack that ends signals that it is done and parks, and another task deletes it with `task_delete(spec, handle)`, which chooses the call from the table's entry. The DNS task works so: the task that ran the portal deletes it after taking its exit semaphore.
+
+| Task | Stack bytes | Stack lives | Why |
+|---|---|---|---|
+| `status` | 5120 | PSRAM | formats and prints counters, no flash API, networking core, runs for the whole boot |
+| `render` | 32768 | internal RAM | render core, and a pthread |
+| `present` | 3072 | internal RAM | render core |
+| `relay` | 12288 | internal RAM | stores what the backend sends in NVS (the timezone rule), and TLS handshakes run on it |
+| `dns` | 4096 | PSRAM | only a socket, no flash API, deleted by the portal's task |
+| `button` | 4096 | internal RAM | the factory reset's wipe runs on it |
+| `dump` (test image) | 6144 | PSRAM | prints only, runs for the whole boot (spec 246) |
+
+**A later change that needs internal RAM** reads the margin first (the last `internal-ram` message), and takes PSRAM by capability where the rule above allows.
+
 ## Sensitive paths
 
 Code on a sensitive path (`agents/sensitive-paths.txt`) gets the security review after the firmware review, and a spec that changes it names the path in its interfaces and files section. New firmware code that uses WiFi, sockets, TLS, HTTP or the crypto library sits under a directory named `net`, `relay` or `provisioning`, which the list matches. The flat files `main/net.*` and `main/relay.*`, and the portable `pc_net*` and `pc_cbor*` of `components/panelator_core/`, are matched by name. The HIL harness, `tools/hil/`, is sensitive as a whole, since it handles the rig's WiFi passphrase and the stub's TLS key. A test (`tools/scheduler/test/profiles.test.ts`) fails when a source under `firmware/` that includes a network or TLS header is on no listed path.
@@ -382,6 +404,8 @@ then every 5 seconds:
 ```
 panelator status sha=<commit> uptime_s=<n> resets=<n> free_heap=<bytes> free_psram=<bytes> frames=<n> late=<n> fps=<n.nn> frame_us_max=<n>
 ```
+
+The line's last two fields (spec 444 AC-1) are ` free_internal=<bytes> min_internal=<bytes>`, after `relay_read_us_max`. `free_internal` is `heap_caps_get_free_size(MALLOC_CAP_INTERNAL)` less that of `MALLOC_CAP_RTCRAM`, 0 where the second is larger: the RTC heap is internal but not DMA-capable, and this is the quantity the portal's diagnostic line calls `internal`. `min_internal` is the same difference of `heap_caps_get_minimum_free_size`, the low-water mark since boot (the sum of each heap's own mark, so never above the lowest total free at one moment); it never rises within a boot. The status line's bound is `PC_STATUS_LINE_MAX` in `panelator_core.h` (960); `PC_LINE_MAX` (912) bounds every other line. A later field of the status line raises `PC_STATUS_LINE_MAX` and no other buffer.
 
 `reset` is `poweron`, `ext`, `sw`, `panic`, `int_wdt`, `task_wdt`, `wdt`, `deepsleep`, `brownout`, `sdio`, `usb`, `jtag` or `unknown`. `resets` counts the unexpected resets (`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`, `unknown`) since this image was flashed, kept in NVS (`diag`/`sha`, `diag`/`resets`); it is `-1` when NVS fails. `frames` counts presented frames since boot; `late` counts skipped deadlines since boot. `fps` is the frames presented in the status window divided by its monotonic duration, to two decimals using integer arithmetic. `frame_us_max` is the longest draw-through-present duration in microseconds in that window (not including the wait between frames; a present ends when `panel_present` returns, so a frame does not pay for its own flip). The first window starts at boot. If the panel did not start, these fields are `0`, `0`, `0.00`, `0`. The console is UART0 with USB Serial/JTAG as secondary output; the firmware reads no console input. Later work may add fields at the end of the status line, never reorder or remove one.
 
