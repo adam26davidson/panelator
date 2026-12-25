@@ -11,6 +11,7 @@ import {
 import { useMemo } from "react";
 import { Actions } from "../pages/actions/Actions.tsx";
 import { Agents } from "../pages/agents/Agents.tsx";
+import { Hardware } from "../pages/hardware/Hardware.tsx";
 import { History } from "../pages/history/History.tsx";
 import { Home } from "../pages/home/Home.tsx";
 import { Parameters } from "../pages/parameters/Parameters.tsx";
@@ -42,6 +43,7 @@ const routeTree = root.addChildren([
   })),
   path("/actions", Actions),
   path("/agents", Agents),
+  path("/hardware", Hardware),
   path("/sign-in-refused", SignInRefusedRoute),
   path("/parameters", Parameters, (s) => (typeof s.focus === "string" ? { focus: s.focus } : {})),
 ]);

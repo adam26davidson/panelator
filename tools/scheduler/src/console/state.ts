@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readCost } from "../aws/book.ts";
+import { readEvidenceFile } from "../hardware/console-evidence.ts";
 import type { ActionLog } from "../actions/log.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import type { Config } from "../config.ts";
@@ -266,6 +267,7 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
     waits_on: r.condition.kind === "main_green" ? r.condition.check : r.condition.kind === "paths" ? r.condition.paths.join(", ") : "test board",
     blocks: r.state.blocked?.blocks ?? 0, ...(r.ended ? { ended_at: r.ended.at } : {}),
   }]));
+  const hardware = await readEvidenceFile(ctx.paths.hardwareConsoleEvidence);
   return {
     generated_at: now.toISOString(), repo: ctx.cfg.repo, tick_s: ctx.cfg.poll_interval_s,
     questions: await questions(ctx),
@@ -292,6 +294,8 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
       };
     }),
     changes: changes.map((c) => ({ id: c.id, kind: c.kind, args: c.args, at: c.at, status: c.status, ...(c.action_id ? { action_id: c.action_id } : {}), ...(c.reason ? { reason: c.reason } : {}) })),
+    // Spec 446 AC-6: the hardware evidence, whole or not at all; `fitSnapshot` never cuts it.
+    ...(hardware ? { hardware } : {}),
   };
 }
 
