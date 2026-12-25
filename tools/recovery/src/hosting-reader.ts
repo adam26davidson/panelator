@@ -30,6 +30,7 @@ export const FIELDS: Readonly<Record<Kind, readonly string[]>> = Object.freeze({
   "discussion-comments": ["id", "discussion_number", "databaseId", "author.login", "body", "isAnswer", "createdAt", "updatedAt", "replies.totalCount", "replies.nodes"],
 });
 
+export const REPLY_FIELDS: readonly string[] = Object.freeze(["id", "databaseId", "author.login", "body", "createdAt", "updatedAt"]);
 export type State = "complete" | "partial" | "denied" | "not-present" | "unavailable" | "rate-limited" | "not-attempted";
 export interface KindResult { kind: Kind; state: State; codes: string[]; objects: Array<Record<string, unknown>>; duplicates: number; pages: number }
 export interface ReadResult { kinds: KindResult[]; requests: number; waited_s: number }
@@ -40,6 +41,9 @@ const dig = (o: unknown, path: string): unknown => { let c: unknown = o; for (co
 export function project(kind: Kind, raw: Obj): Obj {
   const out: Obj = {};
   for (const f of FIELDS[kind]) out[f] = dig(raw, f);
+  if (kind === "discussion-comments" && Array.isArray(out["replies.nodes"])) {
+    out["replies.nodes"] = (out["replies.nodes"] as unknown[]).map((n) => { const o: Obj = {}; for (const f of REPLY_FIELDS) o[f] = dig(n, f); return o; });
+  }
   return out;
 }
 const tail = (u: unknown): number | null => { const m = typeof u === "string" ? /\/(\d+)$/.exec(u) : null; return m ? Number(m[1]) : null; };
@@ -82,8 +86,7 @@ export async function readHosting(deps: HostingDeps, req: { owner: string; name:
 
   const results: KindResult[] = [];
   const blank = (kind: Kind, state: State, codes: string[] = []): KindResult => ({ kind, state, codes, objects: [], duplicates: 0, pages: 0 });
-  const byKey = (kind: Kind) => {
-    const map = new Map<string, Obj>();
+  const byKey = (kind: Kind, map: Map<string, Obj> = new Map<string, Obj>()) => {
     return { map, add(raw: Obj, extra: Obj, r: KindResult): void { const k = String(raw[KEYS[kind]]); if (map.has(k)) r.duplicates++; map.set(k, project(kind, { ...raw, ...extra })); } };
   };
   const finish = (r: KindResult, objs: Map<string, Obj>): KindResult => {
@@ -96,16 +99,17 @@ export async function readHosting(deps: HostingDeps, req: { owner: string; name:
   /** One paginated list. `fetchPage` gives the response for page n or cursor c and the next marker. */
   async function list(kind: Kind, pageReq: (n: number, cursor: string | null) => Promise<HostingResponse>, parse: (body: unknown) => { items: unknown[]; next: string | null | false } | null, extra: (raw: Obj) => Obj = () => ({}), into?: { r: KindResult; map: Map<string, Obj> }): Promise<{ r: KindResult; map: Map<string, Obj>; complete: boolean }> {
     const r = into?.r ?? blank(kind, "complete");
-    const acc = byKey(kind); if (into) for (const [k, v] of into.map) acc.map.set(k, v);
+    const acc = byKey(kind, into?.map);
     let complete = true; let pages = 0; let cursor: string | null = null;
     for (let n = 1; ; n++) {
       if (pages >= limits.max_pages) { r.codes.push("page-limit"); complete = false; break; }
       const res = await call(() => pageReq(n, cursor));
       if ("fail" in res) {
         complete = false;
-        if (res.fail === "request-limit") r.codes.push("request-limit"); else r.codes.push("page-failed");
-        if (res.fail === "denied" || res.fail === "not-found") r.codes.push(`http-${res.fail}`);
-        if (res.fail === "rate-limited") r.codes.push("rate-limited");
+        if (res.fail === "request-limit") r.codes.push("request-limit");
+        else if (res.fail === "rate-limited") r.codes.push("rate-limited");
+        else if (res.fail === "denied" || res.fail === "not-found") r.codes.push(`http-${res.fail}`);
+        else r.codes.push("page-failed");
         if (pages === 0 && !into && acc.map.size === 0) r.state = res.fail === "denied" || res.fail === "not-found" ? "denied" : res.fail === "rate-limited" ? "rate-limited" : res.fail === "request-limit" ? "not-attempted" : "unavailable";
         break;
       }

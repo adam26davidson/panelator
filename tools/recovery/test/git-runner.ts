@@ -11,12 +11,12 @@ export const hostGit: GitRunner = (r) => {
     return { started: p.error === undefined, status: p.status, stdout: typeof p.stdout === "string" ? p.stdout : "", stderr: p.stderr ?? "" };
   } finally { if (fd !== null) closeSync(fd); }
 };
-export function recordingGit(inner: GitRunner = hostGit) {
+export function recordingGit(inner: GitRunner = hostGit, side?: "source" | "restore") {
   const calls: GitRequest[] = [];
   const runner: GitRunner = (r) => {
     expect(r.args.slice(0, GIT_PREFIX.length)).toEqual(GIT_PREFIX);
     expect(r.env).toEqual({ ...GIT_ENV, PATH: process.env.PATH! });
-    expect([...SOURCE_COMMANDS, ...RESTORE_COMMANDS]).toContain(r.args[GIT_PREFIX.length]);
+    expect(side === "source" ? SOURCE_COMMANDS : side === "restore" ? RESTORE_COMMANDS : [...SOURCE_COMMANDS, ...RESTORE_COMMANDS]).toContain(r.args[GIT_PREFIX.length]);
     expect(r.args.some((a) => a.includes("://"))).toBe(false);
     calls.push(r); return inner(r);
   };
