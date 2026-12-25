@@ -229,7 +229,7 @@ directory. *A check* is one of the package's scripts named in AC-12.
 
 **The wiring**
 
-- AC-14. Amended by [115-simulator-engine](../115-simulator-engine/spec.md) AC-17: the checks `simulator typecheck` and `simulator test` run after `knip`, and the dependency test accepts `workspace:*` for a package of this repository. **`pnpm test` runs every check.** `web/checks.test.ts` is a Vitest
+- AC-14. Amended by [467-web-check-limit-stops-its-processes](../467-web-check-limit-stops-its-processes/spec.md) AC-2: a script that reaches its limit has every process it started stopped before its test ends. Amended by [467-web-check-limit-stops-its-processes](../467-web-check-limit-stops-its-processes/spec.md) AC-4: a failing check shows how its script ended and the end of each of its two streams under its own heading, not the end of both joined. Amended by [115-simulator-engine](../115-simulator-engine/spec.md) AC-17: the checks `simulator typecheck` and `simulator test` run after `knip`, and the dependency test accepts `workspace:*` for a package of this repository. **`pnpm test` runs every check.** `web/checks.test.ts` is a Vitest
   file that the root configuration runs. It has one test per check, named
   for it and run in this order: `typecheck`, `lint`, `fsd`, `knip`, `test`,
   `build`, `build-storybook`, `e2e`. Each runs
