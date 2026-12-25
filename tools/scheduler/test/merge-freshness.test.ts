@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { git, repoPair } from "./helpers/repo-pair.ts";
 import { ensureWorktree, mergeMain } from "../src/runner/worktree.ts";
-import { docsOnlyCanSkip, patchUnchanged } from "../src/chain/merge-freshness.ts";
+import { docsOnlyCanSkip, firstAhead, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged, type OrderClaim } from "../src/chain/merge-freshness.ts";
 
 const bot = { name: "bot", email: "bot@example.test" };
 function commit(repo: string, path: string, text: string) {
@@ -94,5 +94,46 @@ describe("spec 403 merge freshness", () => {
     const main = commit(repo, "backend/x", "product\n");
     expect(await docsOnlyCanSkip(w.path, base, head, main)).toBe(false);
     expect(await patchUnchanged(w.path, base, base, main, main, false)).toBe(false);
+  });
+});
+
+describe("spec 439 order", () => {
+  const H = "a".repeat(40);
+  const T0 = "2026-12-24T10:00:00.000Z";
+  const now = (min: number) => new Date(new Date(T0).getTime() + min * 60_000);
+  const claim = (issue: number, over: Partial<OrderClaim["state"]> = {}, extra: Partial<OrderClaim> = {}): OrderClaim =>
+    ({ issue, state: { stage: "verify", pr: { number: issue, head_sha: H }, ...over }, ...extra });
+  const hold = (issue: number, since = T0) => claim(issue, { mergeHold: { pr: issue, head: H, since } });
+  it("the bound is the one constant, 120 minutes of running time", () => {
+    expect(MERGE_HOLD_MAX_MIN).toBe(120);
+    expect(ownHoldInForce(hold(1), now(119))).toBe(true);
+    expect(ownHoldInForce(hold(1), now(120))).toBe(false);
+    expect(ownHoldInForce(hold(1), now(150), () => 40 * 60_000)).toBe(true);
+  });
+  it("a hold needs its pull request, head and a stage on the path", () => {
+    expect(ownHoldInForce(claim(1, { mergeHold: { pr: 2, head: H, since: T0 } }), now(1))).toBe(false);
+    expect(ownHoldInForce(claim(1, { mergeHold: { pr: 1, head: "b".repeat(40), since: T0 } }), now(1))).toBe(false);
+    expect(ownHoldInForce(claim(1, { stage: "fix", mergeHold: { pr: 1, head: H, since: T0 } }), now(1))).toBe(false);
+    expect(ownHoldInForce(claim(1, { stage: "waiting", resumeStage: "review", mergeHold: { pr: 1, head: H, since: T0 } }), now(1))).toBe(true);
+    expect(ownHoldInForce(claim(1, { stage: "waiting", resumeStage: "fix", mergeHold: { pr: 1, head: H, since: T0 } }), now(1))).toBe(false);
+  });
+  it("(d): the earliest since holds, then the lowest issue; an expired hold holds nothing", () => {
+    expect(mergeHolder([hold(5, now(5).toISOString()), hold(9, T0)], now(10))?.issue).toBe(9);
+    expect(mergeHolder([hold(9), hold(5)], now(10))?.issue).toBe(5);
+    expect(mergeHolder([hold(9)], now(130))).toBeNull();
+    expect(mergeHolder([claim(1)], now(1))).toBeNull();
+  });
+  it("first ahead: earlier mergeQueued, ties by issue, merge stage only, outage excepted", () => {
+    const q = (issue: number, at: string, over: Partial<OrderClaim["state"]> = {}, extra: Partial<OrderClaim> = {}) =>
+      claim(issue, { stage: "merge", mergeQueued: { pr: issue, at }, ...over }, extra);
+    const x = q(7, now(10).toISOString());
+    expect(firstAhead([q(3, now(20).toISOString()), x], x, now(30))).toBeNull();
+    expect(firstAhead([q(3, now(5).toISOString()), q(4, now(1).toISOString()), x], x, now(30))?.issue).toBe(4);
+    expect(firstAhead([q(3, now(10).toISOString()), x], x, now(30))?.issue).toBe(3);
+    expect(firstAhead([q(9, now(10).toISOString()), x], x, now(30))).toBeNull();
+    expect(firstAhead([q(3, now(1).toISOString(), { stage: "verify" }), x], x, now(30))).toBeNull();
+    expect(firstAhead([claim(3, { stage: "merge" }), x], x, now(30))).toBeNull();
+    expect(firstAhead([q(3, now(1).toISOString(), {}, { outage: { retry_at: now(60).toISOString() } }), x], x, now(30))).toBeNull();
+    expect(firstAhead([q(3, now(1).toISOString(), {}, { outage: { retry_at: now(20).toISOString() } }), x], x, now(30))?.issue).toBe(3);
   });
 });
