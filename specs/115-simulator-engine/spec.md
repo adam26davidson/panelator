@@ -612,6 +612,8 @@ and what each takes may not.
 
 ## 7. UI design
 
+> Amended by [443-simulator-loading-design-holds-its-columns](../443-simulator-loading-design-holds-its-columns/spec.md) AC-1: the Placements table of the `loading` state is drawn in that spec's own design (`simulator-loading-columns`), where each rate cell holds the width of `00 Hz` and `Rate` and `Layer` stand where `running` has them; the three `simulator--loading` renders here show those columns a few CSS pixels away, and this design is not edited.
+
 Screens: simulator, home
 
 The design uses spec 112's frame and token set, and adds tokens only where
