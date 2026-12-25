@@ -281,6 +281,25 @@ review gets the same context, with the record of its own earlier review, and
 is scoped the same way. When the patch did change, the review is as on any
 new head (maintainer answer, question #8003529078).
 
+**A review after a stacked update.** While one pull request holds the next
+merge, the scheduler may merge that pull request's head, which is `main`
+plus pull requests that are approved and not yet merged, into the branch of
+an approved pull request that waits, so that its checks and reviews run
+while the holder's run. The paragraph above holds for such an update:
+approvals stay bound to the reviewed head, verify and every required review
+run again on the new head, and each review is told how the head moved
+(through the scheduler's own merge of that head, not of `main` alone),
+whether the pull request's own patch is unchanged and what that head brought
+in, and is scoped in the same way when the patch is unchanged. For a stacked
+head the scope gate, the decision that a diff is sensitive and the reviews
+read the pull request's own patch against the head it was stacked on. It
+merges only when `main` holds exactly that head's tree and the merge gives
+the tree that was checked and reviewed, and before the merge request the
+scheduler reads the changed files again as the difference between `main`
+and the head and refuses the merge when they are not the files the scope
+gate and the reviews judged (maintainer answer, question #8076934194). The
+design is `docs/designs/stacked-merge-updates.md`.
+
 ## 7. Measurement
 
 - **Raw events, derived metrics.** Every run, stage, merge, CI result, review,
@@ -874,3 +893,4 @@ are stale and are corrected as part of B.
 - `specs/466-spec-282-text-follow-ups/spec.md` (issue #1319; two texts spec 282 left behind: the credential-check prompt calls the plain-credential-file notice the scheduler's own notice, sent once, where it said a weekly reminder, and the bullet of spec 282 above names the mark on spec 126 AC-6, written by the spec PR; no behaviour, test or criterion changes and no mark is written)
 - `specs/467-web-check-limit-stops-its-processes/spec.md` (issue #1320; the helper that runs the web package's scripts in `web/checks.test.ts` moves to `web/checks-run.ts`: a script that reaches its 580 s limit, or the 32 MiB limit of a stream, has every process it started found by descent, suspended, ended with `SIGKILL` and waited for before its test ends, without leaving the process group of the test run; a failing check's message says how the script ended, lists the stopped processes and shows the end of standard output and of standard error under separate headings; six tests of the helper in the same file; marks on spec 112 AC-14 and spec 115 AC-17)
 - `specs/468-console-check-message-names-failed-tests/spec.md` (issue #1839; a failed script of the console package fails `tools/scheduler/test/console-package.test.ts` with a message that gives how the script ended, then the name and first error line of up to ten failed tests, then the last 25 lines of standard error and the last 15 of standard output, so the names fit in what a retried stage's history keeps of a failed check; the console's test harness replaces `window.scrollTo`, so jsdom writes no `Not implemented` line, and the test of the `test` script fails when one returns; the scripts, their limits and the scheduler's own cut of a check's log are unchanged)
+- `docs/designs/stacked-merge-updates.md` (issue #1879; spec 469 split: while one pull request holds the next merge, the approved chains behind it are stacked on the head ahead of them, in the order of their first approval and at most three deep, and are verified and reviewed in the same time, by the maintainer's answer to question #8076934194; a stacked head merges only when `main` holds exactly the tree it was stacked on, the merge gives the tree that was checked and reviewed and the files that differ from `main` are those the scope gate judged, per ADR 0048; the gates and the reviews read a stacked head's own patch, the reviews are told how the head moved and are scoped as after an update from `main`, and a broken stack returns the branch to its approved head with its approvals; four children)
