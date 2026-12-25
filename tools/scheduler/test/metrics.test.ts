@@ -275,11 +275,13 @@ describe("post_merge_defects cites #<pr> not followed by a digit (AC-2)", () => 
 
 describe("plan_items_built_share (spec 238)", () => {
   type Plan = { at: string; filed?: number[]; items?: { existing_issue?: number }[] };
-  async function run(plans: Plan[], merges: [number, string][], from = "2026-11-02", to = "2026-12-14") {
+  type Extra = { filed?: [number, string][] };
+  async function run(plans: Plan[], merges: ([number, string] | [number, string, Record<string, unknown>])[], from = "2026-11-02", to = "2026-12-14", extra: Extra = {}) {
     const p = statePaths(mkdtempSync(join(tmpdir(), "metrics-built-")));
     await ensureStateDirs(p);
     for (const pl of plans) await record(p, "reflection.plan", pl.at, { plan: { title: "t", summary: "s", observations: [], items: (pl.items ?? []).map((it, n) => ({ title: `i${n}`, body: "b".repeat(220), class: "class:tooling", kind: "bottleneck", ...it })), metrics_note: "m", open_questions_note: "n", deferred: [] }, plan_key: "k", plan_issue: 1, filed: pl.filed ?? [] }, {});
-    for (const [issue, at] of merges) await record(p, "merge", at, { issue, pr: issue + 100, cls: "feature", work: "product", at }, { issue });
+    for (const [issue, at, more] of merges) await record(p, "merge", at, { issue, pr: issue + 100, cls: "feature", work: "product", at, ...more }, { issue });
+    for (const [number, marker] of extra.filed ?? []) await record(p, "issue.filed", "2026-11-09T00:00:00.000Z", { number, by: "bot", class: "class:tooling", labels: [], marker, body: "b" }, { issue: number });
     const db = openIndex(p, { readOnly: true });
     const report = computeMetrics(db, seeds, { from: new Date(from), to: new Date(to), names: ["plan_items_built_share"] });
     db.close();
@@ -305,6 +307,27 @@ describe("plan_items_built_share (spec 238)", () => {
     expect(b).toHaveLength(1);
     expect(b[0]).toMatchObject({ bucket: "2026-11-23", n: 3 });
     expect(b[0]!.value).toBeCloseTo(1 / 3, 6);
+  });
+  describe("a split item is built by a child's implementation merge (spec 454 AC-6)", () => {
+    const at = "2026-11-10T00:00:00.000Z";
+    const X = ["docs/designs/x.md"];
+    const marker = (d = "docs/designs/x.md") => `<!-- panelator-child:${d}:a -->`;
+    const value = async (split: Record<string, unknown>, child?: [number, string, Record<string, unknown>?], m = marker()) => {
+      const b = await run([{ at, filed: [1] }], [[1, "2026-11-11T00:00:00.000Z", split], ...(child ? [child as [number, string, Record<string, unknown>]] : [])], "2026-11-02", "2026-12-14", { filed: child ? [[11, m]] : [] });
+      expect(b[0]!.n).toBe(1);
+      return b[0]!.value;
+    };
+    it("(a) is not built by the split alone", async () => expect(await value({ split_into: X })).toBe(0));
+    it("(b) is built by a child's merge in the window", async () => expect(await value({ split_into: X }, [11, "2026-11-20T00:00:00.000Z"])).toBe(1));
+    it("(c) is not built by a child's merge after the window", async () => expect(await value({ split_into: X }, [11, "2026-11-24T00:00:00.001Z"])).toBe(0));
+    it("(d) is not built by a spec merge or a split of the child", async () => {
+      expect(await value({ split_into: X }, [11, "2026-11-20T00:00:00.000Z", { pr_type: "spec" }])).toBe(0);
+      expect(await value({ split_into: X }, [11, "2026-11-20T00:00:00.000Z", { split_into: ["docs/designs/y.md"] }])).toBe(0);
+    });
+    it("(e) is not built by a child of another design whose path extends the name", async () =>
+      expect(await value({ split_into: X }, [11, "2026-11-20T00:00:00.000Z"], marker("docs/designs/xy.md"))).toBe(0));
+    it("(f) a flat split is never built", async () => expect(await value({ split_into: [] }, [11, "2026-11-20T00:00:00.000Z"])).toBe(0));
+    it("(g) a merge without split_into builds as before", async () => expect(await value({})).toBe(1));
   });
 });
 
