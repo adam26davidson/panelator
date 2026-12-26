@@ -766,6 +766,11 @@ describe("the evidence file's text (spec 478)", () => {
     expect(text).toContain(timeLine(HOST_MS, "Asia/Kolkata", 1));
     expect(text).toContain(tzLine("relay", "stored", "Asia/Kolkata", 19800));
     expect(text).toContain(tzLine("relay", "stored", TIME_RULE_ZONE, 0));
+    // The status lines the tests judge (clock, unix_s, utc_offset_s) are kept with their values.
+    const statusLines = text.split("\n").filter((l) => l.includes("clock=set"));
+    expect(statusLines.some((l) => /unix_s=\d+/.test(l) && l.includes("utc_offset_s=19800"))).toBe(true);
+    expect(statusLines.some((l) => l.includes("utc_offset_s=0"))).toBe(true);
+    expect(statusLines.some((l) => l.includes("utc_offset_s=3600"))).toBe(true);
     const stubs = r.relay.stubs;
     const heads = [...text.matchAll(/^### stub (\d+) started_by=(\S+)$/gm)].map((m) => `${m[1]}:${m[2]}`);
     expect(heads.map((h) => h.split(":")[0])).toEqual(stubs.map((_, i) => String(i + 1)));

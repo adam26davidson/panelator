@@ -59,8 +59,8 @@ const staging = (path: string): string => `${path}.tmp`;
 
 /** Removes the evidence file and its staging file, when present. */
 export function clearEvidence(path: string): void {
-  rmSync(path, { force: true, recursive: true });
-  rmSync(staging(path), { force: true, recursive: true });
+  rmSync(path, { force: true });
+  rmSync(staging(path), { force: true });
 }
 
 /** Writes the finalized text through a staging file beside `path`. A failure leaves no file of this attempt, and its message holds none of the text. */
@@ -70,7 +70,7 @@ export function publish(path: string, text: string): void {
     writeFileSync(tmp, text, { encoding: "utf8", mode: 0o600 });
     renameSync(tmp, path);
   } catch (e) {
-    rmSync(tmp, { force: true, recursive: true });
+    rmSync(tmp, { force: true });
     const code = (e as NodeJS.ErrnoException).code ?? "error";
     throw new Error(`the evidence file ${path} could not be written: ${code}`);
   }
