@@ -21,6 +21,8 @@ export interface FirmwareRelease {
   promoted_by: "scheduler" | "maintainer" | "superseded" | null;
   demoted_at: string | null;
   criteria: Record<string, boolean> | null;
+  /** Spec 480: the promotion's message is owed; absent means nothing is owed. */
+  notice_owed?: true;
 }
 
 export const LIST_EVERY_MS = 600_000;

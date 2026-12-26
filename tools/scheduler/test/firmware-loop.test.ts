@@ -144,7 +144,9 @@ describe("the loop with firmware (spec 070)", () => {
     expect(w.edits).toEqual([{ prerelease: false }]);
     expect(info.firmware).toEqual({ stable: "firmware-v1", next: null });
     expect((await readReleases(w.paths))[0]).toMatchObject({ channel: "stable", promoted_by: "scheduler" });
-    expect(w.sent.filter((t) => t.includes("firmware-v1"))).toHaveLength(1);
+    const notes = () => w.notifications.filter((n) => n.gate === "firmware" && n.label === "promoted-firmware-v1");
+    expect(notes()).toEqual([{ issue: 0, gate: "firmware", label: "promoted-firmware-v1", text: "Firmware firmware-v1 was promoted to stable by the scheduler. Nothing to do." }]);
+    expect(w.sent.filter((t) => t.includes("firmware-v1"))).toEqual([]);
 
     const d = { paths: w.paths, gh: w.deps.gh, now: () => new Date(), repoDir: w.deps.repoDir, log: () => {} };
     await demoteByHand(d, "firmware-v1", "regression");
@@ -153,7 +155,12 @@ describe("the loop with firmware (spec 070)", () => {
     expect((await readReleases(w.paths))[0]).toMatchObject({ channel: "beta" });
     await expect(promoteByHand(d, "nope")).rejects.toThrow(/not a recorded beta/);
     await promoteByHand(d, "firmware-v1");
-    expect((await readReleases(w.paths))[0]).toMatchObject({ channel: "stable", promoted_by: "maintainer", criteria: { not_demoted: false } });
+    expect((await readReleases(w.paths))[0]).toMatchObject({ channel: "stable", promoted_by: "maintainer", notice_owed: true, criteria: { not_demoted: false } });
+    expect(notes()).toHaveLength(1);
+    await w.tick();
+    expect(notes()).toHaveLength(2);
+    expect(notes()[1]!.text.endsWith("by the maintainer. Nothing to do.")).toBe(true);
+    expect((await readReleases(w.paths))[0]).not.toHaveProperty("notice_owed");
   }, 90_000);
 
   it("supersedes an older build, holds while promotion is disabled, and never promotes one off main", async () => {
