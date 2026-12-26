@@ -541,7 +541,8 @@ describe("the chain that holds the next merge, and a chain that waits at merge (
     const { pr } = await prClaim(w, 5, { stage: "merge", approvals: { pr: 105, head_sha: "0".repeat(40), normal: true, security: false } });
     heads[pr.number] = pr.head_sha;
     const waiter = (await readClaim(w.paths, 5))!;
-    await writeClaim(w.paths, { ...waiter, state: { ...waiter.state, approvals: { pr: 105, head_sha: pr.head_sha, normal: true, security: false } } });
+    // Spec 486 AC-1: the chain was stacked on this head once, so it waits (a chain that may be stacked is stacked, not left waiting).
+    await writeClaim(w.paths, { ...waiter, state: { ...waiter.state, stackedOnce: { pr: 105, head: pr.head_sha }, approvals: { pr: 105, head_sha: pr.head_sha, normal: true, security: false } } });
     await withHold(w, 3, "verify", new Date(wall - 60_000).toISOString());
     for (let i = 0; i < 5; i++) {
       // Each hold ahead is another chain's, renewed with fresh activity.
