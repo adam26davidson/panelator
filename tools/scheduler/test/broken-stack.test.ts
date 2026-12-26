@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { stackKeptCounts, wasStackedOnHead } from "../src/chain/own-patch.ts";
 import { stackCheckLocal } from "../src/chain/merge-freshness.ts";
 import { validate } from "../src/schema/validate.ts";
-import { initialChainState } from "../src/chain/machine.ts";
+import { initialChainState, leavesStack, transition } from "../src/chain/machine.ts";
 import type { ChainState, Stack } from "../src/chain/types.ts";
 
 const H = "h".repeat(40), BEFORE = "b".repeat(40), B = "c".repeat(40);
@@ -59,5 +59,73 @@ describe("the part of the check that needs no request (spec 482 AC-2)", () => {
     expect(local(stacked({ mergeHold: hold(9, H, "2026-12-25T20:00:00.000Z") }), aheadClaim()).own).toBe("bound");
     expect(local(stacked({ mergeHold: null }), aheadClaim()).own).toBe("left");
     expect(local(stacked({ mergeHold: hold(9, BEFORE) }), aheadClaim()).own).toBe("left");
+  });
+});
+
+const approvals = { pr: 9, head_sha: BEFORE, normal: true, security: false };
+const keptFull = { ...kept, approvals, review_record: { pr: 9, head_sha: BEFORE, profile: "normal", run_id: "r", verdict: "approve" as const, findings_on_pr: [], criteria: [] } };
+const FORBIDDEN = ["fix", "plan", "implement", "spec", "design", "question-check", "paused", "blocked"];
+
+describe("the machine undoes a stack (spec 482 AC-4, AC-5, AC-8)", () => {
+  const undo = (st: ChainState, over: object = {}) => transition(st, { type: "stack_undone", reason: "ahead", firstParent: true, ...over } as never);
+  it("returns to merge on before with the kept approvals, queue and the record of a stacked head", () => {
+    const queued = { pr: 9, at: "2026-12-26T00:10:00.000Z" };
+    const r = undo(stacked({ stackKept: keptFull, mergeQueued: queued, fixes: 2, boardRequest: null }));
+    expect(r.state).toMatchObject({ stage: "merge", pr: { number: 9, head_sha: BEFORE }, stack: null, stackKept: null, mergeHold: null, mergeQueued: queued, stackedOnce: { pr: 9, head: BEFORE }, approvals, mainUpdate: null, fixes: 2, resumeStage: null, postponedUntil: null });
+    expect(r.state.history.join("\n")).toContain("stack undone (ahead)");
+    expect(r.actions.map((a) => a.type)).not.toContain("run_stage");
+  });
+  it("goes to verify without approvals when they cannot be shown for before", () => {
+    const cases: ChainState[] = [
+      stacked(),
+      stacked({ stackKept: { ...keptFull, head: H } }),
+      stacked({ stackKept: { ...keptFull, approvals: { ...approvals, security: false } }, sensitive: true }),
+      stacked({ stackKept: { ...keptFull, approvals: { ...approvals, head_sha: H } } }),
+    ];
+    for (const st of cases) expect(undo(st).state).toMatchObject({ stage: "verify", attempt: 1, approvals: null, mainUpdate: null, stack: null, pr: { head_sha: BEFORE } });
+    expect(undo(stacked({ stackKept: keptFull }), { firstParent: false }).state).toMatchObject({ stage: "verify", approvals: null });
+  });
+  it("is invalid for a state that is not stacked or not on the path", () => {
+    expect(() => undo(stacked({ stack: null }))).toThrow(/invalid event/);
+    expect(() => undo(stacked({ stage: "fix" }))).toThrow(/invalid event/);
+  });
+  it("a leaving event undoes the stack, is not applied, and starts no fix", () => {
+    const events: [string, ChainEvent][] = [
+      ["verify", { type: "checks", status: "failed", log: "test\nFAIL x", sensitive: false, at: "2026-12-26T01:00:00.000Z", failed: ["test"] }],
+      ["verify", { type: "verify_scope_failed", scope: { ok: false, violations: ["x: outside plan file scope"] } }],
+      ["verify", { type: "head_moved", head_sha: "e".repeat(40) }],
+      ["review", { type: "stage_ok", stage: "review", security: false, result: { verdict: "changes_requested", findings_on_pr: [{ what: "bad", where: "a", why: "b", severity: "high" }], declined_to_judge: [] } as never }],
+      ["merge", { type: "merge_result", status: "not_mergeable", detail: "refused" }],
+    ];
+    for (const [stage, ev] of events) {
+      const st = stacked({ stage: stage as never, stackKept: keptFull, ...(ev.type === "checks" ? { checkReruns: { head: H, checks: ["test"] } } : {}) });
+      expect([ev.type, leavesStack(st, ev)]).toEqual([ev.type, true]);
+      const r = transition(st, ev);
+      expect(r.state.stack).toBeNull();
+      expect(FORBIDDEN).not.toContain(r.state.stage);
+      expect(r.state.pendingFixInput ?? null).toBeNull();
+      expect(r.state.history.join("\n")).toContain("stack undone (left)");
+      expect(r.actions.some((a) => a.type === "run_stage")).toBe(false);
+    }
+  });
+  it("transitions that keep the hold keep the stack", () => {
+    const st = stacked({ stage: "review", stackKept: keptFull });
+    const ok: ChainEvent = { type: "stage_ok", stage: "review", security: false, result: { verdict: "approve", findings_on_pr: [], declined_to_judge: [] } as never };
+    expect(leavesStack(st, ok)).toBe(false);
+    expect(leavesStack(st, { type: "stage_failed", stage: "review", reason: "boom" })).toBe(false);
+    expect(leavesStack(st, { type: "stage_failed", stage: "review", reason: "429", postpone: true })).toBe(false);
+  });
+  it("a release is applied to the restored state", () => {
+    const r = transition(stacked({ stackKept: keptFull }), { type: "liveness_expired" });
+    expect(r.state.stage).toBe("released");
+    expect(r.state.pr?.head_sha).toBe(BEFORE);
+    expect(r.state.stack).toBeNull();
+  });
+  it("stackedOnce is kept with the head and removed by another head", () => {
+    const st = undo(stacked({ stackKept: keptFull })).state;
+    expect(st.stackedOnce).toEqual({ pr: 9, head: BEFORE });
+    expect(transition(st, { type: "head_moved", head_sha: "e".repeat(40) }).state.stackedOnce ?? null).toBeNull();
+    const up = transition(st, { type: "main_update", before: BEFORE, after: "f".repeat(40), base: "a".repeat(40), main_sha: "a".repeat(40), patch_unchanged: true, at: "2026-12-26T02:00:00.000Z" });
+    expect(up.state.stackedOnce ?? null).toBeNull();
   });
 });

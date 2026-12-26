@@ -1425,6 +1425,7 @@ describe("chain: every event in every stage (AC-27)", () => {
   const scopeBad = { ok: false as const, violations: ["web/x.ts: outside scope"] };
   const EVENTS: ChainEvent[] = [
     { type: "start" },
+    { type: "stack_undone", reason: "left", firstParent: true },
     { type: "stage_ok", stage: "plan", result: plan },
     { type: "stage_ok", stage: "plan", result: { verdict: "spec_gap", domain: "backend", tasks: [], questions: ["Q"] } },
     { type: "stage_ok", stage: "plan", result: { escalation: q }, head: HEAD },
@@ -1480,6 +1481,8 @@ describe("chain: every event in every stage (AC-27)", () => {
       case "readiness_failed": return stage === "verify" || stage === "merge";
       case "draft_cleared": return stage === "verify";
       case "start": return stage === "claimed" || stage === "waiting";
+      // Spec 482 AC-10: valid only for a stacked state; no state of this table is stacked.
+      case "stack_undone": return false;
       case "stage_ok":
       case "stage_failed": return e.stage === stage;
       case "verify_scope_failed": return stage === "verify";
