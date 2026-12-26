@@ -1,0 +1,1604 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "recovery-console.json",
+  "title": "The recovery console document (spec 476 AC-1 to AC-4)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "generated_at",
+    "fresh_until",
+    "health",
+    "coverage",
+    "drills",
+    "capacity",
+    "cost"
+  ],
+  "properties": {
+    "schema": {
+      "const": "panelator-recovery-console"
+    },
+    "version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "fresh_until": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "health": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "no-input",
+                "invalid-input",
+                "expired-input"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "at",
+            "activation",
+            "heartbeat",
+            "backup",
+            "restore",
+            "capacity",
+            "conditions"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            },
+            "at": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+            },
+            "activation": {
+              "type": "string",
+              "enum": [
+                "never-enabled",
+                "test",
+                "enabled"
+              ]
+            },
+            "heartbeat": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+                "last_at",
+                "silence_s",
+                "expected_s"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "disabled",
+                    "test",
+                    "unknown",
+                    "never-run",
+                    "stale",
+                    "partial",
+                    "unhealthy",
+                    "current",
+                    "verified"
+                  ]
+                },
+                "last_at": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "silence_s": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "expected_s": {
+                  "oneOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "backup": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+                "last_success_at",
+                "by_priority"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "disabled",
+                    "test",
+                    "unknown",
+                    "never-run",
+                    "stale",
+                    "partial",
+                    "unhealthy",
+                    "current",
+                    "verified"
+                  ]
+                },
+                "last_success_at": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "by_priority": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "critical",
+                    "standard",
+                    "other"
+                  ],
+                  "properties": {
+                    "critical": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "on-creation",
+                        "never-run",
+                        "overdue",
+                        "due",
+                        "current"
+                      ],
+                      "properties": {
+                        "on-creation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "never-run": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "overdue": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "due": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "current": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      }
+                    },
+                    "standard": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "on-creation",
+                        "never-run",
+                        "overdue",
+                        "due",
+                        "current"
+                      ],
+                      "properties": {
+                        "on-creation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "never-run": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "overdue": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "due": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "current": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      }
+                    },
+                    "other": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "on-creation",
+                        "never-run",
+                        "overdue",
+                        "due",
+                        "current"
+                      ],
+                      "properties": {
+                        "on-creation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "never-run": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "overdue": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "due": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "current": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "restore": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+                "sample",
+                "full"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "disabled",
+                    "test",
+                    "unknown",
+                    "never-run",
+                    "stale",
+                    "partial",
+                    "unhealthy",
+                    "current",
+                    "verified"
+                  ]
+                },
+                "sample": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "state",
+                    "last_real_at"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "test",
+                        "unknown",
+                        "never-run",
+                        "stale",
+                        "partial",
+                        "unhealthy",
+                        "current",
+                        "verified"
+                      ]
+                    },
+                    "last_real_at": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "full": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "state",
+                    "last_real_at"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "test",
+                        "unknown",
+                        "never-run",
+                        "stale",
+                        "partial",
+                        "unhealthy",
+                        "current",
+                        "verified"
+                      ]
+                    },
+                    "last_real_at": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "capacity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "state",
+                "next_check_at"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "disabled",
+                    "test",
+                    "unknown",
+                    "never-run",
+                    "stale",
+                    "partial",
+                    "unhealthy",
+                    "current",
+                    "verified"
+                  ]
+                },
+                "next_check_at": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "conditions": {
+              "type": "array",
+              "maxItems": 13,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "code",
+                  "count",
+                  "total",
+                  "age_s",
+                  "reasons"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "evidence-missing",
+                      "never-run",
+                      "heartbeat-missing",
+                      "backup-stale",
+                      "backup-never",
+                      "backup-failing",
+                      "backup-partial",
+                      "restore-failed",
+                      "restore-partial",
+                      "restore-stale",
+                      "restore-never",
+                      "capacity-deferred",
+                      "capacity-cost"
+                    ]
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "age_s": {
+                    "oneOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "reasons": {
+                    "$ref": "#/$defs/health-reasons"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "coverage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "no-input",
+                "invalid-input"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "observed_at",
+            "states",
+            "gaps",
+            "evidence",
+            "ready",
+            "targets",
+            "classes",
+            "reasons"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            },
+            "observed_at": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+            },
+            "states": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "unknown",
+                "not-present",
+                "denied",
+                "excluded",
+                "rebuildable",
+                "local-copy-only",
+                "remotely-protected",
+                "restore-verified"
+              ],
+              "properties": {
+                "unknown": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "not-present": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "denied": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "excluded": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "rebuildable": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "local-copy-only": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "remotely-protected": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "restore-verified": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            },
+            "gaps": {
+              "$ref": "#/$defs/gap-codes"
+            },
+            "evidence": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "fresh",
+                    "stale",
+                    "future"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ready": {
+              "oneOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "targets": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "maxItems": 2,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "priority",
+                      "rpo_s",
+                      "rto_s"
+                    ],
+                    "properties": {
+                      "priority": {
+                        "type": "string",
+                        "enum": [
+                          "critical",
+                          "standard"
+                        ]
+                      },
+                      "rpo_s": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "rto_s": {
+                        "oneOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "classes": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "maxItems": 5,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "class",
+                      "datasets",
+                      "capture",
+                      "deny",
+                      "absent",
+                      "exclude",
+                      "bytes"
+                    ],
+                    "properties": {
+                      "class": {
+                        "type": "string",
+                        "enum": [
+                          "critical",
+                          "standard",
+                          "other",
+                          "unclassified",
+                          "excluded"
+                        ]
+                      },
+                      "datasets": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "capture": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "deny": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "absent": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "exclude": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "bytes": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reasons": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/policy-reasons"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "drills": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "no-input",
+                "invalid-input"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "sample",
+            "full"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            },
+            "sample": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "at",
+                    "evidence",
+                    "outcome",
+                    "fallback",
+                    "total_s",
+                    "rto_s",
+                    "rto_met",
+                    "loss",
+                    "coverage",
+                    "gaps"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "enum": [
+                        "synthetic",
+                        "real"
+                      ]
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "verified",
+                        "fallback",
+                        "failed"
+                      ]
+                    },
+                    "fallback": {
+                      "type": "boolean"
+                    },
+                    "total_s": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "rto_s": {
+                      "oneOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "rto_met": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "loss": {
+                      "type": "array",
+                      "maxItems": 2,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "priority",
+                          "window_s",
+                          "rpo_s",
+                          "met"
+                        ],
+                        "properties": {
+                          "priority": {
+                            "type": "string",
+                            "enum": [
+                              "critical",
+                              "standard"
+                            ]
+                          },
+                          "window_s": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "rpo_s": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "met": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "restore-verified",
+                        "digest-verified",
+                        "check-failed",
+                        "not-in-set",
+                        "not-restored"
+                      ],
+                      "properties": {
+                        "restore-verified": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "digest-verified": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "check-failed": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "not-in-set": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "not-restored": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      }
+                    },
+                    "gaps": {
+                      "$ref": "#/$defs/health-reasons"
+                    }
+                  }
+                }
+              ]
+            },
+            "full": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "at",
+                    "evidence",
+                    "outcome",
+                    "fallback",
+                    "total_s",
+                    "rto_s",
+                    "rto_met",
+                    "loss",
+                    "coverage",
+                    "gaps"
+                  ],
+                  "properties": {
+                    "at": {
+                      "type": "string",
+                      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                    },
+                    "evidence": {
+                      "type": "string",
+                      "enum": [
+                        "synthetic",
+                        "real"
+                      ]
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "verified",
+                        "fallback",
+                        "failed"
+                      ]
+                    },
+                    "fallback": {
+                      "type": "boolean"
+                    },
+                    "total_s": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "rto_s": {
+                      "oneOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "rto_met": {
+                      "oneOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "loss": {
+                      "type": "array",
+                      "maxItems": 2,
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "priority",
+                          "window_s",
+                          "rpo_s",
+                          "met"
+                        ],
+                        "properties": {
+                          "priority": {
+                            "type": "string",
+                            "enum": [
+                              "critical",
+                              "standard"
+                            ]
+                          },
+                          "window_s": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "rpo_s": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "met": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "restore-verified",
+                        "digest-verified",
+                        "check-failed",
+                        "not-in-set",
+                        "not-restored"
+                      ],
+                      "properties": {
+                        "restore-verified": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "digest-verified": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "check-failed": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "not-in-set": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "not-restored": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      }
+                    },
+                    "gaps": {
+                      "$ref": "#/$defs/health-reasons"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "capacity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "no-input",
+                "invalid-input"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "observed_at",
+            "decision",
+            "next_check_at",
+            "reasons",
+            "source_bytes",
+            "peak_bytes",
+            "growth_bytes_per_hour",
+            "incomplete",
+            "free_bytes",
+            "after_bytes"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            },
+            "observed_at": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+            },
+            "decision": {
+              "type": "string",
+              "enum": [
+                "proceed",
+                "defer"
+              ]
+            },
+            "next_check_at": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reasons": {
+              "$ref": "#/$defs/health-reasons"
+            },
+            "source_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "peak_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "growth_bytes_per_hour": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "incomplete": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "free_bytes": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "after_bytes": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "cost": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "const": false
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "no-input",
+                "invalid-input"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "basis",
+            "price_date",
+            "price_age_days",
+            "horizon_months",
+            "protection",
+            "copy",
+            "lock_days",
+            "repository_bytes",
+            "added_bytes_per_day",
+            "fits",
+            "months_within_cap",
+            "reasons",
+            "expected_monthly_cents",
+            "cap_cents",
+            "committed_cents",
+            "first_month",
+            "last_month"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "synthetic",
+                "measured"
+              ]
+            },
+            "price_date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "price_age_days": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "horizon_months": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "protection": {
+              "type": "string",
+              "enum": [
+                "versioned",
+                "locked-governance",
+                "locked-compliance"
+              ]
+            },
+            "copy": {
+              "type": "string",
+              "enum": [
+                "none",
+                "same-region",
+                "other-region"
+              ]
+            },
+            "lock_days": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repository_bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "added_bytes_per_day": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "fits": {
+              "type": "boolean"
+            },
+            "months_within_cap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "reasons": {
+              "$ref": "#/$defs/health-reasons"
+            },
+            "expected_monthly_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "cap_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "committed_cents": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "first_month": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "low_cents",
+                "expected_cents",
+                "high_cents"
+              ],
+              "properties": {
+                "low_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "expected_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "high_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            },
+            "last_month": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "low_cents",
+                "expected_cents",
+                "high_cents"
+              ],
+              "properties": {
+                "low_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "expected_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "high_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "health-reasons": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "evidence-not-synthetic",
+              "kind-invalid",
+              "sample-invalid",
+              "fallback-invalid",
+              "work-invalid",
+              "check-invalid",
+              "no-points",
+              "catalog-mismatch",
+              "policy-mismatch",
+              "check-threw",
+              "dataset-not-in-set",
+              "dataset-unchecked",
+              "repository-unhealthy",
+              "scratch-left",
+              "sqlite-corrupt",
+              "sqlite-relations",
+              "schema-mismatch",
+              "count-mismatch",
+              "tail-incomplete",
+              "line-invalid",
+              "order-broken",
+              "no-refs",
+              "export-incomplete",
+              "export-export-invalid",
+              "export-file-missing",
+              "export-digest-mismatch",
+              "export-unlisted-file",
+              "export-line-invalid",
+              "references-unreadable",
+              "reference-missing",
+              "key-unavailable",
+              "wrong-key",
+              "no-repository",
+              "locked",
+              "failed",
+              "no-exit",
+              "incompatible-version",
+              "bad-output",
+              "target-not-empty",
+              "unsafe-entry",
+              "manifest-invalid",
+              "unsafe-path",
+              "missing-file",
+              "digest-mismatch",
+              "extra-file",
+              "target-invalid",
+              "generation-mismatch",
+              "path-escape",
+              "digest",
+              "layout",
+              "path-invalid",
+              "path-overlap",
+              "git-unavailable",
+              "archive-invalid",
+              "bundle-missing",
+              "bundle-digest-mismatch",
+              "bundle-incomplete",
+              "unbundle-failed",
+              "fsck-failed",
+              "ref-mismatch",
+              "runs",
+              "captures",
+              "drills",
+              "headroom",
+              "estimate",
+              "no-schedule",
+              "future",
+              "path-link",
+              "path-not-a-directory",
+              "path-missing",
+              "path-denied",
+              "path-unreadable",
+              "estimate-incomplete",
+              "scratch-bound-exceeded",
+              "reading-missing",
+              "volume-low",
+              "peak-exceeds-headroom",
+              "pressure",
+              "scratch-limit",
+              "staging-write-failed",
+              "source-changed",
+              "source-missing",
+              "source-denied",
+              "entry-limit",
+              "depth-limit",
+              "source-busy",
+              "snapshot-invalid",
+              "cap-zero",
+              "over-cap",
+              "over-cap-within-horizon",
+              "prices-stale",
+              "basis-synthetic",
+              "other"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      }
+    },
+    "gap-codes": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "root-missing",
+              "root-denied",
+              "root-not-a-directory",
+              "root-link",
+              "entry-limit",
+              "depth-limit",
+              "directory-denied",
+              "mount-not-crossed",
+              "entry-unreadable",
+              "link-not-followed",
+              "unclassified-entries",
+              "root-not-named",
+              "no-local-root",
+              "local-copy-only",
+              "unique-work-unmeasured",
+              "policy-undecided",
+              "other"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      }
+    },
+    "policy-reasons": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "count"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "nonconforming",
+              "stale-evidence",
+              "evidence-from-future",
+              "no-evidence",
+              "state-unsupported",
+              "state-denied",
+              "state-unknown",
+              "conflicting-roots",
+              "evidence-incomplete",
+              "unknown-dataset",
+              "unclassified-entries",
+              "other"
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      }
+    }
+  }
+}
