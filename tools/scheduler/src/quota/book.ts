@@ -29,7 +29,11 @@ export interface Limit {
   hit_at: string;
   run_id: string;
   openai_report?: { read_at: string; windows: { duration: number; resetsAt: number }[] };
+  /** Spec 490 AC-4: the launch that tries a lapsed backoff first. */
+  trial?: { what: string; stage: string; at: string };
 }
+/** Spec 490: a trial mark blocks the other launches for this long. */
+export const TRIAL_SETTLE_MS = 120_000;
 export type QuotaWindow = EvidenceWindow;
 /** Spec 260 AC-1: a Claude run in flight, keyed `<what>|<stage>`. `confirmed` is set by the runner's write. */
 export interface InFlight {
@@ -483,6 +487,13 @@ export async function observeRun(paths: StatePaths, usage: UsageRecord, judgemen
     }
     let resetsAt = parsed.resetsAt;
     let source: Limit["source"] = "stated";
+    const isBackoffHit = !resetsAt || resetsAt.getTime() - now.getTime() <= JUST_RESET_WAIT_MS;
+    const standing = book.limits[parsed.key];
+    if (isBackoffHit && standing && Date.parse(usage.started_at) < Date.parse(standing.resets_at)) {
+      // Spec 490 AC-1, AC-2: a run that started before the standing reset is the same observation: no further step.
+      if (parsed.key === "claude" && parsed.scope === "session" && book.window) recordSessionHit(book, usage.run_id, now, undefined);
+      return standing;
+    }
     if (resetsAt && resetsAt.getTime() - now.getTime() <= JUST_RESET_WAIT_MS) {
       // AC-1, AC-3: a "just reset" hit waits a minute the first time, then escalates like a backoff.
       const n = book.backoff[parsed.key] ?? 0;
@@ -780,12 +791,31 @@ function forecastOpenAI(book: Book, req: LaunchRequest, model: string, params: Q
 function routingView(book: Book): Book {
   return { ...book, limits: { ...book.limits }, window: book.window ? { ...book.window, deferred: book.window.deferred ? [...book.window.deferred] : undefined } : null, ...(book.claude_usage ? { claude_usage: structuredClone(book.claude_usage) } : {}) };
 }
+/** Spec 490 AC-5: another request's unsettled trial mark limits its key, in the view only, until the mark settles. */
+function overlayTrials(view: Book, req: LaunchRequest, now: Date): void {
+  for (const [k, l] of Object.entries(view.limits)) {
+    const t = l.trial;
+    if (!t || (t.what === req.what && t.stage === req.stage)) continue;
+    const settles = Date.parse(t.at) + TRIAL_SETTLE_MS;
+    if (now.getTime() < settles) view.limits[k] = { ...l, resets_at: new Date(settles).toISOString() };
+  }
+}
 function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date): LaunchDecision {
+  const trialReason = (out: LaunchDecision): LaunchDecision => {
+    if (out.kind !== 'wait' || out.defer || out.openai) return out;
+    const l = book.limits[out.key];
+    if (!l?.trial || (l.trial.what === req.what && l.trial.stage === req.stage)) return out;
+    const settles = new Date(Date.parse(l.trial.at) + TRIAL_SETTLE_MS).toISOString();
+    if (out.until !== settles || now.getTime() >= Date.parse(settles)) return out;
+    return { ...out, reason: `${req.model} waits for the trial of ${l.key} by ${l.trial.what} ${l.trial.stage} until ${settles}` };
+  };
   let view = routingView(book);
+  overlayTrials(view, req, now);
   let out = decideBase(view, req, params, now);
   const forecast = out.kind === 'run' && out.harness === 'pi' ? forecastOpenAI(book, req, out.model, params, now) : null;
   if (forecast) {
     view = routingView(book);
+    overlayTrials(view, req, now);
     view.limits['pi:openai'] = { key: 'pi:openai', scope: 'unknown', source: 'stated', reason: 'forecast', resets_at: forecast.selected_reset, hit_at: now.toISOString(), run_id: '' };
     const from = req.model;
     out = decideBase(view, req, params, now);
@@ -794,7 +824,7 @@ function decide(book: Book, req: LaunchRequest, params: QuotaParams, now: Date):
   }
   if (book.window && view.window) book.window.deferred = view.window.deferred;
   if (view.claude_usage) book.claude_usage = view.claude_usage;
-  return out;
+  return trialReason(out);
 }
 
 /** Spec 386 AC-2: what `decide` would answer for this request, on a copy of the book; nothing is written, recorded or reserved. */
@@ -960,7 +990,9 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
 export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: QuotaParams, now: Date, log?: Log, openai: OpenAIContext = {}): Promise<LaunchDecision | HoldDecision> {
   if (!openai.prepared) await refreshOpenAIForLaunch(paths, req, params, now, { ...openai, log: openai.log ?? log });
   now = openai.now?.() ?? now;
+  const trials: { key: string; model: string }[] = [];
   const d: LaunchDecision | HoldDecision = await update(paths, now, async (book) => {
+    trials.length = 0;
     await seed(paths, book);
     await prepareUsage(paths, book, now, undefined, log);
     if (book.claude_usage) { try { settle(book.claude_usage, now); } catch { /* nothing new throws out of the plan */ } }
@@ -972,8 +1004,21 @@ export async function planLaunch(paths: StatePaths, req: LaunchRequest, params: 
     }
     // Spec 260 AC-1: a run decision on Claude holds its estimate in flight until the runner or the caller's exit settles it.
     if (out.kind === "run" && out.harness === "claude") book.in_flight[inFlightKey(req.what, req.stage)] = { model: out.model, started_at: now.toISOString() };
+    // Spec 490 AC-4: the first launch decision that runs on a model a lapsed backoff covers takes the trial.
+    if (out.kind === "run") {
+      for (const l of Object.values(book.limits)) {
+        if (l.source !== "backoff" || l.trial || Date.parse(l.resets_at) > now.getTime() || !keyCovers(l.key, out.harness, out.model)) continue;
+        l.trial = { what: req.what, stage: req.stage, at: now.toISOString() };
+        trials.push({ key: l.key, model: out.model });
+      }
+    }
     return out;
   }, log, { sessionWindowMs: params.sessionWindowMs });
+  for (const t of trials) {
+    const [kind, name] = [req.what.slice(0, req.what.indexOf(":")), req.what.slice(req.what.indexOf(":") + 1)];
+    const line = { kind: "quota-trial", key: t.key, ...(kind === "issue" ? { issue: Number(name) } : { agent: name }), stage: req.stage, model: t.model, settles_at: new Date(now.getTime() + TRIAL_SETTLE_MS).toISOString() };
+    try { (log ?? ((r) => new ServiceLog(paths.serviceLog).write(r)))(line); } catch { /* diagnostic only */ }
+  }
   if (d.kind === "hold") return d;
   if (d.kind === "wait") {
     // Spec 260 AC-9: every launch wait is an event.

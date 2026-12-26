@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, admitPinnedRun, blocking, headroomHeldNow, noteRunStarted, observeRun, peekDecision, planLaunch, quotaSummary, readBook, releaseInFlight, reportQuotaDrift, waitAfterLimit } from "../src/quota/book.ts";
+import { TRIAL_SETTLE_MS, BACKOFF_MAX_MS, DEFAULT_QUOTA_PARAMS, admitPinnedRun, blocking, headroomHeldNow, noteRunStarted, observeRun, peekDecision, planLaunch, quotaSummary, readBook, releaseInFlight, reportQuotaDrift, waitAfterLimit } from "../src/quota/book.ts";
 import { addModelSpend, compatibleMix, exceedsCapacity, recordObservation, retainObservations, selectCapacity, type CapacityObservation } from "../src/quota/capacity.ts";
 import { keyCovers, parseLimit, parseReset } from "../src/quota/parse.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -108,7 +108,7 @@ describe("ChatGPT's subscription limit (spec 344 AC-2, AC-3)", () => {
     const reader=async()=>({ok:true as const,reading:{at:now.toISOString(),five_hour:{usedPercent:10,windowDurationMins:300 as const,resetsAt:now.getTime()/1000+3600},seven_day:{usedPercent:20,windowDurationMins:10080 as const,resetsAt:now.getTime()/1000+86400}}});
     for(let i=0;i<2;i++)expect((await observeRun(paths,usage(astra),limited(MSG),now,undefined,{reader,log:r=>logs.push(r)}))?.source).toBe('backoff');
     expect(logs.filter(l=>l.kind==='quota-openai-disagreement')).toHaveLength(1);
-    expect((await readBook(paths)).backoff['pi:openai']).toBe(2);
+    expect((await readBook(paths)).backoff['pi:openai']).toBe(1);
     await observeRun(paths,usage({...astra,outcome:'ok'}),ok,now,undefined,{reader});expect((await readBook(paths)).openai_usage?.disagreement).toBe(false);
   });
   it("covers each openai/ model on pi and nothing else", () => {
@@ -127,7 +127,7 @@ describe("ChatGPT's subscription limit (spec 344 AC-2, AC-3)", () => {
     const minutes: number[] = [];
     for (let i = 0; i < 6; i++) {
       const model = i % 2 ? "openai/gpt-6.1-sol" : astra.model;
-      const l = (await observeRun(paths, usage({ ...astra, model }), limited(MSG), now))!;
+      const l = (await observeRun(paths, usage({ ...astra, model, started_at: now.toISOString() }), limited(MSG), now))!;
       expect(l).toMatchObject({ key: "pi:openai", scope: "unknown", source: "backoff" });
       minutes.push((Date.parse(l.resets_at) - now.getTime()) / 60_000);
       expect(blocking(await readBook(paths), "pi", "openai/gpt-6.1-sol", now)?.key).toBe("pi:openai");
@@ -1409,6 +1409,144 @@ describe("peekDecision (spec 386 AC-2)", () => {
     const d = peekDecision(book, strong, { ...DEFAULT_QUOTA_PARAMS, planWindows: true }, now);
     expect(["run", "wait"]).toContain(d.kind);
     expect(book).toEqual(copy);
+  });
+});
+
+describe("one backoff step per observation, and one trial launch (spec 490)", () => {
+  const MSG = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+  const astra = { harness: "pi" as const, model: "openai/gpt-6.3-astra", outcome: "failed" as const, cost_usd: 0 };
+  const noRead = async () => ({ ok: false as const, reason: "spawn" as const });
+  const obs = (paths: ReturnType<typeof setup>, startedAt: string, now: Date, extra: Partial<UsageRecord> = {}, msg = MSG) =>
+    observeRun(paths, usage({ ...astra, started_at: startedAt, ...extra }), limited(msg), now, undefined, { reader: noRead });
+  const evs = (paths: ReturnType<typeof setup>) =>
+    readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> }));
+  const params = DEFAULT_QUOTA_PARAMS;
+  const oreq = (what: string, stage = "question-check") => ({ what, stage, tier: "standard" as const, harness: "pi" as const, model: "openai/gpt-6.1-sol" });
+
+  it("AC-1, AC-2: three runs ending together are one step", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const a = (await obs(paths, "2026-12-20T07:30:00Z", at("2026-12-20T07:34:12.852Z")))!;
+    expect(a).toMatchObject({ key: "pi:openai", source: "backoff", resets_at: "2026-12-20T07:49:12.852Z", hit_at: "2026-12-20T07:34:12.852Z" });
+    const first = await readBook(paths);
+    expect(first.backoff["pi:openai"]).toBe(1);
+    const b = await obs(paths, "2026-12-20T07:30:01Z", at("2026-12-20T07:34:12.945Z"));
+    const c = await obs(paths, "2026-12-20T07:30:02Z", at("2026-12-20T07:34:14.075Z"));
+    expect(b).toEqual(a); expect(c).toEqual(a);
+    const after = await readBook(paths);
+    expect(after.limits["pi:openai"]).toEqual(first.limits["pi:openai"]);
+    expect(after.limits["pi:openai"]!.run_id).toBe(a.run_id);
+    expect(after.backoff["pi:openai"]).toBe(1);
+  });
+  it("AC-1: also holds for a stated standing limit, a lapsed one and one with a trial mark", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const a = (await obs(paths, "2026-12-20T07:30:00Z", at("2026-12-20T07:34:00Z")))!;
+    const book = await readBook(paths);
+    book.limits["pi:openai"] = { ...a, source: "stated", trial: { what: "issue:1", stage: "x", at: "2026-12-20T07:40:00Z" } };
+    writeFileSync(paths.quota, JSON.stringify(book));
+    const stored = (await readBook(paths)).limits["pi:openai"];
+    // the run ends after the standing reset but started before it
+    const r = await obs(paths, "2026-12-20T07:31:00Z", at("2026-12-20T08:00:00Z"));
+    expect(r).toEqual(stored);
+    const after = await readBook(paths);
+    expect(after.limits["pi:openai"]).toEqual(stored);
+    expect(after.limits["pi:openai"]!.trial).toBeDefined();
+    expect(after.backoff["pi:openai"]).toBe(1);
+  });
+  it("AC-2: a same-observation claude session hit leaves the evidence as a hit with no stated reset", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const now = at("2026-10-29T02:58:53Z");
+    const noReset = "You've hit your session limit";
+    await observeRun(paths, usage({ outcome: "failed", started_at: now.toISOString() }), limited(noReset), now);
+    const one = await readBook(paths);
+    const l2 = await observeRun(paths, usage({ outcome: "failed", started_at: now.toISOString() }), limited(noReset), at("2026-10-29T02:58:54Z"));
+    const two = await readBook(paths);
+    expect(l2).toEqual(one.limits["claude"]);
+    expect(two.limits["claude"]).toEqual(one.limits["claude"]);
+    expect(two.backoff["claude"]).toBe(one.backoff["claude"]);
+  });
+  it("AC-3: a run started at the standing reset takes the next step and carries no mark", async () => {
+    const paths = setup(); await ensureStateDirs(paths);
+    const t0 = at("2026-12-20T07:00:00Z");
+    const a = (await obs(paths, t0.toISOString(), t0))!;
+    const book = await readBook(paths);
+    book.limits["pi:openai"]!.trial = { what: "issue:1", stage: "x", at: a.resets_at };
+    writeFileSync(paths.quota, JSON.stringify(book));
+    const t1 = at(a.resets_at);
+    const b = (await obs(paths, t1.toISOString(), t1))!;
+    expect((Date.parse(b.resets_at) - t1.getTime()) / 60_000).toBe(30);
+    expect(b.trial).toBeUndefined();
+    expect((await readBook(paths)).backoff["pi:openai"]).toBe(2);
+  });
+
+  async function lapsed() {
+    const paths = setup(); await ensureStateDirs(paths);
+    const t0 = at("2026-12-20T07:00:00Z");
+    const a = (await obs(paths, t0.toISOString(), t0))!;
+    return { paths, a, now: new Date(Date.parse(a.resets_at) + 1000) };
+  }
+  it("AC-4: the first run decision takes the trial; a peek, a wait and a second decision write nothing more", async () => {
+    const { paths, now } = await lapsed();
+    const logs: Record<string, unknown>[] = [];
+    const before = readFileSync(paths.quota, "utf8");
+    expect(peekDecision(await readBook(paths), oreq("issue:1"), params, now).kind).toBe("run");
+    expect(readFileSync(paths.quota, "utf8")).toBe(before);
+    const d = await planLaunch(paths, oreq("issue:1"), params, now, (r) => logs.push(r as Record<string, unknown>));
+    expect(d).toMatchObject({ kind: "run", model: "openai/gpt-6.1-sol" });
+    expect((await readBook(paths)).limits["pi:openai"]!.trial).toEqual({ what: "issue:1", stage: "question-check", at: now.toISOString() });
+    expect(logs.filter((l) => l.kind === "quota-trial")).toEqual([{ kind: "quota-trial", key: "pi:openai", issue: 1, stage: "question-check", model: "openai/gpt-6.1-sol", settles_at: new Date(now.getTime() + TRIAL_SETTLE_MS).toISOString() }]);
+    // the holder is not blocked and takes no second trial
+    expect((await planLaunch(paths, oreq("issue:1"), params, new Date(now.getTime() + 1000), (r) => logs.push(r as Record<string, unknown>))).kind).toBe("run");
+    expect(logs.filter((l) => l.kind === "quota-trial")).toHaveLength(1);
+  });
+  it("AC-5: another request waits until the mark settles, with a quota.deferred event", async () => {
+    const { paths, a, now } = await lapsed();
+    await planLaunch(paths, oreq("issue:1"), params, now);
+    const t = new Date(now.getTime() + 5000);
+    const settles = new Date(now.getTime() + TRIAL_SETTLE_MS).toISOString();
+    const book = await readBook(paths);
+    for (const r of [oreq("issue:2"), oreq("issue:1", "other-stage")]) {
+      const peek = peekDecision(book, r, params, t);
+      expect(peek).toMatchObject({ kind: "wait", until: settles, key: "pi:openai", scope: a.scope });
+      expect((peek as { reason: string }).reason).toContain("trial");
+    }
+    const d = await planLaunch(paths, oreq("issue:2"), params, t);
+    expect(d).toMatchObject({ kind: "wait", until: settles });
+    const q = evs(paths).filter((e) => e.kind === "quota.deferred");
+    expect(q).toHaveLength(1);
+    expect(q[0]!.payload).toMatchObject({ cause: "limit", resets_at: settles, key: "pi:openai" });
+    // a wait writes no mark of its own and the summary and wait-after-limit are as before
+    expect(await quotaSummary(paths, t)).toBeNull();
+    expect(await waitAfterLimit(paths, "pi", "openai/gpt-6.1-sol", t)).toBe(new Date(t.getTime() + 15 * 60_000).toISOString());
+  });
+  it("AC-6: a settled mark blocks nothing and is not taken twice; an ok run clears the entry", async () => {
+    const { paths, now } = await lapsed();
+    const logs: Record<string, unknown>[] = [];
+    await planLaunch(paths, oreq("issue:1"), params, now, (r) => logs.push(r as Record<string, unknown>));
+    const later = new Date(now.getTime() + TRIAL_SETTLE_MS);
+    expect((await planLaunch(paths, oreq("issue:2"), params, later, (r) => logs.push(r as Record<string, unknown>))).kind).toBe("run");
+    expect((await readBook(paths)).limits["pi:openai"]!.trial).toMatchObject({ what: "issue:1" });
+    expect(logs.filter((l) => l.kind === "quota-trial")).toHaveLength(1);
+    await observeRun(paths, usage({ harness: "pi", model: "openai/gpt-6.1-sol" }), ok, later);
+    const book = await readBook(paths);
+    expect([book.limits["pi:openai"], book.backoff["pi:openai"]]).toEqual([undefined, undefined]);
+  });
+  it("AC-6: a trial run that meets the limit again takes the next step and the others wait to its reset", async () => {
+    const { paths, now } = await lapsed();
+    await planLaunch(paths, oreq("issue:1"), params, now);
+    const end = new Date(now.getTime() + 3000);
+    const b = (await obs(paths, now.toISOString(), end))!;
+    expect(b.trial).toBeUndefined();
+    expect((await readBook(paths)).backoff["pi:openai"]).toBe(2);
+    expect(await planLaunch(paths, oreq("issue:2"), params, end)).toMatchObject({ kind: "wait", until: b.resets_at });
+  });
+  it("AC-4: a wait decision writes no mark", async () => {
+    const { paths, now } = await lapsed();
+    const book = await readBook(paths);
+    book.limits["claude"] = { key: "claude", scope: "weekly", source: "stated", reason: "x", hit_at: now.toISOString(), run_id: "", resets_at: new Date(now.getTime() + 3_600_000).toISOString() };
+    writeFileSync(paths.quota, JSON.stringify(book));
+    const d = await planLaunch(paths, { what: "issue:3", stage: "plan", tier: "strong", harness: "claude", model: "claude-fable-5-2" }, params, now);
+    expect(d.kind).toBe("wait");
+    expect((await readBook(paths)).limits["pi:openai"]!.trial).toBeUndefined();
   });
 });
 
