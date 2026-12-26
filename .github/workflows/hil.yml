@@ -212,3 +212,31 @@ jobs:
         if: always()
         continue-on-error: true
         run: git -c gc.auto=0 reflog expire --expire=now --all && git gc --prune=now --quiet || true
+  # Spec 513: the check run is created over the API, so a runner that dies after the start step leaves it in progress.
+  # This job is off the self-hosted runner and completes this run's check runs that the board job left open.
+  close-check:
+    needs: board
+    if: ${{ always() && needs.board.result != 'success' && needs.board.result != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      checks: write
+      contents: read
+    env:
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      GITHUB_TOKEN: ${{ github.token }}
+      BOARD_RESULT: ${{ needs.board.result }}
+      SOAK: ${{ inputs.soak }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 26 }
+      - run: pnpm install --frozen-lockfile --filter @panelator/hil
+      - name: Complete a check run the board job left in progress
+        run: |
+          args=(--sha "$SHA" --board-result "$BOARD_RESULT")
+          if [ "$SOAK" = true ]; then args+=(--soak); fi
+          node tools/hil/src/cli.ts complete-abandoned "${args[@]}"
