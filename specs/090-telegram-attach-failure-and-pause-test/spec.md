@@ -61,7 +61,7 @@ I/O would hit it, and an authorization error thrown by such a hook would turn
 Telegram off after it had connected.
 
 The loop test `AC-3: a pause before the connection is an issue question;
-after it, a Telegram one` (`tools/scheduler/test/loop.test.ts`, describe
+after it, a Telegram one` (`tools/scheduler/test/loop-6.test.ts`, describe
 `Telegram attaches when connected (spec 043)`) calls `completePause` with a
 record that already carries `emptyTelegram()`. `pauseIssue`
 (`tools/scheduler/src/chain/driver.ts`), the only place a paused record with
@@ -133,7 +133,7 @@ does not hold it.
 ## 3. Acceptance criteria
 
 "Given" states use the fake Telegram Bot API server of spec 007 section 6 and
-the loop test harness of `tools/scheduler/test/loop.test.ts` (the mocked
+the loop test harness of `tools/scheduler/test/helpers/loop-harness.ts` (the mocked
 GitHub API of spec 001). A *line* is one record passed to the poller's or the
 driver's `log` callback.
 
@@ -209,7 +209,7 @@ check.
   step (spec 043)`: tests for AC-1 and AC-2; the `rig` helper gains a way to
   pass a hook that rejects. The existing connect-step tests keep their
   assertions.
-- `tools/scheduler/test/loop.test.ts`, describe `Telegram attaches when
+- `tools/scheduler/test/loop-6.test.ts`, describe `Telegram attaches when
   connected (spec 043)`: the AC-3 test is rewritten to AC-3 and AC-4 above
   (one test or two), pausing through `applyActions` on claims written with
   `writeClaim`, with the harness's `deps.log` capturing lines; `pausing()` is

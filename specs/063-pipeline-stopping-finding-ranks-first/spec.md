@@ -150,7 +150,7 @@ reverse; no ADR (design section 3, item 2).
 and `filer-results.test.ts` (temporary state directories, a mocked GitHub
 client), `tools/scheduler/test/schema.test.ts`, `tools/scheduler/test/stages.test.ts`,
 `tools/scheduler/test/chain.test.ts`, `tools/scheduler/test/transient.test.ts`
-or `loop.test.ts` for spec 059's alarm, and `tools/scheduler/test/loop.test.ts`
+or `loop-3.test.ts` for spec 059's alarm, and `tools/scheduler/test/loop-1.test.ts`
 for the eligible event. "The label" means the configured
 `labels.stops_pipeline`, `stops-pipeline` unless the config says otherwise.
 
@@ -217,7 +217,7 @@ for the eligible event. "The label" means the configured
 - AC-5. **The wait is measurable.** Given the `issue.eligible` event of spec
   026 AC-2, then its payload gains `stops_pipeline: boolean` (true when the
   issue carries the label), `schemas/scheduler/event.json` requires it in
-  that payload, and the loop test that asserts the payload (`loop.test.ts`,
+  that payload, and the loop test that asserts the payload (`loop-1.test.ts`,
   "records issue.eligible") asserts the field for an issue with and without
   the label. Earlier events in the store are not rewritten; the backfill path
   (spec 026 AC-4) skips the payload check as today.
@@ -271,7 +271,7 @@ written; only the order of the ranked list the grant reads changes. Spec
 - Specs 008, 026, 059 and 060: the marks of section 4 (AC-7).
 - Tests: `tools/scheduler/test/schema.test.ts` (AC-1), `stages.test.ts`
   (AC-2), `filer.test.ts` or `filer-results.test.ts` (AC-3),
-  `shortlist.test.ts` and `config.test.ts` (AC-4), `loop.test.ts` (AC-5),
+  `shortlist.test.ts` and `config.test.ts` (AC-4), `loop-1.test.ts` (AC-5),
   the tests that today assert the two findings (AC-6).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 

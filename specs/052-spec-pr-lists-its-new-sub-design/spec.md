@@ -220,7 +220,7 @@ The implementation PR edits exactly these files:
   (AC-4).
 - `tools/scheduler/test/gates.test.ts`: tests for AC-1 and AC-2 in the
   `specScopeGate` block, and AC-3's test (it imports `checkDesignTree`).
-- `tools/scheduler/test/driver.test.ts`: AC-4's tests (the walk two levels
+- `tools/scheduler/test/driver-1.test.ts`: AC-4's tests (the walk two levels
   down and the loop may be tested on the helper if it is exported, or
   through `step`).
 - `agents/stages/spec.md`: the "Files you may change" list (AC-5).

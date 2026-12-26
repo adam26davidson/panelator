@@ -237,7 +237,7 @@ transient run produces none, as spec 059's host-refused run does not.
 - `tools/scheduler/test/helpers/e2e-routes.ts`: when the scripted adapter
   cannot yet express a run that commits and then ends with `NETWORK_DOWN`,
   a script function may return `NETWORK_DOWN` after its git work.
-- Tests: `tools/scheduler/test/driver.test.ts` (AC-1 to AC-4: the
+- Tests: `tools/scheduler/test/driver-2.test.ts` (AC-1 to AC-4: the
   rejection, its error's `transientCause`, the undone rebase, the held work,
   the kept `resumeSession`, no fallback, a 429 and the genuine cases
   unchanged), `tools/scheduler/test/e2e-7.test.ts` (AC-5's alarm and AC-6).

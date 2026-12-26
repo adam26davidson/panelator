@@ -93,4 +93,4 @@ the file and start from an empty host state, as for any schema growth.
   `markRestartPending()` (AC-1); the liveness loop is skipped while a restart
   is pending (AC-3).
 - Tests: `tools/scheduler/test/host.test.ts` (AC-1, AC-2),
-  `tools/scheduler/test/loop.test.ts` (AC-2, AC-3, in spec 100's block).
+  `tools/scheduler/test/loop-4.test.ts` (AC-2, AC-3, in spec 100's block).

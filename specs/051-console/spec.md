@@ -413,7 +413,7 @@ AC-4.
   source, push and debounce, poll and apply of each kind, refusal, the same
   id twice applied once, mode change not in the action log, key never
   logged, deploy refused with AWS off and at cap 0), `config.test.ts`,
-  `loop.test.ts`, recorded runs in the `e2e-*.test.ts` files, and
+  `loop-6.test.ts`, recorded runs in the `e2e-*.test.ts` files, and
   `console-package.test.ts`: three tests that each run one script of the
   console package (`pnpm -F @panelator/console test`, `typecheck`, `lint`)
   from the repository root, with Vitest's own environment variables and

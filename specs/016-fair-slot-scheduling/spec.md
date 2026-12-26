@@ -173,7 +173,7 @@ restart a due standing agent is granted first.
   string[]`, the agents started this tick, written to the service log with
   the rest. *(agent's call: the turn kept in memory, not on disk; one grant
   per kind per turn)*
-- `tools/scheduler/test/loop.test.ts`: a `describe` for spec 016 with tests
+- `tools/scheduler/test/loop-5.test.ts` and `tools/scheduler/test/loop-6.test.ts`: `describe`s for spec 016 with tests
   for AC-1 to AC-8, built on the file's `setup` helper; the spec 009 AC-4
   test and the spec 006 test "leaves a resume the record holds when no slot
   is free" (whose blocking claim now has to be running) updated to the new

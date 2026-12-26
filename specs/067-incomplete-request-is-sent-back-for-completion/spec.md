@@ -154,7 +154,7 @@ every asking stage's prompt and spec 006 AC-12 describe.
 
 "Given" states use the chain machine's pure `transition` with fixture states
 (`tools/scheduler/test/chain.test.ts`), the driver tests' fakes
-(`tools/scheduler/test/driver.test.ts`) and the recorded worlds of
+(`tools/scheduler/test/helpers/driver-harness.ts`) and the recorded worlds of
 `tools/scheduler/test/helpers/e2e-routes.ts` with scripted stage results,
 where it says so.
 

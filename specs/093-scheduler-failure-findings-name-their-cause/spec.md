@@ -212,7 +212,7 @@ past ceiling: ` prefix and would otherwise make every such outage one cause.
     reads the one queued record, also asserts that its `what` is `standing
     agent operator failed twice: <label>` with `<label>` the transient label
     of its scripted network failure, not the evidence's first line.
-  - `tools/scheduler/test/loop.test.ts`: the `pending work keeps failing`
+  - `tools/scheduler/test/loop-2.test.ts`: the `pending work keeps failing`
     assertion's `what` becomes `pending work keeps failing: boom` (AC-2's
     example); the AC-13 pending-work case, where one exists, asserts the
     outage label.

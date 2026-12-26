@@ -367,8 +367,8 @@ of a stamp is now minus the stamp minus the downtime between them.
   (a function of the tick returning the probe's cause or `null`, default
   `null`) and `probeHost` on the deps, default passing.
 - Tests: `tools/scheduler/test/host.test.ts` (new, AC-1, AC-6's log
-  functions), `loop.test.ts` (AC-2 to AC-6, AC-8), `standing.test.ts` (AC-2,
-  AC-8), `gates.test.ts` (AC-6), `chain.test.ts` (AC-7), `driver.test.ts`
+  functions), `loop-4.test.ts` and `loop-7.test.ts` (AC-2 to AC-6, AC-8), `standing.test.ts` (AC-2,
+  AC-8), `gates.test.ts` (AC-6), `chain.test.ts` (AC-7), `driver-2.test.ts`
   (AC-7's `downtime_ms`), `schema.test.ts` (the new schema), `e2e-10.test.ts`
   (AC-9, AC-10).
 - Marks of section 4 on `specs/015-chain-keeps-its-work/spec.md`,
