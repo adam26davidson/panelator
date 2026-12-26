@@ -57,7 +57,7 @@ import { expiryEvents } from "../credentials/check.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
 import type { CredentialStore } from "../credentials/store.ts";
 import { statfsFreeSpace, STATE_WRITE_FLOOR_BYTES, STATE_WRITE_FLOOR_INODES, underWriteFloor, type FreeSpace } from "../runner/host-space.ts";
-import { newSweepMemory, sweepVolumes } from "./sweep.ts";
+import { checkedVolumes, newSweepMemory, SPACE_WATCH_MS, sweepVolumes, underSweepFloor } from "./sweep.ts";
 import { HostMonitor } from "./host.ts";
 import { TickSteps, type StepTime } from "./tick-steps.ts";
 import { readToken } from "../state/token.ts";
@@ -119,6 +119,8 @@ export interface SchedulerDeps extends DriverDeps {
   probeHarness?: () => Promise<string | null>;
   /** Spec 383 AC-6: judges the quota probe; a result holds the run, which the tick does not await. Absent means no probe. */
   quotaProbe?: () => Promise<{ done: Promise<unknown> } | null>;
+  /** Spec 503 AC-1: runs `fn` every `ms` and returns the function that stops it; defaults to an unref'ed `setInterval`. */
+  spaceWatch?: (fn: () => void, ms: number) => () => void;
 }
 
 /** Spec 367 AC-5: the self-update restart waits for a console deploy in flight at most this long. */
@@ -211,6 +213,12 @@ async function appendRelabelled(p: StatePaths, issue: number): Promise<void> {
   await rename(tmp, p.designRelabelled);
 }
 
+function defaultSpaceWatch(fn: () => void, ms: number): () => void {
+  const timer = setInterval(fn, ms);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
 export class Scheduler {
   #deps: SchedulerDeps;
   #drive: DriveFn;
@@ -218,6 +226,14 @@ export class Scheduler {
   /** Spec 370: the pipeline-priority coordinator; in memory, rebuilt from the claims and the issue labels. */
   #priority = new PipelinePriority();
   #sweepMemory = newSweepMemory();
+  /** Spec 503 AC-3: the sweep step that runs, the one pause-started step waiting for it, and the record of starts. */
+  #sweepRunning: Promise<void> | null = null;
+  #sweepQueued: { promise: Promise<void>; start: () => void } | null = null;
+  #sweepSeq = 0;
+  #sweepStartedAt: number | null = null;
+  /** The sweep sequence number when the tick in progress began, and the failures of steps since. */
+  #tickSweepSeq = 0;
+  #sweepFailures: { seq: number; message: string }[] = [];
   /** Spec 454 AC-3: `<issue>:<label>` keys of children whose ranking label was removed, for the life of the process. */
   #rankRemoved = new Set<string>();
   #plainFilesCheckedAt: number | null = null;
@@ -282,6 +298,8 @@ export class Scheduler {
     }
     // Spec 100: the monitor the loop, the driver and the standing runner share; without a probe the host always passes.
     deps.host ??= new HostMonitor({ paths: deps.paths, now: () => deps.now(), write: (rec) => deps.serviceLog.write(rec), notifier: deps.notifier, emitEvent: (event, payload, exclude) => deps.emitEvent?.(event, payload, exclude) ?? Promise.resolve(), probe: deps.probeHost ?? (() => Promise.resolve(null)), probeHarness: deps.probeHarness, renewSteps: () => deps.credentials?.catalogue["claude-login"]?.renew_steps });
+    // Spec 503 AC-2: a pause for a full disk starts the sweep step, whoever built the monitor.
+    deps.host.onPaused?.((cause) => this.#onHostPaused(cause));
     this.#drive = opts.driveChain ?? defaultDriveChain;
     // Spec 070 AC-1: said once, when the service starts.
     if (!deps.cfg.firmware) deps.serviceLog.write({ kind: "firmware", state: "off" });
@@ -1089,10 +1107,83 @@ export class Scheduler {
     return { holds: !failed && !pending, rec: { ...rec, last_check: now.toISOString(), checked_sha: head, check_pending: pending } };
   }
 
-  /** Spec 064 AC-1, AC-2: the scheduler's own sweep of the temp and state volumes; a failure never stops the tick. */
-  async #sweep(info: TickInfo): Promise<void> {
+  /** Spec 064 AC-1, spec 503: the one entry to `sweepVolumes`; starts a step now, which the caller has checked nothing else runs. */
+  #startSweepStep(ownTick: boolean): Promise<void> {
     const d = this.#deps;
-    await sweepVolumes({ paths: d.paths, repoDir: d.repoDir, agentsDir: d.agentsDir, now: d.now, gh: d.gh, parameters: d.parameters, freeSpace: d.freeSpace, log: (rec) => d.serviceLog.write(rec), notifier: d.notifier, emitEvent: d.emitEvent, memory: this.#sweepMemory, buildSpace: d.buildSpace, activeIssues: () => [...this.#active.keys()] }).catch((e) => info.errors.push(`sweep: ${(e as Error).message}`));
+    const seq = ++this.#sweepSeq;
+    this.#sweepStartedAt = d.now().getTime();
+    const run = Promise.resolve()
+      .then(() => sweepVolumes({ paths: d.paths, repoDir: d.repoDir, agentsDir: d.agentsDir, now: d.now, gh: d.gh, parameters: d.parameters, freeSpace: d.freeSpace, log: (rec) => d.serviceLog.write(rec), notifier: d.notifier, emitEvent: d.emitEvent, memory: this.#sweepMemory, buildSpace: d.buildSpace, activeIssues: () => [...this.#active.keys()] }))
+      .catch((e) => {
+        const message = (e as Error).message;
+        this.#sweepFailures.push({ seq, message });
+        if (!ownTick) d.serviceLog.write({ kind: "error", error: `sweep: ${message}` });
+      })
+      .finally(() => {
+        this.#sweepRunning = null;
+        const next = this.#sweepQueued;
+        this.#sweepQueued = null;
+        next?.start();
+      });
+    this.#sweepRunning = run;
+    return run;
+  }
+
+  /** Spec 503 AC-3: asks for a step that waits for the running one; at most one is queued and later requests join it. */
+  #requestSweepStep(): Promise<void> {
+    if (!this.#sweepRunning) return this.#startSweepStep(false);
+    if (!this.#sweepQueued) {
+      let start!: () => void;
+      const promise = new Promise<void>((resolve) => { start = () => { void this.#startSweepStep(false).then(resolve); }; });
+      this.#sweepQueued = { promise, start };
+    }
+    return this.#sweepQueued.promise;
+  }
+
+  /** Spec 503 AC-4: resolves once no sweep step runs or is queued. */
+  async sweepIdle(): Promise<void> {
+    while (this.#sweepRunning || this.#sweepQueued) await (this.#sweepQueued?.promise ?? this.#sweepRunning);
+  }
+
+  /** Spec 503 AC-2: a pause with cause ENOSPC starts the sweep step at once. */
+  #onHostPaused(cause: string): void {
+    const d = this.#deps;
+    if (cause !== "ENOSPC" || this.#stopping || heldOrUnknown(d.paths)) return;
+    d.serviceLog.write({ kind: "disk-sweep-triggered", trigger: "host-paused", cause });
+    void this.#requestSweepStep();
+  }
+
+  /** Spec 503 AC-1: reads the checked volumes and starts the sweep step when one is under a sweep floor; never throws. */
+  async watchSpace(): Promise<void> {
+    const d = this.#deps;
+    const skip = (): boolean => {
+      if (this.#stopping || this.#sweepRunning || this.#sweepQueued || heldOrUnknown(d.paths)) return true;
+      const age = this.#sweepStartedAt === null ? null : d.now().getTime() - this.#sweepStartedAt;
+      return age !== null && age >= 0 && age < SPACE_WATCH_MS;
+    };
+    if (skip()) return;
+    let low: { path: string; free: FreeSpace } | null = null;
+    for (const path of checkedVolumes(d.paths)) {
+      try {
+        const free = await (d.freeSpace ?? statfsFreeSpace)(path);
+        if (underSweepFloor(free)) { low = { path, free }; break; }
+      } catch { /* an unreadable volume is logged by the tick's sweep step */ }
+    }
+    if (!low || skip()) return;
+    d.serviceLog.write({ kind: "disk-sweep-triggered", trigger: "watch", path: low.path, free_bytes: low.free.bytes, free_inodes: low.free.inodes });
+    await this.#startSweepStep(false);
+  }
+
+  /** Spec 064 AC-1, AC-2, spec 503 AC-3: the tick's sweep step; a step started since the tick began serves it; a failure never stops the tick. */
+  async #sweep(info: TickInfo): Promise<void> {
+    const entry = this.#tickSweepSeq;
+    for (;;) {
+      if (this.#sweepSeq > entry) { await this.sweepIdle(); break; }
+      if (this.#sweepRunning) { await this.#sweepRunning; continue; }
+      await this.#startSweepStep(true);
+      break;
+    }
+    for (const f of this.#sweepFailures) if (f.seq > entry) info.errors.push(`sweep: ${f.message}`);
   }
 
   /** Spec 102 AC-3: once per tick, send the notices the chat could not take; a failure is logged, never the tick's. */
@@ -1184,6 +1275,8 @@ export class Scheduler {
     if (heldOrUnknown(this.#deps.paths)) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["recovery hold"], restartPending: this.#restart.draining };
     if (this.#ticking) return { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: ["tick already in progress"], restartPending: this.#restart.draining };
     this.#ticking = true;
+    this.#tickSweepSeq = this.#sweepSeq;
+    this.#sweepFailures = [];
     this.#unreadable.newTick();
     const d = this.#deps;
     const info: TickInfo = { eligible: 0, claimed: [], released: [], held: 0, standing: [], errors: [], restartPending: this.#restart.draining };
@@ -1768,6 +1861,7 @@ export class Scheduler {
     const d = this.#deps;
     const intervalMs = d.cfg.poll_interval_s * 1000;
     this.#references = { wall: d.now().getTime(), mono: d.monotonic() };
+    const stopWatch = (d.spaceWatch ?? defaultSpaceWatch)(() => { this.watchSpace().catch((e) => d.serviceLog.write({ kind: "error", error: `space watch: ${(e as Error).message}` })); }, SPACE_WATCH_MS);
     while (!this.#stopping) {
       const startedAt = d.now();
       const monoStart = d.monotonic();
@@ -1782,7 +1876,9 @@ export class Scheduler {
       await this.#checkWake("sleep");
     }
     this.#references = null;
+    stopWatch();
     await Promise.allSettled([...this.#active.values(),...this.#activeStanding.values()]);
+    await this.sweepIdle();
     d.inhibitor.release();
     // Spec 162 AC-2: a failed save leaves the next start reading `unclean`, which overstates rather than hides an end.
     await d.host!.recordStop(this.#stopReason).catch((e) => d.log({ kind: "error", error: `host last stop: ${(e as Error).message}` }));
