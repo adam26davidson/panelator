@@ -16,7 +16,8 @@ import { acquireLock, LockTimeout, type Clock } from "./lock.ts";
 import { netFilePath, readNetFile, redactor, secretsOf, writeNvsImage, type NvsGenerator } from "./net-config.ts";
 import { nvsPartition } from "./partition-table.ts";
 import { findPort, type PortDeps } from "./port.ts";
-import type { RelayRig } from "./relay-stub.ts";
+import { formatEvidence, HARNESS_LABEL, sanitizeEvents } from "./evidence.ts";
+import type { RelayRig, Stub } from "./relay-stub.ts";
 import { readBefore, restoreLastGood, type Hardware } from "./restore.ts";
 import { closeBefore, openBack, openNew, readCount, reported, writeCount } from "./soak-count.ts";
 import { consoleMarker, cutLog, emptyBoard, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, tailCut, type BoardFields, type HilResult, type Kind, type Outcome, type LinkSummary, type TestResult } from "./result.ts";
@@ -31,6 +32,10 @@ interface Partial_ {
   /** The before read of a flashing run (spec 255 AC-3): what the result carries as `before`, and the line the close of the count reads. */
   before?: NonNullable<HilResult["before"]>;
   line?: Status | null;
+  /** Every relay stub the run started, kept across stops and restarts, for the evidence file (spec 478 AC-3). */
+  stubs: { ordinal: number; startedBy: string; stub: Stub }[];
+  /** The test the suite loop is running, "" outside it. */
+  current: string;
 }
 
 /** The result with the run's before read, once the run had one (spec 255 AC-3). */
@@ -89,6 +94,8 @@ export interface RunDeps extends Hardware {
   requests?: (target: RequestTarget) => Promise<PortalRequests>;
   /** What provision-claim-push reaches outside the board (spec 309 AC-5); absent, the test is skipped. */
   e2e?: EndToEnd;
+  /** Called with the finalized evidence text (spec 478) before the result, while the lock is still held; absent: no evidence file. */
+  writeEvidence?: (text: string) => void;
   /** Called with the finished result while the lock is still held. */
   writeResult: (result: HilResult) => void;
 }
@@ -145,7 +152,7 @@ interface Network {
 }
 
 /** The run's certificates and NVS image (spec 182 AC-17). A refusal or a failure writes nothing and is the relay's problem. */
-async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network | null> {
+async function prepareNetwork(deps: RunDeps, buildDir: string, partial: Partial_): Promise<Network | null> {
   const network = deps.network;
   if (!network) return null;
   let dir: string | null = null;
@@ -154,7 +161,11 @@ async function prepareNetwork(deps: RunDeps, buildDir: string): Promise<Network 
   };
   const relay: BoardRelay = {
     genCert: (d, san) => network.relay.genCert(d, san),
-    start: (o) => network.relay.start(o),
+    start: async (o) => {
+      const stub = await network.relay.start(o);
+      partial.stubs.push({ ordinal: partial.stubs.length + 1, startedBy: partial.current || HARNESS_LABEL, stub });
+      return stub;
+    },
     stopAll: () => network.relay.stopAll(),
     problem: null,
     host: "",
@@ -197,13 +208,24 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
   const log = new Log();
   // Read before anything runs: the board can name the rig's network in any run, a soak run included.
   const secrets = deps.network ? secretsOf(netFilePath(deps.network.env)) : { ssid: [], host: [], psk: [] };
+  // The rig's host is found in the whole console, not in the result's cut of it (spec 478 AC-4).
   const published = (r: HilResult): HilResult => {
-    const rigRedact = redactor(secrets, r.log);
+    const rigRedact = redactor(secrets, log.text());
     return redactResult(r, (text) => log.redact(rigRedact(text)));
   };
-  const partial: Partial_ = { board: emptyBoard("ok") };
+  const partial: Partial_ = { board: emptyBoard("ok"), stubs: [], current: "" };
+  // Rendered at the end, with the final set of registered secrets (spec 478 AC-4).
+  const writeEvidence = (): void => {
+    if (!deps.writeEvidence) return;
+    const full = log.text();
+    const rigRedact = redactor(secrets, full);
+    const redact = (text: string): string => log.redact(rigRedact(text));
+    const stubs = partial.stubs.map((s) => ({ ordinal: s.ordinal, startedBy: s.startedBy, lines: sanitizeEvents(s.stub.events(), redact) }));
+    deps.writeEvidence(formatEvidence({ sha: input.sha, run_id: input.runId, kind: input.kind }, redact(full), stubs));
+  };
   let release: (() => void) | undefined;
   let result: HilResult;
+  let timedOut: HilResult | undefined;
   try {
     try {
       release = await acquireLock(`${deps.cache}/board.lock`, {
@@ -213,12 +235,9 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
       });
     } catch (e) {
       if (!(e instanceof LockTimeout)) throw e;
-      result = finish(input, log, "fail", emptyBoard("ok"), [{ name: "board-lock", status: "fail", duration_ms: deps.config.timeouts_s.lock * 1000, message: e.message }], e.message);
-      result = published(result);
-      deps.writeResult(result);
-      return result;
+      timedOut = finish(input, log, "fail", emptyBoard("ok"), [{ name: "board-lock", status: "fail", duration_ms: deps.config.timeouts_s.lock * 1000, message: e.message }], e.message);
     }
-    result = withBefore(await body(input, deps, log, partial), partial);
+    result = timedOut ?? withBefore(await body(input, deps, log, partial), partial);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     result = withBefore(withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial), partial);
@@ -226,9 +245,10 @@ export async function runHil(input: RunInput, deps: RunDeps): Promise<HilResult>
   result = published(result);
   try {
     try {
+      writeEvidence();
       deps.writeResult(result);
     } catch (e) {
-      // A result the schema refuses (or a file that cannot be written) becomes a harness failure.
+      // A result the schema refuses (or a file that cannot be written) becomes a harness failure; so does evidence that cannot be written.
       const message = e instanceof Error ? e.message : String(e);
       result = published(withBefore(withLink(finish(input, log, "fail", partial.board, [{ name: "harness", status: "fail", duration_ms: 0, message }], message), partial), partial));
       deps.writeResult(result);
@@ -312,7 +332,7 @@ async function flashing(
 
   const lastGood = readLastGood(deps.cache);
   const tests: TestResult[] = [];
-  const network = await prepareNetwork(deps, buildDir);
+  const network = await prepareNetwork(deps, buildDir, partial);
   // The count of the image on the board is closed as the write to its flash begins, and not before (spec 255 AC-3).
   const closed = closeBefore(readCount(deps.cache), partial.line ?? null);
   if (closed) writeCount(deps.cache, closed);
@@ -368,6 +388,7 @@ async function flashing(
       if (deps.e2e) live.e2e = deps.e2e;
       board = live;
       for (const test of deps.tests ?? suite) {
+        partial.current = test.name;
         const [outcome, ms] = await timed(deps.clock, async () => {
           try {
             return await test.run(live);
@@ -375,6 +396,7 @@ async function flashing(
             return { status: "fail" as const, message: `threw: ${e instanceof Error ? e.message : String(e)}` };
           }
         });
+        partial.current = "";
         const t: TestResult = { name: test.name, status: outcome.status, duration_ms: ms };
         if ("message" in outcome && outcome.message !== undefined) t.message = outcome.message;
         if (outcome.status === "fail" && outcome.cause !== undefined) t.cause = outcome.cause;

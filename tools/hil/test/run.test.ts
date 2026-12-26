@@ -1,7 +1,7 @@
 import { existsSync as exists, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { consoleMarker, CUT_LINE, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, schemaErrors } from "../src/result.ts";
 import { readLastGood } from "../src/last-good.ts";
 import type { LinkProbe } from "../src/link.ts";
@@ -9,7 +9,7 @@ import { deriveKind, runHil, type RunInput } from "../src/run.ts";
 import { readCount, writeCount, type Count } from "../src/soak-count.ts";
 import { summaryOf } from "../src/check.ts";
 import { suite } from "../src/suite/index.ts";
-import { banner, bootLines, makeBuild, MAIN_SHA, netStatus, networkLines, rig, SHA, spikeSample, status, switchedProbe } from "./fakes.ts";
+import { banner, bootLines, HOST_MS, longConsole, makeBuild, MAIN_SHA, netStatus, networkLines, NET, rig, SHA, spikeSample, status, switchedProbe, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
 
 const input = (over: Partial<RunInput> = {}): RunInput => ({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild(), ...over });
 const BOARD = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0";
@@ -719,5 +719,176 @@ describe("the carried soak count (spec 255 AC-1 to AC-4, AC-6)", () => {
     const next = await runHil(input({ kind: "main", sha: N }), rig([bootLines(N)], { cache, passive: [[line(SHA, 0)]] }).deps);
     expect(next.before).toEqual({ firmware_sha: SHA, resets: 3 });
     expect((await soak(0, N)).board.resets).toBe(0);
+  });
+});
+
+describe("the evidence file's text (spec 478)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(HOST_MS);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const section = (text: string, n: number): string => text.split(/^### stub /m)[n] ?? "";
+  const inOrder = (text: string, ...parts: string[]): void => {
+    let at = -1;
+    for (const part of parts) {
+      const i = text.indexOf(part, at + 1);
+      expect(i, part).toBeGreaterThan(at);
+      at = i;
+    }
+  };
+
+  it("keeps the early, middle and late console lines the result cuts (AC-2, AC-7.1)", async () => {
+    const lines = bootLines(SHA);
+    const lastUp = lines.findLastIndex((l) => l.startsWith("panelator portal state=up"));
+    lines.splice(lastUp + 1, 0, "LATE-MARK line");
+    const noise = longConsole("noise", 400);
+    noise.splice(200, 0, "MIDDLE-MARK line");
+    const r = rig([["EARLY-MARK line", ...noise, ...lines]]);
+    const res = await runHil(input(), r.deps);
+    expect(r.evidence).toHaveLength(1);
+    const text = r.evidence[0]!;
+    inOrder(text, "EARLY-MARK line", "MIDDLE-MARK line", "LATE-MARK line");
+    expect(res.log).not.toContain("MIDDLE-MARK");
+    expect(schemaErrors(res)).toBeNull();
+    expect(text).toContain(`sha: ${SHA}\nrun_id: 9\nkind: pr`);
+    expect(text.indexOf("## console")).toBeLessThan(text.indexOf("## relay stubs"));
+    expect(Buffer.byteLength(text)).toBeGreaterThan(32768);
+  });
+
+  it("holds the three time tests' board lines and the events of their five stubs (AC-3, AC-7.2)", async () => {
+    const r = rig([bootLines(SHA)]);
+    const res = await runHil(input(), r.deps);
+    for (const name of ["time-set", "time-rule", "time-cert-dates"]) expect(res.tests.find((t) => t.name === name)?.status).toBe("pass");
+    const text = r.evidence[0]!;
+    expect(text).toContain(timeLine(HOST_MS, "Asia/Kolkata", 1));
+    expect(text).toContain(tzLine("relay", "stored", "Asia/Kolkata", 19800));
+    expect(text).toContain(tzLine("relay", "stored", TIME_RULE_ZONE, 0));
+    const stubs = r.relay.stubs;
+    const heads = [...text.matchAll(/^### stub (\d+) started_by=(\S+)$/gm)].map((m) => `${m[1]}:${m[2]}`);
+    expect(heads.map((h) => h.split(":")[0])).toEqual(stubs.map((_, i) => String(i + 1)));
+    const byTest = (name: string): number => heads.filter((h) => h.endsWith(`:${name}`)).length;
+    expect([byTest("time-set"), byTest("time-rule"), byTest("time-cert-dates")]).toEqual([1, 1, 3]);
+    // Every stub's every event is in its section, with the actual values.
+    stubs.forEach((stub, i) => {
+      const body = section(text, i + 1);
+      for (const e of stub.events()) expect(body).toContain(JSON.stringify(e).split(NET.host).join("<host>"));
+    });
+    const timeEvents = stubs.flatMap((s, i) => s.events().filter((e) => e.event === "time").map((e) => ({ i, e })));
+    expect(timeEvents.some(({ e }) => e.timezone === "Asia/Kolkata")).toBe(true);
+    expect(timeEvents.some(({ e }) => e.timezone === TIME_RULE_ZONE)).toBe(true);
+    expect(timeEvents.some(({ e }) => e.timezone === "UTC" && e.rule === "UTC0")).toBe(true);
+    // The result's own log is no source of any of it.
+    expect(res.tests.find((t) => t.name === "time-set")?.message ?? "").not.toContain("unix_ms");
+  });
+
+  it("keeps an earlier stub's events across a restart, an event no wait asked for and one that arrived during shutdown (AC-3, AC-7.2)", async () => {
+    const r = rig([bootLines(SHA)]);
+    let stopCalls = 0;
+    r.relay.onStopAll = (stubs) => {
+      stopCalls++;
+      if (stopCalls === 1) stubs[0]!.add({ event: "late-one", conn: 1, n: 1 });
+      if (stopCalls === 2) stubs.at(-1)!.add({ event: "shutdown-event", conn: 1, n: 2 });
+    };
+    r.deps.tests = [
+      { name: "first", async run(b) { await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 }); r.relay.stubs[0]!.add({ event: "unrequested", conn: 1, n: 0 }); await b.relay!.stopAll(); await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 }); return { status: "pass" }; } },
+    ];
+    await runHil(input(), r.deps);
+    const text = r.evidence[0]!;
+    expect(r.relay.stubs).toHaveLength(2);
+    inOrder(section(text, 1), '"event":"listening"', '"event":"unrequested"', '"event":"late-one"');
+    expect(section(text, 2)).toContain('"event":"shutdown-event"');
+    expect(text).toContain("started_by=first");
+  });
+
+  it("keeps a stub's heading when it has no events", async () => {
+    const r = rig([bootLines(SHA)]);
+    r.relay.silent = ["listening", "connected", "hello", "stats"];
+    r.deps.tests = [{ name: "first", async run(b) { await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 }); return { status: "pass" }; } }];
+    await runHil(input(), r.deps);
+    expect(r.evidence[0]).toContain("### stub 1 started_by=first\n(this stub has no events)");
+  });
+
+  it("writes this run's identity and the empty-source notes on early handled ends (AC-5, AC-7.4)", async () => {
+    const identity = (text: string, kind: string): void => {
+      expect(text).toContain(`sha: ${SHA}\nrun_id: 9\nkind: ${kind}`);
+      expect(text).toContain("(no relay stub was started in this run)");
+    };
+    const absent = rig([], { ports: ["usb-FIBOCOM_L850"] });
+    await runHil(input(), absent.deps);
+    expect(absent.evidence).toHaveLength(1);
+    identity(absent.evidence[0]!, "pr");
+    expect(absent.evidence[0]).toContain("(no board text was read in this run)");
+
+    const locked = rig([bootLines(SHA)]);
+    writeFileSync(join(locked.cache, "board.lock"), JSON.stringify({ pid: 1, at: locked.clock.t }));
+    await runHil(input(), locked.deps);
+    expect(locked.evidence).toHaveLength(1);
+    identity(locked.evidence[0]!, "pr");
+    expect(locked.evidence[0]).toContain("(no board text was read in this run)");
+
+    const thrown = rig([bootLines(SHA)]);
+    thrown.flasher.throwOnFlash = true;
+    await runHil(input(), thrown.deps);
+    identity(thrown.evidence[0]!, "pr");
+
+    const failedFlash = rig([[]]);
+    failedFlash.flasher.flashes = [false];
+    await runHil(input(), failedFlash.deps);
+    identity(failedFlash.evidence[0]!, "pr");
+
+    const soak = rig([], { passive: [[status(MAIN_SHA, 700)]] });
+    await runHil(input({ kind: "soak", buildDir: null }), soak.deps);
+    identity(soak.evidence[0]!, "soak");
+    expect(soak.evidence[0]).toContain(status(MAIN_SHA, 700));
+
+    const failedBuild = rig([[]]);
+    await runHil(input({ buildDir: null, buildFailed: { runUrl: "https://example.test/run" } }), failedBuild.deps);
+    identity(failedBuild.evidence[0]!, "pr");
+  });
+
+  it("leaves a successful flash back's console out and keeps a failed restore's labelled tail (AC-2)", async () => {
+    const ok = rig([bootLines(SHA), [banner(MAIN_SHA), status(MAIN_SHA, 11)]], { lastGood: MAIN_SHA });
+    await runHil(input(), ok.deps);
+    expect(ok.evidence[0]).toContain(restoredLine(MAIN_SHA));
+    expect(ok.evidence[0]).not.toContain(banner(MAIN_SHA));
+    expect(ok.evidence[0]).not.toContain(status(MAIN_SHA, 11));
+
+    const bad = rig([bootLines(SHA), []], { lastGood: MAIN_SHA });
+    await runHil(input(), bad.deps);
+    const text = bad.evidence[0]!;
+    const i = text.indexOf(restoreFailedLine(MAIN_SHA));
+    expect(i).toBeGreaterThan(0);
+    expect(Buffer.byteLength(text.slice(i, text.indexOf("## relay stubs")))).toBeLessThanOrEqual(RESTORE_LOG_LIMIT + 200);
+  });
+
+  it("writes the evidence inside the lock, before the result (AC-5)", async () => {
+    const r = rig([bootLines(SHA)]);
+    const order: string[] = [];
+    const lock = join(r.cache, "board.lock");
+    const write = r.deps.writeResult;
+    const ev = r.deps.writeEvidence!;
+    r.deps.writeEvidence = (t) => { order.push(`evidence ${exists(lock)}`); ev(t); };
+    r.deps.writeResult = (x) => { order.push(`result ${exists(lock)}`); write(x); };
+    await runHil(input(), r.deps);
+    expect(order).toEqual(["evidence true", "result true"]);
+    expect(exists(lock)).toBe(false);
+  });
+
+  it("cannot pass when the evidence cannot be written: a failed harness test, a redacted message, a free lock, no live stub (AC-5)", async () => {
+    const r = rig([bootLines(SHA)]);
+    r.deps.tests = [{ name: "first", async run(b) { b.registerSecret("SEKRET-VALUE"); await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 }); return { status: "pass" }; } }];
+    r.deps.writeEvidence = () => { throw new Error(`disk full for SEKRET-VALUE ${NET.psk}`); };
+    const res = await runHil(input(), r.deps);
+    expect(res.outcome).toBe("fail");
+    expect(res.tests).toMatchObject([{ name: "harness", status: "fail" }]);
+    expect(res.tests[0]!.message).toContain("disk full");
+    expect(JSON.stringify(res)).not.toContain("SEKRET-VALUE");
+    expect(JSON.stringify(res)).not.toContain(NET.psk);
+    expect(r.written).toHaveLength(1);
+    expect(r.relay.stoppedAll).toBeGreaterThan(0);
+    expect(exists(join(r.cache, "board.lock"))).toBe(false);
   });
 });

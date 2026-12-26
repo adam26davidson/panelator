@@ -361,6 +361,10 @@ export class FakeStub implements Stub {
     this.list = list;
   }
   events = () => this.list;
+  /** An event that arrives after the stub was made (spec 478 tests: during shutdown, or one no wait asked for). */
+  add = (e: StubEvent): void => {
+    this.list.push(e);
+  };
   waitForEvent = async (name: string, _ms: number, after?: StubEvent) =>
     this.list.slice(after === undefined ? 0 : this.list.indexOf(after) + 1).find((e) => e.event === name) ?? null;
   /** Called with each signal, for a test that wants the time it came. */
@@ -459,8 +463,11 @@ export class FakeRelay implements RelayRig {
     }
     return events;
   }
+  /** Called by each stopAll with the stubs started so far, for an event that arrives during shutdown. */
+  onStopAll?: (stubs: FakeStub[]) => void;
   async stopAll() {
     this.stoppedAll++;
+    this.onStopAll?.(this.stubs);
   }
 }
 
@@ -517,7 +524,13 @@ export interface Rig {
   written: HilResult[];
   relay: FakeRelay;
   nvs: FakeNvs;
+  /** The texts the evidence writer was given (spec 478). */
+  evidence: string[];
 }
+
+/** Console lines of `bytes` each, for a console longer than the result's 32 KiB; distinct by `tag` and index. */
+export const longConsole = (tag: string, count: number, bytes = 250): string[] =>
+  Array.from({ length: count }, (_, i) => `${tag} ${i} ${"x".repeat(bytes)}`);
 
 export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: string; passive?: string[][]; cache?: string } = {}): Rig {
   const clock = new FakeClock();
@@ -528,6 +541,7 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
   const cache = opts.cache ?? mkdtempSync(join(tmpdir(), "hil-cache-"));
   if (opts.lastGood) storeLastGood(cache, makeBuild(), opts.lastGood);
   const written: HilResult[] = [];
+  const evidence: string[] = [];
   const relay = new FakeRelay();
   const nvs = new FakeNvs();
   const deps: RunDeps = {
@@ -541,13 +555,16 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
     network: { env: { PANELATOR_HIL_NET: netFile() }, relay, nvs },
     commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run,
     requests: okRequests,
+    writeEvidence: (text) => {
+      evidence.push(text);
+    },
     writeResult: (r) => {
       const errors = schemaErrors(r);
       if (errors) throw new Error(`invalid: ${errors}`);
       written.push(r);
     },
   };
-  return { clock, flasher, serial, cache, deps, written, relay, nvs };
+  return { clock, flasher, serial, cache, deps, written, relay, nvs, evidence };
 }
 
 /** The portal's frame of the committed fixture: its QR code is WIFI:T:WPA;S:panelator-a1b2;P:K7M2QX4P;; (test values). */
