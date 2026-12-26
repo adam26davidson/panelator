@@ -355,7 +355,8 @@ export async function chainWorld(opts: {
       method: "GET", path: /^\/repos\/o\/r\/pulls\/(\d+)$/, reply: (m) => {
         const pr = prs.get(Number(m[1]));
         if (!pr) return { status: 404, body: { message: "Not Found" } };
-        return { body: { number: pr.number, title: pr.title ?? `pr ${pr.number}`, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: mergeableState, merged: pr.merged, state: pr.state, merge_commit_sha: pr.mergeCommit ?? null } };
+        return { body: { number: pr.number, title: pr.title ?? `pr ${pr.number}`, user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref: pr.head, sha: headOf(pr) }, html_url: "u", body: pr.body, mergeable: true, mergeable_state: mergeableState, merged: pr.merged, state: pr.state, // GitHub reports the test merge commit of an open pull request here; only a merged one holds the landed commit.
+ merge_commit_sha: pr.merged ? (pr.mergeCommit ?? null) : "e".repeat(40) } };
       },
     },
     {

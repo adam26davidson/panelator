@@ -90,7 +90,7 @@ export function ghRoutes(sha: string, over: RouteOver = {}): Route[] {
         const pr = prs[Number(m[1])] ?? {};
         if (pr.titleFails) return { status: 404, body: { message: "Not Found" } };
         const head = typeof pr.head === "function" ? pr.head() : pr.head ?? sha;
-        return { body: { number: Number(m[1]), title: pr.title, user: { login: pr.author ?? BOT }, base: { ref: "main" }, head: { ref: pr.headRef ?? "issue-7", sha: head }, html_url: "u", body: pr.body ?? "", mergeable: pr.mergeable ?? true, mergeable_state: "clean", merged: pr.merged ?? false, state: pr.state ?? (pr.merged ? "closed" : "open"), draft: pr.draft ?? false, node_id: pr.node_id ?? `PR_node_${m[1]}`, merge_commit_sha: (typeof pr.merge_commit_sha === "function" ? pr.merge_commit_sha() : pr.merge_commit_sha) ?? null } };
+        return { body: { number: Number(m[1]), title: pr.title, user: { login: pr.author ?? BOT }, base: { ref: "main" }, head: { ref: pr.headRef ?? "issue-7", sha: head }, html_url: "u", body: pr.body ?? "", mergeable: pr.mergeable ?? true, mergeable_state: "clean", merged: pr.merged ?? false, state: pr.state ?? (pr.merged ? "closed" : "open"), draft: pr.draft ?? false, node_id: pr.node_id ?? `PR_node_${m[1]}`, merge_commit_sha: (typeof pr.merge_commit_sha === "function" ? pr.merge_commit_sha() : pr.merge_commit_sha) ?? (pr.merged ? null : "e".repeat(40)) } };
       },
     },
     { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: () => ({ body: (over.openPrs ?? []).map((p) => ({ number: p.number, user: { login: p.author ?? "adam26davidson" }, head: { ref: p.headRef ?? `hand-${p.number}`, repo: { id: p.fork ? 2 : 1 } }, base: { repo: { id: 1 } } })) }) },

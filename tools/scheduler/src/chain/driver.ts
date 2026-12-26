@@ -2929,10 +2929,13 @@ async function landedStack(deps: DriverDeps, claim: Claim, info: PullRequestInfo
   const s = claim.state.stack!;
   const pr = claim.state.pr!;
   let landed: "same" | "differs" | "unread" = "unread";
-  let commit = info.merge_commit_sha ?? null;
+  // `info` may be the read made before the merge request, when GitHub's `merge_commit_sha` is the test merge commit of an open
+  // pull request: the pull request is read again, and only a read that reports it merged gives the landed commit.
+  let commit: string | null = null;
   let trees: [string, string] | null = null;
   try {
-    if (!commit) commit = (await deps.gh.pullRequest(pr.number)).merge_commit_sha ?? null;
+    const after = await deps.gh.pullRequest(pr.number);
+    commit = after.merged ? (after.merge_commit_sha ?? null) : null;
     if (commit) {
       await deps.fetchOrigin();
       if (!(await refExists(claim.worktree, commit))) await gitOut(claim.worktree, "fetch", "origin", commit);

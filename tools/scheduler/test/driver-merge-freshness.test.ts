@@ -18,11 +18,11 @@ async function world(path = "a.txt", track: "issue" | "spec" | "design" = "issue
   let merged = false;
   const branch = `${track === "issue" ? "issue" : track}-7`;
   const w = await setup(() => ({}), (sha) => [
-    { method: "GET", path: /^\/repos\/o\/r\/pulls\/(9|10)$/, reply: (m) => {
-      const ref = m[1] === "9" ? branch : "issue-8";
+    { method: "GET", path: /^\/repos\/o\/r\/pulls\/(9|10|11)$/, reply: (m) => {
+      const ref = m[1] === "9" ? branch : m[1] === "10" ? "issue-8" : "issue-9";
       return { body: { number: Number(m[1]), user: { login: "panelator-pipeline[bot]" }, base: { ref: "main" }, head: { ref, sha: git(pair.origin, "rev-parse", ref).trim() }, mergeable: true, mergeable_state: "clean", state: "open", merged } };
     } },
-    { method: "PUT", path: /^\/repos\/o\/r\/pulls\/(9|10)\/merge$/, reply: (m, b) => {
+    { method: "PUT", path: /^\/repos\/o\/r\/pulls\/(9|10|11)\/merge$/, reply: (m, b) => {
       const sha = (b as { sha: string }).sha;
       trace.push(`put:${m[1]}`); puts.push({ pr: Number(m[1]), sha });
       git(pair.repo, "fetch", "-q", "origin");
@@ -187,7 +187,7 @@ describe("spec 439 the update takes the hold", () => {
     expect(eventsOf(w, "merge.stack")).toEqual([expect.objectContaining({ issue: 8, pr: 10, ended_by: "ahead" })]);
   }, 120_000);
 
-  it("spec 486 AC-1: a waiting chain waits with hold-wait and no fetch when a condition fails: stacked once on its head, three stacked, a claim ahead outside the train", async () => {
+  it("spec 486 AC-1: a waiting chain waits with hold-wait and no fetch when a condition fails: stacked once on its head, a claim ahead outside the train", async () => {
     const { w, a, b } = await two();
     await writeClaim(w.deps.paths, a);
     w.moveMain();
@@ -205,6 +205,106 @@ describe("spec 439 the update takes the hold", () => {
     expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(branchB);
     expect(w.puts).toEqual([]);
     expect(first.claim.state.stage).toBe("verify");
+  }, 120_000);
+
+  const third = async (w: Awaited<ReturnType<typeof world>>): Promise<Claim> => {
+    const wt = await ensureWorktree(w.pair.repo, w.pair.worktrees, 9);
+    const head = commitIn(wt.path, { "third.txt": "third PR\n" });
+    git(wt.path, "push", "-qu", "origin", "issue-9");
+    return { ...w.claim, issue: 9, worktree: wt.path, state: { ...initialChainState(9), stage: "merge", plan: plan as never, pr: { number: 11, head_sha: head }, approvals: { pr: 11, head_sha: head, normal: true, security: false } } };
+  };
+  const stackedSynthetic = (issue: number, baseIssue: number, base: { pr: number; head: string }, ageMin: number, extra: Record<string, unknown> = {}): Claim => {
+    const head = String(issue).padStart(40, "d");
+    const since = minutesAgo(ageMin);
+    return synthetic(issue, { stage: "verify", pr: { number: 100 + issue, head_sha: head }, mergeHold: { pr: 100 + issue, head, since },
+      stack: { pr: 100 + issue, before: "a".repeat(40), head, base: base.head, base_pr: base.pr, base_issue: baseIssue, main_sha: "b".repeat(40), since, patch_unchanged: true, judged_paths: null }, ...extra });
+  };
+  // A holder (chain 7) on disk with its head on origin, the chain 8 behind it, and what each case does to the conditions.
+  const behindHolder = async () => {
+    const { w, a, b } = await two();
+    await writeClaim(w.deps.paths, a); await writeClaim(w.deps.paths, b);
+    w.moveMain();
+    const holder = await step(w.deps, a);
+    await writeClaim(w.deps.paths, holder.claim);
+    return { w, a, b, holder: holder.claim, head: holder.claim.state.pr!.head_sha };
+  };
+  const waits = async (w: Awaited<ReturnType<typeof world>>, c: Claim) => {
+    const branchBefore = git(w.pair.origin, "rev-parse", "issue-8").trim();
+    const r = await step(w.deps, c);
+    expect(r.status).toBe("waiting");
+    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(branchBefore);
+    expect(w.puts).toEqual([]);
+    expect(eventsOf(w, "merge.stack")).toEqual([]);
+    return r;
+  };
+
+  it("spec 486 AC-1: a stacked claim on disk outside the train makes the waiting chain wait", async () => {
+    const { w, b, head } = await behindHolder();
+    await writeClaim(w.deps.paths, stackedSynthetic(5, 99, { pr: 199, head: "c".repeat(40) }, 3));
+    expect(head).toBeTruthy();
+    await waits(w, b);
+  }, 120_000);
+
+  it("spec 486 AC-1: three stacked claims in the train make a fourth chain wait", async () => {
+    const { w, b, head } = await behindHolder();
+    const s1 = stackedSynthetic(3, 7, { pr: 9, head }, 4);
+    const s2 = stackedSynthetic(4, 3, { pr: s1.state.pr!.number, head: s1.state.pr!.head_sha }, 3);
+    const s3 = stackedSynthetic(5, 4, { pr: s2.state.pr!.number, head: s2.state.pr!.head_sha }, 2);
+    for (const c of [s1, s2, s3]) await writeClaim(w.deps.paths, c);
+    await waits(w, b);
+  }, 120_000);
+
+  it("spec 486 AC-1: a main moved past the head ahead makes the waiting chain wait", async () => {
+    const { w, b } = await behindHolder();
+    w.moveMain({ "backend/moved-by-hand.rs": "hand\n" });
+    await waits(w, b);
+  }, 120_000);
+
+  it("spec 486 AC-1: a branch ahead whose head on origin is not the one the claim records makes the waiting chain wait", async () => {
+    const { w, a, b } = await behindHolder();
+    commitIn(a.worktree, { "late.txt": "pushed after the claim\n" });
+    git(a.worktree, "push", "-q", "origin", "issue-7");
+    await waits(w, b);
+  }, 120_000);
+
+  it("spec 486 AC-4: while a stacked claim holds, a third chain takes no update and sends no merge request", async () => {
+    const { w, b, holder } = await behindHolder();
+    const c = await third(w);
+    await writeClaim(w.deps.paths, c);
+    const stacked = await step(w.deps, b);
+    expect(stacked.claim.state.stack).toBeTruthy();
+    const stackedHead = stacked.claim.state.pr!.head_sha;
+    // The holder merged; the stacked claim is at merge and holds. The third chain's step finds main moved by hand.
+    await writeClaim(w.deps.paths, { ...holder, state: { ...holder.state, stage: "done" } });
+    await writeClaim(w.deps.paths, { ...stacked.claim, state: { ...stacked.claim.state, stage: "merge", approvals: { pr: 10, head_sha: stackedHead, normal: true, security: false } } });
+    w.moveMain({ "backend/by-hand.rs": "hand\n" });
+    const branchC = git(w.pair.origin, "rev-parse", "issue-9").trim();
+    const before = w.trace.length;
+    const r = await step(w.deps, c);
+    expect(r.status).toBe("waiting");
+    expect(git(w.pair.origin, "rev-parse", "issue-9").trim()).toBe(branchC);
+    expect(w.puts).toEqual([]);
+    expect(eventsOf(w, "merge.main_update").map((e) => e.pr)).toEqual([9]);
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-order", issue: 9, result: "hold-wait" }));
+    expect(w.trace.slice(before)).not.toContain("put:11");
+  }, 120_000);
+
+  it("spec 486 AC-9: two waiting chains whose steps start together end as one stacked on the holder and the other on the first", async () => {
+    const { w, b, head } = await behindHolder();
+    const c = await third(w);
+    await writeClaim(w.deps.paths, c);
+    const before = { 8: b.state.pr!.head_sha, 9: c.state.pr!.head_sha };
+    const results = await Promise.all([step(w.deps, b), step(w.deps, c)]);
+    const stacks = results.map((r) => r.claim.state.stack);
+    expect(stacks.every((s) => !!s)).toBe(true);
+    const [first, second] = stacks[0]!.base === head ? [results[0]!, results[1]!] : [results[1]!, results[0]!];
+    expect(first.claim.state.stack!.base).toBe(head);
+    expect(second.claim.state.stack).toMatchObject({ base: first.claim.state.pr!.head_sha, base_issue: first.claim.issue, base_pr: first.claim.state.pr!.number });
+    const parents = (br: string) => git(w.pair.origin, "rev-list", "--parents", "-n", "1", br).trim().split(" ").slice(1);
+    const branchOf = (r: typeof first) => (r.claim.issue === 8 ? "issue-8" : "issue-9");
+    expect(parents(branchOf(first))).toEqual([before[first.claim.issue as 8 | 9], head]);
+    expect(parents(branchOf(second))).toEqual([before[second.claim.issue as 8 | 9], first.claim.state.pr!.head_sha]);
+    expect(eventsOf(w, "merge.main_update").map((e) => e.pr)).toEqual([9]);
   }, 120_000);
 
   it("AC-2: a documentation-only pull request waits during a hold and merges on its first step after, with docs_only", async () => {

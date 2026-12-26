@@ -522,6 +522,52 @@ describe("the chain that holds the next merge, and a chain that waits at merge (
     expect(w.log.grants).toEqual(["chain:3", "chain:4"]);
   }, 60_000);
 
+  const stackOn = async (w: World, n: number, baseIssue: number, ageMs: number) => {
+    const { pr } = await prClaim(w, n, { stage: "review" });
+    heads[pr.number] = pr.head_sha;
+    const base = (await readClaim(w.paths, baseIssue))!;
+    const c = (await readClaim(w.paths, n))!;
+    const at = new Date(w.deps.now().getTime() - ageMs).toISOString();
+    await writeClaim(w.paths, { ...c, state: { ...c.state, mergeHold: { pr: pr.number, head: pr.head_sha, since: at },
+      stack: { pr: pr.number, base_pr: base.state.pr!.number, base_issue: baseIssue, before: "a".repeat(40), head: pr.head_sha, base: base.state.pr!.head_sha, main_sha: "b".repeat(40), since: at, patch_unchanged: true, judged_paths: null } } });
+  };
+
+  it("spec 486 AC-10: a holder and two stacked claims start in train order, whatever their numbers, ahead of an earlier-listed claim", async () => {
+    const w = await world(4, { extra: [prRoute] });
+    await readyClaim(w, 1);
+    await withHold(w, 3, "review", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    // Issue 6 is stacked on the holder and issue 4 on issue 6: the train is 3, 6, 4.
+    await stackOn(w, 6, 3, 40_000);
+    await stackOn(w, 4, 6, 20_000);
+    await w.s.tick();
+    await settled(w.s, 4);
+    expect(w.log.grants).toEqual(["chain:3", "chain:6", "chain:4", "chain:1"]);
+  }, 60_000);
+
+  it("spec 486 AC-10: the stacked claims are ranked also when the holder is not among the claims that may start", async () => {
+    const w = await world(2, { extra: [prRoute] });
+    await readyClaim(w, 1);
+    // The holder is in verify with its checks pending: it takes no running slot.
+    await withHold(w, 3, "verify", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    await stackOn(w, 6, 3, 40_000);
+    await stackOn(w, 4, 6, 20_000);
+    await w.s.tick();
+    await settled(w.s, 2);
+    expect(w.log.grants).toEqual(["chain:6", "chain:4"]);
+  }, 60_000);
+
+  it("spec 486 AC-10: a ready pipeline-stopping launch comes before the train's", async () => {
+    const w = await world(1, { extra: [prRoute], listed: [issue(5, ["validated", "class:product", "stops-pipeline"])] });
+    await readyClaim(w, 1);
+    await withHold(w, 3, "review", new Date(w.deps.now().getTime() - 60_000).toISOString());
+    await stackOn(w, 6, 3, 40_000);
+    const stopper = await prClaim(w, 5, { stage: "review" });
+    heads[stopper.pr.number] = stopper.pr.head_sha;
+    await w.s.tick();
+    await settled(w.s, 1);
+    expect(w.log.grants).toEqual(["chain:5"]);
+  }, 60_000);
+
   it("AC-6: without a holder the first claim in listing order starts", async () => {
     const w = await world(1, { extra: [prRoute] });
     await readyClaim(w, 1);
