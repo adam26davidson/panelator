@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { driveChain } from "../src/chain/driver.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { initialChainState } from "../src/chain/machine.ts";
-import { observeRun } from "../src/quota/book.ts";
-import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
+import { DEFAULT_QUOTA_PARAMS, TRIAL_SETTLE_MS, observeRun, planLaunch, readBook } from "../src/quota/book.ts";
+import { listClaims, readClaim, removeClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import type { UsageRecord } from "../src/state/runs.ts";
 import { ghRoutes, plan, scriptedAdapter } from "./helpers/driver-harness.ts";
 import { git } from "./helpers/repo-pair.ts";
@@ -230,4 +230,66 @@ describe("the model a woken stage runs on (spec 386 AC-4, real driver)", () => {
     await waitFor({ "the plan run started": () => w.adapter.ran.length >= 1 });
     expect(w.adapter.ran[0]).toBe("plan:claude-fable-5-2");
   }, 60_000);
+});
+
+describe("one launch tries a lapsed backoff first (spec 490 AC-7)", () => {
+  const ASTRA = "openai/gpt-6.3-astra";
+  const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+  const noRead = async () => ({ ok: false as const, reason: "spawn" as const });
+  const settle = (from: Date) => new Date(from.getTime() + TRIAL_SETTLE_MS);
+  /** The launch step of a stage that runs on an OpenAI model and has no other route; its run stays open until the test ends it. */
+  async function world() {
+    const logs: Record<string, unknown>[] = [];
+    const h = await setup(routes([]), 3, async (d, claim) => {
+      const launch = await planLaunch(d.paths, { what: `issue:${claim.issue}`, stage: "plan", tier: "standard", harness: "pi", model: ASTRA }, DEFAULT_QUOTA_PARAMS, d.now(), (r) => logs.push(r as Record<string, unknown>));
+      if (launch.kind === "run") { if (!h.started.includes(claim.issue)) h.started.push(claim.issue); await removeClaim(d.paths, claim.issue); return { ...claim, state: { ...claim.state, stage: "verify" } }; }
+      const again: Claim = { ...claim, limit_wait: true, state: { ...claim.state, stage: "waiting", resumeStage: "plan", postponedUntil: launch.kind === "wait" ? launch.until : null } };
+      await writeClaim(d.paths, again);
+      return again;
+    });
+    await observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model: ASTRA }), cut(CHATGPT), T0, undefined, { reader: noRead });
+    for (const i of [7, 8, 9]) await limitWait(h, i, at(1).toISOString());
+    const trials = () => logs.filter((l) => l.kind === "quota-trial");
+    const tickAt = async (t: Date) => { h.setNow(t); await h.s.tick(); await settled(h.s); };
+    return { h, logs, trials, tickAt };
+  }
+  const waiting = async (h: Awaited<ReturnType<typeof world>>["h"]) => (await listClaims(h.paths)).filter((c) => c.state.stage === "waiting");
+
+  it("starts one run, logs one trial and sends the others back to the settling time", async () => {
+    const { h, trials, tickAt } = await world();
+    await tickAt(at(20));
+    expect(h.started).toHaveLength(1);
+    expect(trials()).toHaveLength(1);
+    const rest = await waiting(h);
+    expect(rest).toHaveLength(2);
+    for (const c of rest) expect([c.limit_wait, c.state.postponedUntil]).toEqual([true, settle(at(20)).toISOString()]);
+  }, 30_000);
+
+  it("starts both others once the trial run ends ok, with no second trial", async () => {
+    const { h, trials, tickAt } = await world();
+    await tickAt(at(20));
+    await observeRun(h.paths, usage({ harness: "pi", model: ASTRA }), OK, at(21));
+    await tickAt(at(22));
+    expect(h.started).toHaveLength(3);
+    expect(trials()).toHaveLength(1);
+  }, 30_000);
+
+  it("takes one step when the trial run meets the limit and starts no run before its reset", async () => {
+    const { h, trials, tickAt } = await world();
+    await tickAt(at(20));
+    const l = (await observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model: ASTRA, started_at: at(20).toISOString() }), cut(CHATGPT), at(20.5), undefined, { reader: noRead }))!;
+    expect((await readBook(h.paths)).backoff["pi:openai"]).toBe(2);
+    await tickAt(settle(at(20)));
+    expect(h.started).toHaveLength(1);
+    expect(trials()).toHaveLength(1);
+    for (const c of await waiting(h)) expect(c.state.postponedUntil).toBe(l.resets_at);
+  }, 30_000);
+
+  it("starts both others when the trial run is still going at the settling time", async () => {
+    const { h, trials, tickAt } = await world();
+    await tickAt(at(20));
+    await tickAt(settle(at(20)));
+    expect(h.started).toHaveLength(3);
+    expect(trials()).toHaveLength(1);
+  }, 30_000);
 });
