@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { StageRun } from "../src/adapters/types.ts";
+import type { Adapter, StageRun } from "../src/adapters/types.ts";
 import { step } from "../src/chain/driver.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { readLedger } from "../src/state/ledger.ts";
@@ -114,5 +114,49 @@ describe("spec 477: the prepared stage uses the current claim state", () => {
     expect(w.gh.calls.filter((call) => call.method === "GET" && call.url === `/repos/o/r/pulls/${RESULT_PR}`)).toHaveLength(1);
     await expectPrepared(w, disk);
   }, 60_000);
-  it.todo("persists the cut session beside the prepared state through the waiting transition (AC-1, AC-3)");
+  it("persists the cut session beside the prepared state through the waiting transition (AC-1, AC-3)", async () => {
+    const w = await preparedWorld(() => ({ implement: [] }));
+    const adapter: Adapter = {
+      ...w.adapter, quotaHarness: "claude",
+      judge: () => ({
+        outcome: "failed", apiErrorStatus: 429, finalText: null,
+        reason: "You've hit your session limit · resets 8:10am (Europe/Berlin)",
+      }),
+    };
+    w.deps.adapterFor = () => adapter;
+    w.deps.stages.implement = {
+      ...w.deps.stages.implement, harness: "claude", model: "claude-sonnet-5-5", fallback: undefined,
+    };
+    await writeClaim(w.paths, w.claim);
+    expect((await readClaim(w.paths, 7))!.state.resumeSession).toBeNull();
+    const outcome = await step(w.deps, w.claim);
+    const disk = (await readClaim(w.paths, 7))!;
+    expect(outcome.status).toBe("waiting");
+    expect(w.adapter.ran).toEqual(["implement:claude-sonnet-5-5"]);
+    expect(w.launches).toHaveLength(1);
+    const { run } = w.launches[0];
+    expect(run.resume).toBeUndefined();
+    expect(run.sessionId).toEqual(expect.any(String));
+    expect(run.sessionId.length).toBeGreaterThan(0);
+    const expectedSession = {
+      harness: adapter.harness, model: run.model, session_id: run.sessionId,
+      worktree: run.worktree, cut_run_id: run.runId,
+    };
+    for (const claim of [outcome.claim, disk]) {
+      expect(claim.state).toMatchObject({
+        stage: "waiting", resumeStage: "implement", postponedUntil: "2026-10-29T07:10:00.000Z",
+        attempt: 2, rescues: 1,
+      });
+      expect(claim.state.resumeSession).toEqual(expectedSession);
+      expect(claim.state.heldWork).toEqual([{ branch: BRANCH, head: w.a }]);
+      expect(claim.state.droppedWork).toEqual(disk.state.droppedWork);
+    }
+    expect(w.logs.filter((record) => record.kind === "quota-cut-kept")).toEqual([{
+      kind: "quota-cut-kept", issue: 7, stage: "implement", run_id: run.runId, session_id: run.sessionId,
+    }]);
+    expect(w.logs).toContainEqual(expect.objectContaining({
+      kind: "quota-limit", key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", source: "stated",
+    }));
+    await expectPrepared(w, disk);
+  }, 60_000);
 });
