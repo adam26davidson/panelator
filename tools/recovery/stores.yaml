@@ -188,6 +188,10 @@ classifications:
     privacy: internal
     treatment: exclude
     exclusion: rebuildable
+  recovery-offline-kit:
+    privacy: public
+    treatment: exclude
+    exclusion: rebuildable
   aws-sso-session:
     privacy: secret
     treatment: exclude
