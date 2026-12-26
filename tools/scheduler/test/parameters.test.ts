@@ -142,3 +142,51 @@ it('defines filer.backlog_wake as a number, 20, 0 to 1000, in mode auto (spec 38
  const d=defs['filer.backlog_wake'] as any;
  expect(d.type).toBe('number');expect(d.default).toBe(20);expect(d.min).toBe(0);expect(d.max).toBe(1000);expect(d.mode).toBe('auto');
 });
+async function followSetup(){
+ const {readdir}=await import('node:fs/promises');
+ const paths=statePaths(await mkdtemp(join(tmpdir(),'follow-')));await ensureStateDirs(paths);
+ const def=(name:string,d:unknown,mode:'auto'|'locked'='auto')=>({name,type:'duration' as const,default:d,min:'1h',max:'30d',mode,description:name});
+ const history=async()=>existsSync(paths.parametersHistory)?(await readFile(paths.parametersHistory,'utf8')).trim().split('\n').filter(Boolean).map(l=>JSON.parse(l)):[];
+ const events=async()=>{const out:any[]=[];for(const f of await readdir(paths.events))if(f.endsWith('.jsonl'))for(const l of (await readFile(join(paths.events,f),'utf8')).split('\n').filter(Boolean)){const e=JSON.parse(l);if(e.kind==='parameter.changed')out.push(e);}return out;};
+ return {paths,def,history,events};
+}
+it('506 AC-1: a changed default reaches a stored default, with history and one event',async()=>{
+ const {paths,def,history,events}=await followSetup();
+ await new ParameterStore(paths,{'a':def('a','1h')}).initialize();
+ const store=new ParameterStore(paths,{'a':def('a','2h')});
+ const res=await store.initialize();
+ expect(res).toEqual([{name:'a',old:'1h',new:'2h'}]);
+ expect((await store.read('a')).value).toBe('2h');
+ expect((await store.read('a')).set_by).toBe('default');
+ const h=await history();expect(h).toHaveLength(1);
+ expect(h[0]).toMatchObject({name:'a',old:'1h',new:'2h',field:'value',actor:'default'});
+ expect((await events())).toHaveLength(1);expect((await events())[0].payload).toEqual(h[0]);
+});
+it('506 AC-1: a number default and slots follow',async()=>{
+ const {paths,history}=await followSetup();
+ const d1=loadParameterDefinitions('agents/parameters.yaml',{slots:1},{});await new ParameterStore(paths,d1).initialize();
+ const d2=loadParameterDefinitions('agents/parameters.yaml',{slots:2},{});
+ const res=await new ParameterStore(paths,d2).initialize();
+ expect(res).toEqual([{name:'slots',old:1,new:2}]);
+ expect((await new ParameterStore(paths,d2).read('slots')).value).toBe(2);
+ const d3={...d2,system_work_share:{...d2.system_work_share!,default:0.3}};
+ expect(await new ParameterStore(paths,d3).initialize()).toEqual([{name:'system_work_share',old:d2.system_work_share!.default,new:0.3}]);
+ expect((await history()).map(h=>h.name)).toEqual(['slots','system_work_share']);
+});
+it('506 AC-2: set, locked, equal and undefined entries stay; a second initialize writes nothing',async()=>{
+ const {paths,def,history}=await followSetup();
+ const old={'m':def('m','1h'),'g':def('g','1h'),'k':def('k','1h'),'l':def('l','1h','locked'),'e':def('e','1h'),'gone':def('gone','1h'),'f':def('f','1h')};
+ const s0=new ParameterStore(paths,old);await s0.initialize();
+ await s0.setParameter('m','5h','maintainer');await s0.setParameter('g','6h','some-agent');
+ await s0.setParameterMode('k','locked','maintainer');
+ const before=(await history()).length;
+ const defs={'m':def('m','2h'),'g':def('g','2h'),'k':def('k','2h'),'l':def('l','2h','locked'),'e':def('e','1h'),'f':def('f','2h')};
+ const s1=new ParameterStore(paths,defs);
+ expect(await s1.initialize()).toEqual([{name:'f',old:'1h',new:'2h'}]);
+ for(const [n,v] of [['m','5h'],['g','6h'],['k','1h'],['l','1h'],['e','1h']])expect((await s1.read(n)).value).toBe(v);
+ expect(JSON.parse(await readFile(paths.parameters,'utf8')).gone.value).toBe('1h');
+ expect((await history()).length).toBe(before+1);
+ const bytes=await readFile(paths.parameters,'utf8'),hist=await readFile(paths.parametersHistory,'utf8');
+ expect(await s1.initialize()).toEqual([]);
+ expect(await readFile(paths.parameters,'utf8')).toBe(bytes);expect(await readFile(paths.parametersHistory,'utf8')).toBe(hist);
+});

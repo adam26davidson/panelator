@@ -41,7 +41,7 @@ the stack for the first time.
 
 ## 2. Out of scope
 
-- The first launch of the stack and anything that reserves AWS spend. An
+- Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-7: the automatic deploy also goes ahead when no part is reserved and the earlier reservation is open, and then reserves the parts with `replaceSpend`. The first launch of the stack and anything that reserves AWS spend. An
   automatic deploy runs only while the three parts are reserved (AC-1), so it
   reserves nothing and changes no expected cost.
 - `console deploy`, `console check` and `console destroy` as commands: their
@@ -73,7 +73,7 @@ for that tree, the ISO time the last one started, `outcome` one of `running`,
 or `null`. A missing or unreadable state is no state. *The parts* are the
 three entries of `CONSOLE_PARTS`.
 
-- AC-1. **When the service starts a deploy.** A function
+- AC-1. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-7: case 8 does not wait `not deployed` when no part is open and the earlier layout's reservation is. **When the service starts a deploy.** A function
   `autoDeployDecision`, in a new file
   `tools/scheduler/src/console/auto-deploy.ts`, takes the facts below and
   returns either `{ deploy: { commit, console_tree, attempt } }` or

@@ -77,7 +77,7 @@ launch.
     reserved are released.
   - Given some parts were open before the invocation and it reserved the
     others, then only the others are released.
-- AC-2. **The earlier reservation is released only just before the launch.**
+- AC-2. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-6: when no part was open, the parts are reserved and the earlier reservation released together by `replaceSpend` at this point. **The earlier reservation is released only just before the launch.**
   Given an open `EARLIER_CONSOLE_WHAT` reservation and all three parts
   reserved, when `deployConsole` has read the stack and, where it was in
   `ROLLBACK_COMPLETE`, deleted it, then it releases the earlier reservation

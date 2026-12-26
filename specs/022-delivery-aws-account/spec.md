@@ -161,7 +161,7 @@ the open reservations in the ledger (AC-6).
 
 **The launch gate and the running estimate** (design section 8)
 
-- AC-6. Amended by [507-aws-off-refusal-is-no-funds-request](../507-aws-off-refusal-is-no-funds-request/spec.md) AC-1: a refusal because AWS is off returns a shortfall of 0 and is no funds request; only the cap-0 and over-cap refusals are. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-6: a reservation may carry an optional `scale` descriptor written by its launcher, and its `expected_monthly_usd` is the down figure while scaled down. **Nothing is launched without a stated cost that fits.** The ledger
+- AC-6. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-5: `replaceSpend` replaces an open reservation by others whose figures sum to no more, in one ledger write and without the forecast check, since it adds no spend. Amended by [507-aws-off-refusal-is-no-funds-request](../507-aws-off-refusal-is-no-funds-request/spec.md) AC-1: a refusal because AWS is off returns a shortfall of 0 and is no funds request; only the cap-0 and over-cap refusals are. Amended by [068-beyond-github-aws-and-events](../068-beyond-github-aws-and-events/spec.md) AC-6: a reservation may carry an optional `scale` descriptor written by its launcher, and its `expected_monthly_usd` is the down figure while scaled down. **Nothing is launched without a stated cost that fits.** The ledger
   `aws/ledger.json` holds reservations `{ id, what, expected_monthly_usd,
   why, by (agent or run id), at, released_at? }`. `reserveSpend(ctx, { what,
   expected_monthly_usd, why, by })` in `tools/scheduler/src/aws/ledger.ts` is

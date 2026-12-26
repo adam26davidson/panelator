@@ -82,7 +82,7 @@ describe("driveChain", () => {
       return (await step(deps, c)).claim.state;
     };
     const seen: [string, number][] = [];
-    const host = { downtimeMs: (from: string, to: number) => { seen.push([from, to]); return 6 * 3_600_000; } } as unknown as DriverDeps["host"];
+    const host = { wakeCheck: async () => null, downtimeMs: (from: string, to: number) => { seen.push([from, to]); return 6 * 3_600_000; } } as unknown as DriverDeps["host"];
     expect(await run(host)).toMatchObject({ stage: "verify" });
     expect(seen).toHaveLength(1);
     expect(await run(undefined)).toMatchObject({ stage: "fix", checksRerun: true });
