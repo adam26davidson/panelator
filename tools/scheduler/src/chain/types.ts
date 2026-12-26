@@ -258,9 +258,9 @@ export interface ChainState {
   boardEvidenceRun?: boolean;
 }
 
-/** Spec 113: a PR closed at abandonment; `patch` is the saved `closed-pr` patch's path and `at` the time the driver closed it. */
 /** Spec 284: a branch the cleanup dropped; `prs` are the open PRs it closed, `patch` the saved `stale-branch` patch's path. */
 export type DroppedWork = { branch: string; head: string; prs: number[]; patch: string | null; at: string };
+/** Spec 113: a PR closed at abandonment; `patch` is the saved `closed-pr` patch's path and `at` the time the driver closed it. */
 export type ClosedWork = { pr: number; branch: string; head: string; patch: string | null; at: string | null };
 
 export type WaitClass = "self" | "unknown" | "done" | "abandoned" | "mutual" | "open";
@@ -287,8 +287,10 @@ export type ChainEvent =
   | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string };
       /** Spec 389: the driver's check of a spec or design PR's description after a fix; absent on the issue track and for an escalation. */
       body?: { ok: true } | { ok: false; reason: string } }
-  /** `security`: this run was the security review; `sensitive`: the reviewed diff touches a sensitive path (C5). */
-  /** `ownSpec` (spec 353 AC-2), set when the result has `spec_change`: the issue has a `Spec:` line and is not on the correction track. */
+  /**
+   * `security`: this run was the security review; `sensitive`: the reviewed diff touches a sensitive path (C5).
+   * `ownSpec` (spec 353 AC-2), set when the result has `spec_change`: the issue has a `Spec:` line and is not on the correction track.
+   */
   | { type: "stage_ok"; stage: "review"; result: ReviewResult; security: boolean; sensitive?: boolean; ownSpec?: boolean }
   /** `scope`: the spec PR's scope check (AC-22), required for `revised`, absent for `question`. */
   | { type: "stage_ok"; stage: "spec"; result: SpecResult; scope?: ScopeResult; head?: string }

@@ -1177,7 +1177,6 @@ function refundFixes(s: ChainState, check: string, tests: string[] | null): Chai
   return note({ ...s, fixes: Math.max(0, s.fixes - cf.fixes), checkFixes: null }, `block: returned ${cf.fixes} fixes`);
 }
 
-/** Spec 424 AC-2, AC-3: the block of a counted HIL failure that main's latest run shares; the comment, the retest of main's run and the finding are its own. */
 /** Spec 440 AC-3: the finding for a HIL failure on an update head that is left uncounted. */
 function hilUncountedFinding(pr: number, head: string, name: string, tests: string[], run: number | undefined, mainSha: string, evidence: string): Action {
   return {
@@ -1190,6 +1189,7 @@ function hilUncountedFinding(pr: number, head: string, name: string, tests: stri
   };
 }
 
+/** Spec 424 AC-2, AC-3: the block of a counted HIL failure that main's latest run shares; the comment, the retest of main's run and the finding are its own. */
 function blockOnHil(failed: ChainState, name: string, mh: NonNullable<Extract<ChainEvent, { type: "checks" }>["mainHil"]>, common: string[]): Step {
   const tests = common.join(", ");
   const line = `check ${name} also fails ${tests} on origin/main's last run ${mh.run_id} (${mh.sha}); blocked until main's run passes them or main moves`;
