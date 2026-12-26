@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cargoTargetRefusal } from "../src/runner/cargo-guard.ts";
@@ -11,6 +11,7 @@ import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
 
 const BIN = join(import.meta.dirname, "..", "bin");
+const NODE_DIR = dirname(process.execPath);
 let root: string;
 let wt: string;
 beforeEach(() => {
@@ -76,7 +77,7 @@ describe("cargoTargetRefusal (spec 511 AC-1)", () => {
 describe("the cargo shim (spec 511 AC-2, AC-5)", () => {
   let fakeDir: string;
   const run = (args: string[], env: Record<string, string>, path?: string) =>
-    spawnSync(join(BIN, "cargo"), args, { cwd: wt, encoding: "utf8", env: { PATH: path ?? `${BIN}:${fakeDir}:/usr/bin:/bin`, ...env } });
+    spawnSync(join(BIN, "cargo"), args, { cwd: wt, encoding: "utf8", env: { PATH: path ?? `${BIN}:${fakeDir}:${NODE_DIR}:/usr/bin:/bin`, ...env } });
   beforeEach(() => {
     fakeDir = join(root, "fake");
     mkdirSync(fakeDir);
@@ -106,7 +107,7 @@ describe("the cargo shim (spec 511 AC-2, AC-5)", () => {
     expect(r.stdout).toBe("fake cargo build --target-dir target\n");
   });
   it("does not call itself with its directory twice on PATH", () => {
-    const r = run(["build"], E(), `${BIN}:${BIN}/:${fakeDir}:/usr/bin:/bin`);
+    const r = run(["build"], E(), `${BIN}:${BIN}/:${fakeDir}:${NODE_DIR}:/usr/bin:/bin`);
     expect(r.status).toBe(0);
     expect(r.stdout).toBe("fake cargo build\n");
   });
