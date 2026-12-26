@@ -78,8 +78,8 @@ describe("the undo (spec 482 AC-3, AC-5, AC-9)", () => {
     expect(w.origin()).toBe(w.s.before);
     const f = await readClaim(w.paths, 7);
     expect(r.status).toBe("continue");
-    expect(f.state).toMatchObject({ stage: "merge", pr: { number: 9, head_sha: w.s.before }, stack: null, stackKept: null, mergeHold: null, mergeQueued: { pr: 9, at: w.since }, stackedOnce: { pr: 9, head: w.s.before }, approvals: { head_sha: w.s.before, normal: true } });
-    expect(f.review_record).toMatchObject({ run_id: "r1" });
+    expect(f!.state).toMatchObject({ stage: "merge", pr: { number: 9, head_sha: w.s.before }, stack: null, stackKept: null, mergeHold: null, mergeQueued: { pr: 9, at: w.since }, stackedOnce: { pr: 9, head: w.s.before }, approvals: { head_sha: w.s.before, normal: true } });
+    expect(f!.review_record).toMatchObject({ run_id: "r1" });
     expect(w.gh.calls.some((x) => x.url.includes("check-runs") || x.method === "PUT")).toBe(false);
     expect(w.events("merge.hold")).toEqual([expect.objectContaining({ issue: 7, pr: 9, head: w.sha, ended_by: "left" })]);
     expect(stackLines(w)).toEqual([expect.objectContaining({ issue: 7, pr: 9, head: w.sha, before: w.s.before, base: w.s.B, base_pr: 8, result: "undone", reason: "ahead" })]);
@@ -121,7 +121,7 @@ describe("a push that does not go through (spec 482 AC-7)", () => {
     await writeClaim(w.paths, c);
     git(w.claim().worktree, "remote", "set-url", "--push", "origin", "/nonexistent");
     await expect(undoStackExclusive(w.deps, c, "ahead")).rejects.toThrow();
-    expect((await readClaim(w.paths, 7)).state.stack).toBeTruthy();
+    expect((await readClaim(w.paths, 7))!.state.stack).toBeTruthy();
   }, 60_000);
   it("binds another commit X at verify without approvals, stack or stackedOnce", async () => {
     const w = await world();
@@ -138,8 +138,8 @@ describe("a push that does not go through (spec 482 AC-7)", () => {
     w.prHead.v = X;
     await undoStackExclusive(w.deps, c, "ahead");
     const f = await readClaim(w.paths, 7);
-    expect(f.state).toMatchObject({ stage: "verify", pr: { head_sha: X }, stack: null, stackKept: null, approvals: null });
-    expect(f.state.stackedOnce ?? null).toBeNull();
+    expect(f!.state).toMatchObject({ stage: "verify", pr: { head_sha: X }, stack: null, stackKept: null, approvals: null });
+    expect(f!.state.stackedOnce ?? null).toBeNull();
     expect(w.origin()).toBe(X);
     expect(stackLines(w)[0]).toMatchObject({ result: "not-restored" });
   }, 60_000);

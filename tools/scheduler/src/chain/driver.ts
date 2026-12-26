@@ -3554,8 +3554,8 @@ async function stackStepCheck(deps: DriverDeps, claim: Claim, locked: boolean): 
 }
 
 /** Spec 482 AC-5: the same undo, taking the merge exclusion (for a caller that is not a merge step inside it). */
-export async function undoStackExclusive(deps: DriverDeps, claim: Claim, reason: StackUndoReason): Promise<Claim> {
-  return undoStack(deps, claim, reason, { locked: false });
+export async function undoStackExclusive(deps: DriverDeps, claim: Claim, reason: StackUndoReason, opts: { ending?: boolean } = {}): Promise<Claim> {
+  return undoStack(deps, claim, reason, { ...opts, locked: false });
 }
 
 /**
