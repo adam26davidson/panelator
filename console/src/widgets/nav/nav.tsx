@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useConsole } from "../../app/ConsoleProvider.tsx";
 import { Icon } from "../../shared/ui/Icon.tsx";
 
-export type ScreenName = "home" | "questions" | "history" | "actions" | "agents" | "parameters" | "hardware";
+export type ScreenName = "home" | "questions" | "history" | "actions" | "agents" | "parameters" | "hardware" | "recovery";
 
 export const SCREENS: { id: ScreenName; label: string; short: string; to: string }[] = [
   { id: "home", label: "Home", short: "Home", to: "/" },
@@ -13,6 +13,7 @@ export const SCREENS: { id: ScreenName; label: string; short: string; to: string
   { id: "agents", label: "Agents", short: "Agents", to: "/agents" },
   { id: "parameters", label: "Parameters", short: "Params", to: "/parameters" },
   { id: "hardware", label: "Hardware", short: "Hardware", to: "/hardware" },
+  { id: "recovery", label: "Recovery", short: "Recovery", to: "/recovery" },
 ];
 
 /** Below 720px the first four are tabs and the rest sit under More (spec 446 flow.md, "Navigation"). */
@@ -27,6 +28,7 @@ const ICON: Record<ScreenName, (s?: number) => ReactNode> = {
   agents: Icon.bot,
   parameters: Icon.sliders,
   hardware: Icon.chip,
+  recovery: Icon.history,
 };
 
 function useOpenQuestions(): number {
@@ -34,7 +36,7 @@ function useOpenQuestions(): number {
   return view.status === "ready" ? view.snapshot.questions.filter((q) => q.status !== "answered").length : 0;
 }
 
-/** The side rail from 720px: the seven screens, the open-question count, and at its foot the login and Sign out. */
+/** The side rail from 720px: the eight screens, the open-question count, and at its foot the login and Sign out. */
 export function Rail({ login }: { login: string }) {
   const { logout } = useConsole();
   const navigate = useNavigate();
@@ -74,7 +76,7 @@ export function Rail({ login }: { login: string }) {
   );
 }
 
-/** The bottom tab bar below 720px: four tabs and More, whose sheet holds the other three; the open-question count stays on Questions. */
+/** The bottom tab bar below 720px: four tabs and More, whose sheet holds the other four; the open-question count stays on Questions. */
 export function TabBar() {
   const open = useOpenQuestions();
   const path = useRouterState({ select: (r) => r.location.pathname });

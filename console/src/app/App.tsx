@@ -15,6 +15,7 @@ import { Hardware } from "../pages/hardware/Hardware.tsx";
 import { History } from "../pages/history/History.tsx";
 import { Home } from "../pages/home/Home.tsx";
 import { Parameters } from "../pages/parameters/Parameters.tsx";
+import { Recovery } from "../pages/recovery/Recovery.tsx";
 import { Questions } from "../pages/questions/Questions.tsx";
 import { SignInRefused } from "../pages/sign-in/SignIn.tsx";
 import { type Api, makeApi } from "../shared/api/client.ts";
@@ -44,6 +45,7 @@ const routeTree = root.addChildren([
   path("/actions", Actions),
   path("/agents", Agents),
   path("/hardware", Hardware),
+  path("/recovery", Recovery),
   path("/sign-in-refused", SignInRefusedRoute),
   path("/parameters", Parameters, (s) => (typeof s.focus === "string" ? { focus: s.focus } : {})),
 ]);
