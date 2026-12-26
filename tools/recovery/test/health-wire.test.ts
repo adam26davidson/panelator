@@ -98,6 +98,15 @@ describe("spec 472 AC-9: the event as text, and its age", () => {
     expect(parseHealthEvent(t)).toEqual(e);
     for (const act of ["never-enabled", "test"] as const) { const x = assessHealth(healthyInput(T0, { activation: act }), T0); expect(parseHealthEvent(healthEventText(x))).toEqual(x); }
   });
+  it("writes run and drill times in the manifest form, never a host label", () => {
+    const odd = `Tue Mar 10 2026 00:00:00 GMT+0000 (${MARK})`;
+    const e = assessHealth(healthyInput(T0, { runs: [{ ...stored(T0 - 1000), ended_at: odd }], drills: [drill("sample", T0 - 2000, { at: "2026-03-09T00:00:00.000Z" }), drill("full", T0 - 2000, { at: odd })] }), T0);
+    const t = healthEventText(e);
+    expect(t).not.toContain(MARK);
+    expect(parseHealthEvent(t)).toEqual(e);
+    const ms = assessHealth(healthyInput(T0, { runs: [{ ...stored(T0 - 1000), ended_at: "2026-03-09T23:59:59.500Z" }] }), T0);
+    expect(parseHealthEvent(healthEventText(ms))).toEqual(ms);
+  });
   const mut = (f: (j: any) => void): string => { const j = JSON.parse(healthEventText(event())); f(j); return `${JSON.stringify(j)}\n`; };
   it.each<[string, string]>([
     ["wrong format", mut((j) => { j.format = "x"; })],

@@ -170,7 +170,7 @@ export function assessHealth(input: HealthInput, nowMs: number): HealthEvent {
       event.heartbeat.state = "never-run";
       add("never-run", { count: 1, total: 1 });
     } else {
-      event.heartbeat.last_at = newest.ended_at;
+      event.heartbeat.last_at = iso(msOf(newest.ended_at));
       const silence = Math.max(0, Math.floor((now - msOf(newest.ended_at)) / 1000));
       event.heartbeat.silence_s = silence;
       if (silence > HEARTBEAT_MISSES * expected) {
@@ -223,8 +223,8 @@ export function assessHealth(input: HealthInput, nowMs: number): HealthEvent {
   } else {
     const kinds = drillReadiness(drills!, now);
     const sample = kinds[0]!, full = kinds[1]!;
-    event.restore.sample = { state: sample.state, last_real_at: sample.last_real_at };
-    event.restore.full = { state: full.state, last_real_at: full.last_real_at };
+    event.restore.sample = { state: sample.state, last_real_at: sample.last_real_at === null ? null : iso(msOf(sample.last_real_at)) };
+    event.restore.full = { state: full.state, last_real_at: full.last_real_at === null ? null : iso(msOf(full.last_real_at)) };
     const inState = (...s: Readiness[]) => kinds.filter((k) => s.includes(k.state));
     const gapsOf = (s: Readiness): ReasonCount[] => tally(inState(s).flatMap((k) => {
       let best: DrillRecord | null = null;
