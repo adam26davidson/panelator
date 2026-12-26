@@ -97,7 +97,7 @@ export interface StackKept {
 export interface ChainState {
   /** Counts only for the bound pull request and head (own-patch.ts); a claim without it is not stacked. */
   stack?: Stack | null;
-  /** Spec 482 AC-1: written by the stacking of the sibling spec; this spec only removes it. */
+  /** Spec 482 AC-1: written by the `stacked` event (spec 486 AC-3), removed by the undo or by the merge of the pull request. */
   stackKept?: StackKept | null;
   /** Spec 482 AC-1, AC-8: the head the claim was stacked on once; removed with the head. */
   stackedOnce?: { pr: number; head: string } | null;
@@ -324,6 +324,8 @@ export type ChainEvent =
   /** `specGate`: on the spec and design tracks, spec-present and the UI-design gate run again on origin/main after the merge (AC-4). */
   | { type: "merge_result"; status: "merged" | "not_mergeable"; detail?: string; /** Spec 352: the observation a refusal was made on. */ main_sha?: string; mergeable_state?: string; specGate?: { ok: true } | { ok: false; gate: "spec-present" | "ui-design"; reason: string; /** Spec 031 AC-9: the spec directory holds a README.md on main. */ specDirReadme?: boolean; /** Spec 031 AC-9: the merged diff changed a design under docs/designs/ listing at least two children; its path is in `design`. */ designTouched?: boolean; design?: string } }
   | { type: "verify_scope_failed"; scope: Extract<ScopeResult, { ok: false }> }
+  /** Spec 486 AC-3: the merge step stacked the pull request on the head ahead (`base`); `before` is the bound head. */
+  | { type: "stacked"; before: string; after: string; base: string; base_pr: number; base_issue: number; main_sha: string; patch_unchanged: boolean; at: string; review_record: ReviewRecord | null; security_review_record: ReviewRecord | null }
   | { type: "main_update"; before: string; after: string; base: string; main_sha: string; patch_unchanged: boolean; at: string; holdSince?: string | null }
   | { type: "rebase_conflict"; detail: string }
   /** Spec 352 AC-2: what the rebase after a refused merge did: the worktree's head before and after, and the origin/main used. */

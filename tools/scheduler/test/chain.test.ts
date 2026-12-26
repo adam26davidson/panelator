@@ -1454,6 +1454,7 @@ describe("chain: every event in every stage (AC-27)", () => {
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] },
     { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"], conflicts: true },
     { type: "main_update", before: pr3.head_sha, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, at: AT },
+    { type: "stacked", before: pr3.head_sha, after: "c".repeat(40), base: "e".repeat(40), base_pr: 2, base_issue: 1, main_sha: "d".repeat(40), patch_unchanged: true, at: AT, review_record: null, security_review_record: null },
     { type: "verify_scope_failed", scope: { ok: false, violations: ["outside.ts"] } },
     { type: "merge_result", status: "merged" },
     { type: "merge_result", status: "merged", specGate: { ok: true } },
@@ -1487,6 +1488,7 @@ describe("chain: every event in every stage (AC-27)", () => {
       case "stage_failed": return e.stage === stage;
       case "verify_scope_failed": return stage === "verify";
       case "main_update": return stage === "merge" && state.pr?.head_sha === e.before;
+      case "stacked": return stage === "merge" && state.pr?.head_sha === e.before;
       case "checks": return stage === "verify";
       case "board": return stage === "verify";
       case "merge_result": return stage === "merge";
@@ -3711,6 +3713,39 @@ describe("spec 403 main update evidence", () => {
     const first = transition(approved(), event).state;
     const next = transition({ ...first, stage: "merge", approvals: { pr: 3, head_sha: event.after, normal: true, security: true } }, { ...event, before: event.after, after: "e".repeat(40) });
     expect(next.state.mainUpdate?.approved_head).toBe(event.after);
+  });
+});
+
+describe("spec 486 AC-3: the stacked event", () => {
+  const A = "2026-12-26T01:00:00.000Z";
+  const approvals = { pr: 3, head_sha: pr3.head_sha, normal: true, security: false };
+  const rec = { head_sha: pr3.head_sha, session: "s" } as never;
+  const ev = { type: "stacked" as const, before: pr3.head_sha, after: "c".repeat(40), base: "e".repeat(40), base_pr: 2, base_issue: 1, main_sha: "d".repeat(40), patch_unchanged: true, at: A, review_record: rec, security_review_record: null };
+  const merge = (extra: Partial<ChainState> = {}) => at("merge", { pr: pr3, approvals, mergeQueued: { pr: 3, at: "2026-12-26T00:00:00.000Z" }, ...extra });
+  it("binds the stacked head in verify with the stack, what was kept and the hold", () => {
+    const r = transition(merge(), ev);
+    expect(r.actions).toEqual([{ type: "verify" }]);
+    expect(r.state).toMatchObject({
+      stage: "verify", attempt: 1, pr: { number: 3, head_sha: ev.after }, approvals: null, refusal: null, mainUpdate: null,
+      stack: { pr: 3, before: pr3.head_sha, head: ev.after, base: ev.base, base_pr: 2, base_issue: 1, main_sha: ev.main_sha, since: A, patch_unchanged: true, judged_paths: null },
+      stackKept: { pr: 3, head: pr3.head_sha, approvals, mainUpdate: null, review_record: rec, security_review_record: null },
+      mergeHold: { pr: 3, head: ev.after, since: A }, mergeQueued: { pr: 3, at: "2026-12-26T00:00:00.000Z" },
+    });
+  });
+  it("is refused for a stacked state and when the bound head is not before", () => {
+    const stacked = transition(merge(), ev).state;
+    expect(() => transition({ ...stacked, stage: "merge" }, ev)).toThrow(/invalid event/);
+    expect(() => transition(merge(), { ...ev, before: "f".repeat(40) })).toThrow(/invalid event/);
+  });
+  it("the merge of P is no undo in the spec and design tracks (spec 482 AC-4 excludes it)", () => {
+    for (const track of ["spec", "design", "implementation"] as const) {
+      const stacked = { ...transition(merge({ track }), ev).state, stage: "merge" as const };
+      const r = transition(stacked, { type: "merge_result", status: "merged", specGate: { ok: true } });
+      expect(r.state.stack).toBeNull();
+      expect(r.state.stackKept).toBeNull();
+      expect(r.state.history.join("\n")).not.toContain("stack undone");
+      expect(r.actions.some((a) => a.type === "rebase_push")).toBe(false);
+    }
   });
 });
 
