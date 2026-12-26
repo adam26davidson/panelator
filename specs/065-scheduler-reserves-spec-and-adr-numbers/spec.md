@@ -294,7 +294,7 @@ appends `Spec: <spec_path>` to the issue body" now holds after AC-3's check.
 - Tests: `tools/scheduler/test/numbers.test.ts` (new: `nextFree`,
   `collisions`, `numberedPaths`), `driver.test.ts` (AC-1 to AC-4 with the
   fake client), `stages.test.ts` (the placeholders), `schema.test.ts` (the
-  input and claim schemas), `e2e.test.ts` (AC-7).
+  input and claim schemas), `e2e-5.test.ts` (AC-7).
 - `specs/006-no-human-stops/spec.md` AC-21: the mark of section 4 (this spec
   PR).
 - `docs/decisions/0011-scheduler-reserves-spec-and-adr-numbers.md` (this spec

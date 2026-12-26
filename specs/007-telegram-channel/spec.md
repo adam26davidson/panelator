@@ -371,7 +371,7 @@ credentials file of AC-1 is present and valid at service start.
   matching, formats, against the fake server), `adapters-claude.test.ts` and
   `adapters-pi.test.ts` (the resumed command), `run.test.ts` (AC-14),
   `loop.test.ts` and `driver.test.ts` (AC-5 to AC-11), `config.test.ts`
-  (AC-1), and the recorded chains of section 6 in `e2e.test.ts`; the fake
+  (AC-1), and the recorded chains of section 6 in `e2e-1.test.ts`; the fake
   Telegram server under `test/helpers/`.
 - `tools/scheduler/systemd/panelator-scheduler.service`: unchanged (same
   process).

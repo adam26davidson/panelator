@@ -303,7 +303,7 @@ the open reservations in the ledger (AC-6).
   no-`aws`-outside-`src/aws/` grep, the no-`setParameter` assertion, the
   secrets-never-logged assertion), `config.test.ts` (AC-1), `loop.test.ts`
   (the pull step, the tick field), and the recorded runs of section 6 in
-  `e2e.test.ts`; the fake `aws` command under `test/helpers/`.
+  the `e2e-*.test.ts` files; the fake `aws` command under `test/helpers/`.
 - `tools/README.md`: the three commands and the `aws` block (documentation
   of the tool, in its own package).
 
