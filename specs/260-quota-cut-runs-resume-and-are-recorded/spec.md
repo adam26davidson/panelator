@@ -231,7 +231,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   source, stage, model }`, `run_id` the run's id, and `issue` the issue
   (for a chain run) or `agent` the agent's name (for a standing agent). The
   `quota-limit` log lines stay.
-- AC-9. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-8: a window deferral under the utilisation measure has scope `session` or `weekly` and carries `measure`, `window`, `since_usd`, `utilization`, `ahead`, `projection` and `report_at` in place of `spent` and `capacity`. **A deferred launch is an event.** Given a launch decision of kind
+- AC-9. Amended by [492-wrong-kind-fallback-wait-records-quota-deferred](../492-wrong-kind-fallback-wait-records-quota-deferred/spec.md) AC-1: the driver also records the event, with `cause: limit`, for a launch it postpones because the claim has `fallbackWrongKind` and the launch decision is a run on another model. Amended by [380-claude-window-plan-measures-reported-utilisation](../380-claude-window-plan-measures-reported-utilisation/spec.md) AC-8: a window deferral under the utilisation measure has scope `session` or `weekly` and carries `measure`, `window`, `since_usd`, `utilization`, `ahead`, `projection` and `report_at` in place of `spent` and `capacity`. **A deferred launch is an event.** Given a launch decision of kind
   `wait` (`planLaunch`, for a chain stage or a standing agent), when it is
   returned, then one `quota.deferred` event is recorded with payload
   `{ key, scope, resets_at, stage, model, cause }`, where `resets_at` is the
