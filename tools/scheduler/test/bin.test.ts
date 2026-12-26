@@ -229,8 +229,8 @@ describe("panelator-scheduler commands on the bin's AWS context (spec 339 AC-2, 
     const events = existsSync(paths.events) ? readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => lines(join(paths.events, f))) : [];
     expect(events.filter((e) => e.kind === "maintainer.contact" && e.payload?.kind === "funds")).toEqual([]);
     const outbox = JSON.parse(read(paths.telegramOutbox) || "[]") as { identity: string }[];
-    expect(outbox.filter((e) => e.identity.startsWith("0:aws:aws-funds"))).toEqual([]);
-    expect(Object.keys(JSON.parse(read(paths.notifySent) || "{}")).filter((k) => k.startsWith("0:aws:aws-funds"))).toEqual([]);
+    expect(outbox.filter((e) => e.identity.startsWith("0:aws-funds:"))).toEqual([]);
+    expect(Object.keys(JSON.parse(read(paths.notifySent) || "{}")).filter((k) => k.startsWith("0:aws-funds:"))).toEqual([]);
   }
 
   it("AC-2: console deploy with AWS off prints the reason and leaves no aws-access notice", () => {
