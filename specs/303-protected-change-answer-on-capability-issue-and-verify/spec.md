@@ -171,7 +171,7 @@ issue for which `isCapabilityIssue` holds (spec 014 AC-6). A
 *protected-change question* is a question whose `protected_change` is
 `true`, as in spec 121.
 
-- AC-1. **On a capability issue, the closing path never drops a decision or a
+- AC-1. Amended by [493-capability-closing-path-not-after-a-merged-spec](../493-capability-closing-path-not-after-a-merged-spec/spec.md) AC-2: the closing path also requires that no spec or design pull request of the issue has merged. **On a capability issue, the closing path never drops a decision or a
   pull request.** Given a capability issue with a paused question of kind
   `capability`, the scheduler takes the closing path of spec 014 AC-8 only
   when all of these hold: the question has no `protected_change: true`; its
