@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import type { AgentStageName } from "../types.ts";
+import type { ChainState } from "../chain/types.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { readClaim } from "../state/claims.ts";
 import { allocatedBytes, HOLDER_WALK_MAX, SWEEP_FREE_BYTES } from "../service/sweep.ts";
@@ -18,10 +19,31 @@ export const BUILD_DEFER_S = 300;
 
 export const isBuildStage = (stage: string): boolean => (BUILD_STAGES as readonly string[]).includes(stage);
 
+/** Spec 517 AC-3: the paths that no Cargo or ESP-IDF build reads. */
+export const LIGHT_PATHS: readonly string[] = ["tools/", "agents/", "web/", "specs/", "docs/", "schemas/scheduler/", "hardware/", ".github/"];
+/** Spec 517 AC-3: a file of a Rust or ESP-IDF build, wherever it lies. */
+export const BUILD_FILE_NAMES: readonly string[] = ["Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain.toml", "CMakeLists.txt", "sdkconfig"];
+
+export type ReserveClass = "build" | "light";
+
+const isLightPath = (path: string): boolean =>
+  LIGHT_PATHS.some((p) => path.startsWith(p)) && !path.split("/").some((seg) => BUILD_FILE_NAMES.includes(seg));
+
+/** Spec 517 AC-3: the reserve class a chain state's stage asks with. */
+export function reserveFor(state: ChainState): ReserveClass {
+  const stage = state.stage === "waiting" ? state.resumeStage : state.stage;
+  if (stage === "spec" || stage === "design") return "light";
+  if (stage === "fix" && state.track === "spec") return "light";
+  if (stage !== "implement" && stage !== "fix") return "build";
+  const files = (state.plan?.tasks ?? []).flatMap((t) => t.files ?? []);
+  return files.length > 0 && files.every(isLightPath) ? "light" : "build";
+}
+
 /** AC-2: what a stage may still write, given the bytes its worktree holds now. */
-export function needBytes(stage: string, held: number): number {
-  const reserve = stage === "implement" || stage === "fix" ? BUILD_RESERVE_BYTES : LIGHT_RESERVE_BYTES;
-  return Math.max(reserve - held, MIN_NEED_BYTES);
+export function needBytes(stage: string, held: number, reserve?: ReserveClass): number {
+  const cls = reserve ?? (stage === "implement" || stage === "fix" ? "build" : "light");
+  const r = cls === "light" ? LIGHT_RESERVE_BYTES : BUILD_RESERVE_BYTES;
+  return Math.max(r - held, MIN_NEED_BYTES);
 }
 
 /** AC-4: whether a postponement is a build deferral (it carries no `quota`, and its reason starts with `space: `). */
@@ -56,7 +78,7 @@ export interface BuildSpaceDeps {
 }
 
 export interface BuildSpace {
-  admit(issue: number, stage: string, worktree: string): Promise<AdmitResult>;
+  admit(issue: number, stage: string, worktree: string, reserve?: ReserveClass): Promise<AdmitResult>;
   release(issue: number): void;
   /** AC-5: true once after each deferral. */
   takeSweepRequest(): boolean;
@@ -67,7 +89,7 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
   const read = deps.freeSpace ?? statfsFreeSpace;
   const walk = deps.walk ?? ((w: string) => allocatedBytes(w, HOLDER_WALK_MAX));
   const now = deps.now ?? (() => new Date());
-  const admitted = new Map<number, { stage: string; worktree: string }>();
+  const admitted = new Map<number, { stage: string; worktree: string; reserve?: ReserveClass }>();
   let chain: Promise<unknown> = Promise.resolve();
   let sweepAsked = false;
   let armed = false;
@@ -83,8 +105,8 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
     }
   };
 
-  const building = async (self: number): Promise<Map<number, { stage: string; worktree: string }>> => {
-    const out = new Map<number, { stage: string; worktree: string }>();
+  const building = async (self: number): Promise<Map<number, { stage: string; worktree: string; reserve?: ReserveClass }>> => {
+    const out = new Map<number, { stage: string; worktree: string; reserve?: ReserveClass }>();
     for (const [n, v] of admitted) if (n !== self) out.set(n, v);
     const names = await readdir(deps.paths.claims).catch(() => [] as string[]);
     for (const name of names) {
@@ -93,17 +115,17 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
       const n = Number(m[1]);
       if (n === self || out.has(n)) continue;
       const claim = await readClaim(deps.paths, n).catch(() => null);
-      if (claim?.run_id && isBuildStage(claim.state.stage)) out.set(n, { stage: claim.state.stage, worktree: claim.worktree });
+      if (claim?.run_id && isBuildStage(claim.state.stage)) out.set(n, { stage: claim.state.stage, worktree: claim.worktree, reserve: reserveFor(claim.state) });
     }
     return out;
   };
 
-  const decide = async (issue: number, stage: string, worktree: string): Promise<AdmitResult> => {
+  const decide = async (issue: number, stage: string, worktree: string, reserve?: ReserveClass): Promise<AdmitResult> => {
     const floor = BUILD_FLOOR_BYTES;
-    const need = needBytes(stage, await held(worktree));
+    const need = needBytes(stage, await held(worktree), reserve);
     const others = await building(issue);
     let reserved = 0;
-    for (const [, v] of others) reserved += needBytes(v.stage, await held(v.worktree));
+    for (const [, v] of others) reserved += needBytes(v.stage, await held(v.worktree), v.reserve);
     const running = [...others.keys()].sort((a, b) => a - b);
     let free: number | null = null;
     try {
@@ -112,7 +134,7 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
       deps.log({ kind: "host-space-unknown", path: deps.paths.worktrees, error: e instanceof Error ? e.message : String(e) });
     }
     if (free === null || free >= floor + need + reserved) {
-      admitted.set(issue, { stage, worktree });
+      admitted.set(issue, { stage, worktree, reserve });
       blocked = null;
       armed = swept = false;
       return { admitted: true, free, need, reserved, floor, running };
@@ -130,8 +152,8 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
   };
 
   return {
-    admit(issue, stage, worktree) {
-      const p = chain.then(() => decide(issue, stage, worktree));
+    admit(issue, stage, worktree, reserve) {
+      const p = chain.then(() => decide(issue, stage, worktree, reserve));
       chain = p.catch(() => undefined);
       return p;
     },
