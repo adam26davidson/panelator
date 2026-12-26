@@ -89,7 +89,7 @@ decide the implementation details, and the choices below are those.
 "The route" is the path of AC-2. `N` is the issue, `P` its implementation PR and
 `S` the spec PR of the route.
 
-- AC-1. **The review names the spec change.** Given
+- AC-1. Amended by [489-no-shell-stages-route-other-repository-reads](../489-no-shell-stages-route-other-repository-reads/spec.md) AC-1: the review prompt's paragraph on the reach of the App's token adds a case that sets `spec_change`, an acceptance criterion that cannot be judged without files of another repository which the spec points at and does not state. **The review names the spec change.** Given
   `schemas/scheduler/review-result.json`, then a result may carry `spec_change`:
   a non-empty array of distinct strings, each matching
   `^(AC-[0-9]+|section [0-9]+(\.[0-9]+)?)$`. It validates only with verdict
