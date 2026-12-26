@@ -563,6 +563,10 @@ describe("chain: ledger and claim state (AC-7)", () => {
   const ledger: LedgerCounts = {
     rescues: 1, specRescues: 0, replans: 0, specRevisions: 0, specAnswers: 1, decideReturns: 1, history: ["plan: failed twice: old"], pendingAnswer: null, chainFailures: null, chainErrors: 0,
   };
+  it("a ledger's failure count seeds no count into a new claim (spec 514 AC-1)", () => {
+    const s = initialChainState(1, null, { ...ledger, chainFailures: { count: 3, last: "boom" }, chainErrors: 1, rescues: 1 });
+    expect(s).toMatchObject({ chainFailures: null, chainErrors: 1, rescues: 1 });
+  });
   it("a seeded ledger carries counts into a new chain (AC-7)", () => {
     const s = initialChainState(1, null, ledger);
     expect(s).toMatchObject({ ...ledger, stage: "claimed", track: "issue", fixes: 0 });
