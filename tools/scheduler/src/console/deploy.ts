@@ -4,16 +4,19 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { AwsContext } from "../aws/context.ts";
 import { readLedger, type Reservation } from "../aws/book.ts";
-import { describeScale, releaseSpend, reserveSpend } from "../aws/ledger.ts";
+import type { ReserveRequest } from "../aws/ledger.ts";
+import { describeScale, releaseSpend, replaceSpend, reserveSpend } from "../aws/ledger.ts";
 import type { ScaleDescriptor, ScaleSetting } from "../aws/scale.ts";
 import type { ConsoleConfig } from "../config.ts";
 import type { ConsoleSource } from "./source.ts";
 
 /**
- * What the console costs a month, in USD (spec 051 AC-7). CloudFront, S3, Lambda, API Gateway and DynamoDB at one user's
- * traffic sit in or near the free tiers; the held change poll is the largest line: about 3,000 requests a day at 25 s each,
- * each reading DynamoDB every 2 seconds (about 40,000 reads a day, on-demand, well under 0.50 USD a month), plus the rest of
- * the lines rounded up. The reservation holds the ledger to it.
+ * What the console costs a month, in USD (spec 051 AC-7, figures of spec 509 AC-4); it equals the sum of the parts' `up`
+ * figures below. The scheduler pushes the snapshot on every 45 s tick, about 1,920 pushes a day; the table stores it gzipped,
+ * about 15 KB, so about 15 write units a push, about 0.88 million a month at 0.625 USD a million: about 0.55 USD. The held
+ * change poll reads the table every 2 seconds, about 43,000 strongly consistent reads a day, about 1.3 million read units a
+ * month at 0.125 USD a million: about 0.16 USD; the page's own reads add little. The parts add the API Gateway, Lambda and
+ * CloudFront lines observed in December 2026 (below), and the reservation holds the ledger to the sum.
  */
 export const CONSOLE_MONTHLY_USD = 2;
 /** The single reservation of the earlier layout (spec 051 AC-7 as first built); a deploy replaces it with the parts (spec 140 AC-4). */
@@ -33,21 +36,29 @@ export interface ConsolePart {
 
 /**
  * The console as three reservations, one per scalable resource (spec 140 AC-1); the `up` figures sum to CONSOLE_MONTHLY_USD.
- * - API: Lambda invocations, the HTTP API requests (the held change poll, about 90,000 a month at 1 USD a million) and logs: 0.80.
- *   Down (reserved concurrency 0) the function runs nothing but the scheduler's push and poll still reach the HTTP API; the poller
- *   backs off to 60 s on failure, at most about 45,000 requests a month: 0.10.
- * - Table: on demand, about 1.2 million reads a month for the poll plus the snapshot writes: 0.80. Provisioned at 1 read and 1
- *   write unit it lists at about 0.57 USD a month without the free tier: 0.60.
- * - Distribution: CloudFront and the bucket's reads: 0.40. Disabled it serves nothing and only the app's storage remains: 0.05.
+ * Figures of spec 509 AC-4, from the December 2026 bill and the push cadence:
+ * - API: the HTTP API requests (the held change poll, about 90,000 a month at 1 USD a million, and the pushes, about 58,000)
+ *   and Lambda, which had no cost line in 23 days; API Gateway was 0.10 USD in 23 days, about 0.13 a month: 0.70 leaves room
+ *   for logs and growth. Down (reserved concurrency 0) the function runs nothing but the scheduler's push and poll still reach
+ *   the HTTP API; the poller backs off to 60 s on failure, at most about 45,000 requests a month: 0.10.
+ * - Table: on demand, about 0.55 USD for the compressed pushes (about 15 write units each, 1,920 a day) and about 0.16 USD for
+ *   the change poll's reads, about 0.75 USD, rounded up to 1.00. Provisioned at 1 read and 1 write unit it lists at about 0.57
+ *   USD a month without the free tier: 0.60. At 1 write unit a compressed push every 45 s fits where an uncompressed one did not.
+ * - Distribution: CloudFront was 0.11 USD in 23 days, about 0.15 a month: 0.30. Disabled it serves nothing and only the
+ *   app's storage remains: 0.05.
  */
 export const CONSOLE_PARTS: readonly ConsolePart[] = [
-  { what: "maintainer console: API function (Lambda, HTTP API)", kind: "lambda-concurrency", id: CONSOLE_FUNCTION_NAME, up: { expected_monthly_usd: 0.8, setting: { reserved_concurrency: 5 } }, down: { expected_monthly_usd: 0.1, setting: { reserved_concurrency: 0 } } },
-  { what: "maintainer console: table (DynamoDB)", kind: "dynamodb-throughput", id: CONSOLE_TABLE_NAME, up: { expected_monthly_usd: 0.8, setting: { billing_mode: "PAY_PER_REQUEST" } }, down: { expected_monthly_usd: 0.6, setting: { billing_mode: "PROVISIONED", read_capacity_units: 1, write_capacity_units: 1 } } },
-  { what: "maintainer console: distribution (CloudFront, S3)", kind: "cloudfront-distribution", id: null, up: { expected_monthly_usd: 0.4, setting: { enabled: true } }, down: { expected_monthly_usd: 0.05, setting: { enabled: false } } },
+  { what: "maintainer console: API function (Lambda, HTTP API)", kind: "lambda-concurrency", id: CONSOLE_FUNCTION_NAME, up: { expected_monthly_usd: 0.7, setting: { reserved_concurrency: 5 } }, down: { expected_monthly_usd: 0.1, setting: { reserved_concurrency: 0 } } },
+  { what: "maintainer console: table (DynamoDB)", kind: "dynamodb-throughput", id: CONSOLE_TABLE_NAME, up: { expected_monthly_usd: 1, setting: { billing_mode: "PAY_PER_REQUEST" } }, down: { expected_monthly_usd: 0.6, setting: { billing_mode: "PROVISIONED", read_capacity_units: 1, write_capacity_units: 1 } } },
+  { what: "maintainer console: distribution (CloudFront, S3)", kind: "cloudfront-distribution", id: null, up: { expected_monthly_usd: 0.3, setting: { enabled: true } }, down: { expected_monthly_usd: 0.05, setting: { enabled: false } } },
 ];
 /** The part's descriptor for resource `id`. */
 export function partScale(part: ConsolePart, id: string): ScaleDescriptor {
   return { kind: part.kind, id, up: part.up, down: part.down };
+}
+/** The part's reservation request (spec 140 AC-3). */
+function requestOf(part: ConsolePart): ReserveRequest {
+  return { what: part.what, expected_monthly_usd: part.up.expected_monthly_usd, why: WHY, by: "console deploy", ...(part.id ? { scale: partScale(part, part.id) } : {}) };
 }
 const WHY = "The charter requires a secure, hosted, mobile-friendly interface for the maintainer; the console is that interface.";
 export const STACK_NAME = "panelator-console";
@@ -170,6 +181,15 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
   const start = (await readLedger(ctx.paths)).reservations.filter((r) => r.released_at === null);
   const down = CONSOLE_PARTS.filter((p) => start.some((r) => r.what === p.what && r.scale?.state === "down"));
   if (down.length) throw new Error(`the console is scaled down (${down.map((p) => p.what).join("; ")}): a deploy would put it back behind the ledger's back. Bring it back with aws_scale (direction up) once the forecast allows, or run panelator-scheduler console destroy and a new deploy`);
+  // Spec 509 AC-6: the earlier reservation alone, covering the parts, is replaced by them at the release point, with no new spend.
+  const cents = (x: number) => Math.round(x * 100);
+  const earlierOpen = start.find((r) => r.what === EARLIER_CONSOLE_WHAT) ?? null;
+  const replacing =
+    earlierOpen !== null &&
+    !CONSOLE_PARTS.some((p) => start.some((r) => r.what === p.what)) &&
+    cents(CONSOLE_PARTS.reduce((a, p) => a + p.up.expected_monthly_usd, 0)) <= cents(earlierOpen.expected_monthly_usd)
+      ? earlierOpen
+      : null;
   const mine: { id: string; what: string }[] = [];
   let key: string;
   let overrides: string[];
@@ -177,10 +197,9 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
   let earlier: Reservation | null;
   let source: ConsoleSource | null;
   try {
-    for (const part of CONSOLE_PARTS) {
+    for (const part of replacing ? [] : CONSOLE_PARTS) {
       if (start.some((r) => r.what === part.what)) continue;
-      const up = partScale(part, part.id ?? "pending").up.expected_monthly_usd;
-      const r = await reserveSpend(ctx, { what: part.what, expected_monthly_usd: up, why: WHY, by: "console deploy", ...(part.id ? { scale: partScale(part, part.id) } : {}) });
+      const r = await reserveSpend(ctx, requestOf(part));
       if (!r.ok) {
         const beside = start.some((x) => x.what === EARLIER_CONSOLE_WHAT);
         throw new Error(`reservation refused: ${r.reason}${beside ? " (the parts were reserved beside the earlier console reservation, which stays open; panelator-scheduler console destroy then console deploy reserves them with nothing held)" : ""}`);
@@ -204,7 +223,16 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
     throw e;
   }
   // Released last, once nothing but the launch is left: a running stack must never be unreserved (spec 322 AC-2).
-  if (earlier) await releaseSpend(ctx, earlier.id);
+  if (replacing) {
+    let made: Awaited<ReturnType<typeof replaceSpend>>;
+    try {
+      made = await replaceSpend(ctx, replacing.id, CONSOLE_PARTS.map(requestOf));
+    } catch (e) {
+      throw new Error(`reservation refused: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (!made.ok) throw new Error(`reservation refused: ${made.reason}`);
+    CONSOLE_PARTS.forEach((p, i) => mine.push({ id: made.ids[i], what: p.what }));
+  } else if (earlier) await releaseSpend(ctx, earlier.id);
   await deployStack(o, overrides, stack !== null, mine.map((r) => r.id));
   // Spec 324 AC-1: from here on the earlier record may be false.
   await rm(ctx.paths.consoleDeploy, { force: true });
