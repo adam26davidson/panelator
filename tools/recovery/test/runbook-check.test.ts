@@ -25,7 +25,7 @@ describe("spec 483 AC-3: checkRunbook", () => {
     expect(run(q)).toEqual(["dataset-wrong-stage github-hosting-metadata"]);
   });
   it("class-unnamed", () => { const r = clone(RUNBOOK); stage(r, "recover-access").needs = stage(r, "recover-access").needs.filter((n: string) => n !== "holding-account-access"); expect(run(r)).toEqual(["class-unnamed account-access"]); });
-  it("class-unknown", () => { const r = clone(RUNBOOK); r.prerequisites.find((p: any) => p.kind === "holding").class = "other-class"; expect(run(r)).toContain("class-unknown other-class"); });
+  it("class-unknown", () => { const r = clone(RUNBOOK); r.prerequisites.find((p: any) => p.kind === "holding")!.class = "other-class"; expect(run(r)).toContain("class-unknown other-class"); });
   it("preflight-untopiced", () => { const r = clone(RUNBOOK); r.activation.topics[0].preflight = []; expect(run(r)).toEqual(["preflight-untopiced account-and-region"]); });
   it("preflight-twice", () => { const r = clone(RUNBOOK); r.activation.topics[1].preflight.push("account-and-region"); expect(run(r)).toEqual(["preflight-twice account-and-region"]); });
   it("preflight-unknown", () => { const r = clone(RUNBOOK); r.activation.topics[1].preflight.push("made-up"); expect(run(r)).toEqual(["preflight-unknown made-up"]); });
