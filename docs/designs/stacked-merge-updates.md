@@ -222,7 +222,7 @@ added, moved or reclassified.
 | Part | Child |
 | --- | --- |
 | Sections 2 and 5: the `stack` record and the own patch | `specs/473-stacked-head-own-patch/spec.md` |
-| Section 6: the reviews' context and mode | `review-after-stacked-update` |
+| Section 6: the reviews' context and mode | `specs/479-review-after-stacked-update/spec.md` |
 | Section 7: undoing a broken stack | `broken-stack-restores-approved-head` |
 | Sections 3, 4 and 8: the test, stacking, the hold, slots, records | `waiting-chain-stacks-on-holder` |
 
@@ -232,19 +232,7 @@ sub-design of this one.
 ## Children
 
 - `specs/473-stacked-head-own-patch/spec.md` (issue #1895)
-- planned: review-after-stacked-update
-  title: The reviews after a stacked update are told how the head moved and are scoped as after an update from main
-  brief: Section 6 of this design. For a claim whose `stack` names the bound head, both review passes
-    get the context of spec 403 AC-7 worded for a stacked update (approved on `before`; moved only
-    through the scheduler's merge of the head of pull request `base_pr`, which is `main` plus pull
-    requests approved and not yet merged; whether the own patch is unchanged; what the base brought
-    in, with each pull request of the train ahead named), the mode and its reasons read on what the
-    base brought in, the per-pass record of spec 403 AC-8 and the result checks of AC-9, and the
-    paragraph of `agents/stages/review.md` says what a stacked update is. The spec marks spec 403
-    AC-7 to AC-9. Tests set the record by hand. It leaves what the gates read, the undoing of a
-    stack and its creation to its siblings.
-  after: specs/473-stacked-head-own-patch/spec.md
-  class: class:tooling
+- `specs/479-review-after-stacked-update/spec.md` (issue #1896)
 - planned: broken-stack-restores-approved-head
   title: A broken stack is undone: the branch returns to the approved head with its approvals, in its place in the order
   brief: Section 7 of this design. The three ways a stack breaks, checked on each step of a stacked
@@ -271,5 +259,5 @@ sub-design of this one.
     input. The spec marks spec 403 AC-1 and AC-11 and spec 439 AC-2, AC-3, AC-6 and AC-9, with
     end-to-end tests of a train of two that merges with no `merge.main_update`, of a holder that
     fails, and of a `main` moved by hand.
-  after: specs/473-stacked-head-own-patch/spec.md, review-after-stacked-update, broken-stack-restores-approved-head
+  after: specs/473-stacked-head-own-patch/spec.md, specs/479-review-after-stacked-update/spec.md, broken-stack-restores-approved-head
   class: class:tooling
