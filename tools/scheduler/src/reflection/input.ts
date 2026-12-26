@@ -107,7 +107,7 @@ export function timeline(db: DatabaseSync, issue: number) {
     eligible_at: of("issue.eligible")[0]?.at ?? null,
     claimed_at: of("issue.claimed").map((e) => e.at),
     released: of("issue.released").map((e) => ({ at: e.at, reason: e.payload.reason })),
-    transitions: of("chain.transition").map((e) => ({ at: e.at, from: e.payload.from, to: e.payload.to, event: e.payload.event, ...(e.payload.failed_checks ? { failed_checks: e.payload.failed_checks, failed_step: e.payload.failed_step ?? null } : {}) })),
+    transitions: of("chain.transition").map((e) => ({ at: e.at, from: e.payload.from, to: e.payload.to, event: e.payload.event, ...(e.payload.failed_checks ? { failed_checks: e.payload.failed_checks, failed_step: e.payload.failed_step ?? null } : {}), ...(e.payload.cause !== undefined ? { cause: e.payload.cause } : {}), ...(e.payload.reason !== undefined ? { reason: e.payload.reason } : {}), ...(e.payload.space !== undefined ? { space: e.payload.space } : {}) })),
     blocks: blocksOf(ev),
     merges: of("merge").map((e) => ({ at: e.at, pr: e.payload.pr ?? null, pr_type: e.payload.pr_type ?? null })),
     merge_refusals: of("merge.refused").map((e) => ({ at: e.at, ...e.payload })),
@@ -318,6 +318,14 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       const week = (byWeek[weekStart(Date.parse(r.at))] ??= {});
       week[r.kind] = (week[r.kind] ?? 0) + 1;
     }
+    // Spec 517 AC-5: the period's transitions into `waiting`, counted by cause.
+    const postponements = { by_cause: {} as Record<string, number>, by_week: {} as Record<string, Record<string, number>> };
+    for (const r of rows(db, "SELECT * FROM events WHERE kind = 'chain.transition' AND json_extract(payload, '$.to') = 'waiting' AND at >= ? AND at < ?", f, t)) {
+      const cause = typeof r.payload.cause === "string" ? r.payload.cause : "unknown";
+      postponements.by_cause[cause] = (postponements.by_cause[cause] ?? 0) + 1;
+      const week = (postponements.by_week[weekStart(Date.parse(r.at))] ??= {});
+      week[cause] = (week[cause] ?? 0) + 1;
+    }
     // Complete and in issue order: no LIMIT and no cap, so a period grown after failed runs drops nothing (AC-5).
     const numbers = (db.prepare(`SELECT DISTINCT issue FROM events WHERE issue IS NOT NULL AND issue > 0 AND at >= ? AND at < ? AND (kind = 'merge' OR kind = 'merge.refused' OR kind = 'merge.main_update' OR kind = 'pause.started' OR kind = 'block.started' OR (kind = 'issue.released' AND json_extract(payload, '$.reason') = 'abandoned')) ORDER BY issue`).all(f, t) as { issue: number }[]).map((r) => r.issue);
     const agents: Record<string, unknown> = {};
@@ -337,7 +345,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
     const issues = await d.gh.listIssues({ state: "all", labelEvents: false });
     const input: Record<string, unknown> & { metrics: typeof metrics } = {
       period: { from: f, to: t }, agent: def.name, parameters: await d.parameters.all(), agents, metrics,
-      events_summary: { by_kind: byKind, by_week: byWeek },
+      events_summary: { by_kind: byKind, by_week: byWeek, postponements },
       issues: numbers.map((n) => timeline(db, n)),
       open_questions: openQuestions(db),
       previous_plans: previous,

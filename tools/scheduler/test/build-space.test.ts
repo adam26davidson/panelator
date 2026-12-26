@@ -7,7 +7,7 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { writeClaim, type Claim } from "../src/state/claims.ts";
 import { allocatedBytes } from "../src/service/sweep.ts";
 import {
-  BUILD_FLOOR_BYTES, BUILD_RESERVE_BYTES, BUILD_STAGES, createBuildSpace, LIGHT_RESERVE_BYTES, MIN_NEED_BYTES, needBytes, type BuildSpaceDeps,
+  BUILD_FLOOR_BYTES, BUILD_RESERVE_BYTES, BUILD_STAGES, createBuildSpace, LIGHT_RESERVE_BYTES, MIN_NEED_BYTES, needBytes, reserveFor, type BuildSpaceDeps,
 } from "../src/runner/build-space.ts";
 
 const GiB = 2 ** 30;
@@ -147,5 +147,71 @@ describe("blocked (spec 362 AC-6)", () => {
       t.bs.takeSweepRequest();
     }
     expect(t.bs.blocked()).toBeNull();
+  });
+});
+
+describe("reserveFor (spec 517 AC-3)", () => {
+  const st = (stage: string, files: string[][] | null, extra: Record<string, unknown> = {}) => ({
+    ...initialChainState(1),
+    stage: stage as never,
+    plan: files === null ? null : ({ verdict: "ready", domain: "backend", tasks: files.map((f, i) => ({ id: `T${i}`, description: "", files: f })) } as never),
+    ...extra,
+  });
+  it("is light for a plan of light paths", () => {
+    expect(reserveFor(st("implement", [["tools/scheduler/src/a.ts"], ["specs/249-x/spec.md"]]))).toBe("light");
+    expect(reserveFor(st("fix", [["web/src/a.tsx", ".github/x.yml", "schemas/scheduler/event.json"]]))).toBe("light");
+  });
+  it("is build for any other path, no plan or no file", () => {
+    for (const f of ["backend/crates/wire/src/lib.rs", "firmware/", "sdk/rust/", "widgets/clock/", "schemas/product/", "schemas/", "Cargo.lock", "a.txt", "tools/new-crate/Cargo.toml", "docs/x/build.rs"]) {
+      expect(reserveFor(st("implement", [["tools/a.ts", f]])), f).toBe("build");
+    }
+    expect(reserveFor(st("implement", null))).toBe("build");
+    expect(reserveFor(st("implement", [[]]))).toBe("build");
+    expect(reserveFor(st("waiting", [["backend/a.rs"]], { resumeStage: "implement" }))).toBe("build");
+  });
+  it("is light for spec, design, spec-track fix and a waiting one resuming them", () => {
+    expect(reserveFor(st("spec", null))).toBe("light");
+    expect(reserveFor(st("design", null))).toBe("light");
+    expect(reserveFor(st("fix", null, { track: "spec" }))).toBe("light");
+    expect(reserveFor(st("waiting", null, { resumeStage: "spec" }))).toBe("light");
+    expect(reserveFor(st("waiting", [["tools/a.ts"]], { resumeStage: "implement" }))).toBe("light");
+  });
+  it("needBytes takes a class", () => {
+    expect(needBytes("implement", 0, "light")).toBe(LIGHT_RESERVE_BYTES);
+    expect(needBytes("spec", 0, "build")).toBe(BUILD_RESERVE_BYTES);
+    expect(needBytes("implement", 100 * GiB, "light")).toBe(MIN_NEED_BYTES);
+  });
+});
+
+describe("replay of issue 1086's deferral (spec 517 AC-4)", () => {
+  const HELD = 791_220_224;
+  const run = async (plans: boolean) => {
+    const t = await setup(27_481_145_344, { "/wt/1086": HELD, "/wt/1072": HELD, "/wt/1046": HELD, "/wt/1627": HELD });
+    const put = async (issue: number, files: string[]) => {
+      const base = initialChainState(issue);
+      const c: Claim = {
+        issue,
+        state: { ...base, stage: "implement", plan: plans ? ({ verdict: "ready", domain: "x", tasks: [{ id: "T1", description: "", files }] } as never) : null },
+        worktree: `/wt/${issue}`, started_at: "2026-12-23T00:00:00Z", last_activity_at: "2026-12-23T00:00:00Z", run_id: "r",
+      };
+      await writeClaim(t.paths, c);
+    };
+    await put(1072, ["backend/crates/"]);
+    await put(1046, ["tools/scheduler/", "schemas/scheduler/"]);
+    await put(1627, ["agents/stages/"]);
+    return t.bs.admit(1086, "implement", "/wt/1086", "build");
+  };
+  it("admits with the plans", async () => {
+    const r = await run(true);
+    expect(r.admitted).toBe(true);
+    expect(r.reserved).toBe(8_872_456_192);
+  });
+  it("defers without them", async () => {
+    expect((await run(false)).admitted).toBe(false);
+  });
+  it("counts an in-process light admission with its own reserve", async () => {
+    const t = await setup(100 * GiB, { "/wt/1": 0, "/wt/2": 0 });
+    await t.bs.admit(1, "implement", "/wt/1", "light");
+    expect((await t.bs.admit(2, "implement", "/wt/2", "build")).reserved).toBe(LIGHT_RESERVE_BYTES);
   });
 });
