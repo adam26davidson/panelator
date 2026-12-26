@@ -75,7 +75,7 @@ check before `tick()` is called (the first one: the reference taken when
 `run()` starts) to the check right after it returns, and the *sleep span*
 from there to the check after the sleep returns.
 
-- AC-1. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-1: a suspend that a liveness check inside the tick finds is reported there, and not again when the tick returns. **A suspend during a tick is reported when the tick returns.** Given
+- AC-1. Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-2: a suspend that a judgement check made for one of its windows finds inside the tick is reported there, and not again when the tick returns. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-1: a suspend that a liveness check inside the tick finds is reported there, and not again when the tick returns. **A suspend during a tick is reported when the tick returns.** Given
   `run()` with `interval` 60 000, when a `tick()` call during which the wall
   clock advances by 3 600 000 ms and the monotonic clock by 2 000 ms returns
   (or rejects), then before the loop sleeps the service log gains `{ kind:
@@ -83,14 +83,14 @@ from there to the check after the sleep returns.
   is called once (spec 100 AC-6's `{ from: now - slept_ms, to: now, reason:
   "sleep" }` interval), and the GitHub token is refreshed once, as after a
   suspend in the sleep today.
-- AC-2. **A suspend during the sleep is reported as today, now named.**
+- AC-2. Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-2: a suspend that a judgement check finds during the sleep is reported there with `during: "sleep"`, and not again after the sleep. **A suspend during the sleep is reported as today, now named.**
   Given the same loop, when the sleep is the span in which the wall clock
   runs ahead of the monotonic clock by more than `interval`, then the line
   written after the sleep is `{ kind: "resumed", slept_ms, during: "sleep" }`
   with `slept_ms` the wall advance less the monotonic advance over the sleep
   span, followed by `recordSleep(slept_ms)` and the token refresh, and the
   next tick runs at once as today (spec 001 AC-4).
-- AC-3. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-4: a liveness check inside the tick also ends a span when it reports a suspend, and leaves the references as they were when it does not. **The spans cover the loop without gap or overlap.** Each check reads
+- AC-3. Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-3: a check also waits for a report already in flight before it resolves. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-4: a liveness check inside the tick also ends a span when it reports a suspend, and leaves the references as they were when it does not. **The spans cover the loop without gap or overlap.** Each check reads
   `wall()` and `mono()` once, compares them with the references the previous
   check set, and sets those readings as the new references before it awaits
   anything (the log write, `recordSleep`, the token refresh). So time spent

@@ -55,6 +55,8 @@ counted.
 
 ## 2. Out of scope
 
+> Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-4: verify pending, the refusal window, an outage's age and a paths block's age take the judgement check themselves, so the first bullet no longer holds.
+
 - The other windows that subtract downtime: verify pending (spec 100 AC-7),
   an outage's age (spec 100 AC-8) and a paths block's age (spec 125). They
   read the downtime log where they do today, and see a suspend once a check
@@ -97,7 +99,7 @@ examples, and `interval` is 60 000 ms.
   refresh, then the claim is kept, and the second suspend is reported by the
   next check (here the one after the tick returns) as its own `resumed` line
   with `during: "tick"` and `slept_ms` 10800000.
-- AC-4. **A liveness check moves the references only when it reports.** It
+- AC-4. Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-3: a liveness check that finds no suspend while another check's report is in flight waits for that report. **A liveness check moves the references only when it reports.** It
   compares the clocks with the references as spec 164's checks do. When the
   wall advance less the monotonic advance exceeds `interval`, it sets its
   readings as the new references before it awaits anything, then reports as
