@@ -334,6 +334,15 @@ describe("a flashing run with the network (AC-16, AC-17)", () => {
     expect(existsSync(call.dir)).toBe(false);
     expect(r.relay.certs).toEqual([join(call.dir, "certs"), join(call.dir, "impostor")]);
     expect(r.relay.stoppedAll).toBeGreaterThanOrEqual(1);
+    // Every image write follows a stopAll with no start between (spec 484 AC-5 c).
+    const order = r.flasher.order;
+    const writes = order.flatMap((e, i) => (e === "write" ? [i] : []));
+    expect(writes.some((w) => order.slice(0, w).includes("start"))).toBe(true);
+    for (const w of writes) {
+      const stop = order.lastIndexOf("stopAll", w);
+      expect(stop, `no stopAll before the write at ${w}`).toBeGreaterThanOrEqual(0);
+      expect(order.slice(stop, w)).not.toContain("start");
+    }
     noValues(JSON.stringify(r.written));
     // The log is the tail of the console, which the provisioning tests now fill past the net line: the next test reads the redaction.
     expect(result.log).not.toContain(NET.host);
