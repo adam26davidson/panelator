@@ -12,6 +12,7 @@ import type { HoldReason, PriorityAdmission } from "../src/service/pipeline-prio
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
 import { FRESH_WITH_ANSWER_NOTE } from "../src/stages/prompt.ts";
+import { readBook } from "../src/quota/book.ts";
 
 const script = join(import.meta.dirname, "fixtures", "stage-script.ts");
 const planDef: StageDefinition = {
@@ -475,6 +476,29 @@ describe("ChatGPT's limit on a pi stream cut before agent_end (spec 344 AC-3)", 
     else expect(out.limit?.openai_report?.windows).toHaveLength(1);
     const events=readFileSync(join(paths.events,`${out.usage.ended_at.slice(0,7)}.jsonl`),'utf8').trim().split('\n').map(l=>JSON.parse(l));
     expect(events.filter(e=>e.kind==='quota.limit')).toHaveLength(1);
+  });
+});
+
+describe("runs that meet one ChatGPT limit together (spec 490 AC-2)", () => {
+  it("record two limit events with one resets_at and one backoff step", async () => {
+    const { paths, ctx, req, root } = setup({});
+    const lines = readFileSync(join(import.meta.dirname, "fixtures", "streams", "pi-subscription-limit.jsonl"), "utf8").split("\n").slice(0, 2);
+    const eventsFile = join(root, "pi-events.jsonl");
+    writeFileSync(eventsFile, `${lines.join("\n")}\n`);
+    ctx.adapter = { ...piAdapter, buildCommand: (run) => ({ argv: [process.execPath, script, eventsFile, run.resultPath, "1", "0"], env: {} }) };
+    req.def = { ...planDef, harness: "pi", model: "openai/gpt-6.3-astra" };
+    await ensureStateDirs(paths);
+    ctx.openaiReader = async () => ({ ok: false, reason: "spawn" });
+    const first = await runStage(ctx, { ...req, runId: "same-obs-1" });
+    const second = await runStage(ctx, { ...req, runId: "same-obs-2" });
+    expect(second.limit?.resets_at).toBe(first.limit?.resets_at);
+    expect(second.limit?.source).toBe("backoff");
+    const events = readdirSync(paths.events).flatMap((f) => readFileSync(join(paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l))).filter((e) => e.kind === "quota.limit");
+    expect(events).toHaveLength(2);
+    expect(new Set(events.map((e) => e.run_id)).size).toBe(2);
+    expect(new Set(events.map((e) => e.payload.resets_at)).size).toBe(1);
+    expect(events.every((e) => e.payload.key === "pi:openai" && e.payload.source === "backoff")).toBe(true);
+    expect((await readBook(paths)).backoff["pi:openai"]).toBe(1);
   });
 });
 
