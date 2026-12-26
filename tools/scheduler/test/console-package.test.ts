@@ -7,6 +7,10 @@ import { type ScriptError, scriptFailureMessage } from "./helpers/script-failure
 // package's own scripts (spec 051 sections 3 and 6: the API handlers, the screens, the viewports) and fail with a message that
 // gives how the script ended, the failed tests and the end of each stream (spec 468). The `test` script may also write no jsdom
 // `Not implemented:` line: the console's test harness has to replace the browser function it names (spec 468, spec 051).
+// This file runs in the project `tests`, beside the scheduler's test files, in a whole run and in CI's part `rest`. That is decided
+// (spec 481) on a measurement: the three scripts together use about one core for about a minute, the load of one more test file.
+// A console script that starts a build or a test run which takes every core (a cargo build, a Storybook build, a Playwright run
+// with several workers) is the reason to move this file to a group of its own, as spec 278 did for the web checks.
 const root = join(import.meta.dirname, "..", "..", "..");
 
 interface Ran {

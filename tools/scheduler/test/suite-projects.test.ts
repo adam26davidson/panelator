@@ -64,3 +64,18 @@ test("the web checks are in the web project only, in the last group", () => {
   const web = ps.find((p) => p.test.name === "web")!;
   for (const p of ps) if (p !== web) expect(web.test.sequence.groupOrder).toBeGreaterThan(p.test.sequence.groupOrder);
 });
+
+test("the console package's checks stay in the project tests, beside the scheduler's files (spec 481)", () => {
+  const C = "tools/scheduler/test/console-package.test.ts";
+  const loose = (i: string) => i === C || i.includes("*");
+  for (const part of ["", "rest"]) {
+    const tests = suiteProjects(part).filter((p) => p.test.name === "tests");
+    expect(tests).toHaveLength(1);
+    expect(tests[0]!.test.include).toContain("tools/**/*.test.ts");
+    expect(tests[0]!.test.exclude ?? []).not.toContain(C);
+  }
+  for (const part of ["", "rest", "e2e-chains"]) {
+    for (const p of suiteProjects(part)) if (p.test.name !== "tests") expect(p.test.include.filter(loose)).toEqual([]);
+  }
+  for (const p of suiteProjects("e2e-chains")) if (p.test.name === "tests") expect(p.test.include.filter(loose)).toEqual([]);
+});
