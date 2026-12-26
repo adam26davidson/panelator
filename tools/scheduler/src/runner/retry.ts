@@ -22,10 +22,10 @@ export function costBoundReached(judgement: Judgement): boolean {
 }
 
 /**
- * AC-25: cost-capped fallback on 429 only; strong tier is postponed rather than moved to a weaker vendor's model.
+ * AC-25 (as amended by spec 491 AC-3): the cost-capped fallback applies on 429 only. A strong-tier stage is
+ * postponed unless `modelLimitFallback` gives a model: the Claude fallback model under a model limit, or the
+ * stage's approved OpenAI peer under any limit (spec 491 AC-1; spec 013 AC-9 as amended).
  * AC-26: an independent stage with a fallback falls back on 429 regardless of tier and cost.
- * Spec 013 AC-9: `modelLimitFallback`, the next-best Claude model when only the stage's model is limited, is a
- * cost-capped retry for a strong-tier stage.
  * Spec 190 AC-5: the cost cap governs only that in-run retry; over the cap the stage is `relaunch`ed, that is
  * postponed to the next tick so the launch decision moves it to the fallback model.
  */
