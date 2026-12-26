@@ -74,6 +74,8 @@ told at once and a message still queued says the board is back.
 
 ## 2. Out of scope
 
+> Amended by [480-promotion-message-through-the-notifier](../480-promotion-message-through-the-notifier/spec.md) AC-1: the first bullet no longer applies; the promotion message of spec 070 AC-10 is a notification through the Notifier.
+
 - The promotion message of spec 070 AC-10 (`promote.ts`), which also calls
   `sendReply` itself. It is unchanged: it is sent and recorded as on `main`,
   and where AC-10 says "as AC-7 sends" it means AC-7's earlier text, the
