@@ -9,7 +9,7 @@
     "min": { "anyOf": [{ "type": "number" }, { "type": "string" }] },
     "max": { "anyOf": [{ "type": "number" }, { "type": "string" }] },
     "mode": { "enum": ["auto", "locked"] },
-    "description": { "type": "string", "minLength": 1 }
+    "description": { "type": "string", "minLength": 1, "pattern": "^[^\\r\\n]*$" }
   },
   "required": ["name", "type", "default", "mode", "description"],
   "additionalProperties": false,
