@@ -224,7 +224,7 @@ added, moved or reclassified.
 | Sections 2 and 5: the `stack` record and the own patch | `specs/473-stacked-head-own-patch/spec.md` |
 | Section 6: the reviews' context and mode | `specs/479-review-after-stacked-update/spec.md` |
 | Section 7: undoing a broken stack | `specs/482-broken-stack-restores-approved-head/spec.md` |
-| Sections 3, 4 and 8: the test, stacking, the hold, slots, records | `waiting-chain-stacks-on-holder` |
+| Sections 3, 4 and 8: the test, stacking, the hold, slots, records | `specs/486-waiting-chain-stacks-on-holder/spec.md` |
 
 No child is larger than one chain; should one prove so, it is split as a
 sub-design of this one.
@@ -234,19 +234,4 @@ sub-design of this one.
 - `specs/473-stacked-head-own-patch/spec.md` (issue #1895)
 - `specs/479-review-after-stacked-update/spec.md` (issue #1896)
 - `specs/482-broken-stack-restores-approved-head/spec.md` (issue #1897)
-- planned: waiting-chain-stacks-on-holder
-  title: A chain that waits behind the merge hold is stacked on the head ahead of it and merges when main holds that head's tree
-  brief: Sections 3, 4 and 8 of this design. The merge step stacks the first chain in the order when
-    section 4's conditions hold (the prediction of the squash merge included), pushes the stacked
-    head without force, keeps what the claim held for `before`, and gives the machine an event on
-    which verify starts as after an update from `main`; a stacked claim takes a `mergeHold` so that
-    the hold passes down the train; a stacked claim that holds makes section 3's test (a) to (c) in
-    place of spec 403 AC-1's comparison, sends the merge request with `result: "stacked"`, and
-    compares the landed tree; a failed test is a broken stack. The train's launches follow the
-    holder's for a running slot. The `merge.stack` event, recorded at every end of a stack including
-    those its sibling undoes, its schema and registry entry, and `merge_stacks` in the reflection
-    input. The spec marks spec 403 AC-1 and AC-11 and spec 439 AC-2, AC-3, AC-6 and AC-9, with
-    end-to-end tests of a train of two that merges with no `merge.main_update`, of a holder that
-    fails, and of a `main` moved by hand.
-  after: specs/473-stacked-head-own-patch/spec.md, specs/479-review-after-stacked-update/spec.md, specs/482-broken-stack-restores-approved-head/spec.md
-  class: class:tooling
+- `specs/486-waiting-chain-stacks-on-holder/spec.md` (issue #1898)

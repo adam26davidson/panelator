@@ -1,0 +1,113 @@
+ACTIVATION BRIEF
+
+Nothing is enabled. This brief approves nothing and resolves nothing.
+An approval is only the maintainer's explicit answer to a question raised for that act, and it never
+follows a merged pull request, a configured profile, a budget balance or a successful dry run.
+A planning target is no spending allowance. The estimate so far rests on synthetic figures.
+
+== TOPIC: region - Region ==
+
+- account-and-region [unresolved] approver: maintainer
+    asks: In which account and region does the bucket lie? One account and one region are named,
+      with the reason, and the choice among the regions of this file and among the copy options is
+      recorded.
+    evidence: The maintainer's recorded answer naming the account, the region and the copy option.
+
+  nothing chosen:
+    candidate regions: us-east-2, us-east-1, us-west-2, eu-central-1
+    protection values: versioned, locked-governance, locked-compliance
+    copy values: none, same-region, other-region
+
+== TOPIC: inventory - Inventory ==
+
+- dataset-allowlist [unresolved] approver: operator
+    asks: Which datasets of the catalog may leave the laptop for the bucket? Name each one and
+      confirm that no dataset marked as one that must not leave the laptop is among them.
+    evidence: The list of dataset ids, with the catalog's privacy class of each, written in the pull
+      request that provisions the bucket.
+- measured-size-and-change [unresolved] approver: operator
+    asks: What are the repository's size and its daily change? Figures come from the separately
+      authorized inventory (spec 431) and the run log, and the estimate's basis must be measured,
+      not synthetic.
+    evidence: An estimate whose basis is measured, made from those figures, with its inputs file
+      kept beside the pull request.
+- store-classified [unresolved] approver: operator
+    asks: Is the bucket classified as a persistent data store? That is the catalog entry and the
+      store register lines for the bucket, in the pull request that provisions it.
+    evidence: The catalog entry and store register lines in that pull request.
+
+== TOPIC: cost - Cost ==
+
+- protection-and-retention [unresolved] approver: maintainer
+    asks: Which protection variant and how many lock days? Record that locked-compliance cannot be
+      undone before its days pass, and what each gigabyte written costs until then.
+    evidence: The maintainer's recorded answer naming the variant and the days, with the locked
+      exposure figure of the estimate.
+- prices-reread [unresolved] approver: operator
+    asks: Were the prices re-read from the public price pages on the day of the approval? The
+      table's price date must be within its maximum age.
+    evidence: The price file with a new price date and the pages read, and an estimate that reports
+      no prices-stale reason.
+- cost-within-cap [unresolved] approver: operator
+    asks: Does the estimate fit the cap with fits true, and is the reservation made by the launcher
+      through spec 022's gate? This checklist changes no cap.
+    evidence: An estimate with fits true and the launcher's recorded reservation under spec 022.
+
+== TOPIC: access - Access approvals ==
+
+- permissions [unresolved] approver: operator
+    asks: Which three distinct principals may assume the writer, recovery and maintenance roles? The
+      first mirror run's denials are read, since this spec observed the engine's effects between
+      operations and not the service's own requests.
+    evidence: Three distinct principal ARNs, and the log of a first mirror run with each denial read
+      and explained.
+- key-recovery [unresolved] approver: operator
+    asks: Can the repository's key be recovered if the laptop is lost? That is the custody
+      register's arrangement (spec 447).
+    evidence: The custody register's entry for the repository key and its recorded recovery
+      exercise.
+- transport-reviewed [unresolved] approver: operator
+    asks: Is the code that carries out the mirror (which keys to upload, in which order) and the
+      fetch (which versions make up a repository) reviewed? That is the reviewed code carrying out
+      AC-1 and AC-2 of spec 456, which that spec does not build.
+    evidence: The reviewed pull request that adds the transport, with its tests.
+- approve-provisioning [unresolved] approver: maintainer
+    asks: May the bucket and its three roles be provisioned in the delivery account? This approval
+      is the maintainer's explicit answer to a question raised for that act; none follows from a
+      merged pull request, a configured profile, a budget balance or a successful dry run.
+    evidence: The maintainer's recorded answer to the question raised for provisioning.
+- approve-private-uploads [unresolved] approver: maintainer
+    asks: May recovery data be uploaded to the bucket? This approval is the maintainer's explicit
+      answer to a question raised for that act; none follows from a merged pull request, a
+      configured profile, a budget balance or a successful dry run.
+    evidence: The maintainer's recorded answer to the question raised for private uploads.
+- approve-recovery-key-arrangements [unresolved] approver: maintainer
+    asks: Are the arrangements for recovering the repository's key approved? This approval is the
+      maintainer's explicit answer to a question raised for that act; none follows from a merged
+      pull request, a configured profile, a budget balance or a successful dry run.
+    evidence: The maintainer's recorded answer to the question raised for the key arrangements.
+
+== TOPIC: rehearsal - Restore rehearsal ==
+
+- restore-rehearsal [unresolved] approver: operator
+    asks: Has a restore been rehearsed on the local repository? It must be a verified restore (spec
+      449 AC-16).
+    evidence: The outcome verified of a restore of a recent point on the local repository.
+  The synthetic rehearsal of spec 483 is not that evidence.
+
+== KEY HOLDINGS, NO STATEMENT ==
+
+- backup-repository-key: required 2, state unknown
+- account-access: required 2, state unknown
+- rig-network-settings: required 1, state unknown
+
+== SEPARATE ACTS ==
+
+Each act needs the maintainer's explicit answer to a question raised for that act. The inventory is
+not consent to copy.
+1. The metadata-only inventory of named roots. Needs the maintainer's explicit answer.
+2. Provisioning of the bucket and its roles. Needs the maintainer's explicit answer.
+3. Private uploads of recovery data. Needs the maintainer's explicit answer.
+4. Recovery-key arrangements. Needs the maintainer's explicit answer.
+5. A restore on live data. Needs the maintainer's explicit answer.
+6. A cleanup or a change to retention protections. Needs the maintainer's explicit answer.
