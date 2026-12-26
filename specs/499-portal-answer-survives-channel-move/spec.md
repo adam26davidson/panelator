@@ -3,9 +3,9 @@
 Status: written 2026-12-26 for issue #1553, a bug in the v0 build design's
 `firmware-provisioning` part; a spec derived from its parent design needs no
 maintainer approval (delivery-system design section 11). It marks as amended
-two units of
+three units of
 [235-firmware-provisioning](../235-firmware-provisioning/spec.md): AC-6 (by
-AC-1 here) and AC-8 (by AC-2 and by AC-3 here). Spec 235 is built (issue #444
+AC-1 here), AC-7 (by AC-2 here) and AC-8 (by AC-2 and by AC-3 here). Spec 235 is built (issue #444
 closed), so the marks are plain and this spec's build carries them out.
 Class: bug. Domain: firmware (sensitive paths: section 4).
 Parent: docs/designs/product-v0-build.md

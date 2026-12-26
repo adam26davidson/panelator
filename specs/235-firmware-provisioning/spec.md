@@ -209,7 +209,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
   when a step fails, after which the board renders as before with no
   network. Its password appears on the panel (AC-11) and in no line.
 
-- AC-7. **DNS and HTTP.**
+- AC-7. Amended by [499-portal-answer-survives-channel-move](../499-portal-answer-survives-channel-move/spec.md) AC-2: once the configuration is committed, `GET /` is answered with the connected page and a form `POST /` joins and writes nothing, until the HTTP server stops. **DNS and HTTP.**
   - A DNS server on UDP port 53 of the access point answers each query
     with one question of class IN: an A record `192.168.4.1` with TTL 0 for
     type A, an empty NOERROR answer for any other type. A packet shorter
