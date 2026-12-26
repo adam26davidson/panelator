@@ -45,7 +45,7 @@ import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/p
 import type { StageInput } from "../stages/prompt.ts";
 import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
 import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
-import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackedBase, trainAhead } from "./own-patch.ts";
+import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackKeptCounts, stackedBase, trainAhead } from "./own-patch.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -73,14 +73,14 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition, withoutEndedHold } from "./machine.ts";
+import { describeLeave, leavesStack, PENDING_WAIT_S, MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition, withoutEndedHold } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
 import { namedEntries, namesEntry } from "./named-answers.ts";
-import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
+import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type StackUndoReason, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
-import { containsMain, docsOnlyCanSkip, exclusivelyMerge, firstAhead, mergeBase, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged } from "./merge-freshness.ts";
+import { stackCheckLocal, stackCheckStage, containsMain, docsOnlyCanSkip, exclusivelyMerge, firstAhead, mergeBase, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged } from "./merge-freshness.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, prepareReview, type FindingCounts, type StackTrain } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
@@ -149,6 +149,8 @@ export interface DriverDeps {
   /** Spec 192 AC-6: the wait between reads of a cancelled run; a setTimeout promise when absent. */
   sleep?: (ms: number) => Promise<void>;
   log: (rec: Record<string, unknown>) => void;
+  /** Spec 482 AC-6: how often a stacked claim's stack is checked while a run is in flight; default PENDING_WAIT_S seconds. */
+  stackCheckMs?: number;
   fetchOrigin: () => Promise<void>;
   /** Spec 059 test seam: reads free space for the pre-flight check; production leaves it unset (statfs). */
   freeSpace?: (path: string) => Promise<FreeSpace>;
@@ -1250,8 +1252,25 @@ async function fetchIssue(deps: DriverDeps, issue: number): Promise<{ title: str
 }
 
 /** Spec 065 AC-2: a handled result frees its ADR number, unless the branch holds an ADR of its own that a PR does not carry yet. */
-async function runAgentStage(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null> {
-  const event = await runAgentStageOnce(deps, claim, stage);
+/** Spec 482 AC-6: a run of a stacked claim that the scheduler ended because its stack was found broken; the undo follows. */
+class StackBrokenInRun extends Error {
+  reason: StackUndoReason;
+  constructor(reason: StackUndoReason) { super(`stack broken (${reason}) while a run was in flight`); this.reason = reason; }
+}
+/** The step's result when a run in flight was ended and the stack undone: the claim has been replaced in place. */
+const STACK_UNDONE = Symbol("stack-undone");
+
+async function runAgentStage(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null | typeof STACK_UNDONE> {
+  let event: ChainEvent | null;
+  try {
+    event = await runAgentStageOnce(deps, claim, stage);
+  } catch (e) {
+    if (!(e instanceof StackBrokenInRun)) throw e;
+    const undone = await undoStack(deps, claim, e.reason, { locked: false });
+    for (const k of Object.keys(claim) as (keyof Claim)[]) if (!(k in undone)) delete claim[k];
+    Object.assign(claim, undone);
+    return STACK_UNDONE;
+  }
   const state = claim.state;
   if (event === null || state.conversation || state.reserved.adr === null || !["spec", "implement", "fix"].includes(stage)) return event;
   if (event.type !== "stage_ok" && !(event.type === "stage_failed" && !event.postpone)) return event;
@@ -1890,15 +1909,33 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: checkTree ?? claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
           resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined };
-      const out = await runStage(
+      // Spec 482 AC-6: while a review of a stacked claim runs, its stack is checked at least every PENDING_WAIT_S seconds.
+      const watch = stage === "review" && !state.conversation && isStacked(claim.state) && stackCheckStage(claim.state) ? new AbortController() : null;
+      let brokenBy: StackUndoReason | null = null;
+      let watching = false;
+      const timer = watch ? setInterval(() => {
+        if (watching || watch.signal.aborted) return;
+        watching = true;
+        stackBrokenReason(deps, claim).then((r) => { if (r && !watch.signal.aborted) { brokenBy = r; watch.abort(); } }, (err) => deps.log({ kind: "warn", issue: claim.issue, msg: `stack check: ${(err as Error).message}` })).finally(() => { watching = false; });
+      }, deps.stackCheckMs ?? PENDING_WAIT_S * 1000) : null;
+      timer?.unref();
+      if (watch) request.stop = watch.signal;
+      let out: StageOutcome;
+      try {
+       out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
         },
         cont ? freshRequest(request, cont) : request,
-      );
+       );
+      } finally {
+        clearInterval(timer ?? undefined);
+      }
       // I2: a killed run can leave processes behind in its scope; stop the unit (best-effort).
       if ((out.outcome === "timeout" || out.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(runId)).catch(() => {});
+      // Spec 482 AC-6: the run was ended because the stack broke: its result is not read and no attempt, failure or outage is counted.
+      if (brokenBy !== null && watch?.signal.aborted && out.outcome === "bounds") throw new StackBrokenInRun(brokenBy);
       if(stage!=='question-check'&&out.outcome==='ok'){
         const r=out.result as {escalation?:unknown;question?:unknown};
         if(r.escalation||r.question)claim.asking_session={harness:out.usage.harness,model:out.usage.model,session_id:out.sessionId,worktree:claim.worktree};
@@ -2842,6 +2879,8 @@ async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Clai
     const ahead = firstAhead(others, claim, now);
     if (ahead) { logOrderWait(deps, claim, "queue-wait", ahead); return ORDER_WAIT; }
   }
+  // Spec 482 AC-4: no merge of main into a stacked head; the claim waits, and its stack is undone at its next check.
+  if (isStacked(claim.state)) return ORDER_WAIT;
   // Production fetchOrigin fetches main only. Explicitly refresh the PR ref before synchronization.
   const branch = branchOf(claim.state);
   await gitOut(claim.worktree, "fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
@@ -3517,6 +3556,95 @@ export async function recordHoldEnd(deps: DriverDeps, issue: number, before: Cha
   await record(deps.paths, "merge.hold", now, { pr: old.pr, head: old.head, since: old.since, ended_by }, { issue });
 }
 
+const STEP_BOUNDS = (deps: DriverDeps) => ({ designRevisions: deps.cfg.bounds.design_revisions, boardBricks: deps.cfg.bounds.board_bricks });
+
+/**
+ * Spec 482 AC-2: why the claim's stack is broken, or null. The claim ahead and the claim's own hold are read from disk; the
+ * pull request ahead is read from GitHub only when no claim ahead settles it, and a failed read throws (nothing is undone).
+ */
+export async function stackBrokenReason(deps: DriverDeps, claim: Claim): Promise<StackUndoReason | null> {
+  const st = claim.state;
+  if (!isStacked(st) || !stackCheckStage(st)) return null;
+  const s = st.stack!;
+  const ahead = await readClaim(deps.paths, s.base_issue).catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
+  const local = stackCheckLocal(claim, ahead, deps.now(), downtimeOf(deps));
+  if (!local.aheadSettled) {
+    const info = await deps.gh.pullRequest(s.base_pr);
+    if (!info.merged || info.head_sha !== s.base) return "ahead";
+  }
+  return local.own;
+}
+
+/** Spec 482 AC-3, AC-7: the check made at the start of a step; the undone claim, or null when the stack holds. */
+async function stackStepCheck(deps: DriverDeps, claim: Claim, locked: boolean): Promise<Claim | null> {
+  if (!isStacked(claim.state) || !stackCheckStage(claim.state)) return null;
+  const reason = await stackBrokenReason(deps, claim);
+  // AC-7: the branch is already on `before` (a stop between the push and the write, or a hand): no push, no moved head.
+  let already = false;
+  if (!reason) {
+    await deps.fetchOrigin();
+    const remote = `origin/${branchOf(claim.state)}`;
+    already = (await refExists(claim.worktree, remote)) && (await gitOut(claim.worktree, "rev-parse", remote)).trim() === claim.state.stack!.before;
+  }
+  if (!reason && !already) return null;
+  // AC-3: a pull request that GitHub reports merged is recorded first (the merge step does it); the branch is not rewritten under it.
+  if ((await deps.gh.pullRequest(claim.state.pr!.number)).merged) return null;
+  return undoStack(deps, claim, reason ?? "left", { pushed: already, locked });
+}
+
+/** Spec 482 AC-5: the same undo, taking the merge exclusion (for a caller that is not a merge step inside it). */
+export async function undoStackExclusive(deps: DriverDeps, claim: Claim, reason: StackUndoReason, opts: { ending?: boolean } = {}): Promise<Claim> {
+  return undoStack(deps, claim, reason, { ...opts, locked: false });
+}
+
+/**
+ * Spec 482 AC-5, AC-7, AC-9: pushes `before` to the pull request's branch with a lease on the stacked head, binds it again with
+ * what the claim kept, records the hold's end and the log line, and brings the worktree to `before`. `ending`: the caller goes on
+ * to apply an event that ends the claim, so a push that fails does not stop it. `pushed`: the branch is already on `before`.
+ * `locked`: the caller is a merge step inside the exclusion.
+ */
+async function undoStack(deps: DriverDeps, claim: Claim, reason: StackUndoReason, opts: { cause?: string; ending?: boolean; pushed?: boolean; locked?: boolean } = {}): Promise<Claim> {
+  if (!opts.locked) return exclusivelyMerge(() => undoStack(deps, claim, reason, { ...opts, locked: true }));
+  const state = claim.state;
+  const s = state.stack!;
+  const pr = state.pr!;
+  const branch = branchOf(state);
+  const logLine = (result: "undone" | "unapproved" | "not-restored") => deps.log({ kind: "merge-stack", issue: claim.issue, pr: pr.number, head: s.head, before: s.before, base: s.base, base_pr: s.base_pr, since: s.since, result, reason });
+  const without = (note: string): ChainState => ({ ...state, stack: null, stackKept: null, history: [...state.history, note].slice(-20) });
+  const adopt = async (next: ChainState, result: "undone" | "unapproved" | "not-restored"): Promise<Claim> => {
+    const { stageRun: _a, pending_invocation: _b, completed_run: _c, ...rest } = claim;
+    const k = result === "undone" && stackKeptCounts(state) ? state.stackKept! : null;
+    const { review_record: _r, security_review_record: _s, ...bare } = rest;
+    const out: Claim = { ...bare, state: next, last_activity_at: deps.now().toISOString(), ...(k?.review_record ? { review_record: k.review_record } : {}), ...(k?.security_review_record ? { security_review_record: k.security_review_record } : {}) };
+    if (result === "not-restored") Object.assign(out, { review_record: claim.review_record, security_review_record: claim.security_review_record });
+    for (const key of ["review_record", "security_review_record"] as const) if (out[key] === undefined) delete out[key];
+    await recordTransition(deps, claim.issue, state, next, "stack_undone");
+    await writeClaim(deps.paths, out);
+    logLine(result);
+    return out;
+  };
+  if (!opts.pushed) {
+    try {
+      await gitOut(claim.worktree, "push", `--force-with-lease=${branch}:${s.head}`, "origin", `${s.before}:refs/heads/${branch}`);
+    } catch (e) {
+      const remote = (await deps.gh.pullRequest(pr.number)).head_sha;
+      if (remote !== s.before) {
+        // Ending: applied all the same. Otherwise a head still H is a failed git command, another commit is a moved head.
+        if (opts.ending) return adopt(without(`stack not undone (${reason}): the push of ${s.before.slice(0, 12)} failed: ${(e as Error).message.split("\n")[0]}`), "not-restored");
+        if (remote === s.head) throw e;
+        const moved = transition(without(`stack not undone (${reason}): the branch is on ${remote.slice(0, 12)}`), { type: "head_moved", head_sha: remote }).state;
+        return adopt(moved, "not-restored");
+      }
+    }
+  }
+  let firstParent = false;
+  try { firstParent = (await gitOut(claim.worktree, "rev-parse", `${s.head}^1`)).trim() === s.before; } catch { /* not a commit here: no approvals return */ }
+  const next = transition(state, { type: "stack_undone", reason, firstParent, ...(opts.cause ? { cause: opts.cause } : {}) }).state;
+  const out = await adopt(next, next.stage === "merge" ? "undone" : "unapproved");
+  await syncWorktree(deps, out);
+  return out;
+}
+
 /** Errors propagate to the caller; the service loop catches and logs them per chain. */
 export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim; status: StepStatus }> {
   // Spec 439 AC-4: a merge step holds the process-wide exclusion until the claim carrying its result is written.
@@ -3527,6 +3655,10 @@ export async function step(deps: DriverDeps, claim: Claim): Promise<{ claim: Cla
 async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim; status: StepStatus }> {
   // An abandonment or the end of a merged chain not yet finished: finish it, no transition (AC-5; spec 341 AC-4).
   if (claim.pendingActions?.length) return applyPending(deps, claim);
+  // Spec 482 AC-3: a stacked claim's stack is checked before anything else is done for it.
+  const inMergeExclusion = !claim.pendingEvent && claim.state.stage === "merge";
+  const undone = await stackStepCheck(deps, claim, inMergeExclusion);
+  if (undone) return { claim: undone, status: "continue" };
   let event: ChainEvent;
   if (claim.pendingEvent) {
     // AC-15: a resume's `answered` event goes through the transition like any other.
@@ -3551,6 +3683,7 @@ async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim;
       event = { type: "start" };
     } else if (AGENT_STAGES.includes(stage as AgentStageName)) {
       const ev = await runAgentStage(deps, claim, stage as AgentStageName);
+      if (ev === STACK_UNDONE) return { claim, status: "continue" };
       if (ev === null) return { claim, status: "waiting" };
       event = ev;
     } else if (draftEvent) {
@@ -3575,6 +3708,13 @@ async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim;
     else throw new Error(`unhandled stage ${stage}`);
   }
 
+  // Spec 482 AC-4: an event that would take a stacked claim off the path undoes the stack instead and is not applied;
+  // one that ends the claim is applied to the restored state.
+  if (leavesStack(claim.state, event, STEP_BOUNDS(deps))) {
+    const ending = event.type === "liveness_expired" || event.type === "chain_error";
+    claim = await undoStack(deps, claim, "left", { cause: describeLeave(event), ending, locked: inMergeExclusion });
+    if (!ending) return { claim, status: "continue" };
+  }
   const before = claim.state;
   const next = transition(before, event, { designRevisions: deps.cfg.bounds.design_revisions, boardBricks: deps.cfg.bounds.board_bricks });
   // Spec 370: the ordinary decision established that no agent launch follows: the opportunity is served.

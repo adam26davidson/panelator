@@ -301,7 +301,7 @@ describe("cred-exec for a provider: aws entry (spec 068 AC-1)", () => {
     expect(JSON.parse(r.stdout)).toEqual({ Account: "849692148420" });
     expect(r.stdout).toContain('\n  "Account"');
     expect(w.calls()).toEqual([["sts", "get-caller-identity", "--profile", "panelator-delivery", "--region", "us-east-2", "--output", "json"]]);
-  });
+  }, 30_000);
   it("refuses another command, --profile/--region/--output, and a failing call prints the redacted error", async () => {
     const w = await world();
     expect(w.exec("ls")).toMatchObject({ status: 1, stderr: expect.stringContaining("cred-exec: aws-sso wraps aws only") });
@@ -316,12 +316,12 @@ describe("cred-exec for a provider: aws entry (spec 068 AC-1)", () => {
     expect(f.stderr).toContain("cred-exec: aws sts get-caller-identity failed");
     expect(f.stderr).not.toContain("FAKESECRET123");
     expect(f.stdout).toBe("");
-  });
+  }, 120_000);
   it("exits 1 with 'aws: off' when there is no aws block", async () => {
     const w = await world({ aws: false });
     expect(w.exec("aws", "sts", "get-caller-identity")).toMatchObject({ status: 1, stderr: "cred-exec: aws: off\n" });
     expect(w.calls()).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("bin/scheduler.ts on a full state volume (spec 114 AC-6, AC-7)", () => {

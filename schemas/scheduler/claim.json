@@ -199,6 +199,36 @@
             }
           ]
         },
+        "stackKept": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["pr", "head", "approvals", "mainUpdate", "review_record", "security_review_record"],
+              "properties": {
+                "pr": { "type": "integer", "minimum": 1 },
+                "head": { "type": "string", "minLength": 1 },
+                "approvals": { "$ref": "#/properties/state/properties/approvals" },
+                "mainUpdate": { "$ref": "#/properties/state/properties/mainUpdate" },
+                "review_record": { "oneOf": [{ "type": "null" }, { "$ref": "#/properties/review_record" }] },
+                "security_review_record": { "oneOf": [{ "type": "null" }, { "$ref": "#/properties/review_record" }] }
+              }
+            }
+          ]
+        },
+        "stackedOnce": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["pr", "head"],
+              "properties": {
+                "pr": { "type": "integer", "minimum": 1 },
+                "head": { "type": "string", "minLength": 1 }
+              }
+            }
+          ]
+        },
         "mainUpdate": {
           "oneOf": [
             { "type": "null" },

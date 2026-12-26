@@ -16,7 +16,7 @@ import { HIL_WORKFLOW, hilRoutes } from "./helpers/firmware.ts";
 import { hilRun } from "./helpers/hil.ts";
 import { mockGitHub } from "./helpers/mock-github.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
-import { stackedRepo } from "./helpers/stacked-repo.ts";
+import { holdStack, stackedRepo } from "./helpers/stacked-repo.ts";
 
 const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md");
 const firmwareHolder = { "firmware/main/x.c": "x\n", [HIL_WORKFLOW]: "name: hil\n" };
@@ -31,6 +31,7 @@ async function world(holder: Record<string, string>, own: Record<string, string>
     git(wt, "push", "-q", "-u", "origin", "HEAD:refs/heads/issue-7");
   }, files);
   w.deps.cfg.firmware = { paths: ["firmware/**"], hil_check: "hil", hil_workflow: "hil.yml", release_tag_prefix: "firmware-v" };
+  await holdStack(w, s);
   const stack: Stack = { ...s.stack, head: w.sha };
   const verify = (patch: object = {}, scope = ["a.txt"]) => at(w.claim, {
     stage: "verify", pr: { number: 9, head_sha: w.sha }, stack, checkReruns: { head: w.sha, checks: ["hil"] },
@@ -53,8 +54,9 @@ describe("verify and the board read the own patch for firmware (spec 473 AC-8)",
   it("counts the failed HIL check on H when the own patch touches a firmware path", async () => {
     const w = await world(firmwareHolder, { "firmware/main/own.c": "own\n" }, [hilRun(11, "fail")]);
     const r = await step(w.deps, w.verify({}, ["firmware/main/own.c"]));
-    expect(r.claim.state.stage).toBe("fix");
-    expect(r.claim.state.pendingFixInput).toContain("hil");
+    // Spec 482 AC-4: a failed check takes a stacked claim off the path; the stack is undone and the check named in the history.
+    expect(r.claim.state).toMatchObject({ stage: "verify", stack: null });
+    expect(r.claim.state.history.join("\n")).toContain("hil");
   }, 60_000);
   it("waits for a pending HIL check only when the own patch touches a firmware path", async () => {
     const own = await world(firmwareHolder, { "firmware/main/own.c": "own\n" }, []);

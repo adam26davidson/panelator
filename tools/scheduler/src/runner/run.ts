@@ -52,6 +52,8 @@ export interface RunnerContext {
 }
 
 export interface StageRequest {
+  /** Spec 482 AC-6: the caller ends the run through the process group the runner started; the outcome is `bounds` with the reason `stack undone`. */
+  stop?: AbortSignal;
   /** Spec 370 AC-3: an in-run continuation of a run that has already started (a retry, a repair turn): not gated. */
   priorityExempt?: boolean;
   /** `cut`: the session was stopped by a usage limit (spec 260 AC-6): the prompt says to continue, with no answer. */
@@ -284,6 +286,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
         },
         onStderrChunk: (c) => stderrOut.write(c),
         killOnEvent: () => turnEnds > req.def.bounds.max_turns,
+        ...(req.stop ? { stop: req.stop } : {}),
         onKill: () => { killedAt = now(); eventsAtKill = events.length; },
         onSpawn: () => { childStarted = true; grant.started(); },
       });
@@ -294,8 +297,8 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
     const tail = splitter.end();
     events.push(...tail.records);
     malformed = tail.malformed;
-    if (spawned?.killedByEvent) {
-      const b = { type: "scheduler_bounds", reason: "max_turns" };
+    if (spawned?.killedByEvent || spawned?.stoppedByCaller) {
+      const b = { type: "scheduler_bounds", reason: spawned.stoppedByCaller && !spawned.killedByEvent ? "stack undone" : "max_turns" };
       events.push(b);
       // A killed process often leaves a partial last line; keep the marker on its own line.
       eventsOut.write((endsWithLf ? "" : "\n") + JSON.stringify(b) + "\n");
@@ -310,6 +313,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
   } else {
     judgement = ctx.adapter.judge(events, spawned.exitCode, spawned.timedOut);
     if (spawned.killedByEvent && !spawned.timedOut) judgement = { outcome: "bounds", reason: "max_turns", apiErrorStatus: null, finalText: null };
+    else if (spawned.stoppedByCaller && !spawned.timedOut) judgement = { outcome: "bounds", reason: "stack undone", apiErrorStatus: null, finalText: null };
   }
 
   const stopped = judgement.outcome !== "ok";

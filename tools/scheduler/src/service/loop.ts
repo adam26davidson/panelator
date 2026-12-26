@@ -2,8 +2,9 @@ import {heldOrUnknown} from '../recovery/hold.ts';
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
 import { setImmediate } from "node:timers/promises";
-import { mergeHolder } from "../chain/merge-freshness.ts";
-import { applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, launchOutlook, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
+import { mergeHolder, stackCheckStage } from "../chain/merge-freshness.ts";
+import { isStacked } from "../chain/own-patch.ts";
+import { stackBrokenReason, undoStackExclusive, applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, launchOutlook, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
 import {emit} from '../standing/events.ts';
 import { headroomHeldNow, quotaParams, quotaSummary, readBook, reportQuotaDrift, refreshOpenAIUsage } from "../quota/book.ts";
@@ -498,10 +499,11 @@ export class Scheduler {
    * slots, one claim after another. It takes no slot and no turn. Returns the claims that may take a running slot, in
    * listing order (a stepped one only when the step moved it to another stage), and the issues whose claim a step removed.
    */
-  async #stepSlotFree(listed: Claim[]): Promise<{ startable: Claim[]; removed: Set<number> }> {
+  async #stepSlotFree(listed: Claim[]): Promise<{ startable: Claim[]; removed: Set<number>; stepped: Set<number> }> {
     const d = this.#deps;
     const startable: Claim[] = [];
     const removed = new Set<number>();
+    const steppedIssues = new Set<number>();
     let stepped = false;
     for (const listedClaim of listed) {
       if (!slotFreeStage(listedClaim)) {
@@ -516,6 +518,7 @@ export class Scheduler {
       if (this.#stopping) break;
       d.inhibitor.acquire(`issue ${claim.issue}`);
       stepped = true;
+      steppedIssues.add(claim.issue);
       let status: string | null = null;
       await this.#settle(claim, step(d, claim).then((r) => { status = r.status; }));
       const after = await readClaim(d.paths, claim.issue);
@@ -533,7 +536,26 @@ export class Scheduler {
       }
     }
     if (stepped && this.active === 0) d.inhibitor.release();
-    return { startable, removed };
+    return { startable, removed, stepped: steppedIssues };
+  }
+
+  /**
+   * Spec 482 AC-3: a stacked claim that got no driver step in this tick (one that waits for a running slot or for a
+   * postponement to pass, or sits in a transient outage) is checked here, and a broken stack is undone. A claim whose drive is
+   * in flight is checked by the drive; a claim not stacked costs nothing.
+   */
+  async #checkStacks(listed: Claim[], stepped: Set<number>): Promise<void> {
+    const d = this.#deps;
+    for (const l of listed) {
+      if (this.#stopping || this.#restart.draining || d.host!.paused) return;
+      if (l.pendingActions?.length || !isStacked(l.state) || !stackCheckStage(l.state) || stepped.has(l.issue) || this.#active.has(l.issue)) continue;
+      const claim = await readClaim(d.paths, l.issue);
+      if (!claim || this.#active.has(claim.issue) || !isStacked(claim.state) || !stackCheckStage(claim.state)) continue;
+      await this.#settle(claim, (async () => {
+        const reason = await stackBrokenReason(d, claim);
+        if (reason) await undoStackExclusive(d, claim, reason);
+      })());
+    }
   }
 
   /**
@@ -756,6 +778,8 @@ export class Scheduler {
 
   async #expire(claim: Claim, lastActivityAt: string, downtimeMs: number, now: Date): Promise<void> {
     const d = this.#deps;
+    // Spec 482 AC-4: a release of a stacked claim leaves its branch on `before`; the undo comes first, the release is applied to the restored claim.
+    if (isStacked(claim.state)) claim = await undoStackExclusive(d, claim, "left", { ending: true });
     const { state, actions } = transition(claim.state, { type: "liveness_expired" });
     await recordTransition(d, claim.issue, claim.state, state, "liveness_expired");
     await applyActions(d, { ...claim, state }, actions);
@@ -1371,7 +1395,11 @@ export class Scheduler {
       }
 
       // Spec 346: the verify and merge claims take their step here, before any running slot is granted.
-      const { startable, removed } = await this.#stepSlotFree(listedClaims);
+      const { startable: startable0, removed, stepped: steppedClaims } = await this.#stepSlotFree(listedClaims);
+      let startable = startable0;
+      await this.#checkStacks(await listClaims(d.paths), steppedClaims);
+      // An undone claim is in another stage now; the ones still waiting for a slot are read again.
+      if (startable.some((c) => isStacked(c.state))) startable = (await Promise.all(startable.map((c) => readClaim(d.paths, c.issue)))).filter((c): c is Claim => !!c && !removed.has(c.issue));
       // A stop or a host pause that came during a step grants nothing more.
       if (this.#stopping || d.host!.paused) return info;
 

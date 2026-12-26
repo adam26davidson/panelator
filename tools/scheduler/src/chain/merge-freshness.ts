@@ -124,3 +124,28 @@ export function firstAhead<C extends OrderClaim>(claims: C[], x: OrderClaim, now
   }
   return best;
 }
+
+/** Spec 482 AC-2: the claim is stacked-and-on-the-path part of the check applies to a stage only in these. */
+export function stackCheckStage(s: { stage: string; resumeStage?: string | null }): boolean {
+  return ["verify", "review", "merge"].includes(s.stage) || (s.stage === "waiting" && s.resumeStage === "review");
+}
+
+/**
+ * Spec 482 AC-2: the part of a stacked claim's check that needs no request. `aheadSettled`: the claim of `stack.base_issue`
+ * binds `stack.base_pr` and B with its own hold in force, so the pull request ahead is not read. `own`: the reason from
+ * the claim's own hold, `bound` (it names P and H and fails only (c)) or `left` (none names P and H), or null.
+ */
+export function stackCheckLocal(
+  c: OrderClaim & { state: { stack?: { pr: number; base_pr: number; base_issue: number; base: string; head: string } | null } },
+  ahead: OrderClaim | null, now: Date, downtime: DowntimeMs = () => 0,
+): { aheadSettled: boolean; own: "bound" | "left" | null } {
+  const st = c.state.stack;
+  const a = ahead?.state;
+  const aheadSettled = !!st && !!ahead && ahead.issue === st.base_issue && !!a?.pr && a.pr.number === st.base_pr && a.pr.head_sha === st.base && ownHoldInForce(ahead, now, downtime);
+  const h = c.state.mergeHold;
+  const pr = c.state.pr;
+  let own: "bound" | "left" | null = null;
+  if (!h || !pr || h.pr !== pr.number || h.head !== pr.head_sha) own = "left";
+  else if (!ownHoldInForce(c, now, downtime)) own = "bound";
+  return { aheadSettled, own };
+}
