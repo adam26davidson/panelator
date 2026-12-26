@@ -505,6 +505,23 @@ describe("the chain that holds the next merge, and a chain that waits at merge (
     expect(w.log.grants).toEqual(["chain:7"]);
   }, 60_000);
 
+  it("spec 486 AC-10: the stacked claims of the train start in train order, ahead of an earlier-listed claim outside it", async () => {
+    const w = await world(2, { extra: [prRoute] });
+    await readyClaim(w, 1);
+    const since = new Date(w.deps.now().getTime() - 60_000).toISOString();
+    await withHold(w, 3, "review", since);
+    const { pr } = await prClaim(w, 4, { stage: "review" });
+    heads[pr.number] = pr.head_sha;
+    const holder = (await readClaim(w.paths, 3))!;
+    const c = (await readClaim(w.paths, 4))!;
+    const at = new Date(w.deps.now().getTime() - 30_000).toISOString();
+    await writeClaim(w.paths, { ...c, state: { ...c.state, mergeHold: { pr: pr.number, head: pr.head_sha, since: at },
+      stack: { pr: pr.number, base_pr: holder.state.pr!.number, base_issue: 3, before: "a".repeat(40), head: pr.head_sha, base: holder.state.pr!.head_sha, main_sha: "b".repeat(40), since: at, patch_unchanged: true, judged_paths: null } } });
+    await w.s.tick();
+    await settled(w.s, 2);
+    expect(w.log.grants).toEqual(["chain:3", "chain:4"]);
+  }, 60_000);
+
   it("AC-6: without a holder the first claim in listing order starts", async () => {
     const w = await world(1, { extra: [prRoute] });
     await readyClaim(w, 1);
