@@ -131,7 +131,7 @@ function seedFromLedger(ledger: LedgerSource, issue: number, specProblem: string
   const startBranch = specProblem ? `spec-${issue}` : designProblem && !ledger.pendingAnswer ? `design-${issue}` : null;
   const onStart = startBranch ? closedWork.find((c) => c.branch === startBranch) : undefined;
   return {
-    ...counts, closedWork, droppedWork: dropped ?? [], heldWork: onStart ? [{ branch: onStart.branch, head: onStart.head, pr: onStart.pr }] : [],
+    ...counts, chainFailures: null, closedWork, droppedWork: dropped ?? [], heldWork: onStart ? [{ branch: onStart.branch, head: onStart.head, pr: onStart.pr }] : [],
     history: ledger.history.slice(-HISTORY_MAX_ENTRIES).map(clip),
     ...(blocks ? { blocked: { on: null, since: null, check: null, main_sha: null, blocks } } : {}),
   };

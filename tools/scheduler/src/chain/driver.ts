@@ -48,7 +48,7 @@ import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeCla
 import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackKeptCounts, stackedBase, trainAhead, wasStackedOnHead } from "./own-patch.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
-import { archiveLedger, writeLedger } from "../state/ledger.ts";
+import { archiveLedger, readLedger, writeLedger } from "../state/ledger.ts";
 import { classifyWork } from '../shortlist/rank.ts';
 import { appendMerge, recordMergeEvent } from "../state/merges.ts";
 import { record } from "../events/store.ts";
@@ -3505,6 +3505,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           await removeClaim(deps.paths, claim.issue);
           await record(deps.paths, "issue.released", deps.now(), { reason: "abandoned" }, { issue: claim.issue });
         } else {
+          // Spec 514 AC-2: the count of a merged chain's failed retries goes from the ledger before the claim does.
+          const kept = await readLedger(deps.paths, claim.issue);
+          if (kept && kept.chainFailures !== null) await writeLedger(deps.paths, claim.issue, { ...kept, chainFailures: null });
           // Spec 341 AC-4: the event first, so a failed write keeps the claim and the next step records it.
           await record(deps.paths, "issue.released", deps.now(), { reason: "done" }, { issue: claim.issue });
           await removeClaim(deps.paths, claim.issue);

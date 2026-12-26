@@ -2376,6 +2376,39 @@ describe("driver: a chain that ends done leaves its issue closed (spec 341)", ()
   }, 60_000);
 });
 
+describe("driver: a chain that ends done clears its ledger's failure count (spec 514 AC-2)", () => {
+  const ending = async (withLedger: boolean) => {
+    const t = await setup(() => ({}), (sha) => ghRoutes(sha, { issueLeftOpen: true }));
+    const chainFailures = { count: 4, last: "boom" };
+    const claim: Claim = {
+      ...t.claim, state: { ...t.claim.state, stage: "done", pr: { number: 9, head_sha: t.sha }, prMerged: true, chainFailures, rescues: 1 },
+      pendingActions: [{ type: "ensure_closed" }, { type: "done" }],
+    };
+    await writeClaim(t.paths, claim);
+    if (withLedger) await writeLedger(t.paths, 7, ledgerOf(claim.state));
+    t.deps.sleep = async () => {};
+    return { ...t, claim };
+  };
+
+  it("writes the ledger again with no count, every other field unchanged", async () => {
+    const t = await ending(true);
+    const r = await step(t.deps, t.claim);
+    expect(r.status).toBe("ended");
+    expect(await readClaim(t.paths, 7)).toBeNull();
+    const l = JSON.parse(readFileSync(ledgerFile(t.paths), "utf8"));
+    expect(l.chainFailures).toBeNull();
+    expect(l.rescues).toBe(1);
+  }, 60_000);
+
+  it("creates no ledger file for an issue with none", async () => {
+    const t = await ending(false);
+    const r = await step(t.deps, t.claim);
+    expect(r.status).toBe("ended");
+    expect(await readClaim(t.paths, 7)).toBeNull();
+    expect(existsSync(ledgerFile(t.paths))).toBe(false);
+  }, 60_000);
+});
+
 describe("driver: a run that never started rejects the step (spec 344 AC-6)", () => {
   async function unstarted(path: string) {
     const t = await setup(() => ({}), undefined, prBehindMain);
