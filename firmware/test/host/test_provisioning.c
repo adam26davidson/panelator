@@ -10,6 +10,7 @@
 #include "pc_net.h"
 #include "pc_net_lines.h"
 #include "pc_page.h"
+#include "pc_portal_channel.h"
 #include "pc_sha256.h"
 #include "unity.h"
 
@@ -778,10 +779,54 @@ static void test_ap_refuses_every_other_address(void) {
   TEST_ASSERT_FALSE(pc_ap_serves(PC_AP_FAMILY_IPV4, NULL, 0U, AP));
 }
 
+static void test_portal_channel_choice(void) {
+  TEST_ASSERT_EQUAL_UINT8(1, pc_portal_channel(NULL, 0));
+  const pc_scan_record_t one[] = {{-70, 6}};
+  TEST_ASSERT_EQUAL_UINT8(6, pc_portal_channel(one, 1));
+  /* The strongest of three, wherever it stands. */
+  const pc_scan_record_t first[] = {{-40, 3}, {-60, 6}, {-80, 11}};
+  const pc_scan_record_t middle[] = {{-60, 3}, {-40, 6}, {-80, 11}};
+  const pc_scan_record_t last[] = {{-80, 3}, {-60, 6}, {-40, 11}};
+  TEST_ASSERT_EQUAL_UINT8(3, pc_portal_channel(first, 3));
+  TEST_ASSERT_EQUAL_UINT8(6, pc_portal_channel(middle, 3));
+  TEST_ASSERT_EQUAL_UINT8(11, pc_portal_channel(last, 3));
+  /* Equal strengths: the first. */
+  const pc_scan_record_t equal[] = {{-50, 9}, {-50, 4}};
+  TEST_ASSERT_EQUAL_UINT8(9, pc_portal_channel(equal, 2));
+  /* A strongest record outside 1 to 11 is passed over. */
+  const uint8_t outside[] = {0, 12, 13, 14};
+  for (size_t i = 0; i < sizeof outside; i++) {
+    const pc_scan_record_t records[] = {{-30, outside[i]}, {-90, 5}, {-80, 7}};
+    TEST_ASSERT_EQUAL_UINT8(7, pc_portal_channel(records, 3));
+    const pc_scan_record_t only[] = {{-30, outside[i]}, {-90, outside[i]}};
+    TEST_ASSERT_EQUAL_UINT8(1, pc_portal_channel(only, 2));
+  }
+  /* Channels 1 and 11 are inside. */
+  const pc_scan_record_t edges[] = {{-60, 1}, {-50, 11}};
+  TEST_ASSERT_EQUAL_UINT8(11, pc_portal_channel(edges, 2));
+  /* Positive and extreme strengths compare as signed numbers. */
+  const pc_scan_record_t signed_values[] = {{-128, 2}, {127, 8}, {0, 5}};
+  TEST_ASSERT_EQUAL_UINT8(8, pc_portal_channel(signed_values, 3));
+}
+
+static void test_portal_wait_choice(void) {
+  const uint8_t kept[] = {1, 6, 11};
+  for (size_t i = 0; i < sizeof kept; i++) {
+    TEST_ASSERT_EQUAL_UINT32(3000, pc_portal_wait_ms(kept[i], kept[i]));
+  }
+  TEST_ASSERT_EQUAL_UINT32(20000, pc_portal_wait_ms(1, 6));
+  TEST_ASSERT_EQUAL_UINT32(20000, pc_portal_wait_ms(6, 1));
+  TEST_ASSERT_EQUAL_UINT32(20000, pc_portal_wait_ms(0, 6));
+  TEST_ASSERT_EQUAL_UINT32(20000, pc_portal_wait_ms(6, 0));
+  TEST_ASSERT_EQUAL_UINT32(20000, pc_portal_wait_ms(0, 0));
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(test_ap_serves_the_access_points_address_in_both_forms);
   RUN_TEST(test_ap_refuses_every_other_address);
+  RUN_TEST(test_portal_channel_choice);
+  RUN_TEST(test_portal_wait_choice);
   RUN_TEST(test_dns_a_record);
   RUN_TEST(test_dns_other_types_get_an_empty_answer);
   RUN_TEST(test_dns_dropped_cases);
