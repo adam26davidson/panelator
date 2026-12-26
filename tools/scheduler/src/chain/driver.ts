@@ -34,7 +34,7 @@ import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
 import {
-  checkoutBranch, commitsPatch, deleteLocalBranch, discardUncommitted, keptOn, mergeMain, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
+  checkoutBranch, commitsPatch, mergeNoResolve, deleteLocalBranch, discardUncommitted, keptOn, mergeMain, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
 } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
@@ -45,7 +45,7 @@ import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/p
 import type { StageInput } from "../stages/prompt.ts";
 import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
 import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
-import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackKeptCounts, stackedBase, trainAhead } from "./own-patch.ts";
+import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackKeptCounts, stackedBase, trainAhead, wasStackedOnHead } from "./own-patch.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -78,9 +78,9 @@ import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
 import { namedEntries, namesEntry } from "./named-answers.ts";
-import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type StackUndoReason, type Refusal, type WaitClass } from "./types.ts";
+import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Stack, type StackUndoReason, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
-import { stackCheckLocal, stackCheckStage, containsMain, docsOnlyCanSkip, exclusivelyMerge, firstAhead, mergeBase, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged } from "./merge-freshness.ts";
+import { stackCheckLocal, stackCheckStage, containsMain, docsOnlyCanSkip, exclusivelyMerge, firstAhead, mergeBase, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged, mayStack, mainWithinBase, predictSquash, stackTest } from "./merge-freshness.ts";
 import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, prepareReview, type FindingCounts, type StackTrain } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
@@ -2866,9 +2866,126 @@ function logOrderWait(deps: DriverDeps, claim: Claim, result: "hold-wait" | "que
 }
 const ORDER_WAIT = Symbol("order-wait");
 
-/** Called immediately before each PUT, while holding the process-wide merge exclusion. */
-async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Claim[]): Promise<ChainEvent | typeof ORDER_WAIT | null> {
+/** Spec 486 AC-2: an attempt that failed is not made again in this process for the same `before`, B and M. */
+const stackAttempted = new Set<string>();
+
+/**
+ * Spec 486 AC-1 to AC-3: stacks `claim` on the last member of the train when every condition holds; the event, with the
+ * worktree on H, or null (the claim waits, the worktree on `before`). Inside the merge exclusion.
+ */
+async function tryStack(deps: DriverDeps, claim: Claim, others: Claim[]): Promise<ChainEvent | null> {
+  const last = mayStack([...others, claim], claim, deps.now(), wasStackedOnHead(claim.state), downtimeOf(deps));
+  if (!last) return null;
   const pr = claim.state.pr!;
+  const basePr = last.state.pr!;
+  const wt = claim.worktree;
+  const branch = branchOf(claim.state);
+  const aheadBranch = branchOf(last.state);
+  await deps.fetchOrigin();
+  // Production fetchOrigin fetches main only: the two branches are refreshed here.
+  // A branch that origin does not have (deleted, never pushed) is a head that is not B: the claim waits.
+  try { await gitOut(wt, "fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`, `+refs/heads/${aheadBranch}:refs/remotes/origin/${aheadBranch}`); } catch { return null; }
+  const M = await originMain(deps);
+  const B = basePr.head_sha;
+  if (!(await refExists(wt, `origin/${aheadBranch}`)) || (await gitOut(wt, "rev-parse", `origin/${aheadBranch}`)).trim() !== B) return null;
+  if (!(await mainWithinBase(wt, M, B))) return null;
+  const key = `${deps.paths.claims}|${claim.issue}|${pr.head_sha}|${B}|${M}`;
+  if (stackAttempted.has(key)) return null;
+  await syncWorktree(deps, claim);
+  const moved = await toBoundHead(deps, claim);
+  if (moved) return { type: "head_moved", head_sha: moved };
+  const notStacked = async (reason: "conflict" | "prediction"): Promise<null> => {
+    await gitOut(wt, "reset", "-q", "--hard", pr.head_sha);
+    stackAttempted.add(key);
+    deps.log({ kind: "merge-stack", issue: claim.issue, pr: pr.number, head: pr.head_sha, base: B, base_pr: basePr.number, result: "not-stacked", reason });
+    return null;
+  };
+  const merged = await mergeNoResolve(wt, B, botIdentity(deps));
+  if (!merged.ok) return notStacked("conflict");
+  const H = await worktreeHead(wt);
+  if (!(await predictSquash(wt, B, M, H))) return notStacked("prediction");
+  const A = await mergeBase(wt, pr.head_sha, B);
+  const patch_unchanged = await patchUnchanged(wt, A, pr.head_sha, B, H, false);
+  return { type: "stacked", before: pr.head_sha, after: H, base: B, base_pr: basePr.number, base_issue: last.issue, main_sha: M, patch_unchanged,
+    at: deps.now().toISOString(), review_record: claim.review_record ?? null, security_review_record: claim.security_review_record ?? null };
+}
+
+/**
+ * Spec 486 AC-6, AC-7: the test before a stacked claim's merge request. Null: it holds and the request may be sent. Otherwise
+ * the stack is undone with reason `test` and the undone claim is returned.
+ */
+async function stackedMergeTest(deps: DriverDeps, claim: Claim): Promise<Claim | null> {
+  const pr = claim.state.pr!;
+  await deps.fetchOrigin();
+  const main_sha = await originMain(deps);
+  const failed = await stackTest(claim.worktree, main_sha, claim.state.stack!);
+  if (!failed) {
+    deps.log({ kind: "merge-freshness", issue: claim.issue, pr: pr.number, head: pr.head_sha, main_sha, result: "stacked" });
+    return null;
+  }
+  deps.log({ kind: "merge-freshness", issue: claim.issue, pr: pr.number, head: pr.head_sha, main_sha, result: "stack-broken", failed });
+  return undoStack(deps, claim, "test", { locked: true });
+}
+
+/** Spec 486 AC-8: the tree GitHub's merge commit holds is compared with the tree of H; nothing here stops the merge's record. */
+async function landedStack(deps: DriverDeps, claim: Claim, info: PullRequestInfo): Promise<void> {
+  const s = claim.state.stack!;
+  const pr = claim.state.pr!;
+  let landed: "same" | "differs" | "unread" = "unread";
+  // `info` may be the read made before the merge request, when GitHub's `merge_commit_sha` is the test merge commit of an open
+  // pull request: the pull request is read again, and only a read that reports it merged gives the landed commit.
+  let commit: string | null = null;
+  let trees: [string, string] | null = null;
+  try {
+    const after = await deps.gh.pullRequest(pr.number);
+    commit = after.merged ? (after.merge_commit_sha ?? null) : null;
+    if (commit) {
+      await deps.fetchOrigin();
+      if (!(await refExists(claim.worktree, commit))) await gitOut(claim.worktree, "fetch", "origin", commit);
+      const landedTree = (await gitOut(claim.worktree, "rev-parse", `${commit}^{tree}`)).trim();
+      const ownTree = (await gitOut(claim.worktree, "rev-parse", `${s.head}^{tree}`)).trim();
+      trees = [landedTree, ownTree];
+      landed = landedTree === ownTree ? "same" : "differs";
+    }
+  } catch { landed = "unread"; }
+  try {
+    deps.log({ kind: "merge-stack", issue: claim.issue, pr: pr.number, head: s.head, before: s.before, base: s.base, base_pr: s.base_pr, since: s.since, result: "merged", landed });
+    if (landed === "differs" && trees && commit) {
+      await appendFindings(deps.paths, { issue: claim.issue, stage: "merge", run_id: `merge-${pr.number}`, timestamp: deps.now().toISOString() }, [{
+        what: `PR #${pr.number} merged a tree other than the stacked head that was checked and reviewed`,
+        where: `PR #${pr.number}, head ${s.head}, merge commit ${commit}`,
+        evidence: `the tree of merge commit ${commit} is ${trees[0]}; the tree of the stacked head ${s.head} is ${trees[1]}`,
+        noticed_how: "scheduler comparison of the landed tree after a stacked merge (spec 486 AC-8)",
+      }]);
+    }
+    await recordStackEnd(deps, claim.issue, s, "merged");
+  } catch { /* the merge is recorded in every case */ }
+}
+
+/** Spec 486 AC-11: one `merge.stack` event at every end of a stack. */
+async function recordStackEnd(deps: DriverDeps, issue: number, s: Stack, ended_by: "merged" | StackUndoReason): Promise<void> {
+  await record(deps.paths, "merge.stack", deps.now(), { pr: s.pr, before: s.before, head: s.head, base: s.base, base_pr: s.base_pr, since: s.since, ended_by }, { issue });
+}
+
+/**
+ * Spec 486 AC-1 to AC-5: at a request site while another claim holds. Null: the claim waits. A stacked claim never stacks again.
+ * `STACKED_WAIT` is not used: the caller reads the result.
+ */
+async function waitOrStack(deps: DriverDeps, claim: Claim, others: Claim[], holder: Claim): Promise<ChainEvent | null> {
+  if (isStacked(claim.state)) { logOrderWait(deps, claim, "hold-wait", holder); return null; }
+  const ev = await tryStack(deps, claim, others);
+  if (!ev) logOrderWait(deps, claim, "hold-wait", holder);
+  return ev;
+}
+
+/** Called immediately before each PUT, while holding the process-wide merge exclusion. */
+async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Claim[]): Promise<ChainEvent | typeof ORDER_WAIT | { undone: Claim } | null> {
+  const pr = claim.state.pr!;
+  // Spec 486 AC-5, AC-6: a stacked claim makes the tree test; it makes no containment comparison, skip or update from main.
+  if (isStacked(claim.state)) {
+    const undone = await stackedMergeTest(deps, claim);
+    return undone ? { undone } : null;
+  }
   await deps.fetchOrigin();
   const main_sha = await originMain(deps);
   const log = (result: "fresh" | "docs_only" | "updated" | "conflict") => deps.log({ kind: "merge-freshness", issue: claim.issue, pr: pr.number, head: pr.head_sha, main_sha, result });
@@ -2882,8 +2999,6 @@ async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Clai
     const ahead = firstAhead(others, claim, now);
     if (ahead) { logOrderWait(deps, claim, "queue-wait", ahead); return ORDER_WAIT; }
   }
-  // Spec 482 AC-4: no merge of main into a stacked head; the claim waits, and its stack is undone at its next check.
-  if (isStacked(claim.state)) return ORDER_WAIT;
   // Production fetchOrigin fetches main only. Explicitly refresh the PR ref before synchronization.
   const branch = branchOf(claim.state);
   await gitOut(claim.worktree, "fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
@@ -2904,7 +3019,7 @@ async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Clai
 }
 
 /** Null: the chain waits at `merge` (spec 439 AC-2, AC-3); no request was sent and the machine gets no event. */
-async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<ChainEvent | null> {
+async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<ChainEvent | null | { undone: Claim }> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`merge without a PR (issue ${claim.issue})`);
   let info = await deps.gh.pullRequest(pr.number);
@@ -2936,7 +3051,7 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
       const now = deps.now();
       if (claim.state.mergeQueued?.pr !== pr.number) claim.state = { ...claim.state, mergeQueued: { pr: pr.number, at: now.toISOString() } };
       const holder = mergeHolder([...others, claim], now, downtimeOf(deps));
-      if (holder && holder.issue !== claim.issue) { logOrderWait(deps, claim, "hold-wait", holder); return null; }
+      if (holder && holder.issue !== claim.issue) return waitOrStack(deps, claim, others, holder);
       const freshness = await ensureMergeFreshness(deps, claim, others);
       if (freshness === ORDER_WAIT) return null;
       if (freshness) return freshness;
@@ -2955,7 +3070,7 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
           if (fresh.mergeable === false) return refused(deps, claim, fresh, null);
           const others = await otherClaims(deps, claim.issue);
           const holder = mergeHolder([...others, claim], deps.now(), downtimeOf(deps));
-          if (holder && holder.issue !== claim.issue) { logOrderWait(deps, claim, "hold-wait", holder); return null; }
+          if (holder && holder.issue !== claim.issue) return waitOrStack(deps, claim, others, holder);
           const freshness = await ensureMergeFreshness(deps, claim, others);
           if (freshness === ORDER_WAIT) return null;
           if (freshness) return freshness;
@@ -2966,6 +3081,8 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
       } else if (!r.merged) return refused(deps, claim, info, r.message);
     }
   }
+  // Spec 486 AC-8: the landed tree of a stacked head is compared; the merge is recorded in every case.
+  if (isStacked(claim.state)) await landedStack(deps, claim, info);
   await deps.emitEvent?.('merge',{issue:claim.issue,pr:pr.number,sha:pr.head_sha});
   // AC-4: a spec PR is not a feature or debt merge; the chain goes on after the gates on main.
   if (claim.state.track === "spec" || claim.state.track === "design") {
@@ -3624,6 +3741,7 @@ async function undoStack(deps: DriverDeps, claim: Claim, reason: StackUndoReason
     await recordTransition(deps, claim.issue, state, next, "stack_undone");
     await writeClaim(deps.paths, out);
     logLine(result);
+    await recordStackEnd(deps, claim.issue, s, reason);
     return out;
   };
   if (!opts.pushed) {
@@ -3699,6 +3817,7 @@ async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim;
     } else if (stage === "verify") event = await verifyEvent(deps, claim);
     else if (stage === "merge") {
       const ev = await mergeEventExclusive(deps, claim);
+      if (ev && "undone" in ev) return { claim: ev.undone, status: "continue" };
       if (ev === null) {
         // Spec 439 AC-2: a waiting step changes nothing in the state but the recording of `mergeQueued`. AC-7: the wait is
         // activity of the scheduler's own order, not idleness, so each waiting step marks the claim active (as spec 023's wait does by not expiring).
@@ -3748,6 +3867,18 @@ async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim;
     await writeClaim(deps.paths, claim);
     deps.log({ kind: "transition", issue: claim.issue, event: event.type, stage: state.stage, status: state.stage === "done" ? "ending" : "abandoning" });
     return applyPending(deps, claim);
+  }
+  if (event.type === "stacked") {
+    // Spec 486 AC-3: the claim is written first, then H is pushed without force; a failed push undoes the stack in this step.
+    await writeClaim(deps.paths, claim);
+    const s = state.stack!;
+    try {
+      await gitOut(claim.worktree, "push", "origin", `HEAD:refs/heads/${branchOf(state)}`);
+    } catch {
+      const remote = (await deps.gh.pullRequest(state.pr!.number)).head_sha;
+      return { claim: await undoStack(deps, claim, "left", { pushed: remote === s.before, locked: inMergeExclusion }), status: "continue" };
+    }
+    deps.log({ kind: "merge-stack", issue: claim.issue, pr: s.pr, head: s.head, before: s.before, base: s.base, base_pr: s.base_pr, since: s.since, result: "stacked" });
   }
   const status = await applyActions(deps, claim, actions);
   deps.log({ kind: "transition", issue: claim.issue, event: event.type, stage: state.stage, status });

@@ -69,6 +69,19 @@ describe("recordEvent (spec 026 AC-1)", () => {
     await expect(held(payload, { issue: undefined })).rejects.toThrow(/invalid merge.hold event/);
   });
 
+  it("records a merge stack and requires every payload field and an issue (spec 486 AC-11)", async () => {
+    const p = await fresh();
+    const payload = { pr: 9, before: "a".repeat(40), head: "b".repeat(40), base: "c".repeat(40), base_pr: 8, since: "2026-12-24T10:00:00.000Z", ended_by: "merged" };
+    const stacked = (value: unknown, over: Record<string, unknown> = {}) => recordEvent(p, ev({ kind: "merge.stack", issue: 7, payload: value, ...over }));
+    for (const ended_by of ["merged", "ahead", "bound", "left", "test"]) expect((await stacked({ ...payload, ended_by })).payload).toEqual({ ...payload, ended_by });
+    for (const key of Object.keys(payload)) {
+      const missing: Record<string, unknown> = { ...payload }; delete missing[key];
+      await expect(stacked(missing)).rejects.toThrow(/invalid merge.stack event/);
+    }
+    await expect(stacked({ ...payload, ended_by: "other" })).rejects.toThrow(/invalid merge.stack event/);
+    await expect(stacked(payload, { issue: undefined })).rejects.toThrow(/invalid merge.stack event/);
+  });
+
   it("takes a merge.refused payload from either source and rejects a malformed one (spec 352 AC-6)", async () => {
     const p = await fresh();
     const precheck = { pr: 9, head_sha: "h", main_sha: "m", mergeable: false, mergeable_state: "dirty", message: null, source: "precheck" };

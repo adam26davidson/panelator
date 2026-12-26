@@ -113,6 +113,7 @@ export function timeline(db: DatabaseSync, issue: number) {
     merge_refusals: of("merge.refused").map((e) => ({ at: e.at, ...e.payload })),
     main_updates: of("merge.main_update").map((e) => ({ at: e.at, ...e.payload })),
     merge_holds: of("merge.hold").map((e) => ({ at: e.at, ...e.payload })),
+    merge_stacks: of("merge.stack").map((e) => ({ at: e.at, ...e.payload })),
     runs,
     reviews: of("review.result").map((e) => ({ at: e.at, pr: e.payload.pr ?? null, head_sha: e.payload.head_sha ?? null, verdict: e.payload.verdict, findings: e.payload.findings, security: e.payload.security,
       re_review: e.payload.re_review ?? null, repeated: e.payload.findings_repeated ?? null, introduced: e.payload.findings_introduced ?? null,

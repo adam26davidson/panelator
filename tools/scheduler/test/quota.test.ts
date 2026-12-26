@@ -1411,3 +1411,71 @@ describe("peekDecision (spec 386 AC-2)", () => {
     expect(book).toEqual(copy);
   });
 });
+
+import { modelLimitFallback, type Book, type Limit } from "../src/quota/book.ts";
+
+describe("modelLimitFallback (spec 491 AC-1)", () => {
+  const now = at("2026-12-26T10:00:00Z");
+  const FABLE_ID = "claude-fable-5-2";
+  const OPUS = "claude-opus-5-5";
+  const ASTRA = "openai/gpt-6.3-astra";
+  const SOL = "openai/gpt-6.1-sol";
+  type Lim = "model" | "session" | "weekly";
+  type Also = "nothing" | "astra" | "astra+opus" | "openai" | "openai+opus" | "opus";
+  const mk = (key: string, scope: Limit["scope"]): Limit => ({ key, scope, resets_at: "2026-12-26T15:00:00Z", source: "stated", reason: "test", hit_at: now.toISOString(), run_id: "t" });
+  const build = (own: string, lim: Lim, also: Also): Book => {
+    const limits: Record<string, Limit> = {};
+    const ownKey = lim === "model" ? (own === OPUS ? "claude:opus" : "claude:fable") : "claude";
+    limits[ownKey] = mk(ownKey, lim);
+    if (also.includes("opus")) limits["claude:opus"] = mk("claude:opus", "model");
+    if (also.startsWith("astra")) limits["pi:openai/gpt-6.3-astra"] = mk("pi:openai/gpt-6.3-astra", "unknown");
+    if (also.startsWith("openai")) limits["pi:openai"] = mk("pi:openai", "unknown");
+    return { limits, backoff: {}, window: null, capacity: [], costs: {}, seeded: true, in_flight: {} };
+  };
+  type Row = [string, string, string | undefined, boolean, Lim, Also, string | null];
+  const rows: Row[] = [
+    ["1", FABLE_ID, ASTRA, false, "model", "nothing", ASTRA],
+    ["2", FABLE_ID, ASTRA, false, "model", "astra", OPUS],
+    ["3", FABLE_ID, ASTRA, false, "model", "astra+opus", SOL],
+    ["4", FABLE_ID, ASTRA, false, "model", "openai+opus", null],
+    ["5", FABLE_ID, ASTRA, false, "session", "nothing", ASTRA],
+    ["6", FABLE_ID, ASTRA, false, "session", "astra", SOL],
+    ["7", FABLE_ID, ASTRA, false, "weekly", "openai", null],
+    ["8", FABLE_ID, SOL, false, "model", "nothing", OPUS],
+    ["9", FABLE_ID, SOL, false, "model", "opus", SOL],
+    ["10", FABLE_ID, SOL, false, "session", "nothing", SOL],
+    ["11", FABLE_ID, SOL, false, "weekly", "nothing", SOL],
+    ["12", FABLE_ID, SOL, false, "session", "openai", null],
+    ["13", OPUS, SOL, false, "model", "nothing", SOL],
+    ["14", FABLE_ID, undefined, false, "model", "nothing", OPUS],
+    ["15", FABLE_ID, undefined, false, "session", "nothing", null],
+    ["16", FABLE_ID, SOL, true, "model", "nothing", OPUS],
+    ["17", FABLE_ID, SOL, true, "session", "nothing", null],
+  ];
+  for (const [n, model, fallback, independent, lim, also, want] of rows) {
+    it(`row ${n}: ${model}, fallback ${fallback ?? "none"}, independent ${independent}, ${lim} limit, also blocked ${also} -> ${want}`, () => {
+      const req = { tier: "strong" as const, harness: "claude" as const, model, fallback, independent };
+      expect(modelLimitFallback(build(model, lim, also), req, DEFAULT_QUOTA_PARAMS, now)).toBe(want);
+    });
+  }
+  it("with quota.model_limit_fallback false, a model limit gives null", () => {
+    const req = { tier: "strong" as const, harness: "claude" as const, model: FABLE_ID, fallback: ASTRA };
+    expect(modelLimitFallback(build(FABLE_ID, "model", "nothing"), req, { ...DEFAULT_QUOTA_PARAMS, modelFallback: false }, now)).toBeNull();
+  });
+  it("with quota.model_limit_fallback false, a session limit still gives Astra", () => {
+    const req = { tier: "strong" as const, harness: "claude" as const, model: FABLE_ID, fallback: ASTRA };
+    expect(modelLimitFallback(build(FABLE_ID, "session", "nothing"), req, { ...DEFAULT_QUOTA_PARAMS, modelFallback: false }, now)).toBe(ASTRA);
+  });
+  it("gives null for a request whose model is not blocked", () => {
+    const book = build(FABLE_ID, "model", "nothing");
+    book.limits = {};
+    expect(modelLimitFallback(book, { tier: "strong", harness: "claude", model: FABLE_ID, fallback: ASTRA }, DEFAULT_QUOTA_PARAMS, now)).toBeNull();
+  });
+  it("gives null for a standard-tier request", () => {
+    expect(modelLimitFallback(build(FABLE_ID, "session", "nothing"), { tier: "standard", harness: "claude", model: FABLE_ID, fallback: SOL }, DEFAULT_QUOTA_PARAMS, now)).toBeNull();
+  });
+  it("gives null for a request on the pi harness", () => {
+    const book = build(FABLE_ID, "session", "openai");
+    expect(modelLimitFallback(book, { tier: "strong", harness: "pi", model: SOL }, DEFAULT_QUOTA_PARAMS, now)).toBeNull();
+  });
+});

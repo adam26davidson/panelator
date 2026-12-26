@@ -214,7 +214,9 @@ describe("pull requests, checks, merge (AC-14)", () => {
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: pr }) },
       { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => ({ body: { merged: true, message: "Pull Request successfully merged", sha: "m" } }) },
     ]);
-    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open", author: "panelator-pipeline[bot]", merged_by: null, draft: false, node_id: "" });
+    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open", author: "panelator-pipeline[bot]", merged_by: null, draft: false, node_id: "", merge_commit_sha: null });
+    const merged = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { ...pr, merged: true, merge_commit_sha: "f".repeat(40) } }) }]);
+    expect((await merged.c.pullRequest(9)).merge_commit_sha).toBe("f".repeat(40));
     expect(await c.mergePullRequest(9, "a".repeat(40))).toEqual({ merged: true, message: "Pull Request successfully merged" });
     expect(gh.calls.find((x) => x.method === "PUT")?.body).toEqual({ merge_method: "squash", sha: "a".repeat(40) });
   });

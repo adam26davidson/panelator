@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { linkProfileSkills } from "../src/runner/skills.ts";
-import { checkoutBranch, commitsPatch, deleteLocalBranch, onlyRebased, diffFilesAgainstBase, discardUncommitted, ensureWorktree, keptOn, rebaseOntoMain, removeWorktree, resetToBase, resolveChildrenAppends, syncToRemote, uncommittedPatch } from "../src/runner/worktree.ts";
+import { checkoutBranch, commitsPatch, deleteLocalBranch, onlyRebased, diffFilesAgainstBase, discardUncommitted, ensureWorktree, keptOn, mergeNoResolve, rebaseOntoMain, removeWorktree, resetToBase, resolveChildrenAppends, syncToRemote, uncommittedPatch } from "../src/runner/worktree.ts";
 import { git, repoPair } from "./helpers/repo-pair.ts";
 import { PROBE } from "./helpers/probe-file.ts";
 
@@ -42,6 +42,36 @@ describe("worktrees (AC-16)", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.conflict).toMatch(/CONFLICT/);
     expect(git(w.path, "status", "--porcelain").trim()).toBe("");
+  });
+  it("mergeNoResolve: a clean merge has the head then the other as parents; a conflict aborts, a Children append included (spec 486 AC-2)", async () => {
+    const { repo, worktrees } = repoPair();
+    const bot = { name: "panelator-pipeline[bot]", email: "panelator-pipeline[bot]@users.noreply.github.com" };
+    const w = await ensureWorktree(repo, worktrees, 7);
+    mkdirSync(join(w.path, "docs/designs"), { recursive: true });
+    writeFileSync(join(w.path, "docs/designs/x.md"), "# x\n\n## Children\n\n- one\n");
+    git(w.path, "add", "."); git(w.path, "commit", "-q", "-m", "base design");
+    git(w.path, "push", "-q", "origin", "HEAD:refs/heads/issue-7");
+    const mk = (name: string, file: string, text: string) => {
+      git(repo, "fetch", "-q", "origin");
+      git(repo, "checkout", "-q", "-B", name, "origin/issue-7");
+      writeFileSync(join(repo, file), text); git(repo, "add", "."); git(repo, "commit", "-q", "-m", name);
+      return git(repo, "rev-parse", "HEAD").trim();
+    };
+    const mine = mk("mine", "docs/designs/x.md", "# x\n\n## Children\n\n- one\n- mine\n");
+    const theirsAppend = mk("theirs", "docs/designs/x.md", "# x\n\n## Children\n\n- one\n- theirs\n");
+    git(repo, "push", "-q", "origin", "HEAD:refs/heads/theirs");
+    git(w.path, "fetch", "-q", "origin");
+    git(w.path, "checkout", "-q", "--detach", "origin/issue-7");
+    writeFileSync(join(w.path, "docs/designs/x.md"), "# x\n\n## Children\n\n- one\n- mine\n");
+    git(w.path, "commit", "-qam", "mine");
+    const head = git(w.path, "rev-parse", "HEAD").trim();
+    const r = await mergeNoResolve(w.path, theirsAppend, bot);
+    expect(r.ok).toBe(false);
+    expect(git(w.path, "rev-parse", "HEAD").trim()).toBe(head);
+    expect(git(w.path, "status", "--porcelain").trim()).toBe("");
+    const other = mk("other", "other.txt", "o\n");
+    expect(await mergeNoResolve(w.path, other, bot)).toEqual({ ok: true, moved: true });
+    expect(git(w.path, "rev-list", "--parents", "-n", "1", "HEAD").trim().split(" ").slice(1)).toEqual([head, other]);
   });
   it("lists committed and uncommitted files against base and builds a patch of uncommitted work", async () => {
     const { repo, worktrees } = repoPair();

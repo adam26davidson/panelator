@@ -54,6 +54,14 @@ describe("parseStageDefinition", () => {
   it("rejects a fallback on a strong-tier stage (AC-25)", () => {
     expect(() => parseStageDefinition(minimal.replace("tier: strong", "tier: strong\nfallback: claude-opus-5-5"))).toThrow(/fallback/);
   });
+  it("accepts the two approved OpenAI peers as the fallback of a strong-tier stage, and no other (spec 491 AC-3)", () => {
+    for (const peer of ["openai/gpt-6.3-astra", "openai/gpt-6.1-sol"]) {
+      const d = parseStageDefinition(minimal.replace("tier: strong", `tier: strong\nfallback: ${peer}`));
+      expect(d.fallback).toBe(peer);
+      expect(d.independent).toBeFalsy();
+    }
+    expect(() => parseStageDefinition(minimal.replace("tier: strong", "tier: strong\nfallback: openai/gpt-6.1"))).toThrow("a strong-tier stage may not name a fallback unless independent");
+  });
   it("accepts a strong-tier fallback only on an independent stage (AC-26)", () => {
     const withFallback = minimal.replace("tier: strong", "tier: strong\nfallback: claude-fable-5-2");
     const d = parseStageDefinition(withFallback.replace("tier: strong", "tier: strong\nindependent: true"));
