@@ -178,6 +178,27 @@
           ]
         },
         "mainUpdateScope": { "type": ["string", "null"] },
+        "stack": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["pr", "base_pr", "base_issue", "before", "head", "base", "main_sha", "since", "patch_unchanged", "judged_paths"],
+              "properties": {
+                "pr": { "type": "integer", "minimum": 1 },
+                "base_pr": { "type": "integer", "minimum": 1 },
+                "base_issue": { "type": "integer", "minimum": 1 },
+                "before": { "type": "string", "minLength": 1 },
+                "head": { "type": "string", "minLength": 1 },
+                "base": { "type": "string", "minLength": 1 },
+                "main_sha": { "type": "string", "minLength": 1 },
+                "since": { "type": "string", "format": "date-time" },
+                "patch_unchanged": { "type": "boolean" },
+                "judged_paths": { "oneOf": [{ "type": "null" }, { "type": "array", "items": { "type": "string" } }] }
+              }
+            }
+          ]
+        },
         "mainUpdate": {
           "oneOf": [
             { "type": "null" },

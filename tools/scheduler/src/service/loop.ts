@@ -1556,7 +1556,7 @@ export class Scheduler {
             info.errors.push(`relabel ${issue.number}: ${(e as Error).message}`);
           }
         }
-        if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths, [d.cfg.app.bot_login, d.cfg.maintainer]);
+        if (d.cfg.firmware) ctx.firmwareHold = await firmwareHold(d.paths, d.gh, d.cfg.firmware.paths, [d.cfg.app.bot_login, d.cfg.maintainer], { claims: await listClaims(d.paths), repoDir: d.repoDir });
         const read = new Set<number>();
         if (!(await this.#readForAuthority(issues!, ctx, read, info.errors))) return (ranked = []);
         const sel = selectEligible(issues!, ctx);
