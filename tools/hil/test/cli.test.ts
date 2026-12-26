@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main, runUrl, type CliDeps } from "../src/cli.ts";
-import { schemaErrors, type HilResult } from "../src/result.ts";
-import { bootLines, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, okRequests, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
+import { OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
+import { bootLines, longConsole, FakeClock, FakeFlasher, FakeSerial, makeBuild, MAIN_SHA, SHA, banner, status, FakeNvs, FakeRelay, netFile, FakeNm, okRequests, portalFrame, PORTAL_PASSWORD, NET } from "./fakes.ts";
 import { storeLastGood } from "../src/last-good.ts";
 import { readCount, writeCount, type Count } from "../src/soak-count.ts";
 
@@ -45,8 +45,9 @@ function setup(scripts: string[][], env: Record<string, string> = {}, passive: s
     fetch: fakeFetch, hardware: { flasher, serial }, clock, out: (l) => out.push(l), nvs: new FakeNvs(), relayRig: () => new FakeRelay(),
     commands: new FakeNm({ device: true, onPortalUp: () => serial.inject("panelator portal-diag client=joined aid=1 stations=1") }).run, listPorts: () => ["usb-1a86_USB_Serial-if00-port0"], portExists: () => true, isAlive: () => true,
   };
-  const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json")];
-  return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock };
+  const evidence = join(dir, "hil-console.log");
+  const flags = ["--sha", SHA, "--result", join(dir, "hil-result.json"), "--state", join(dir, "check-run.json"), "--console-log", evidence];
+  return { dir, deps, flasher, serial, reqs, out, flags, sleeps, patches, clock, evidence };
 }
 
 // The time tests compare the board's clock with the host's: freeze the host's date so a slow machine cannot drift it from the fake board's (spec 247 AC-12).
@@ -452,5 +453,114 @@ describe("the count and the lock of restore and net-config (spec 255 AC-3)", () 
     expect(await main(netArgs(makeBuild(), ca()), t.deps)).toBe(0);
     expect(t.flasher.order).toEqual(["write"]);
     expect(t.serial.opens).toEqual([]);
+  });
+});
+
+describe("the evidence file (spec 478)", () => {
+  const MAC = "aa:bb:cc:dd:ee:ff";
+  const run = (t: ReturnType<typeof setup>, extra: string[] = []) => main(["run", ...t.flags, "--build-dir", makeBuild(), "--relay-stub", "stub", ...extra], t.deps);
+  const staged = (t: { dir: string }): string[] => readdirSync(t.dir).filter((f) => f.endsWith(".tmp"));
+
+  it.each([
+    ["plain", (i: number) => `x${i}`.padEnd(250, "x")],
+    ["escaping-heavy", (i: number) => `e${i} ${'"\\'.repeat(120)}`],
+  ])("writes the whole console beside a cut result and keeps the check text equal to the result (%s)", async (_n, make) => {
+    const noise = Array.from({ length: 400 }, (_, i) => `NOISE-${i} ${make(i)}`);
+    const t = setup([["EARLY-MARK", ...noise, ...bootLines(SHA)]]);
+    expect(await run(t)).toBe(0);
+    const evidence = readFileSync(t.evidence, "utf8");
+    expect(evidence).toContain(`sha: ${SHA}\nrun_id: 77\nkind: pr`);
+    expect(evidence).toContain("EARLY-MARK");
+    for (let i = 0; i < 400; i++) expect(evidence).toContain(`NOISE-${i} `);
+    const file = readFileSync(join(t.dir, "hil-result.json"), "utf8");
+    const result = JSON.parse(file) as HilResult;
+    expect(schemaErrors(result)).toBeNull();
+    expect(result.log).not.toContain("NOISE-200 ");
+    expect(file).not.toContain("NOISE-200 ");
+    const text = t.reqs.at(-1)!.body.output.text as string;
+    expect(text).toBe(file);
+    expect(text.length).toBeLessThanOrEqual(OUTPUT_LIMIT);
+    expect(t.out).toEqual(["hil: pass"]);
+    expect(staged(t)).toEqual([]);
+  });
+
+  it.each(["pass", "handled-failure"])("publishes no secret, address, MAC or dump data, and keeps the time evidence (%s)", async (path) => {
+    const lines = bootLines(SHA);
+    const at = lines.findLastIndex((l) => l.startsWith("panelator portal state=up"));
+    lines.splice(at + 1, 0, `panelator note ${PORTAL_PASSWORD} ${NET.psk} ${NET.host} ${MAC} panelator frame-dump id=x data=private`);
+    const t = setup([lines]);
+    if (path === "handled-failure") t.deps.commands = new FakeNm({ device: true, portalError: `activation failed ${NET.ssid} ${MAC}` }).run;
+    await run(t);
+    const evidence = readFileSync(t.evidence, "utf8");
+    const published = JSON.stringify({ evidence, file: readFileSync(join(t.dir, "hil-result.json"), "utf8"), out: t.out, checks: t.reqs });
+    for (const bad of [PORTAL_PASSWORD, NET.psk, NET.ssid, NET.host, MAC, "data="]) expect(published).not.toContain(bad);
+    expect(evidence).toContain("panelator time unix_ms=");
+    expect(evidence).toContain('"event":"time"');
+    expect(t.out).toHaveLength(1);
+    expect(t.out[0]).toMatch(/^hil: /);
+    expect(staged(t)).toEqual([]);
+  });
+
+  it("removes a stale file before anything can fail, and writes the current identity on an early handled end", async () => {
+    const bad = setup([bootLines(SHA)]);
+    writeFileSync(bad.evidence, "STALE");
+    expect(await main(["run", ...bad.flags, "--mode", "nope"], bad.deps)).toBe(2);
+    expect(existsSync(bad.evidence)).toBe(false);
+
+    const noCheck = setup([bootLines(SHA)]);
+    noCheck.deps.fetch = (async () => { throw new Error("down"); }) as unknown as typeof fetch;
+    writeFileSync(noCheck.evidence, "STALE");
+    await run(noCheck).catch(() => undefined);
+    expect(existsSync(noCheck.evidence)).toBe(false);
+
+    const noPort = setup([]);
+    noPort.deps.listPorts = () => [];
+    writeFileSync(noPort.evidence, "STALE");
+    await run(noPort);
+    expect(readFileSync(noPort.evidence, "utf8")).toContain(`sha: ${SHA}\nrun_id: 77\nkind: pr`);
+    expect(readFileSync(noPort.evidence, "utf8")).not.toContain("STALE");
+    expect(readFileSync(noPort.evidence, "utf8")).toContain("(no board text was read in this run)");
+
+    const buildFailed = setup([], {}, [[status(MAIN_SHA)]]);
+    writeFileSync(buildFailed.evidence, "STALE");
+    expect(await main(["run", ...buildFailed.flags, "--build-failed"], buildFailed.deps)).toBe(1);
+    expect(readFileSync(buildFailed.evidence, "utf8")).toContain("run_id: 77");
+    expect(readFileSync(buildFailed.evidence, "utf8")).not.toContain("STALE");
+  });
+
+  it("an evidence path that cannot be written ends the run as a failed harness test, with no file and a free lock", async () => {
+    const t = setup([bootLines(SHA)]);
+    const path = join(t.dir, "missing", "hil-console.log");
+    const flags = t.flags.map((f) => (f === t.evidence ? path : f));
+    expect(await main(["run", ...flags, "--build-dir", makeBuild(), "--relay-stub", "stub"], t.deps)).toBe(1);
+    const result = JSON.parse(readFileSync(join(t.dir, "hil-result.json"), "utf8")) as HilResult;
+    expect(result.tests).toMatchObject([{ name: "harness", status: "fail" }]);
+    expect(result.tests[0]!.message).toContain("could not be written");
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(`${path}.tmp`)).toBe(false);
+    expect(existsSync(join(t.dir, "cache", "board.lock"))).toBe(false);
+    for (const bad of [PORTAL_PASSWORD, NET.psk, NET.ssid, NET.host]) expect(JSON.stringify(t.reqs)).not.toContain(bad);
+  });
+
+  it("complete-failed leaves a finalized file byte-identical, and creates none", async () => {
+    const done = setup([bootLines(SHA)]);
+    await main(["start", ...done.flags], done.deps);
+    expect(await run(done)).toBe(0);
+    const kept = readFileSync(done.evidence, "utf8");
+    expect(await main(["complete-failed", ...done.flags], done.deps)).toBe(0);
+    expect(readFileSync(done.evidence, "utf8")).toBe(kept);
+
+    const patchFailed = setup([bootLines(SHA)]);
+    await main(["start", ...patchFailed.flags], patchFailed.deps);
+    patchFailed.patches.push(503, 503, 503, 503);
+    await run(patchFailed);
+    const keptToo = readFileSync(patchFailed.evidence, "utf8");
+    expect(await main(["complete-failed", ...patchFailed.flags], patchFailed.deps)).toBe(0);
+    expect(readFileSync(patchFailed.evidence, "utf8")).toBe(keptToo);
+
+    const none = setup([]);
+    await main(["start", ...none.flags], none.deps);
+    expect(await main(["complete-failed", ...none.flags], none.deps)).toBe(1);
+    expect(existsSync(none.evidence)).toBe(false);
   });
 });

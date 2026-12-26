@@ -631,6 +631,35 @@ describe("hil.yml (AC-8)", () => {
     expect(JSON.stringify(wf)).not.toContain("PANELATOR_HIL_PORT");
     expect(runs.join("\n")).toContain("--build-failed");
   });
+  it("uploads the console evidence as a second artifact, clears it at the start and removes it at the end (spec 478 AC-5, AC-6)", () => {
+    const steps: any[] = board.steps;
+    const uploads = steps.filter((s) => s.uses?.startsWith("actions/upload-artifact"));
+    expect(uploads).toHaveLength(2);
+    expect(uploads[0].with).toEqual({ name: "hil-result", path: "hil-result.json", "if-no-files-found": "ignore" });
+    expect(uploads[1].with).toEqual({ name: "hil-console", path: "hil-console.log", "if-no-files-found": "ignore" });
+    for (const u of uploads) expect(u.if).toBe("always()");
+    expect(uploads[1].with.path).not.toMatch(/[*\n/]/);
+    const failed = steps.findIndex((s) => (s.run ?? "").includes("cli.ts complete-failed"));
+    const at = (u: any) => steps.indexOf(u);
+    expect(at(uploads[0])).toBeGreaterThan(failed);
+    expect(at(uploads[1])).toBe(at(uploads[0]) + 1);
+    // The clearing step: directly after the checkout, before the install and every cli.ts command.
+    expect(steps[0].uses).toMatch(/^actions\/checkout@/);
+    expect(steps[1].run).toContain("rm -f hil-console.log hil-console.log.tmp");
+    const firstCli = steps.findIndex((s) => (s.run ?? "").includes("cli.ts"));
+    const install = steps.findIndex((s) => (s.run ?? "").includes("pnpm install"));
+    expect(1).toBeLessThan(install);
+    expect(1).toBeLessThan(firstCli);
+    expect(steps.findIndex((s) => s.uses?.startsWith("pnpm/action-setup"))).toBeGreaterThan(1);
+    // The cleanup: always, after the console upload, and the prune stays last.
+    const cleanup = steps[at(uploads[1]) + 1];
+    expect(cleanup.if).toBe("always()");
+    expect(cleanup.run).toContain("rm -f hil-console.log hil-console.log.tmp");
+    expect(steps.at(-2)).toBe(cleanup);
+    expect(steps.at(-1).run).toContain("git gc --prune=now");
+    // The harness takes the default path: no flag moves the file.
+    expect(steps.find((s) => (s.run ?? "").includes("cli.ts run")).run).not.toContain("--console-log");
+  });
 });
 
 describe("the self-hosted runner's reused checkout", () => {
