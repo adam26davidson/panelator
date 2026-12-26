@@ -154,7 +154,7 @@ holds two old names, each becomes its own new name, in the order given.
 | `specs/080-review-reads-pr-description/spec.md` | 131, 154 | `driver.test.ts` → `driver-2.test.ts` | the spec 080 AC-3, AC-4 test |
 | `specs/090-telegram-attach-failure-and-pause-test/spec.md` | 64, 212 | `loop.test.ts` → `loop-6.test.ts` | "Telegram attaches when connected (spec 043)" with the spec 090 AC-3/AC-4 test |
 | `specs/090-telegram-attach-failure-and-pause-test/spec.md` | 136 | `loop.test.ts` → `helpers/loop-harness.ts` | the loop test harness |
-| `specs/091-spec-044-result-errors-text-and-review-retry-test/spec.md` | 40, 65, 108 | `driver.test.ts` → `driver-2.test.ts` | the spec 044 AC-2 and AC-3 tests |
+| `specs/091-spec-044-result-errors-text-and-review-retry-test/spec.md` | 40, 108 | `driver.test.ts` → `driver-2.test.ts` | the spec 044 AC-2 tests |
 | `specs/092-chain-stage-waits-out-network-outage/spec.md` | 240 | `driver.test.ts` → `driver-2.test.ts` | "a run that cannot reach the API waits out the outage (spec 092)" |
 | `specs/093-scheduler-failure-findings-name-their-cause/spec.md` | 215 | `loop.test.ts` → `loop-2.test.ts` | the `pending work keeps failing: boom` assertion |
 | `specs/094-default-emit-event-reaches-subscribers/spec.md` | 71, 84 | `loop.test.ts` → `loop-2.test.ts` | the capability close test and its world |
@@ -200,6 +200,9 @@ name has to agree with it.
 - `specs/044-conversation-turn-outside-a-conversation-is-an-invalid-result/spec.md`
   - line 188: `` `tools/scheduler/test/driver.test.ts`: `` becomes
     `` `tools/scheduler/test/driver-1.test.ts` and `tools/scheduler/test/driver-2.test.ts`: ``
+- `specs/091-spec-044-result-errors-text-and-review-retry-test/spec.md`
+  - line 65: `` `driver.test.ts` (implement and spec) `` becomes
+    `` `driver-1.test.ts` and `driver-2.test.ts` (implement and spec) ``
 - `specs/094-default-emit-event-reaches-subscribers/spec.md`
   - line 48: `` `test/loop.test.ts`, the capability close and `outageSetup` tests) `` becomes
     `` `test/loop-2.test.ts`, the capability close test, and `test/loop-3.test.ts` and `test/loop-4.test.ts`, the `outageSetup` tests) ``
@@ -210,7 +213,7 @@ name has to agree with it.
     `` (AC-6, AC-7), `` is followed directly by `` `telegram.test.ts` (AC-4, AC-5) ``
 - `specs/100-host-outage-pauses-scheduler/spec.md`
   - line 370: `` `loop.test.ts` (AC-2 to AC-6, AC-8) `` becomes
-    `` `loop-3.test.ts`, `loop-4.test.ts` and `loop-7.test.ts` (AC-2 to AC-6, AC-8) ``
+    `` `loop-4.test.ts` and `loop-7.test.ts` (AC-2 to AC-6, AC-8) ``
 - `specs/101-out-of-scope-check-failure-costs-nothing/spec.md`
   - line 173: ``of `loop.test.ts` with`` becomes
     ``of the `loop-*.test.ts` files with``
@@ -229,6 +232,8 @@ Why these files, where the line alone does not say:
   `loop-4.test.ts` block of the same title holds spec 100 and 118 tests).
 - Spec 016's tests are the two fair-slot blocks of `loop-5.test.ts` and
   `loop-6.test.ts`, hence `describe`s.
+- Spec 091 line 65 names the spec 044 AC-3 tests of the implement run
+  (`driver-2.test.ts`) and the spec run (`driver-1.test.ts`).
 - Spec 044's AC-2 test is in `driver-2.test.ts`, and the AC-3 tests the same
   bullet goes on to name are in `driver-1.test.ts` and `driver-2.test.ts`.
 - Spec 094 line 48 and line 86 speak of the capability close test
@@ -236,8 +241,8 @@ Why these files, where the line alone does not say:
   (`loop-3.test.ts`, `loop-4.test.ts`); after line 84's change "its" would
   point at the wrong file, hence line 86.
 - Spec 100's AC-2 to AC-6 tests are "host outage pauses the scheduler (spec
-  100)" in `loop-4.test.ts` and its AC-6 first-tick test in `loop-7.test.ts`;
-  the AC-8 outage ageing is in `loop-3.test.ts`.
+  100)" in `loop-4.test.ts`, with the AC-8 outage ageing test, and its AC-6
+  first-tick test in `loop-7.test.ts`.
 - Specs 030 and 099 credit `driver.test.ts` with request and contact tests
   (spec 030 AC-6 to AC-8, spec 099 AC-4 and AC-5) that no `driver-*.test.ts`
   file holds; the same lines already name the files that hold such tests
