@@ -143,7 +143,7 @@ first.
   A measurement of the temp directory gives neither: its direct entries are the
   holders, and the names of other programs' files deeper in it do not belong in
   a finding, which becomes a public issue. No file's contents are read.
-- AC-4. Amended by [498-disk-measurement-after-hourly-sweep-and-linked-root](../498-disk-measurement-after-hourly-sweep-and-linked-root/spec.md) AC-1: after an hourly sweep that requested a removal, the free space is read again before the measurement, and that reading is the one `usage` takes. **The rest of the volume, and what changed.** `FreeSpace` gains an
+- AC-4. Amended by [519-disk-alarm-names-use-outside-state-dir](../519-disk-alarm-names-use-outside-state-dir/spec.md) AC-4: a measurement of the state root also gives `usage.outside`, `usage.unattributed_bytes` and their change. Amended by [498-disk-measurement-after-hourly-sweep-and-linked-root](../498-disk-measurement-after-hourly-sweep-and-linked-root/spec.md) AC-1: after an hourly sweep that requested a removal, the free space is read again before the measurement, and that reading is the one `usage` takes. **The rest of the volume, and what changed.** `FreeSpace` gains an
   optional `used` (bytes), which `statfsFreeSpace` fills with the volume's
   blocks less its free blocks, times the block size. Given a measurement, then
   `usage` is `{ at, free_bytes, walked_bytes, used_bytes?, elsewhere_bytes?,
@@ -182,7 +182,7 @@ first.
   report. No tick measures a volume twice. Given an urgent sweep that lifts the
   volume to or above the sweep floors, then no spell starts. A spell sends
   nothing: only the alarm does.
-- AC-6. **The alarm says where the bytes are.** Given the alarm of spec 064
+- AC-6. Amended by [519-disk-alarm-names-use-outside-state-dir](../519-disk-alarm-names-use-outside-state-dir/spec.md) AC-5: the text also names the consumers outside the state directory and what none of them accounts for. **The alarm says where the bytes are.** Given the alarm of spec 064
   AC-2, then its `disk-sweep-alarm` line and its `infra_alarm` payload carry
   `usage`, and for the state root `largest` and `files`, beside `holders`. The
   line's fields are `{ kind: "disk-sweep-alarm", path, free_bytes,
@@ -206,7 +206,7 @@ first.
   previous measurement, the alarm's line, event, message and finding each name
   `worktrees/issue-<n>/backend/target` with `held: running`, the run's file, and
   a rise elsewhere of 1 GiB less what the state root grew by; nothing is removed.
-- AC-7. **Infra health judges by bytes and by `held`.** The `disk_full` limit in
+- AC-7. Amended by [519-disk-alarm-names-use-outside-state-dir](../519-disk-alarm-names-use-outside-state-dir/spec.md) AC-6: the limit also tells the agent to read `usage.outside` and its change. **Infra health judges by bytes and by `held`.** The `disk_full` limit in
   `agents/standing/infra-health.md` tells the agent, in substance:
   - to judge bytes when `free_bytes` is what is short and inodes when
     `free_inodes` is;
