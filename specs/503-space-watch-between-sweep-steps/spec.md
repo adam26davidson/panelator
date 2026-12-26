@@ -212,8 +212,8 @@ is one that the watch (AC-1) or a pause (AC-2) starts.
   `tools/scheduler/test/helpers/loop-harness.ts` and
   `tools/scheduler/test/helpers/e2e-routes.ts` may also await
   `sweepIdle()`. Then a world whose host pauses for `ENOSPC` outside a
-  tick (the tests of spec 100 AC-5 in `tools/scheduler/test/loop-4.test.ts`
-  and of spec 131 AC-5 in `tools/scheduler/test/e2e-10.test.ts`) does not
+  tick (the tests of spec 100 AC-5 in tools/scheduler/test/loop-4.test.ts
+  and of spec 131 AC-5 in tools/scheduler/test/e2e-10.test.ts) does not
   remove its fixtures while a sweep started by the pause still runs.
 
 The searches for the tests that pin this change, made for spec 064, spec
