@@ -210,7 +210,7 @@ describe("panelator-scheduler commands on the bin's AWS context (spec 339 AC-2, 
   const lines = (file: string): Record<string, any>[] => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   const read = (file: string) => (existsSync(file) ? readFileSync(file, "utf8") : "");
 
-  /** No `aws-access` notice was left; another notice, such as `aws-funds`, may be. */
+  /** No `aws-access` notice was left. Spec 507 AC-2: an off refusal leaves no `aws-funds` notice either (see `expectNoFundsRequest`). */
   function expectNoAccessNotice(paths: StatePaths) {
     const log = lines(paths.serviceLog);
     expect(log.filter((l) => l.kind === "aws-off" || l.kind === "aws-on")).toEqual([]);
@@ -222,6 +222,17 @@ describe("panelator-scheduler commands on the bin's AWS context (spec 339 AC-2, 
     expect(Object.keys(JSON.parse(read(paths.notifySent) || "{}"))).not.toContain("0:aws:aws-access");
   }
 
+  /** Spec 507 AC-2: no `aws-funds` notice in the log, the outbox or the sent record, and no `funds` contact. */
+  function expectNoFundsRequest(paths: StatePaths) {
+    const log = lines(paths.serviceLog);
+    expect(log.filter((l) => l.label === "aws-funds")).toEqual([]);
+    const events = existsSync(paths.events) ? readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => lines(join(paths.events, f))) : [];
+    expect(events.filter((e) => e.kind === "maintainer.contact" && e.payload?.kind === "funds")).toEqual([]);
+    const outbox = JSON.parse(read(paths.telegramOutbox) || "[]") as { identity: string }[];
+    expect(outbox.filter((e) => e.identity.startsWith("0:aws:aws-funds"))).toEqual([]);
+    expect(Object.keys(JSON.parse(read(paths.notifySent) || "{}")).filter((k) => k.startsWith("0:aws:aws-funds"))).toEqual([]);
+  }
+
   it("AC-2: console deploy with AWS off prints the reason and leaves no aws-access notice", () => {
     const w = world();
     writeFileSync(join(w.fx, "fail-sts"), "");
@@ -230,6 +241,7 @@ describe("panelator-scheduler commands on the bin's AWS context (spec 339 AC-2, 
     expect(r.stderr).toContain(`aws is off: ${reason}`);
     expect(w.calls()).toEqual(["sts get-caller-identity"]);
     expectNoAccessNotice(w.paths);
+    expectNoFundsRequest(w.paths);
   }, 90_000);
 
   it("AC-3: action undo of an aws_scale with AWS off prints the reason, changes no reservation and leaves no notice", async () => {
