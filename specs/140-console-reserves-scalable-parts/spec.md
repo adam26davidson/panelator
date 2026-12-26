@@ -69,7 +69,7 @@ attached after the stack deploys, through one new ledger function.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The three parts.** `tools/scheduler/src/console/deploy.ts`
+- AC-1. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-4: the `up` figures are 0.70 for the API, 1.00 for the table and 0.30 for the distribution. **The three parts.** `tools/scheduler/src/console/deploy.ts`
   exports `CONSOLE_PARTS`, three entries in this order, each with its `what`,
   its `up` and `down` figures (USD a month) and settings:
 
@@ -112,7 +112,7 @@ attached after the stack deploys, through one new ledger function.
   `releaseSpend`, nothing is deployed and the command exits non-zero with
   the refusal's reason. Given every part is already held, then nothing is
   reserved (a second deploy keeps the reservations).
-- AC-4. Amended by [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md) AC-2: the earlier reservation is released only after the stack is read and a `ROLLBACK_COMPLETE` one deleted, just before the launch. **The earlier reservation is replaced.** Given an open reservation
+- AC-4. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-6: with no part open and the parts' sum at most the earlier reservation's figure, the deploy replaces the earlier reservation by the parts with `replaceSpend` instead of reserving them beside it. Amended by [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md) AC-2: the earlier reservation is released only after the stack is read and a `ROLLBACK_COMPLETE` one deleted, just before the launch. **The earlier reservation is replaced.** Given an open reservation
   whose `what` is the earlier layout's `maintainer console (CloudFront,
   Lambda, DynamoDB)` (the constant `EARLIER_CONSOLE_WHAT`, spec 051 AC-7 as
   built), when `console deploy` has reserved all three parts (AC-3), then it

@@ -73,7 +73,7 @@ for that tree, the ISO time the last one started, `outcome` one of `running`,
 or `null`. A missing or unreadable state is no state. *The parts* are the
 three entries of `CONSOLE_PARTS`.
 
-- AC-1. **When the service starts a deploy.** A function
+- AC-1. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-7: case 8 does not wait `not deployed` when no part is open and the earlier layout's reservation is. **When the service starts a deploy.** A function
   `autoDeployDecision`, in a new file
   `tools/scheduler/src/console/auto-deploy.ts`, takes the facts below and
   returns either `{ deploy: { commit, console_tree, attempt } }` or
