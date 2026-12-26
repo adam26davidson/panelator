@@ -213,10 +213,19 @@ export class ConsoleAutoDeploy {
   async #finding(s: AutoDeployState): Promise<void> {
     const d = this.#d;
     const short = s.commit.slice(0, 8);
-    const evidence = `${s.reason ?? "no reason recorded"} (attempt ${s.attempts})`;
+    const follow =
+      s.outcome === "failed"
+        ? `The service tries the same console tree again 30 minutes after the attempt started, at most ${AUTO_DEPLOY_MAX_ATTEMPTS} attempts in all; every attempt is in the service log as kind: console-deploy, and no further finding is appended for this tree.`
+        : "This tree is not taken up again; the next change to main's console/ is.";
+    const evidence = `${s.reason ?? "no reason recorded"} ${follow}`;
     await d.appendFindings(d.paths, { issue: 0, stage: "scheduler", run_id: "console-deploy", timestamp: d.now().toISOString() } as never, [
       { what: `the automatic console deploy ended ${s.outcome} at ${short}`, where: `console deploy of ${s.commit}`, evidence, noticed_how: "automatic console deploy" },
     ]);
+  }
+
+  /** Spec 510 AC-2: a failed, rolled-back or check-failed attempt is reported on its first attempt only. */
+  async #reportFirst(s: AutoDeployState): Promise<void> {
+    if (s.attempts === 1 && (s.outcome === "failed" || s.outcome === "rolled-back" || s.outcome === "check-failed")) await this.#finding(s);
   }
 
   /** AC-5: the first tick of a process removes a leftover worktree and reads a `running` state as `failed`. */
@@ -227,7 +236,7 @@ export class ConsoleAutoDeploy {
     if (s?.outcome !== "running") return;
     const failed: AutoDeployState = { ...s, outcome: "failed", reason: "interrupted" };
     await writeAutoDeployState(d.paths.consoleAutoDeploy, failed);
-    if (failed.attempts === AUTO_DEPLOY_MAX_ATTEMPTS) await this.#finding(failed);
+    await this.#reportFirst(failed);
   }
 
   async #facts(live: LiveFacts): Promise<DecisionFacts> {
@@ -361,7 +370,7 @@ export class ConsoleAutoDeploy {
     const d = this.#d;
     if (this.#stopped) return null;
     await writeAutoDeployState(d.paths.consoleAutoDeploy, s);
-    if ((s.outcome === "failed" && s.attempts === AUTO_DEPLOY_MAX_ATTEMPTS) || s.outcome === "rolled-back" || s.outcome === "check-failed") await this.#finding(s);
+    await this.#reportFirst(s);
     d.log({ kind: "console-deploy", status: s.outcome, commit: s.commit, console_tree: s.console_tree, attempt: s.attempts, ...(s.outcome !== "deployed" ? { reason: s.reason } : {}) });
     return s;
   }

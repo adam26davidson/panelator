@@ -158,7 +158,11 @@ describe("a deploy (AC-2)", () => {
     expect(r?.outcome).toBe("failed");
     expect(r?.reason).toBe("stack boom\nline one\nsecret-key-123");
     expect(existsSync(s.calls[0]!.worktree)).toBe(false);
-    expect(s.findings).toHaveLength(0);
+    expect(s.findings).toHaveLength(1);
+    expect(s.findings[0].evidence).toMatch(/^stack boom\nline one\nsecret-key-123 .*30 minutes.*at most 3 attempts.*kind: console-deploy.*no further finding/);
+    const again = await setup({ deploy: async () => { throw new Error("stack boom"); } });
+    for (const n of [2, 3]) await again.sut.runAttempt({ commit: again.second, console_tree: again.tree, attempt: n });
+    expect(again.findings).toHaveLength(0);
   });
   it("a leftover console-deploy directory does not stop the attempt", async () => {
     const s = await setup();
@@ -189,11 +193,17 @@ describe("the check and the rollback (AC-3, AC-7)", () => {
     const s = await setup({ record: "old", checks: [false] });
     const r = await s.sut.runAttempt({ commit: s.second, console_tree: s.tree, attempt: 2 });
     expect(r).toMatchObject({ outcome: "rolled-back", commit: s.second, console_tree: s.tree, attempts: 2, reason: "failed  x: 500" });
+    expect(s.findings).toHaveLength(0);
+    s.findings.length = 0;
+    const one = await setup({ record: "old", checks: [false] });
+    await one.sut.runAttempt({ commit: one.second, console_tree: one.tree, attempt: 1 });
+    expect(one.findings[0].evidence).toMatch(/not taken up again.*next change to main's console\//);
+    s.findings.push(...one.findings);
     expect(s.calls.map((c) => c.head)).toEqual([s.second, s.first]);
     expect(s.logs.map((l) => l.status)).toEqual(["started", "rolling-back", "rolled-back"]);
     expect(s.logs[1]).toMatchObject({ commit: s.first });
     expect(s.findings).toHaveLength(1);
-    expect(s.findings[0]).toMatchObject({ env: { issue: 0, stage: "scheduler", run_id: "console-deploy" }, where: `console deploy of ${s.second}`, noticed_how: "automatic console deploy" });
+    expect(s.findings[0]).toMatchObject({ env: { issue: 0, stage: "scheduler", run_id: "console-deploy" }, where: `console deploy of ${one.second}`, noticed_how: "automatic console deploy" });
   });
   it("two failures without a record give check-failed; a rollback that throws also does", async () => {
     const a = await setup({ checks: [false] });
@@ -215,7 +225,7 @@ describe("the check and the rollback (AC-3, AC-7)", () => {
     const rolled = await setup({ record: "old", checks: [false] });
     await rolled.sut.runAttempt({ commit: rolled.second, console_tree: rolled.tree, attempt: 1 });
     const failed = await setup({ deploy: async () => { throw new Error("stack boom"); } });
-    await failed.sut.runAttempt({ commit: failed.second, console_tree: failed.tree, attempt: 3 });
+    await failed.sut.runAttempt({ commit: failed.second, console_tree: failed.tree, attempt: 1 });
     for (const [s, outcome] of [[rolled, "rolled-back"], [failed, "failed"]] as const) {
       // the fakes did read the key from the file, as the real ones do
       expect(s.keysSeen.length).toBeGreaterThan(0);
@@ -229,11 +239,11 @@ describe("the check and the rollback (AC-3, AC-7)", () => {
 });
 
 describe("findings (AC-4) and ticks (AC-1, AC-5, AC-7)", () => {
-  it("none after the first and second failure, one after the third, none more on the same tree", async () => {
+  it("one after the first failure, none after the second and third, none more on the same tree", async () => {
     const s = await setup({ deploy: async () => { throw new Error("x"); } });
-    for (const n of [1, 2]) { await s.sut.runAttempt({ commit: s.second, console_tree: s.tree, attempt: n }); expect(s.findings).toHaveLength(0); }
-    await s.sut.runAttempt({ commit: s.second, console_tree: s.tree, attempt: 3 });
+    await s.sut.runAttempt({ commit: s.second, console_tree: s.tree, attempt: 1 });
     expect(s.findings).toHaveLength(1);
+    for (const n of [2, 3]) { await s.sut.runAttempt({ commit: s.second, console_tree: s.tree, attempt: n }); expect(s.findings).toHaveLength(1); }
     await s.sut.tick(live);
     expect(s.sut.inFlight).toBeNull();
     expect(s.findings).toHaveLength(1);
@@ -257,7 +267,12 @@ describe("findings (AC-4) and ticks (AC-1, AC-5, AC-7)", () => {
     expect((await readAutoDeployState(s.paths.consoleAutoDeploy))?.outcome).toBe("deployed");
   });
   it("a tick over a ledger holding only the earlier reservation starts a deploy (spec 509 AC-7)", async () => {
-    const s = await setup();
+    const s = await setup({
+      deploy: async (o: any) => {
+        const src = await o.source();
+        await writeFile(s.paths.consoleDeploy, JSON.stringify({ ...src, deployed_at: NOW.toISOString() }));
+      },
+    });
     const { writeLedger } = await import("../src/aws/book.ts");
     const { EARLIER_CONSOLE_WHAT } = await import("../src/console/deploy.ts");
     await writeLedger(s.paths, { reservations: [{ id: "EARLY", what: EARLIER_CONSOLE_WHAT, expected_monthly_usd: 2, why: "the console is deployed", by: "t", at: "2026-12-01T00:00:00Z", released_at: null }] } as never);
@@ -265,6 +280,8 @@ describe("findings (AC-4) and ticks (AC-1, AC-5, AC-7)", () => {
     await s.sut.inFlight;
     expect(s.logs.filter((l) => l.status === "started")).toHaveLength(1);
     expect(s.logs.filter((l) => l.status === "waiting")).toEqual([]);
+    expect(s.calls).toHaveLength(1);
+    expect(JSON.parse(await readFile(s.paths.consoleDeploy, "utf8"))).toEqual({ commit: s.second, console_tree: s.tree, deployed_at: NOW.toISOString() });
   });
   it("one waiting line over three ticks with the same reason", async () => {
     const s = await setup();
@@ -272,8 +289,8 @@ describe("findings (AC-4) and ticks (AC-1, AC-5, AC-7)", () => {
     const waiting = s.logs.filter((l) => l.status === "waiting");
     expect(waiting).toEqual([{ kind: "console-deploy", status: "waiting", reason: "not deployed", commit: s.second }]);
   });
-  it("a state found running on the first tick becomes failed/interrupted; a finding only at 3 attempts; the worktree goes", async () => {
-    for (const [attempts, n] of [[2, 0], [3, 1]] as const) {
+  it("a state found running on the first tick becomes failed/interrupted; a finding only at attempt 1; the worktree goes", async () => {
+    for (const [attempts, n] of [[1, 1], [2, 0], [3, 0]] as const) {
       const s = await setup();
       await writeAutoDeployState(s.paths.consoleAutoDeploy, st({ attempts, outcome: "running", console_tree: "e".repeat(40) }));
       const wt = join(s.paths.worktrees, "console-deploy");
@@ -281,6 +298,7 @@ describe("findings (AC-4) and ticks (AC-1, AC-5, AC-7)", () => {
       await s.sut.tick(live);
       expect(await readAutoDeployState(s.paths.consoleAutoDeploy)).toMatchObject({ outcome: "failed", reason: "interrupted", attempts });
       expect(s.findings).toHaveLength(n);
+      if (n) expect(s.findings[0].evidence).toMatch(/^interrupted .*30 minutes/);
       expect(existsSync(wt)).toBe(false);
     }
   });

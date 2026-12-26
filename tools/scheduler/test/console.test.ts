@@ -662,14 +662,23 @@ describe("console deploy (spec 051 AC-7)", () => {
     expect(record(w)).toEqual({ ...SOURCE, deployed_at: w.ctx.now().toISOString() });
   });
 
-  it("removes the earlier record and says why when the source is unknown (spec 324 AC-1)", async () => {
+  it("refuses a deploy whose source is unknown, before anything else (spec 510 AC-1)", async () => {
     const w = await awsWorld({ cap: 100 });
     stack(w);
     await deployConsole(opts(w));
+    const before = record(w);
+    const ledgerBefore = JSON.stringify(ledger(w));
+    const callsBefore = w.calls().length;
+    const creds = readFileSync(opts(w).credentialsPath, "utf8");
+    rmSync(opts(w).credentialsPath);
     const printed: string[] = [];
-    await deployConsole({ ...opts(w, printed), source: async () => null });
-    expect(record(w)).toBeNull();
-    expect(printed).toEqual([expect.stringMatching(/deployed commit is not recorded.*uncommitted changes under console\/.*no git commit/), "https://d.example"]);
+    await expect(deployConsole({ ...opts(w, printed), source: async () => null })).rejects.toThrow(/refused.*uncommitted changes under console\/.*no git commit.*deploy again/);
+    expect(w.calls()).toHaveLength(callsBefore);
+    expect(JSON.stringify(ledger(w))).toBe(ledgerBefore);
+    expect(record(w)).toEqual(before);
+    expect(existsSync(opts(w).credentialsPath)).toBe(false);
+    expect(printed).toEqual([]);
+    writeFileSync(opts(w).credentialsPath, creds);
   });
 
   it("leaves no record when a step after cloudformation deploy fails (spec 324 AC-1)", async () => {
