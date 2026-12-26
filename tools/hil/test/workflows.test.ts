@@ -568,8 +568,38 @@ describe("hil.yml (AC-8)", () => {
       "cancel-in-progress": false,
     });
   });
-  it("has two jobs, neither named hil", () => {
-    expect(Object.keys(wf.jobs)).toEqual(["build", "board"]);
+  it("has three jobs, none named as a HIL check (spec 513 AC-3)", () => {
+    expect(Object.keys(wf.jobs)).toEqual(["build", "board", "close-check"]);
+    for (const [id, job] of Object.entries<any>(wf.jobs)) {
+      const name = String(job.name ?? id);
+      expect(name === "hil" || name.startsWith("hil-"), id).toBe(false);
+    }
+  });
+  it("completes an abandoned check run in close-check, off the self-hosted runner (spec 513 AC-3)", () => {
+    const j = wf.jobs["close-check"];
+    expect(j.needs).toBe("board");
+    expect(j["runs-on"]).toBe("ubuntu-24.04");
+    expect(j["timeout-minutes"]).toBe(10);
+    expect(j.permissions).toEqual({ checks: "write", contents: "read" });
+    expect(j.if).toBe("${{ always() && needs.board.result != 'success' && needs.board.result != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}");
+    expect(j.env).toEqual({
+      SHA: "${{ github.event.pull_request.head.sha || github.sha }}",
+      GITHUB_TOKEN: "${{ github.token }}",
+      BOARD_RESULT: "${{ needs.board.result }}",
+      SOAK: "${{ inputs.soak }}",
+    });
+    expect(j.steps).toHaveLength(5);
+    expect(j.steps[0].uses).toBe("actions/checkout@v4");
+    expect(j.steps[0].with.ref).toBe("${{ github.event.pull_request.head.sha || github.sha }}");
+    expect(j.steps[1].uses).toBe("pnpm/action-setup@v4");
+    expect(j.steps[2].uses).toBe("actions/setup-node@v4");
+    expect(j.steps[2].with["node-version"]).toBe(26);
+    expect(j.steps[3].run).toBe("pnpm install --frozen-lockfile --filter @panelator/hil");
+    expect(j.steps[4].name).toBe("Complete a check run the board job left in progress");
+    expect(j.steps[4].run).toContain('node tools/hil/src/cli.ts complete-abandoned "${args[@]}"');
+    expect(j.steps[4].run).toContain('--sha "$SHA" --board-result "$BOARD_RESULT"');
+    expect(j.steps[4].run).toContain('if [ "$SOAK" = true ]; then args+=(--soak); fi');
+    expect(JSON.stringify(j)).not.toContain("secrets.");
   });
   it("builds on ubuntu-24.04, not for a soak run, with build.sh and the head commit, and uploads firmware-<sha>", () => {
     const b = wf.jobs.build;
