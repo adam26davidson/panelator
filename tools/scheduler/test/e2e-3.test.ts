@@ -283,14 +283,15 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       expect(w.prComments.filter((c) => c.pr === lastPr).map((c) => c.body)).toEqual([
         "Closed by the scheduler: this PR is from a failed attempt at issue #7, and the issue was abandoned after its escalation path. Its commits are saved as a patch, and a retried chain is pointed to it.",
       ]);
-      expect(git(w.pair.origin, "ls-remote", "--heads", "origin", "refs/heads/spec-7").trim()).toBe("");
+      expect(git(w.pair.origin, "for-each-ref", "refs/heads/spec-7").trim()).toBe("");
       const lastHead = git(w.pair.origin, "rev-parse", `refs/pull/${lastPr}/head`).trim();
       const entry = { branch: "spec-7", head: lastHead, prs: [lastPr], patch: expect.stringMatching(/stale-branch\S*\.patch$/) };
       const fresh = ledgerOf7(w);
       expect(fresh.droppedWork!.at(-1)).toEqual(expect.objectContaining(entry));
       expect(existsSync((fresh.droppedWork!.at(-1) as { patch: string }).patch)).toBe(true);
       expect([fresh.rescues, fresh.specRescues, fresh.history]).toEqual([0, 0, []]);
-      expect(droppedRecords()).toEqual([expect.objectContaining({ abandoned: true, prs: [lastPr] })]);
+      expect(droppedRecords().filter((r) => r.abandoned)).toEqual([expect.objectContaining({ abandoned: true, prs: [lastPr] })]);
+      const droppedBefore = droppedRecords().length;
 
       retried = true;
       const mainBefore = git(w.pair.origin, "rev-parse", "refs/heads/main").trim();
@@ -299,7 +300,7 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       await expectSettled(w);
       // The retried claim's preparation finds nothing to drop.
       expect(closing()).toHaveLength(1);
-      expect(droppedRecords()).toHaveLength(1);
+      expect(droppedRecords()).toHaveLength(droppedBefore);
       expect(seen.head).toBe(mainBefore);
       const input = runsOf(w, "spec").at(-1)!.input;
       expect(seen.head).toBe(mainBefore);

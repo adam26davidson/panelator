@@ -523,7 +523,10 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
 
   it("abandons in order: both PRs closed from their own branches, a comment with no @, abandoned before -in-progress, one finding, one notification, ledger archived (AC-5, C10, C11)", async () => {
     let issueSha = "";
-    const { deps, claim, gh, paths, notifications, sha } = await setup(() => ({ fix: [] }), undefined, (_pair, wt) => {
+    let pair!: ReturnType<typeof repoPair>;
+    // Spec 474: deletingRoutes removes a closed PR's branch from the fake origin as GitHub does, so the cleanup finds nothing.
+    const { deps, claim, gh, paths, notifications, sha } = await setup(() => ({ fix: [] }), (sha) => deletingRoutes(() => pair, sha, {}), (p, wt) => {
+      pair = p;
       issueSha = commitIn(wt, { "issue.txt": "i\n" });
       git(wt, "push", "-q", "-u", "origin", "issue-7");
       git(wt, "checkout", "-q", "-b", "spec-7", "origin/main");
@@ -612,6 +615,124 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
     expect(saved("abandoned-uncommitted")).toEqual([expect.stringContaining("dirty.txt")]);
     expect(saved("abandoned-commits")).toEqual([expect.stringContaining("work.txt")]);
   }, 60_000);
+
+  describe("spec 474: an abandonment drops the branches the issue's chain left on origin", () => {
+    type Pair = ReturnType<typeof repoPair>;
+    const ABANDONED_AT = { rescues: 1, replans: 1, specRevisions: 1, specRescues: 2 };
+    const AC2 = "Closed by the scheduler: this PR is from a failed attempt at issue #7, and the issue was abandoned after its escalation path. Its commits are saved as a patch, and a retried chain is pointed to it.";
+    const onOrigin = (pair: Pair, branch: string) => git(pair.origin, "for-each-ref", `refs/heads/${branch}`).trim() !== "";
+    /** Pushes one commit to `branch` on origin from a scratch clone, as a failed attempt leaves it. */
+    const leave = (pair: Pair, branch: string) => {
+      const scratch = join(pair.root, `left-${branch}`);
+      git(pair.root, "clone", "-q", pair.origin, scratch);
+      git(scratch, "checkout", "-q", "-b", branch);
+      commitIn(scratch, { [`${branch}.txt`]: `${branch}\n` }, `${branch} attempt`);
+      git(scratch, "push", "-q", "origin", branch);
+    };
+    /** Deleting routes, with open PR lookups answered by head branch and an optional refusal of a PR's closing. */
+    const routesFor = (getPair: () => Pair, open: Record<string, number>, refuse?: number) => (sha: string): Route[] => [
+      { method: "GET", path: /^\/repos\/o\/r\/pulls$/, reply: (_m, _b, url) => {
+        const head = (url.searchParams.get("head") ?? "").replace(/^o:/, "");
+        return { body: url.searchParams.get("state") === "open" && open[head] ? [{ number: open[head] }] : [] };
+      } },
+      ...(refuse ? [{ method: "PATCH", path: new RegExp(`^/repos/o/r/pulls/${refuse}$`), reply: () => ({ status: 403, body: { message: "refused" } }) } satisfies Route] : []),
+      ...deletingRoutes(getPair, sha, {}),
+    ];
+    const collect = (deps: { log: (r: Record<string, unknown>) => void }) => {
+      const logs: Record<string, unknown>[] = [];
+      deps.log = (r) => { logs.push(r); };
+      return (kind: string) => logs.filter((r) => r.kind === kind);
+    };
+    const archived = (paths: ReturnType<typeof statePaths>) => readdirSync(paths.escalations).filter((f) => f.startsWith("7.abandoned-")).map((f) => JSON.parse(readFileSync(join(paths.escalations, f), "utf8")));
+    const pushIssueBranch = (run: StageRun) => {
+      commitIn(run.worktree, { "work.txt": "w\n" });
+      git(run.worktree, "push", "-q", "origin", "HEAD:refs/heads/issue-7");
+      return undefined;
+    };
+
+    it("drops the chain's branch with an open PR: the comment, the closing, the deletion, the patch, the record in both ledgers (AC-1 to AC-3)", async () => {
+      let pair!: Pair;
+      const { deps, claim, gh, paths } = await setup(() => ({ plan: [pushIssueBranch] }), routesFor(() => pair, { "issue-7": 9 }), (p) => { pair = p; });
+      const of = collect(deps);
+      const c = at(claim, { stage: "plan", rescueRun: true, ...ABANDONED_AT });
+      await writeClaim(paths, c);
+      const r = await step(deps, c);
+      expect(r.status).toBe("ended");
+      const all = writes(gh);
+      const from = all.indexOf("DELETE /repos/o/r/issues/7/labels/in-progress") + 1;
+      expect(all.slice(from)).toEqual(["POST /repos/o/r/issues/9/comments", "PATCH /repos/o/r/pulls/9", "DELETE /repos/o/r/git/refs/heads/issue-7"]);
+      expect(gh.calls.find((x) => x.url === "/repos/o/r/issues/9/comments")?.body).toEqual({ body: AC2 });
+      const saved = readdirSync(paths.patches).filter((f) => f.includes("stale-branch"));
+      expect(saved).toHaveLength(1);
+      const entry = { branch: "issue-7", prs: [9], patch: expect.stringContaining("stale-branch") };
+      expect(archived(paths)[0].droppedWork).toEqual([expect.objectContaining(entry)]);
+      expect(JSON.parse(readFileSync(ledgerFile(paths), "utf8")).droppedWork).toEqual([expect.objectContaining(entry)]);
+      expect(of("stale-branch-dropped")).toEqual([expect.objectContaining({ issue: 7, branch: "issue-7", prs: [9], abandoned: true })]);
+      expect(of("stale-branch-dropped")[0]).not.toHaveProperty("held");
+      expect(await readClaim(paths, 7)).toBeNull();
+      expect(onOrigin(pair, "issue-7")).toBe(false);
+    }, 60_000);
+
+    it("drops issue-7 on the spec track when no PR is open from it (AC-1)", async () => {
+      let pair!: Pair;
+      const { deps, claim, paths } = await setup(() => ({ fix: [] }), routesFor(() => pair, {}), (p) => { pair = p; leave(p, "issue-7"); });
+      const c = at(claim, { stage: "fix", track: "spec", pr: null, pendingFixInput: "x", ...ABANDONED_AT });
+      await writeClaim(paths, c);
+      const r = await step(deps, c);
+      expect(r.status).toBe("ended");
+      expect(onOrigin(pair, "issue-7")).toBe(false);
+      const dropped = JSON.parse(readFileSync(ledgerFile(paths), "utf8")).droppedWork;
+      expect(dropped).toEqual([expect.objectContaining({ branch: "issue-7", prs: [], patch: expect.stringContaining("stale-branch") })]);
+      expect(existsSync(dropped[0].patch)).toBe(true);
+    }, 60_000);
+
+    it("does nothing when no branch of the issue is on origin: no write, no record, no fresh ledger (AC-1, AC-3)", async () => {
+      const { deps, claim, gh, paths } = await setup(() => ({ fix: [] }));
+      const of = collect(deps);
+      const c = at(claim, { stage: "fix", track: "spec", pr: null, pendingFixInput: "x", ...ABANDONED_AT });
+      await writeClaim(paths, c);
+      const r = await step(deps, c);
+      expect(r.status).toBe("ended");
+      expect(writes(gh).filter((w) => /\/pulls\/|\/git\/refs\//.test(w))).toEqual([]);
+      expect(of("stale-branch-dropped")).toEqual([]);
+      expect(of("abandon-cleanup-failed")).toEqual([]);
+      expect(existsSync(ledgerFile(paths))).toBe(false);
+    }, 60_000);
+
+    it("a refused closing is logged, the other branch is still dropped, and the abandonment ends (AC-4)", async () => {
+      let pair!: Pair;
+      const lastRun = (run: StageRun) => {
+        commitIn(run.worktree, { "work.txt": "w\n" });
+        git(run.worktree, "push", "-q", "origin", "HEAD:refs/heads/spec-7");
+        return undefined;
+      };
+      const { deps, claim, paths } = await setup(() => ({ fix: [lastRun] }), routesFor(() => pair, { "spec-7": 9 }, 9), (p) => { pair = p; leave(p, "issue-7"); });
+      const of = collect(deps);
+      const c = at(claim, { stage: "fix", track: "spec", pr: null, pendingFixInput: "x", ...ABANDONED_AT });
+      await writeClaim(paths, c);
+      const r = await step(deps, c);
+      expect(r.status).toBe("ended");
+      expect(of("abandon-cleanup-failed")).toEqual([expect.objectContaining({ issue: 7, branch: "spec-7", msg: expect.any(String) })]);
+      expect(onOrigin(pair, "issue-7")).toBe(false);
+      expect(JSON.parse(readFileSync(ledgerFile(paths), "utf8")).droppedWork.map((d: { branch: string }) => d.branch).sort()).toEqual(["issue-7", "spec-7"]);
+      expect(existsSync(claim.worktree)).toBe(false);
+      expect(await readClaim(paths, 7)).toBeNull();
+    }, 60_000);
+
+    it("a done at another stage leaves the branches of the issue alone (AC-5)", async () => {
+      let pair!: Pair;
+      const { deps, claim, gh, paths } = await setup(() => ({}), routesFor(() => pair, {}), (p) => { pair = p; leave(p, "issue-7"); });
+      const of = collect(deps);
+      const c = at(claim, { stage: "done" }, { pendingActions: [{ type: "done" }] });
+      await writeClaim(paths, c);
+      const r = await step(deps, c);
+      expect(r.status).toBe("ended");
+      expect(onOrigin(pair, "issue-7")).toBe(true);
+      expect(of("stale-branch-dropped")).toEqual([]);
+      expect(of("abandon-cleanup-failed")).toEqual([]);
+      expect(writes(gh).filter((w) => /git\/refs/.test(w))).toEqual([]);
+    }, 60_000);
+  });
 
   it("applies a resumed issue's answered event as a transition: the fix bound re-plans, closing PR 9, recording the answer first (AC-15, T4)", async () => {
     const { deps, claim, gh, paths, sha } = await setup(() => ({}));
