@@ -157,38 +157,54 @@ describe("spec 439 the update takes the hold", () => {
   } as Claim);
   const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
-  it("AC-1, AC-2, AC-9: the first chain updates and holds; the other waits without a fetch, a push or an event; each updates once", async () => {
+  it("AC-1, AC-2, AC-9 (spec 486 AC-1 to AC-3): the first chain updates and holds; the other is stacked on its head with no update from main", async () => {
     const { w, a, b } = await two();
     await writeClaim(w.deps.paths, a); await writeClaim(w.deps.paths, b);
     w.moveMain();
     const first = await step(w.deps, a);
     expect(first.claim.state).toMatchObject({ stage: "verify", mergeHold: { pr: 9, head: first.claim.state.pr!.head_sha }, mergeQueued: { pr: 9 } });
     expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-order", issue: 7, result: "hold-taken", head: first.claim.state.pr!.head_sha }));
-    const before = w.trace.length;
-    const branchB = git(w.pair.origin, "rev-parse", "issue-8").trim();
-    let waiting = b;
-    for (let i = 0; i < 3; i++) {
-      const r = await step(w.deps, waiting);
-      expect(r.status).toBe("waiting");
-      waiting = r.claim;
-    }
-    expect(w.trace.length).toBe(before);
-    expect(w.puts).toEqual([]);
-    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(branchB);
-    expect(waiting.state).toEqual({ ...b.state, mergeQueued: { pr: 10, at: expect.any(String) } });
-    expect(w.logs.filter((l) => l.kind === "merge-order" && l.result === "hold-wait")).toEqual([
-      expect.objectContaining({ issue: 8, pr: 10, behind: 7, behind_pr: 9, behind_head: first.claim.state.pr!.head_sha }),
-    ]);
-    // The holder passes verify and review, and merges without a second update.
     const head = first.claim.state.pr!.head_sha;
+    const second = await step(w.deps, b);
+    expect(second.claim.state).toMatchObject({ stage: "verify", attempt: 1, approvals: null, stack: { pr: 10, before: b.state.pr!.head_sha, base: head, base_pr: 9, base_issue: 7, judged_paths: null }, stackKept: { pr: 10, head: b.state.pr!.head_sha }, mergeHold: { pr: 10 } });
+    const stackedHead = second.claim.state.pr!.head_sha;
+    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(stackedHead);
+    expect(git(w.pair.origin, "rev-list", "--parents", "-n", "1", "issue-8").trim().split(" ").slice(1)).toEqual([b.state.pr!.head_sha, head]);
+    expect(w.puts).toEqual([]);
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-stack", issue: 8, head: stackedHead, before: b.state.pr!.head_sha, base: head, base_pr: 9, result: "stacked" }));
+    // The holder merges without a second update. The fake GitHub reports the holder's pull request as open, so the stacked claim's check undoes the stack (the test of AC-6 is the end-to-end file's).
     const back: Claim = { ...first.claim, state: { ...first.claim.state, stage: "merge", approvals: { pr: 9, head_sha: head, normal: true, security: false } } };
     const merged = await step(w.deps, back);
     expect(merged.claim.state.stage).toBe("done");
     expect(w.puts).toEqual([{ pr: 9, sha: head }]);
-    const second = await step(w.deps, waiting);
-    expect(second.claim.state).toMatchObject({ stage: "verify", mergeHold: { pr: 10 } });
-    expect(eventsOf(w, "merge.main_update").map((e) => e.pr)).toEqual([9, 10]);
+    expect(eventsOf(w, "merge.main_update").map((e) => e.pr)).toEqual([9]);
     expect(eventsOf(w, "merge.hold")).toEqual([expect.objectContaining({ issue: 7, pr: 9, head, ended_by: "merged" })]);
+    await writeClaim(w.deps.paths, merged.claim);
+    const atMerge: Claim = { ...second.claim, state: { ...second.claim.state, stage: "merge", approvals: { pr: 10, head_sha: stackedHead, normal: true, security: false }, stack: { ...second.claim.state.stack!, judged_paths: ["other.txt"] } } };
+    const tested = await step(w.deps, atMerge);
+    expect(w.puts).toEqual([{ pr: 9, sha: head }]);
+    expect(tested.claim.state.pr!.head_sha).toBe(b.state.pr!.head_sha);
+    expect(eventsOf(w, "merge.stack")).toEqual([expect.objectContaining({ issue: 8, pr: 10, ended_by: "ahead" })]);
+  }, 120_000);
+
+  it("spec 486 AC-1: a waiting chain waits with hold-wait and no fetch when a condition fails: stacked once on its head, three stacked, a claim ahead outside the train", async () => {
+    const { w, a, b } = await two();
+    await writeClaim(w.deps.paths, a);
+    w.moveMain();
+    const first = await step(w.deps, a);
+    const branchB = git(w.pair.origin, "rev-parse", "issue-8").trim();
+    const before = w.trace.length;
+    const once = { ...b, state: { ...b.state, stackedOnce: { pr: 10, head: b.state.pr!.head_sha } } };
+    const r1 = await step(w.deps, once);
+    expect(r1.status).toBe("waiting");
+    const ahead = synthetic(5, { stage: "merge", mergeQueued: { pr: 105, at: minutesAgo(30) } });
+    await writeClaim(w.deps.paths, ahead);
+    const r2 = await step(w.deps, { ...b, state: { ...b.state, mergeQueued: { pr: 10, at: minutesAgo(5) } } });
+    expect(r2.status).toBe("waiting");
+    expect(w.trace.length).toBe(before);
+    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(branchB);
+    expect(w.puts).toEqual([]);
+    expect(first.claim.state.stage).toBe("verify");
   }, 120_000);
 
   it("AC-2: a documentation-only pull request waits during a hold and merges on its first step after, with docs_only", async () => {
@@ -283,14 +299,14 @@ describe("spec 439 the update takes the hold", () => {
     expect((await step(w.deps, w.claim)).claim.state.stage).toBe("verify");
   }, 60_000);
 
-  it("AC-4: two steps started together that both need an update: one branch gains a merge commit", async () => {
+  it("AC-4 (spec 486 AC-9): two steps started together that both need an update: one is updated from main, the other is stacked on it", async () => {
     const { w, a, b } = await two();
     w.moveMain();
     const wtB = git(b.worktree, "rev-parse", "HEAD").trim();
     const results = await Promise.all([step(w.deps, a), step(w.deps, b)]);
-    expect(results.map((r) => r.claim.state.stage)).toEqual(["verify", "merge"]);
-    expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(wtB);
-    expect(git(w.pair.origin, "rev-parse", "issue-7").trim()).not.toBe(w.sha);
+    expect(results.map((r) => r.claim.state.stage)).toEqual(["verify", "verify"]);
+    expect(git(w.pair.origin, "rev-list", "--parents", "-n", "1", "issue-8").trim().split(" ").slice(1)).toEqual([wtB, git(w.pair.origin, "rev-parse", "issue-7").trim()]);
+    expect(eventsOf(w, "merge.main_update").map((e) => e.pr)).toEqual([9]);
   }, 60_000);
 
   it("AC-4: a restart finds the same holder with the same since", async () => {

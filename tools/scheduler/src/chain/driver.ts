@@ -2880,7 +2880,9 @@ async function tryStack(deps: DriverDeps, claim: Claim, others: Claim[]): Promis
   const aheadBranch = branchOf(last.state);
   await deps.fetchOrigin();
   // Production fetchOrigin fetches main only: the two branches are refreshed here.
-  await gitOut(wt, "fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`, `+refs/heads/${aheadBranch}:refs/remotes/origin/${aheadBranch}`);
+  await gitOut(wt, "fetch", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`);
+  // A branch of the claim ahead that origin does not have (deleted, never pushed) is a head that is not B: the claim waits.
+  try { await gitOut(wt, "fetch", "origin", `+refs/heads/${aheadBranch}:refs/remotes/origin/${aheadBranch}`); } catch { return null; }
   const M = await originMain(deps);
   const B = basePr.head_sha;
   if (!(await refExists(wt, `origin/${aheadBranch}`)) || (await gitOut(wt, "rev-parse", `origin/${aheadBranch}`)).trim() !== B) return null;
