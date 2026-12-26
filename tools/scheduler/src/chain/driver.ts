@@ -3271,6 +3271,7 @@ async function blockIssue(deps: DriverDeps, claim: Claim, a: Extract<Action, { t
  * Spec 060 AC-8: after a block, the worktree is put at the PR's remote head (spec 355 AC-7: commits kept ahead of it are
  * saved as a patch and dropped) and rebased onto origin/main; a moved head is pushed with a lease and becomes the PR's head. A conflict goes to the machine as spec 024's `rebase_conflict`.
  * Spec 097 AC-2: verify applies it too, to a PR that conflicts with main; a pushed head starts a new pending window.
+ * Spec 504: a branch holding a merge of main that the rebase leaves unmoved has main merged in and pushed (not a stacked head).
  */
 async function rebasePush(deps: DriverDeps, claim: Claim): Promise<{ conflict: string } | { moved_head: string } | { before: string; after: string; main_sha: string }> {
   const pr = claim.state.pr;
@@ -3288,7 +3289,17 @@ async function rebasePush(deps: DriverDeps, claim: Claim): Promise<{ conflict: s
     return { conflict: rebase.conflict };
   }
   if (rebase.resolved) deps.log({ kind: "rebase-children-resolved", issue: claim.issue, stage: claim.state.stage, paths: rebase.resolved });
-  if (!rebase.moved) return { before, after: before, main_sha };
+  if (!rebase.moved) {
+    // Spec 504 AC-1, AC-3: a branch holding a merge that merges cleanly is not moved by the rebase (spec 024 AC-2), but a resume
+    // wants main's newer commits in the head it verifies next: merge main in and push it. A stacked head is left as it is.
+    if (isStacked(claim.state) || await containsMain(claim.worktree, before, main_sha)) return { before, after: before, main_sha };
+    const merged = await mergeMain(claim.worktree, main_sha, botIdentity(deps));
+    if (!merged.ok) {
+      deps.log({ kind: "rebase-conflict-on-resume", issue: claim.issue, detail: merged.conflict });
+      return { conflict: merged.conflict };
+    }
+    deps.log({ kind: "resume-merged-main", issue: claim.issue, from: before, to: await worktreeHead(claim.worktree), main_sha });
+  }
   const after = await pushRebased(deps, claim, before);
   claim.state.pendingSince = null;
   return { before, after, main_sha };
