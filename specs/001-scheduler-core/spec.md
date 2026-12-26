@@ -161,7 +161,7 @@ fake harness and a mocked GitHub API unless marked (real).
   cache-read and cache-write tokens, turns, tool calls, wall seconds, start
   and end timestamps, issue, stage, attempt, and the path of the raw event
   stream.
-- AC-25. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-4: a standard-tier run that met a limit and gets no retry, or whose fallback run met one, is postponed and fails nothing. Amended by [009-postponed-chain-holds-slot](../009-postponed-chain-holds-slot/spec.md) section 3: the held claim holds its concurrency slot while the chain waits. Given a Claude stage fails with API error status 429 and cost at or
+- AC-25. Amended by [491-strong-stage-openai-peer-under-claude-limit](../491-strong-stage-openai-peer-under-claude-limit/spec.md) AC-3: a strong-tier Claude stage that is not independent may name `openai/gpt-6.3-astra` or `openai/gpt-6.1-sol` as its `fallback`, and is retried or launched there when a limit blocks its model. Amended by [344-limited-or-unstarted-run-costs-nothing](../344-limited-or-unstarted-run-costs-nothing/spec.md) AC-4: a standard-tier run that met a limit and gets no retry, or whose fallback run met one, is postponed and fails nothing. Amended by [009-postponed-chain-holds-slot](../009-postponed-chain-holds-slot/spec.md) section 3: the held claim holds its concurrency slot while the chain waits. Given a Claude stage fails with API error status 429 and cost at or
   below `retry_cost_limit`, when the stage definition names a `fallback`,
   then it is retried once on the fallback with a new session; given the
   stage is tagged `tier: strong`, then it is not retried on a weaker model
