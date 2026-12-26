@@ -2,22 +2,23 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { step, undoStackExclusive, stackBrokenReason } from "../src/chain/driver.ts";
+import { wasStackedOnHead } from "../src/chain/own-patch.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { openIndex } from "../src/events/index.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import type { ChainState, Stack } from "../src/chain/types.ts";
-import { approve, at, ghRoutes, plan, setup, spec, type PrOver } from "./helpers/driver-harness.ts";
+import { approve, at, commitIn, ghRoutes, plan, setup, spec, type PrOver } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { stackedRepo } from "./helpers/stacked-repo.ts";
 
 const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md");
 
 /** Spec 482 AC-11: the repository of spec 473 AC-14, with the stack, what is kept and both claims written by hand. */
-async function world(over: { ahead?: PrOver; keep?: boolean; sensitive?: boolean; stack?: Partial<Stack> } = {}) {
+async function world(over: { ahead?: PrOver; own?: PrOver; keep?: boolean; sensitive?: boolean; stack?: Partial<Stack> } = {}) {
   let s!: ReturnType<typeof stackedRepo>;
   const logs: Record<string, unknown>[] = [];
   const prHead: { v: string | null } = { v: null };
-  const w = await setup(() => ({ review: [approve, approve] }), (sha) => ghRoutes(sha, { prs: { 8: { headRef: "issue-3", head: s.B, ...over.ahead }, 9: { headRef: "issue-7", head: () => prHead.v ?? sha } } }), (_pair, wt) => {
+  const w = await setup(() => ({ review: [approve, approve] }), (sha) => ghRoutes(sha, { prs: { 8: { headRef: "issue-3", head: s.B, ...over.ahead }, 9: { headRef: "issue-7", head: () => prHead.v ?? sha, ...over.own } } }), (_pair, wt) => {
     s = stackedRepo(wt, { "holder.txt": "h\n" }, { "own.txt": "own\n" });
     git(wt, "push", "-q", "-u", "origin", "HEAD:refs/heads/issue-7");
   }, files);
@@ -33,8 +34,13 @@ async function world(over: { ahead?: PrOver; keep?: boolean; sensitive?: boolean
     const db = openIndex(w.deps.paths, { readOnly: true });
     try { return (db.prepare("SELECT issue, payload FROM events WHERE kind = ? ORDER BY at, rowid").all(kind) as { issue: number; payload: string }[]).map((r) => ({ issue: r.issue, ...JSON.parse(r.payload) })); } finally { db.close(); }
   };
+  const moveMain = (files: Record<string, string> = { "backend/other.rs": "main\n" }) => {
+    const main = commitIn(w.pair.repo, files, "main changes");
+    git(w.pair.repo, "push", "-q", "origin", "main");
+    return main;
+  };
   const origin = (b = "issue-7") => git(w.pair.origin, "rev-parse", `refs/heads/${b}`).trim();
-  return { ...w, prHead, s, stack, claim, aheadClaim, logs, events, origin, since };
+  return { ...w, moveMain, prHead, s, stack, claim, aheadClaim, logs, events, origin, since };
 }
 type W = Awaited<ReturnType<typeof world>>;
 const stackLines = (w: W) => w.logs.filter((l) => l.kind === "merge-stack");
@@ -104,13 +110,62 @@ describe("the undo (spec 482 AC-3, AC-5, AC-9)", () => {
     expect((await undoStackExclusive(w.deps, c, "left")).state.stage).toBe("verify");
     function w0() { return "0".repeat(40); }
   }, 120_000);
-  it("a tick-less merge step of the undone claim waits behind a holder", async () => {
+  it("the next merge step of the undone claim waits behind a holder with hold-wait, and keeps stackedOnce", async () => {
     const w = await world();
-    const c = w.claim("merge");
-    const r = await undoStackExclusive(w.deps, c, "ahead");
+    const r = await undoStackExclusive(w.deps, w.claim("merge"), "ahead");
     expect(r.state.stage).toBe("merge");
-    const other = { ...w.aheadClaim(), state: { ...w.aheadClaim().state, mergeQueued: null } };
-    expect(other.state.mergeHold).toBeTruthy();
+    w.prHead.v = w.s.before;
+    await writeClaim(w.paths, w.aheadClaim());
+    const t = await step(w.deps, r);
+    expect(t.status).toBe("waiting");
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-order", issue: 7, result: "hold-wait", behind: 3 }));
+    expect(w.gh.calls.some((x) => x.method === "PUT")).toBe(false);
+    expect(w.origin()).toBe(w.s.before);
+    const f = (await readClaim(w.paths, 7))!;
+    expect(f.state.stackedOnce).toEqual({ pr: 9, head: w.s.before });
+    expect(wasStackedOnHead(f.state)).toBe(true);
+  }, 60_000);
+  it("with no holder and main moved, the next merge step takes the update from main", async () => {
+    const w = await world();
+    const r = await undoStackExclusive(w.deps, w.claim("merge"), "ahead");
+    w.prHead.v = w.s.before;
+    w.moveMain();
+    const t = await step(w.deps, r);
+    expect(w.gh.calls.some((x) => x.method === "PUT")).toBe(false);
+    expect(w.origin()).not.toBe(w.s.before);
+    expect(t.claim.state.pr!.head_sha).toBe(w.origin());
+    expect(t.claim.state.stackedOnce ?? null).toBeNull();
+  }, 60_000);
+  it("a merged pull request is recorded before the stack is checked: the branch is not rewritten", async () => {
+    const w = await world({ own: { merged: true } });
+    const c = w.claim("merge");
+    await writeClaim(w.paths, c);
+    await step(w.deps, c).catch(() => undefined);
+    expect(w.origin()).toBe(w.sha);
+    expect(stackLines(w)).toEqual([]);
+    expect(w.gh.calls.some((x) => x.method === "PUT")).toBe(false);
+  }, 60_000);
+  it("a slot-free step at merge whose claim ahead went to fix undoes the stack before any merge request", async () => {
+    const w = await world();
+    await writeClaim(w.paths, w.aheadClaim({ stage: "fix" }));
+    const c = w.claim("merge");
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(r.status).toBe("continue");
+    expect(w.origin()).toBe(w.s.before);
+    expect(r.claim.state).toMatchObject({ stage: "merge", stack: null, stackedOnce: { pr: 9, head: w.s.before } });
+    expect(w.gh.calls.some((x) => x.method === "PUT")).toBe(false);
+  }, 60_000);
+  it("mergeable false at the merge step undoes the stack and starts no fix", async () => {
+    const w = await world({ own: { mergeable: false } });
+    await writeClaim(w.paths, w.aheadClaim());
+    const c = w.claim("merge");
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(w.origin()).toBe(w.s.before);
+    expect(r.claim.state.stack).toBeNull();
+    expect(["fix", "paused", "blocked"]).not.toContain(r.claim.state.stage);
+    expect(r.claim.state.history.join("\n")).toContain("stack undone (left)");
   }, 60_000);
 });
 

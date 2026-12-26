@@ -141,3 +141,89 @@ describe("the runner ends a run at the caller's request (spec 482 AC-6)", () => 
     expect(isProcessGroupAlive(r.pgid)).toBe(false);
   });
 });
+
+describe("a stacked head never leaves the path except through the undo (spec 482 AC-4)", () => {
+  const AT = "2026-12-26T01:00:00.000Z";
+  const approveR = { verdict: "approve", findings_on_pr: [], declined_to_judge: [] } as never;
+  const changesR = { verdict: "changes_requested", findings_on_pr: [{ what: "bad", where: "a", why: "b", severity: "high" }], declined_to_judge: [] } as never;
+  const q = { kind: "technical", question: "Q?", options: [{ label: "a", cost: "c" }], recommendation: "a" } as never;
+  const events: ChainEvent[] = [
+    { type: "start" },
+    { type: "stage_ok", stage: "review", security: false, result: approveR },
+    { type: "stage_ok", stage: "review", security: true, result: approveR },
+    { type: "stage_ok", stage: "review", security: false, result: changesR },
+    { type: "stage_ok", stage: "review", security: true, result: changesR },
+    { type: "stage_ok", stage: "review", security: false, result: { ...(approveR as object), verdict: "escalate", escalation: q } as never },
+    { type: "stage_failed", stage: "review", reason: "boom" },
+    { type: "stage_failed", stage: "review", reason: "429", postpone: true },
+    { type: "stage_failed", stage: "review", reason: "stage timeout", timeout: true },
+    { type: "checks", status: "green", sensitive: false, at: AT },
+    { type: "checks", status: "failed", log: "FAIL", sensitive: false, at: AT, failed: ["test"] },
+    { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] },
+    { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"], conflicts: true },
+    { type: "main_update", before: H, after: "c".repeat(40), base: "a".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, at: AT },
+    { type: "verify_scope_failed", scope: { ok: false, violations: ["outside.ts"] } },
+    { type: "merge_result", status: "merged" },
+    { type: "merge_result", status: "not_mergeable", detail: "conflict" },
+    { type: "head_moved", head_sha: "e".repeat(40) },
+    { type: "refusal_rebased", before: H, after: H, main_sha: "m", at: AT },
+    { type: "refusal_poll", head_sha: H, main_sha: "m", mergeable_state: "dirty", merged: false, at: AT },
+    { type: "readiness_failed", repository: "o/r", pr: 9, operation: "markPullRequestReadyForReview", failure: "denied" },
+    { type: "draft_cleared" },
+    { type: "rebase_conflict", detail: "CONFLICT a.ts" },
+    { type: "unblocked", main_sha: "9".repeat(40) },
+    { type: "liveness_expired" },
+    { type: "chain_error", error: "boom" },
+  ];
+  const states: ChainState[] = [
+    ...(["verify", "review", "merge"] as const).flatMap((stage) => [stacked({ stage }), stacked({ stage, sensitive: true, stackKept: keptFull }), stacked({ stage, chainErrors: 99, fixes: 4, attempt: 3 })]),
+    stacked({ stage: "waiting", resumeStage: "review", postponedUntil: "2026-12-26T05:00:00.000Z" }),
+  ];
+  it("no event gives a state that binds H in a stage that is not on the path, or an action that fixes, rebases or asks", () => {
+    let n = 0;
+    for (const st of states) for (const ev of events) {
+      let r;
+      try { r = transition(st, ev); } catch { continue; }
+      n++;
+      const label = `${st.stage} ${ev.type}`;
+      if (r.state.pr?.head_sha === H) expect([label, FORBIDDEN.includes(r.state.stage)]).toEqual([label, false]);
+      if (r.state.stack && r.state.stage !== "done") expect([label, r.state.mergeHold?.head === H]).toEqual([label, true]);
+      expect([label, r.actions.some((a) => a.type === "rebase_push" || a.type === "pause" || a.type === "block" || (a.type === "run_stage" && a.stage !== "review"))]).toEqual([label, false]);
+    }
+    expect(n).toBeGreaterThan(50);
+  });
+  it("the leaving cases give the undone state and a history line, the kept transitions keep the stack", () => {
+    const st = (stage: ChainState["stage"], over: Partial<ChainState> = {}) => stacked({ stage, stackKept: keptFull, ...over });
+    const leaving: [ChainState["stage"], ChainEvent][] = [
+      ["review", { type: "stage_ok", stage: "review", security: true, result: changesR }],
+      ["review", { type: "stage_ok", stage: "review", security: false, result: { ...(approveR as object), verdict: "escalate", escalation: q } as never }],
+      ["verify", { type: "rebase_conflict", detail: "CONFLICT" }],
+      ["verify", { type: "unblocked", main_sha: "9".repeat(40) }],
+      ["merge", { type: "merge_result", status: "not_mergeable", detail: "mergeable: false" }],
+    ];
+    for (const [stage, ev] of leaving) {
+      const s = st(stage);
+      if (!leavesStack(s, ev)) continue;
+      const r = transition(s, ev);
+      expect(r.state.stack).toBeNull();
+      expect(FORBIDDEN).not.toContain(r.state.stage);
+      expect(r.state.history.join("\n")).toContain("stack undone");
+    }
+    expect(leavesStack(st("review", { sensitive: true }), { type: "stage_ok", stage: "review", security: true, result: changesR })).toBe(true);
+    expect(leavesStack(st("merge"), { type: "merge_result", status: "not_mergeable", detail: "mergeable: false" })).toBe(true);
+    expect(leavesStack(st("verify"), { type: "rebase_conflict", detail: "CONFLICT" })).toBe(true);
+    // pending verify, a board wait's pending checks, the security pass after an approval
+    expect(leavesStack(st("verify"), { type: "checks", status: "pending", sensitive: false, at: AT, pending: ["ci/test"] })).toBe(false);
+    expect(leavesStack(st("verify"), { type: "board", action: "wait", wait: { entries: [] } as never, sensitive: false, at: AT })).toBe(false);
+    const sec = st("review", { sensitive: true });
+    const ok = transition(sec, { type: "stage_ok", stage: "review", security: false, result: approveR });
+    expect(ok.state.stack).toBeTruthy();
+    expect(ok.actions.find((a) => a.type === "run_stage")).toMatchObject({ profile: "security" });
+  });
+  it("a refused merge on the undone head keeps the record that it was stacked", () => {
+    const undone = transition(stacked({ stackKept: keptFull }), { type: "stack_undone", reason: "ahead", firstParent: true }).state;
+    const r = transition(undone, { type: "merge_result", status: "not_mergeable", detail: "refused" }).state;
+    expect(r.pr?.head_sha).toBe(BEFORE);
+    expect(wasStackedOnHead(r)).toBe(true);
+  });
+});

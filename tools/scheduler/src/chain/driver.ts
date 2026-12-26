@@ -3587,6 +3587,8 @@ async function stackStepCheck(deps: DriverDeps, claim: Claim, locked: boolean): 
     already = (await refExists(claim.worktree, remote)) && (await gitOut(claim.worktree, "rev-parse", remote)).trim() === claim.state.stack!.before;
   }
   if (!reason && !already) return null;
+  // AC-3: a pull request that GitHub reports merged is recorded first (the merge step does it); the branch is not rewritten under it.
+  if ((await deps.gh.pullRequest(claim.state.pr!.number)).merged) return null;
   return undoStack(deps, claim, reason ?? "left", { pushed: already, locked });
 }
 
