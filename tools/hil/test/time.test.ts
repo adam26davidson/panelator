@@ -31,11 +31,15 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
       await reopen();
     },
   });
+  const starts: { options: Parameters<FakeRelay["start"]>[0]; lines: string[] }[] = [];
   const certDir = mkdtempSync(join(tmpdir(), "hil-time-"));
   writeFileSync(join(certDir, "server.pem"), SERVER_CERT);
   board.relay = {
     genCert: (d) => relay.genCert(d),
-    start: (o) => relay.start(o),
+    start: (o) => {
+      starts.push({ options: o, lines: board.lines().slice() });
+      return relay.start(o);
+    },
     stopAll: () => relay.stopAll(),
     problem: null,
     host: NET.host,
@@ -58,7 +62,7 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
     }
     board.lines = all;
   }
-  return { outcomes, relay, board };
+  return { outcomes, relay, board, starts };
 }
 const statuses = (o: Record<string, TestOutcome>) => NAMES.map((n) => o[n]!.status);
 const failing = (message: string) => ({ status: "fail", message: expect.stringContaining(message) });
@@ -92,6 +96,19 @@ describe("the three time tests (spec 247 AC-12)", () => {
     expect(certNow).not.toContain("--time-start-ms");
     expect(certAgain).toContain("--time --time-zone UTC --time-rule UTC0");
     expect(relay.stubs.slice(-5).map((s) => s.options.downRate)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("time-set starts its stub only after it has read the boot after its write (spec 500 AC-4 b)", async () => {
+    const { starts } = await run(boot());
+    const seen = starts.find((s) => s.options.time)!.lines;
+    const last = seen.map((l, i) => (/panelator boot /.test(l) ? i : -1)).filter((i) => i >= 0).pop()!;
+    const wipeTz = seen.findIndex((l, i) => i > seen.findLastIndex((x) => x.startsWith("panelator reset source=button")) && l.startsWith("panelator tz source=boot state=none"));
+    expect(wipeTz).toBeGreaterThan(0);
+    // the last banner read is the one of time-set's write, after reset-button's wipe boot
+    expect(last).toBeGreaterThan(wipeTz);
+    const after = seen.slice(last);
+    expect(after.some((l) => l.startsWith("panelator tz source=boot state=none"))).toBe(true);
+    expect(after).toContain("panelator screen source=boot state=none");
   });
 
   it("time-set fails with each thing it checks", async () => {
