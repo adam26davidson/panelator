@@ -17,7 +17,7 @@ import { runHil } from "../src/run.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import {
   banner, bootLines, certRetry, closed, config, connected, FakeClock, FakeFlasher, FakeNvs, FakeRelay, FakeSerial, gap, LARGE_TABLE,
-  makeBuild, NET, netFile, netLine, netStatus, network, networkLines, rig, SHA, tasksLine, widgetStatus, wifiUp,
+  longConsole, makeBuild, NET, netFile, netLine, netStatus, network, networkLines, rig, SHA, tasksLine, widgetStatus, wifiUp,
 } from "./fakes.ts";
 
 const NAMES = ["wifi-join", "net-cores", "relay-connect", "relay-traffic", "relay-reconnect"];
@@ -602,5 +602,54 @@ describe("a degraded link (spec 276 AC-4, AC-5, AC-9)", () => {
         expect(out).not.toHaveProperty("cause");
       }
     });
+  });
+});
+
+describe("the evidence file's redaction (spec 478 AC-4)", () => {
+  const run = (r: ReturnType<typeof rig>) => runHil({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild() }, r.deps);
+
+  it("finds a host in the console's dropped middle and protects it in the result and in every evidence section", async () => {
+    const OTHER = "10.9.8.7";
+    const noise = longConsole("noise", 300);
+    noise.splice(150, 0, netLine(OTHER));
+    noise.push(`panelator note peer ${OTHER}`, "END-MARK");
+    const r = rig([[...noise, ...bootLines(SHA)]]);
+    r.deps.tests = [{ name: "first", async run(b) {
+      await b.waitForLine(/END-MARK/, 600_000);
+      await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 });
+      r.relay.stubs[0]!.add({ event: "note", peer: `${OTHER}:5000` });
+      return { status: "pass" };
+    } }];
+    const res = await run(r);
+    expect(res.log).not.toContain("net config=ok host=" + OTHER);
+    const text = r.evidence[0]!;
+    for (const bad of [OTHER, NET.host, NET.ssid, NET.psk]) {
+      expect(JSON.stringify(res)).not.toContain(bad);
+      expect(text).not.toContain(bad);
+    }
+    expect(text).toContain("panelator note peer <host>");
+    expect(text).toContain('"peer":"<host>:5000"');
+  });
+
+  it("scrubs stub events with JSON escapes, keeps the diagnostic fields, and leaves the raw events and lines alone", async () => {
+    const SECRET = 'q"uo\\te';
+    const r = rig([bootLines(SHA)]);
+    r.deps.tests = [{ name: "first", async run(b) {
+      await b.waitForLine(/panelator boot /, 1000);
+      b.registerSecret(SECRET);
+      await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 });
+      r.relay.stubs[0]!.add({ event: "time", conn: 1, unix_ms: 1700000000123, timezone: "Asia/Kolkata", rule: "IST-5:30", received: 7, malformed: 0, text: `${NET.host} ${NET.psk} ${SECRET} aa:bb:cc:dd:ee:ff` });
+      return { status: "pass" };
+    } }];
+    await run(r);
+    const text = r.evidence[0]!;
+    for (const bad of [NET.host, NET.psk, NET.ssid, SECRET, JSON.stringify(SECRET).slice(1, -1), "aa:bb:cc:dd:ee:ff"]) expect(text).not.toContain(bad);
+    expect(text).toContain('"unix_ms":1700000000123');
+    expect(text).toContain('"timezone":"Asia/Kolkata"');
+    expect(text).toContain('"rule":"IST-5:30"');
+    expect(text).toContain('"received":7');
+    const raw = r.relay.stubs[0]!.events().find((e) => e.event === "time");
+    expect(raw?.text).toContain(NET.host);
+    expect(raw?.text).toContain(SECRET);
   });
 });
