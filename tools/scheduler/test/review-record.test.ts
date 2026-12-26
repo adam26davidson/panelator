@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_DIFF_CHARS, analyzeEvidence, buildRecord, checkReReview, decideCriteria, prepareReReview, prepareReview, type Git } from "../src/chain/review-record.ts";
+import { trainAhead } from "../src/chain/own-patch.ts";
+import type { ChainState, Stack } from "../src/chain/types.ts";
 import type { ReviewRecord } from "../src/state/claims.ts";
 import type { ReviewResult } from "../src/types.ts";
 
@@ -289,5 +291,96 @@ describe("main update review preparation (spec 403)", () => {
     expect(out.main_update).toBeUndefined(); expect(out.re_review).toBeNull();
     const ordinary = await prepareReview(gitFor(), { ...input(false), mainUpdate: null });
     expect(ordinary.main_update).toBeUndefined(); expect(ordinary.re_review?.handed).toBe(true);
+  });
+});
+
+describe("stacked update review preparation (spec 479)", () => {
+  const A = "a".repeat(40);
+  const stack: Stack = { pr: 7, base_pr: 8, base_issue: 3, before: "b".repeat(40), head: "c".repeat(40), base: "d".repeat(40), main_sha: "e".repeat(40), since: "t", patch_unchanged: true, judged_paths: null };
+  const rec = record({ verdict: "approve", findings_on_pr: [], criteria: [E("AC-1", "met", ["a.ts:1"])], head_sha: stack.before });
+  const gitFor = (paths = "other/h.ts\0", commits = "1234567 Main change\n"): Git => async (...args) => {
+    if (args[0] === "merge-base") return `${A}\n`;
+    if (args[0] === "log") return commits;
+    if (args.includes("--name-status")) return paths.split("\0").filter(Boolean).map((p) => `M\t${p}`).join("\n");
+    if (args.includes("--name-only")) return args.includes("--no-renames") && args.includes(stack.base) ? paths : "";
+    return "";
+  };
+  const input = (security = false, over: object = {}) => ({ pr: 7, head: stack.head, profile: "backend", rescue: false, security, record: rec, mainUpdate: null, specPath: "specs/479/spec.md", stack, train: { prs: [{ number: 8, title: "Holder PR" }], unread: false }, ...over });
+  it.each([false, true])("writes the stacked text in order and hands each pass its own record (security=%s)", async (security) => {
+    const out = await prepareReview(gitFor(), input(security));
+    expect(out.stacked).toBe(true); expect(out.mode).toBe("scoped"); expect(out.reason).toBeNull();
+    expect(out.re_review?.handed).toBe(true);
+    const t = out.main_update!;
+    const order = [stack.before, stack.base, "#8", stack.head, stack.main_sha, "unchanged", "1234567 Main change", "#8 Holder PR", "M\tother/h.ts", "Mode: scoped"].map((x) => t.indexOf(x));
+    expect(order.every((n) => n >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(t.split("\n").at(-1)).toBe("Mode: scoped");
+    expect(t).toContain("approved and not yet merged");
+    expect(t).not.toContain("normal and security");
+  });
+  it("says changed for a changed patch", async () => {
+    expect((await prepareReview(gitFor(), input(false, { stack: { ...stack, patch_unchanged: false } }))).main_update).toContain("own patch is changed");
+  });
+  it.each([
+    ["rescue", { rescue: true }],
+    ["patch changed", { stack: { ...stack, patch_unchanged: false } }],
+    ["no approved record", { record: undefined }],
+    ["no approved record", { record: { ...rec, head_sha: "x" } }],
+    ["no approved record", { record: { ...rec, verdict: "changes_requested" as const } }],
+    ["no approved record", { profile: "security" }],
+  ])("uses full mode for %s and hands security no record", async (reason, over) => {
+    const out = await prepareReview(gitFor(), input(true, over));
+    expect(out.mode).toBe("full"); expect(out.reason).toBe(reason); expect(out.re_review).toBeNull();
+    expect(out.main_update!.split("\n").at(-1)).toBe(`Mode: full (${reason})`);
+  });
+  it.each(["agents/rules.md", "AGENTS.md", "specs/479/spec.md"])("detects rules changed on the base: %s", async (path) => {
+    const out = await prepareReview(gitFor(`other/h.ts\0${path}\0`), input(true));
+    expect(out.reason).toBe("rules changed on base");
+  });
+  it("cuts the lists but not the pull request lines, and a long title does not change the mode", async () => {
+    const log = Array.from({ length: 1000 }, (_, n) => `${n} ${"x".repeat(100)}`).join("\n");
+    const out = await prepareReview(gitFor("other/x\0", log), input(true, { train: { prs: [{ number: 8, title: "T".repeat(5000) }, { number: 5, title: "second" }], unread: true } }));
+    expect(out.reason).toBe("base change too long");
+    const t = out.main_update!;
+    expect(t).toMatch(/\(\d+ lines omitted\)\n\nMode:/);
+    expect(t).toContain(`#8 ${"T".repeat(5000)}`); expect(t).toContain("#5 second"); expect(t).toContain("pull requests ahead of #5 could not be read");
+    expect(t.indexOf("#5 second")).toBeGreaterThan(t.indexOf("#8 "));
+    const short = await prepareReview(gitFor(), input(true, { train: { prs: [{ number: 8, title: "T".repeat(5000) }], unread: false } }));
+    expect(short.mode).toBe("scoped");
+  });
+  it("names a title that was not read and keeps the mode", async () => {
+    const out = await prepareReview(gitFor(), input(false, { train: { prs: [{ number: 8, title: null }], unread: false } }));
+    expect(out.main_update).toContain("#8 (title not read)"); expect(out.mode).toBe("scoped");
+  });
+  it("does not use a mainUpdate when the stack is given, and a claim without stack keeps the old text", async () => {
+    const mu = { pr: 7, approved_head: "a".repeat(40), head: stack.head, base: "c".repeat(40), main_sha: "d".repeat(40), patch_unchanged: true, security: true };
+    const out = await prepareReview(gitFor(), input(false, { mainUpdate: mu }));
+    expect(out.stacked).toBe(true);
+    const old = await prepareReview(gitFor(), input(false, { mainUpdate: mu, stack: null }));
+    expect(old.stacked).toBeUndefined(); expect(old.main_update).toContain("scheduler's own merge of main");
+  });
+});
+
+describe("the train ahead (spec 479 AC-3)", () => {
+  const s = (over: Partial<Stack>): Stack => ({ pr: 7, base_pr: 8, base_issue: 3, before: "b", head: "c", base: "d", main_sha: "e", since: "t", patch_unchanged: true, judged_paths: null, ...over });
+  const claim = (pr: number, head: string, stack?: Stack) => ({ state: { pr: { number: pr, head_sha: head }, stack } as unknown as ChainState });
+  it("ends read at the holder", async () => {
+    expect(await trainAhead(s({}), async () => claim(8, "d"))).toEqual({ prs: [8], unread: false });
+  });
+  it("names the claim ahead when it is itself stacked, nearest first", async () => {
+    const ahead = s({ pr: 8, head: "d", base_pr: 5, base_issue: 2, base: "z" });
+    const claims: Record<number, ReturnType<typeof claim>> = { 3: claim(8, "d", ahead), 2: claim(5, "z") };
+    expect(await trainAhead(s({}), async (n) => claims[n] ?? null)).toEqual({ prs: [8, 5], unread: false });
+  });
+  it("ends unread for a missing claim and for a claim on another head", async () => {
+    expect(await trainAhead(s({}), async () => null)).toEqual({ prs: [8], unread: true });
+    expect(await trainAhead(s({}), async () => claim(8, "other"))).toEqual({ prs: [8], unread: true });
+    expect(await trainAhead(s({}), async () => claim(9, "d"))).toEqual({ prs: [8], unread: true });
+  });
+  it("visits no claim twice", async () => {
+    const loop = s({ pr: 8, head: "d", base_pr: 8, base_issue: 3, base: "d" });
+    let reads = 0;
+    const r = await trainAhead(s({}), async () => { reads++; return claim(8, "d", loop); });
+    expect(reads).toBe(1); expect(r.unread).toBe(true);
   });
 });
