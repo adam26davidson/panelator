@@ -195,7 +195,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
 
 **The portal**
 
-- AC-6. Amended by [280-hil-portal-screen](../280-hil-portal-screen/spec.md) AC-2: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, a frame that may show the portal's password. **The access point** (amending spec 182 AC-3). When networking
+- AC-6. Amended by [499-portal-answer-survives-channel-move](../499-portal-answer-survives-channel-move/spec.md) AC-1: the access point starts on the channel of the strongest network its one scan heard on channels 1 to 11, and on channel 1 when there is none. Amended by [280-hil-portal-screen](../280-hil-portal-screen/spec.md) AC-2: an image built with `PANELATOR_FRAME_DUMP` prints, when asked, a frame that may show the portal's password. **The access point** (amending spec 182 AC-3). When networking
   starts and the net line is `config=missing` or `config=invalid
   key=<key>`, then, where spec 182 started no networking, the board starts
   the portal: WiFi in access point and station mode; an access point named
@@ -234,7 +234,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
     value, an error) is HTML-escaped (`&`, `<`, `>`, `"`, `'`), and the
     password is never repeated.
 
-- AC-8. **The submission.** A portable function reads the form
+- AC-8. Amended by [499-portal-answer-survives-channel-move](../499-portal-answer-survives-channel-move/spec.md) AC-2: once the configuration is committed, every `GET /` and every form `POST /` is answered with the connected page until the HTTP server stops, and such a `POST /` joins and writes nothing. Amended by [499-portal-answer-survives-channel-move](../499-portal-answer-survives-channel-move/spec.md) AC-3: the servers and the access point stop 3 seconds after the connected page is sent when the access point kept its channel through the join, and 20 seconds after it otherwise. **The submission.** A portable function reads the form
   (percent-decoding, `+` as a space; each of the three fields at most once,
   any other field refused) and checks it: `ssid` 1 to 32 bytes, `pass`
   empty or 8 to 63 bytes (spec 182 AC-1's rules); `backend` empty, meaning
