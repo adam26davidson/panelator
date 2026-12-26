@@ -1554,8 +1554,11 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     }
     if (launch.model !== primaryModel && state.fallbackWrongKind) {
       // Issue #467: a fallback already returned a conversation turn for this stage; it waits for the primary's reset instead.
-      const until = await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
+      // Spec 492: that wait is one quota.deferred event, read from the one blocking limit that gives `until`.
+      const blk = blocking(await readBook(deps.paths), primaryHarness, primaryModel, deps.now());
+      const until = blk ? blk.resets_at : await waitAfterLimit(deps.paths, primaryHarness, primaryModel, deps.now());
       deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: primaryModel, key: launch.note?.key, until, reason: "fallback returned a conversation turn before; waiting for the primary" });
+      await record(deps.paths, "quota.deferred", deps.now(), { key: blk ? blk.key : (launch.note?.key ?? primaryModel), scope: blk ? blk.scope : "unknown", resets_at: until, stage, model: primaryModel, cause: "limit" }, { issue: claim.issue });
       return { type: "stage_failed", stage, reason: "quota: fallback returned a conversation turn before", postpone: true, until, quota: true };
     }
     if (launch.model !== primaryModel) {
