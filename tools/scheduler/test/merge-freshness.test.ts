@@ -137,3 +137,30 @@ describe("spec 439 order", () => {
     expect(firstAhead([q(3, now(1).toISOString(), {}, { outage: { retry_at: now(20).toISOString() } }), x], x, now(30))?.issue).toBe(3);
   });
 });
+
+describe("spec 479 AC-5: the patch comparison of a stacked head", () => {
+  it.each([
+    ["another file", { "other.txt": "holder\n" }, 0, true],
+    ["the pull request's file far from its hunks", {}, 60, true],
+    ["one of the pull request's changes itself", {}, 20, false],
+  ] as const)("with B in the place of main, when the pull request ahead changed %s", async (_name, holderFiles, line, unchanged) => {
+    const { repo, worktrees } = repoPair();
+    const content = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`);
+    const A = commit(repo, "shared.txt", content.join("\n") + "\n"); git(repo, "push", "-q", "origin", "main");
+    const w = await ensureWorktree(repo, worktrees, 1);
+    const own = [...content]; own[19] = "PR's change";
+    const before = commit(w.path, "shared.txt", own.join("\n") + "\n");
+    git(w.path, "checkout", "-q", "-b", "holder", A);
+    let B = "";
+    if (line) {
+      const incoming = [...content]; incoming[line - 1] = line === 20 ? "PR's change" : "holder's change";
+      B = commit(w.path, "shared.txt", incoming.join("\n") + "\n");
+    } else {
+      for (const [p, t] of Object.entries(holderFiles)) B = commit(w.path, p, t);
+    }
+    git(w.path, "checkout", "-q", "-");
+    git(w.path, "merge", "-q", "--no-ff", "-m", "merge holder", B);
+    const H = git(w.path, "rev-parse", "HEAD").trim();
+    expect(await patchUnchanged(w.path, A, before, B, H, false)).toBe(unchanged);
+  });
+});

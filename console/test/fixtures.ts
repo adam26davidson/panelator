@@ -1,4 +1,5 @@
 import type { Blocked, ConsoleState, Metric } from "../src/shared/api/types.ts";
+import recoveryDocuments from "./recovery-documents.json" with { type: "json" };
 
 export const NOW = Date.parse("2026-11-22T10:45:00Z");
 
@@ -824,3 +825,33 @@ export const hwDamaged: ConsoleState = (() => {
     },
   } as unknown as ConsoleState;
 })();
+
+// ---- the Recovery screen (spec 476 AC-19) ----
+// The documents are built by the recovery package's own function (tools/recovery/test/console-fixtures.ts) and kept in
+// recovery-documents.json, which that package's test compares with what it builds, so a drift fails there.
+export type RecoveryDoc = Record<string, unknown> & { generated_at: string; fresh_until: string };
+export const RECOVERY_DOCS = recoveryDocuments as unknown as Record<string, RecoveryDoc>;
+
+/** A snapshot made `afterS` seconds after the document, carrying it as read ok. */
+export const withRecovery = (doc: RecoveryDoc, afterS = 600): ConsoleState => ({
+  ...snapshot,
+  generated_at: new Date(Date.parse(doc.generated_at) + afterS * 1000).toISOString(),
+  recovery: { read: "ok", document: doc },
+});
+const rd = (name: string): ConsoleState => withRecovery(RECOVERY_DOCS[name] as RecoveryDoc);
+export const rcDisabled = rd("disabled");
+export const rcSynthetic = rd("synthetic");
+export const rcHostWasOff = rd("hostWasOff");
+export const rcMixed = rd("mixedCoverage");
+export const rcOverCap = rd("overCap");
+export const rcUnavailable = rd("sectionsUnavailable");
+export const rcShrinking = rd("shrinkingSource");
+export const rcFuturePrices = rd("futurePrices");
+export const rcLargest = rd("largest");
+export const rcVerified = rd("verified");
+export const rcNone: ConsoleState = { ...snapshot, generated_at: rcMixed.generated_at };
+export const rcRefused: ConsoleState = { ...rcNone, recovery: { read: "refused", document: null } };
+/** The mixed-coverage document under a snapshot made after its `fresh_until`. */
+export const rcExpired = withRecovery(RECOVERY_DOCS.mixedCoverage as RecoveryDoc, 4 * 3600);
+/** The same document under a snapshot the console will find stale (mount it with a large `ageS`). */
+export const rcOffline: ConsoleState = { ...rcMixed };

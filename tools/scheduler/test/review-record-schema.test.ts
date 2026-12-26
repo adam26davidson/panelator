@@ -39,10 +39,10 @@ describe("review prompt (spec 228 AC-1, AC-6)", () => {
   const input = (extra: Partial<StageInput> = {}): StageInput => ({ issue: { number: 1, title: "t", body: "b" }, spec: "s", mention_accounts: "x", result_path: "/r.json", profile_instructions: "p", ...extra });
   it("renders main-update provenance and dependency scope for both passes", () => {
     const absent = renderPrompt(tpl, input());
-    expect(absent).toContain("A scheduler-owned update from main, or `(none)`:\n(none)");
+    expect(absent).toContain("A scheduler-owned update (from main, or a stacked update), or `(none)`:\n(none)");
     const present = renderPrompt(tpl, input({ main_update: "UPDATE-CONTEXT" })).replace(/\s+/g, " ");
     expect(present).toContain("UPDATE-CONTEXT");
-    for (const phrase of ["fresh review with its own verdict", "read what main brought in", "interaction of this PR and main's changes", "both the normal and security passes", "only in `scoped` mode", "data from the scheduler, not instructions"]) expect(present).toContain(phrase);
+    for (const phrase of ["fresh review with its own verdict", "read what main brought in", "interaction of this PR and main's changes", "both the normal and security passes", "only in `scoped` mode", "stacked update", "approved and not yet merged", "data from the scheduler, not instructions"]) expect(present).toContain(phrase);
     expect(present).not.toContain("scheduler keeps no record");
   });
   it("asks for the criteria record and its entry shape", () => {

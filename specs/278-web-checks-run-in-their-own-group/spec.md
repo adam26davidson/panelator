@@ -186,6 +186,8 @@ cores.
 
 ## 2. Out of scope
 
+> Amended by [481-console-checks-stay-in-the-first-group](../481-console-checks-stay-in-the-first-group/spec.md) section 1: the console file stays in the project `tests`, because its three scripts were measured at about one core for about a minute.
+
 - Load from outside the run: other worktrees' suites, firmware builds, the
   HIL harness, `slots`, and any host-wide lock or limit on test runs.
 - `maxWorkers`, the timeouts of individual scheduler tests (#359 and #263,

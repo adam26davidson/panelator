@@ -8,6 +8,8 @@ import type { ParameterStore } from "../parameters/store.ts";
 import type { Config } from "../config.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { openIndex } from "../events/index.ts";
+import { validate } from "../schema/validate.ts";
+import { ServiceLog } from "../service/log.ts";
 import { computeMetrics, type MetricReport } from "../metrics/compute.ts";
 import type { MetricDefinition } from "../metrics/definitions.ts";
 import { listAgentStates } from "../standing/state.ts";
@@ -33,6 +35,28 @@ export interface ConsoleStateContext {
   issues?: () => Map<number, { title: string; class: string }>;
   upNext?: () => number[];
   telegramUsername?: () => string | null;
+  /** Spec 476 AC-6: the text of a recovery console document (schema `recovery-console`), or null. No caller supplies it. */
+  recoveryConsole?: () => string | null | Promise<string | null>;
+}
+
+/** Spec 476 AC-6: the most UTF-8 bytes of a recovery console document the snapshot accepts. */
+const RECOVERY_CONSOLE_MAX_BYTES = 16384;
+
+/** The snapshot's `recovery` member: the document whole, a refusal, or (no source, or null) nothing. Never throws. */
+async function readRecovery(ctx: ConsoleStateContext): Promise<{ read: "ok"; document: unknown } | { read: "refused"; document: null } | null> {
+  if (!ctx.recoveryConsole) return null;
+  const refused = () => {
+    try { new ServiceLog(ctx.paths.serviceLog).write({ kind: "recovery-console-refused" }); } catch { /* logging cannot fail the build */ }
+    return { read: "refused" as const, document: null };
+  };
+  try {
+    const text = await ctx.recoveryConsole();
+    if (text === null) return null;
+    if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > RECOVERY_CONSOLE_MAX_BYTES) return refused();
+    const document: unknown = JSON.parse(text);
+    if (!validate("recovery-console", document).ok) return refused();
+    return { read: "ok", document };
+  } catch { return refused(); }
 }
 
 const STAGES = ["plan", "implement", "verify", "review", "fix", "merge"];
@@ -268,6 +292,7 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
     blocks: r.state.blocked?.blocks ?? 0, ...(r.ended ? { ended_at: r.ended.at } : {}),
   }]));
   const hardware = await readEvidenceFile(ctx.paths.hardwareConsoleEvidence);
+  const recovery = await readRecovery(ctx);
   return {
     generated_at: now.toISOString(), repo: ctx.cfg.repo, tick_s: ctx.cfg.poll_interval_s,
     questions: await questions(ctx),
@@ -296,6 +321,8 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
     changes: changes.map((c) => ({ id: c.id, kind: c.kind, args: c.args, at: c.at, status: c.status, ...(c.action_id ? { action_id: c.action_id } : {}), ...(c.reason ? { reason: c.reason } : {}) })),
     // Spec 446 AC-6: the hardware evidence, whole or not at all; `fitSnapshot` never cuts it.
     ...(hardware ? { hardware } : {}),
+    // Spec 476 AC-6: the recovery document, whole or not at all; `fitSnapshot` never cuts it.
+    ...(recovery ? { recovery } : {}),
   };
 }
 

@@ -3,7 +3,7 @@
  * request, and the check that the re-review kept every criterion the record names.
  */
 import type { ReviewRecord } from "../state/claims.ts";
-import type { MainUpdate } from "./types.ts";
+import type { MainUpdate, Stack } from "./types.ts";
 import type { CriterionEntry, ReviewResult } from "../types.ts";
 
 /** Spec 228 AC-5: a diff since longer than this is not handed. */
@@ -88,8 +88,15 @@ export interface ReviewPreparationInput extends HandInput {
   security: boolean;
   mainUpdate?: MainUpdate | null;
   specPath: string | null;
+  /** Spec 479 AC-1: the stacked record, given only when spec 473 AC-2 counts it; it replaces `mainUpdate` entirely. */
+  stack?: Stack | null;
+  /** Spec 479 AC-3: the pull requests of the train ahead, nearest first, with their titles cut to one line (null when unread). */
+  train?: StackTrain;
 }
+export interface StackTrain { prs: { number: number; title: string | null }[]; unread: boolean }
 export interface ReviewPreparation {
+  /** True for the text of a stacked update (spec 479); the driver logs it as `stacked-update-review`. */
+  stacked?: boolean;
   main_update?: string;
   mode?: "scoped" | "full";
   reason?: string | null;
@@ -110,7 +117,69 @@ function cutMainLists(text: string): { text: string; cut: boolean } {
   return { text: `${kept.join("\n")}\n(${all.length - kept.length} lines omitted)`, cut: true };
 }
 
+const PR_MARK = -1;
+
+/** The cut of `cutMainLists` over the lists of a stacked text; the lines naming pull requests are placed at the mark, not counted and not cut. */
+function cutStackedLists(all: (string | typeof PR_MARK)[], block: string[]): { text: string; cut: boolean } {
+  const plain = all.filter((l): l is string => l !== PR_MARK);
+  const full = plain.join("\n");
+  const place = (kept: (string | typeof PR_MARK)[]): string[] => kept.flatMap((l) => (l === PR_MARK ? block : [l]));
+  if (full.length <= MAX_MAIN_CHANGE_CHARS) return { text: place(all).join("\n"), cut: false };
+  const kept: (string | typeof PR_MARK)[] = [];
+  let length = 0;
+  let n = 0;
+  for (const line of all) {
+    if (line === PR_MARK) { kept.push(line); continue; }
+    const suffix = `\n(${plain.length - n} lines omitted)`;
+    if (length + line.length + 1 + suffix.length > MAX_MAIN_CHANGE_CHARS) break;
+    kept.push(line); length += line.length + 1; n++;
+  }
+  const out = place(kept);
+  if (!kept.includes(PR_MARK)) out.push(...block);
+  out.push(`(${plain.length - n} lines omitted)`);
+  return { text: out.join("\n"), cut: true };
+}
+
+async function prepareStacked(git: Git, i: ReviewPreparationInput, s: Stack): Promise<ReviewPreparation> {
+  const a = (await git("merge-base", s.before, s.base)).trim();
+  const paths = lines(await git("diff", "--no-renames", "--name-only", "-z", a, s.base, "--"));
+  const commits = await git("log", "--first-parent", "--format=%h %s", `${a}..${s.main_sha}`);
+  const status = await git("diff", "--name-status", a, s.base, "--");
+  const train = i.train ?? { prs: [{ number: s.base_pr, title: null }], unread: false };
+  const block = ["Pull requests of the train ahead (nearest first):",
+    ...train.prs.map((p) => (p.title === null ? `#${p.number} (title not read)` : `#${p.number} ${p.title}`))];
+  if (train.unread) block.push(`The pull requests ahead of #${train.prs[train.prs.length - 1]?.number ?? s.base_pr} could not be read.`);
+  const lists = cutStackedLists([
+    "Main commits (first parent):", ...(commits.trimEnd() || "(none)").split("\n"), PR_MARK,
+    "Paths that differ:", ...(status.trimEnd() || "(none)").split("\n"),
+  ], block);
+  const reason: string | null = i.rescue ? "rescue"
+    : !s.patch_unchanged ? "patch changed"
+    : paths.some((p) => p.startsWith("agents/") || p === "AGENTS.md" || p === i.specPath) ? "rules changed on base"
+    : lists.cut ? "base change too long"
+    : !i.record || i.record.pr !== i.pr || i.record.profile !== i.profile ||
+      i.record.head_sha !== s.before || i.record.verdict !== "approve" ? "no approved record"
+    : null;
+  let rr: ReReview | null = null;
+  let why = reason;
+  if (why === null) {
+    rr = await prepareReReview(git, i);
+    if (!rr.handed) why = rr.reason;
+  }
+  const mode = why === null ? "scoped" : "full";
+  if (mode === "full") rr = i.security ? null : await prepareReReview(git, i);
+  const main_update = [
+    `This is a stacked update. The pull request was approved on ${s.before}.`,
+    `The head then moved only through the scheduler's own merge of ${s.base}, the head of pull request #${s.base_pr}, giving current head ${s.head}. That head is main at ${s.main_sha} plus pull requests that are approved and not yet merged. No fix and no other push came between.`,
+    `The pull request's own patch is ${s.patch_unchanged ? "unchanged" : "changed"} (computed using stable patch IDs).`,
+    lists.text,
+    `Mode: ${mode}${why === null ? "" : ` (${why})`}`,
+  ].join("\n\n");
+  return { stacked: true, main_update, mode, reason: why, re_review: rr };
+}
+
 export async function prepareReview(git: Git, i: ReviewPreparationInput): Promise<ReviewPreparation> {
+  if (i.stack) return prepareStacked(git, i, i.stack);
   const u = i.mainUpdate;
   if (!u || u.pr !== i.pr || u.head !== i.head) {
     return { re_review: i.security ? null : await prepareReReview(git, i) };

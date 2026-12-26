@@ -41,7 +41,12 @@ export const Icon: Record<
   | "ring"
   | "slash"
   | "dash"
-  | "dot",
+  | "dot"
+  | "history"
+  | "ruler"
+  | "estimate"
+  | "flask"
+  | "cloudOff",
   I
 > = {
   chevron: (s) => svg(<path d="m9 6 6 6-6 6" />, s),
@@ -82,6 +87,18 @@ export const Icon: Record<
     ),
   dash: (s) => svg(<path d="M6 12h12" />, s),
   dot: (s) => svg(<circle cx="12" cy="12" r="5" fill="currentColor" />, s),
+  history: (s) => svg(<path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2" />, s),
+  ruler: (s) => svg(<path d="M3 6h18v12H3zM7 6v5M12 6v3M17 6v5" />, s),
+  estimate: (s) => svg(<path d="M3 9q4-5 9 0t9 0M3 15q4-5 9 0t9 0" />, s),
+  flask: (s) => svg(<path d="M9 3h6M10 3v7L4 20h16l-6-10V3M8 14h8" />, s),
+  cloudOff: (s) =>
+    svg(
+      <>
+        <path d="M3 3l18 18" />
+        <path d="M7 18h10a4 4 0 0 0 1.5-.3M20.6 14.5A4 4 0 0 0 17 9h-.5A6 6 0 0 0 9 5.3M5.5 8.5A5 5 0 0 0 7 18" />
+      </>,
+      s,
+    ),
   external: (s) =>
     svg(
       <>

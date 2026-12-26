@@ -7,7 +7,8 @@ export type DrillKind = "sample" | "full";
 export type DrillOutcome = "verified" | "fallback" | "failed";
 export type RowState = "restore-verified" | "digest-verified" | "check-failed" | "not-in-set" | "not-restored";
 export const ROW_STATES: readonly RowState[] = ["restore-verified", "digest-verified", "check-failed", "not-in-set", "not-restored"];
-const OUTCOMES: readonly string[] = ["verified", "fallback", "failed"];
+export const OUTCOMES: readonly string[] = ["verified", "fallback", "failed"];
+export const DRILL_EVIDENCE: readonly ("synthetic" | "real")[] = ["synthetic", "real"];
 
 export interface DrillAttempt { rank: number; outcome: string; codes: Record<string, number> }
 export interface DrillLoss { priority: string; window_s: number; rpo_s: number; met: boolean }
