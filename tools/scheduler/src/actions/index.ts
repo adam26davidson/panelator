@@ -5,7 +5,8 @@ import {withStateLock,ParameterLockedError,type ParameterStore} from '../paramet
 import type {StatePaths} from '../state/paths.ts';
 import {appendFindings} from '../state/findings.ts';
 import {readAgentState,writeAgentState,updateAgentState,type AgentState} from '../standing/state.ts';
-import {ActionLog,type ActionRequest,type LogEntry,type Inverse} from './log.ts';
+import {ActionLog,type ActionRequest,type LogEntry,type Inverse,type HeldParts} from './log.ts';
+import {isSpaceFailure} from '../runner/host-space.ts';
 import {setParameterKind} from './set-parameter.ts';
 import {pauseAgentKind} from './pause-agent.ts';
 import {resumeAgentKind} from './resume-agent.ts';
@@ -67,9 +68,19 @@ export function exact(args:Record<string,unknown>,keys:string[]):void {if(Object
 let tail:Promise<unknown>=Promise.resolve();
 /** All effects and log rewrites have one writer, including concurrent standing results. */
 export function applyAction(ctx:ActionContext,request:ActionRequest,allowed:string[]|'maintainer'):Promise<LogEntry> {
- const work=tail.then(()=>withStateLock(ctx.log.path+'.operation',()=>applyUnlocked(ctx,request,allowed)));tail=work.catch(()=>{});return work;
+ const work=tail.then(async()=>{
+  let entered=false;
+  try {return await withStateLock(ctx.log.path+'.operation',()=>{entered=true;return applyUnlocked(ctx,request,allowed);});}
+  // Spec 501 AC-1: the operation lock is a write; only `sweep_volume` goes ahead without it, and only when it was never entered.
+  catch(e) {if(!entered&&request.kind==='sweep_volume'&&isSpaceFailure(e))return applyUnlocked(ctx,request,allowed);throw e;}
+ });tail=work.catch(()=>{});return work;
+}
+/** Spec 501 AC-3: writes what a full volume held, in the same queue as the actions, so it never overlaps one. */
+export function flushHeldActions(log:ActionLog):Promise<void> {
+ const work=tail.then(()=>log.flushHeld());tail=work.catch(()=>{});return work;
 }
 async function applyUnlocked(ctx:ActionContext,request:ActionRequest,allowed:string[]|'maintainer'):Promise<LogEntry> {
+ await ctx.log.flushHeld();
  const actionTime=ctx.now();
  const c={...ctx,now:()=>actionTime,actor:allowed==='maintainer'?'maintainer':request.agent};
  // Actor is assigned by the caller, never read from a result's args.
@@ -88,7 +99,9 @@ async function applyUnlocked(ctx:ActionContext,request:ActionRequest,allowed:str
   if(request.kind==='rerun_workflow')inverse={kind:'rerun_workflow',args:{run_id:request.args.run_id,cancel:true}};
   if(request.kind==='run_agent') {const s=await agentState(c,request.args);inverse={kind:'run_agent',args:{name:request.args.name,previous:s.next_run,marked:actionTime.toISOString(),last_run:s.last_run?.run_id??null}};}
  }
- const pending=await ctx.log.writePending({...request,agent:c.actor!,undo:inverse,...(request.kind==='undo'&&typeof request.args?.action_id==='string'?{undoes:request.args.action_id}:{})},actionTime.toISOString());
+ const entry={...request,agent:c.actor!,undo:inverse,...(request.kind==='undo'&&typeof request.args?.action_id==='string'?{undoes:request.args.action_id}:{})};
+ if(request.kind==='sweep_volume')return applySweep(ctx,c,handler,request,reason,entry,actionTime);
+ const pending=await ctx.log.writePending(entry,actionTime.toISOString());
  if(reason) {
   const row=await ctx.log.settle(pending.id,'refused',reason);
   if(reason==='level 2')await appendFindings(ctx.paths,{issue:0,stage:request.agent,run_id:request.run_id,timestamp:ctx.now().toISOString()},[{what:`level 2 action requested: ${request.kind}`,where:request.agent,evidence:request.why,noticed_how:'action policy enforcement'}]);
@@ -100,4 +113,38 @@ async function applyUnlocked(ctx:ActionContext,request:ActionRequest,allowed:str
   if(result.undoes)await ctx.log.markUndone(result.undoes);
   return row;
  }catch(e){return ctx.log.settle(pending.id,e instanceof ParameterLockedError?'refused':'failed',(e as Error).message);}
+}
+const message=(e:unknown):string=>e instanceof Error?e.message:String(e);
+/**
+ * Spec 501: `sweep_volume` is the one kind that makes room, so a write that fails for lack of space does not stop it. The handler
+ * runs at most once; each part the volume refused is held in the process and written by `ActionLog.flushHeld` once it can be.
+ */
+async function applySweep(ctx:ActionContext,c:ActionContext,handler:ActionKind|undefined,request:ActionRequest,reason:string|null,entry:Parameters<ActionLog['prepare']>[0],at:Date):Promise<LogEntry> {
+ const log=ctx.log,pending=log.prepare(entry,at.toISOString());
+ const h:HeldParts={row:pending,pending,append:false,pendingEvent:false,rewrite:false,settledEvent:false};
+ let spaceError:string|null=null;
+ const step=async(write:()=>Promise<unknown>,onSpace:()=>void):Promise<boolean>=>{
+  try {await write();return true;}
+  catch(e) {if(!isSpaceFailure(e))throw e;spaceError??=message(e);onSpace();return false;}
+ };
+ if(await step(()=>log.appendRow(pending),()=>{h.append=true}))await step(()=>log.recordEvent(pending),()=>{h.pendingEvent=true});
+ let status:LogEntry['status']='applied',why:string|undefined,undo:Inverse|null|undefined=pending.undo;
+ if(reason) {
+  status='refused';why=reason;
+  if(reason==='level 2')await step(()=>appendFindings(ctx.paths,{issue:0,stage:request.agent,run_id:request.run_id,timestamp:ctx.now().toISOString()},[{what:`level 2 action requested: ${request.kind}`,where:request.agent,evidence:request.why,noticed_how:'action policy enforcement'}]),()=>{});
+ }else try {
+  const result=await handler!.apply(request.args,c);
+  undo=result.undo;if(result.undo===null)why=result.reason;
+ }catch(e) {status=e instanceof ParameterLockedError?'refused':'failed';why=message(e);}
+ const row:LogEntry={...pending,status,...(why!==undefined?{reason:why}:{}),undo:undo??null};
+ h.row=row;
+ if(h.append) {
+  if(await step(()=>log.appendRow(row),()=>{}))h.append=false;
+  if(h.append||!await step(()=>log.recordEvent(row),()=>{h.settledEvent=true}))h.settledEvent=true;
+ }else {
+  await step(()=>log.rewriteRow(row),()=>{h.rewrite=true});
+  await step(()=>log.recordEvent(row),()=>{h.settledEvent=true});
+ }
+ if(h.append||h.pendingEvent||h.rewrite||h.settledEvent)log.hold(h,request.kind,spaceError!);
+ return row;
 }

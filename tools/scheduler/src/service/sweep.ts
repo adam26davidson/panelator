@@ -2,7 +2,7 @@ import { existsSync, type Stats } from "node:fs";
 import { lstat, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { ActionLog } from "../actions/log.ts";
-import { applyAction, loadActionLevels, type ActionContext } from "../actions/index.ts";
+import { applyAction, flushHeldActions, loadActionLevels, type ActionContext } from "../actions/index.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { Notifier } from "../notify/types.ts";
 import type { ParameterStore } from "../parameters/store.ts";
@@ -554,6 +554,9 @@ async function runAlarm(ep: AlarmEpisode, d: SweepDeps): Promise<void> {
 export async function sweepVolumes(d: SweepDeps): Promise<void> {
   const now = d.now();
   const read = d.freeSpace ?? statfsFreeSpace;
+  // Spec 501 AC-3: what a full state volume held of an earlier step's `sweep_volume` rows is written before this step reads a volume.
+  const actionLog = new ActionLog(d.paths.actionsLog, d.paths);
+  await flushHeldActions(actionLog);
   // Spec 328 AC-1: the report is the sweep's own, so an unreadable one is rebuilt as a missing one is; the alarm's
   // progress is in `memory`, not lost with it.
   const previous = await readDiskSweep(d.paths).catch((e: unknown) => {
@@ -563,7 +566,7 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
   });
   const due = !previous || now.getTime() - Date.parse(previous.last_at) >= SWEEP_INTERVAL_MS;
   const ctxBase: Omit<ActionContext, "onSweep"> = {
-    paths: d.paths, parameters: d.parameters as ParameterStore, log: new ActionLog(d.paths.actionsLog, d.paths),
+    paths: d.paths, parameters: d.parameters as ParameterStore, log: actionLog,
     levels: loadActionLevels(join(d.agentsDir, "actions.yaml")), gh: d.gh, now: d.now, repoDir: d.repoDir, serviceLog: d.log, activeIssues: d.activeIssues,
   };
   const request = async (path: string, age: SweepAge, why: string): Promise<{ result: SweepResult | null; error: string | null }> => {
