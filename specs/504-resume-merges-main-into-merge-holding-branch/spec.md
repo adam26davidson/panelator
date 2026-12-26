@@ -174,7 +174,7 @@ log kinds, fields and event names are as given.
   moved on after it.
 - `docs/decisions/0050-resume-merges-main-into-merge-holding-branch.md`:
   the decision.
-- `docs/delivery-system-design.md`: this spec under `## Children`.
+- docs/delivery-system-design.md: this spec under its Children section (this PR; the implementation does not change it).
 - Marks: specs/024-rebase-respects-merged-main/spec.md AC-2,
   specs/060-out-of-scope-check-failure-blocks-on-main/spec.md AC-8 and
   specs/352-unchanged-head-merge-refusals/spec.md AC-2.
