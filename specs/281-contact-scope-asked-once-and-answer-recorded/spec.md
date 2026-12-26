@@ -294,7 +294,10 @@ Paths in this section without a directory are under `tools/scheduler/`.
   whose `found` equals the record's `decision.found`, then the line reads
   `installation scope FAILED: <reason>; kept by the maintainer's decision of <recorded_at> until <D>`
   (or `until issue #<n> closes`) in place of the fix; `--check-auth` sends
-  nothing and writes nothing, as today.
+  no notification and does not write the scope record (`contacts/scope.json`),
+  because the judgement of AC-3 never runs under it. A failed scope's
+  `contact-scope` service-log line is written as AC-3 says, and the token
+  file is refreshed as on every start.
 - AC-8. **Nothing about first contact is weakened.** Given the
   implementation PR, when it is read, then `agents/parameters.yaml` and
   `src/contacts/gate.ts` do not differ from `main`; and a test shows that
