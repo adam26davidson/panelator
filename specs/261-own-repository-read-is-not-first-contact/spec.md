@@ -114,7 +114,7 @@ to the party's repository").
 
 ## 3. Acceptance criteria
 
-- AC-1. Amended by [489-no-shell-stages-route-other-repository-reads](../489-no-shell-stages-route-other-repository-reads/spec.md) AC-1: agents/stages/plan.md and agents/stages/review.md carry the paragraphs given there instead of this one, which stays in the stages that have a shell. Amended by [329-design-stage-is-told-the-app-token-reach](../329-design-stage-is-told-the-app-token-reach/spec.md) AC-1: agents/stages/design.md carries the same ownership-aware paragraph as the other five asking stages. **The five stages tell an own repository from an outside party's.**
+- AC-1. Amended by [502-token-reach-paragraph-cites-scope-asked-once](../502-token-reach-paragraph-cites-scope-asked-once/spec.md) AC-1: the sentence on checkInstallationScope says the maintainer is asked once about each distinct wider scope and the answer is recorded (ADR 0014, ADR 0030), in place of a report every day. Amended by [489-no-shell-stages-route-other-repository-reads](../489-no-shell-stages-route-other-repository-reads/spec.md) AC-1: agents/stages/plan.md and agents/stages/review.md carry the paragraphs given there instead of this one, which stays in the stages that have a shell. Amended by [329-design-stage-is-told-the-app-token-reach](../329-design-stage-is-told-the-app-token-reach/spec.md) AC-1: agents/stages/design.md carries the same ownership-aware paragraph as the other five asking stages. **The five stages tell an own repository from an outside party's.**
   Given `agents/stages/plan.md`, `implement.md`, `fix.md`, `review.md` and
   `spec.md`, when each is read after the change, then its paragraph opening
   `**Reach of the App's token.**` reads, apart from line breaks:
