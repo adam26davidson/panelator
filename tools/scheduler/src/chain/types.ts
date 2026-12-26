@@ -128,6 +128,8 @@ export interface ChainState {
   pr: { number: number; head_sha: string } | null;
   plan: NonWaitingPlanResult | null;
   pendingFixInput: string | null;
+  /** Spec 516: the pull request's head a check failure in `pendingFixInput` was read on; null or absent for any other input. */
+  pendingFixHead?: string | null;
   postponedUntil: string | null;
   resumeStage: AgentStageName | null;
   /**
