@@ -118,6 +118,14 @@ describe("driver: final review cycle 2", () => {
     expect(readdirSync(paths.escalations).some((f) => f.startsWith("7.abandoned-"))).toBe(true);
     expect(JSON.parse(readFileSync(ledgerFile(paths), "utf8"))).toMatchObject({ rescues: 0, replans: 0, history: [], pendingAnswer: pending });
   }, 60_000);
+  it("an abandonment carries prMerged into the fresh ledger with no answer to record (spec 493 AC-3)", async () => {
+    const { deps, claim, paths } = await setup(() => ({ fix: [] }));
+    const c = at(claim, { stage: "fix", track: "spec", pr: null, rescues: 1, replans: 1, specRevisions: 1, specRescues: 2, pendingFixInput: "x", pendingAnswer: null, prMerged: true });
+    await writeClaim(paths, c);
+    await step(deps, c);
+    expect(readdirSync(paths.escalations).some((f) => f.startsWith("7.abandoned-"))).toBe(true);
+    expect(JSON.parse(readFileSync(ledgerFile(paths), "utf8"))).toMatchObject({ rescues: 0, replans: 0, history: [], prMerged: true });
+  }, 60_000);
 });
 describe("driver: a branch left on origin by a failed attempt (final review T2)", () => {
   /** Pushes a commit to issue-7 on origin from a scratch clone, as an implement that failed after its push would. */

@@ -298,6 +298,24 @@ describe("the backend runner (AC-4)", () => {
     expect(f.signals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 
+  it("says that the host was slow when `docker run` was stopped at its limit (spec 494 AC-7)", async () => {
+    const f = fake();
+    const stopped = async (stdout: string, stderr: string): Promise<BackendError | Error> => {
+      const run: Run = async (cmd, args, options) => (args[0] === "run" ? { code: null, stdout, stderr, stopped: true } : f.run(cmd, args, options));
+      return (await startBackend(run, f.options, f.deps).catch((e: unknown) => e)) as Error;
+    };
+    const limit = Math.ceil(f.options.listenSeconds);
+    expect((await stopped("", "")).message).toBe(`docker could not start Postgres: host step slow: docker postgres did not finish within ${limit} s and was stopped; its container printed nothing`);
+    expect((await stopped("", "pulling")).message).toBe(`docker could not start Postgres: host step slow: docker postgres did not finish within ${limit} s and was stopped; its container had printed output`);
+  });
+
+  it("keeps main's message when `docker run` failed on its own (spec 494 AC-7)", async () => {
+    const f = fake();
+    const run: Run = async (cmd, args, options) => (args[0] === "run" ? { code: 125, stdout: "", stderr: "pull failed" } : f.run(cmd, args, options));
+    const error = (await startBackend(run, f.options, f.deps).catch((e: unknown) => e)) as Error;
+    expect(error.message).toBe("docker could not start Postgres (exit 125): pull failed");
+  });
+
   it("asks for the ID by the name when `docker run` was cut off", async () => {
     const f = fake({ rm: { code: 1, stderr: "device busy" } });
     const run: Run = async (cmd, args, options) => {

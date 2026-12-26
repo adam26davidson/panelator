@@ -1251,7 +1251,6 @@ async function fetchIssue(deps: DriverDeps, issue: number): Promise<{ title: str
   return { title: String(data.title ?? ""), body: String(data.body ?? "") };
 }
 
-/** Spec 065 AC-2: a handled result frees its ADR number, unless the branch holds an ADR of its own that a PR does not carry yet. */
 /** Spec 482 AC-6: a run of a stacked claim that the scheduler ended because its stack was found broken; the undo follows. */
 class StackBrokenInRun extends Error {
   reason: StackUndoReason;
@@ -1260,6 +1259,7 @@ class StackBrokenInRun extends Error {
 /** The step's result when a run in flight was ended and the stack undone: the claim has been replaced in place. */
 const STACK_UNDONE = Symbol("stack-undone");
 
+/** Spec 065 AC-2: a handled result frees its ADR number, unless the branch holds an ADR of its own that a PR does not carry yet. */
 async function runAgentStage(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null | typeof STACK_UNDONE> {
   let event: ChainEvent | null;
   try {
@@ -3479,8 +3479,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           await archiveLedger(deps.paths, claim.issue, deps.now());
           // Spec 113 AC-1: the closed PRs' pointers are carried too, so the retried chain starts from their work.
           // Spec 284 AC-2: so is the work the stale-branch cleanup dropped.
-          if (claim.state.pendingAnswer || claim.state.closedWork.length || claim.state.droppedWork.length) {
-            await writeLedger(deps.paths, claim.issue, ledgerOf({ ...initialChainState(claim.issue), pendingAnswer: claim.state.pendingAnswer, closedWork: claim.state.closedWork, droppedWork: claim.state.droppedWork }));
+          // Spec 493 AC-3: so is prMerged, as the merged spec is still on main and still unbuilt when the issue is retried.
+          if (claim.state.pendingAnswer || claim.state.closedWork.length || claim.state.droppedWork.length || claim.state.prMerged) {
+            await writeLedger(deps.paths, claim.issue, ledgerOf({ ...initialChainState(claim.issue), pendingAnswer: claim.state.pendingAnswer, prMerged: claim.state.prMerged, closedWork: claim.state.closedWork, droppedWork: claim.state.droppedWork }));
           }
         }
         await removeWorktree(deps.repoDir, claim.worktree).catch((e) => deps.log({ kind: "error", issue: claim.issue, error: `worktree remove: ${(e as Error).message}` }));

@@ -3,6 +3,8 @@
 export interface ToolResult {
   ok: boolean;
   output: string;
+  /** The host note (spec 494) when the harness stopped the docker command at its limit; absent otherwise. */
+  note?: string;
 }
 
 /** An image written beside the build's, at an offset of flash. */
