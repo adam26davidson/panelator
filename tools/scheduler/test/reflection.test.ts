@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -1328,10 +1328,43 @@ describe("the charter input's weekly contacts (spec 372 AC-3, AC-4, AC-6)", () =
     const w = weeks.find((x) => x.bucket === "2026-11-02")!;
     expect(w).toEqual({ bucket: "2026-11-02", count: 4, by_label: [{ label: "Zed", count: 1 }, { label: "alpha", count: 1 }, { label: "spec", count: 2 }] });
     expect(weeks.find((x) => x.bucket === "2026-10-26")).toEqual({ bucket: "2026-10-26", count: 0, by_label: [] });
-    // The raw views still count the log record.
-    expect((input.maintainer_contacts as { label: string; count: number }[]).find((g) => g.label === "ci")!.count).toBe(1);
+    // Spec 475 AC-4: the groups leave the log record out; events_summary still counts it.
+    expect((input.maintainer_contacts as { label: string }[]).some((g) => g.label === "ci")).toBe(false);
     expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["maintainer.contact"]).toBe(5);
     expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
+  it("the groups leave out log records already stored (spec 475 AC-4)", async () => {
+    const paths = await world();
+    await contact(paths, "2026-11-04T00:00:00.000Z", { channel: "log", kind: "notification", label: "needs-decision", text: "a" });
+    await contact(paths, "2026-11-04T01:00:00.000Z", { channel: "log", kind: "notification", label: "needs-decision", text: "b" });
+    await contact(paths, "2026-11-04T02:00:00.000Z", { channel: "issue", kind: "question", label: "spec", text: "q" });
+    await contact(paths, "2026-11-04T03:00:00.000Z", { channel: "telegram", kind: "reminder", label: "spec", text: "r" });
+    const input = await charter(paths);
+    expect(input.maintainer_contacts).toEqual([
+      { kind: "question", label: "spec", count: 1, first: "2026-11-04T02:00:00.000Z", last: "2026-11-04T02:00:00.000Z", examples: ["q"], recurring: false },
+      { kind: "reminder", label: "spec", count: 1, first: "2026-11-04T03:00:00.000Z", last: "2026-11-04T03:00:00.000Z", examples: ["r"], recurring: false },
+    ]);
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["maintainer.contact"]).toBe(4);
+    expect((input.maintainer_contacts_by_week as Week[]).find((w) => w.bucket === "2026-11-02")).toEqual({ bucket: "2026-11-02", count: 2, by_label: [{ label: "spec", count: 2 }] });
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+    // The store is untouched and a rebuilt index gives the same groups.
+    const snap = () => readdirSync(paths.events).sort().map((f) => readFileSync(join(paths.events, f), "utf8"));
+    const before = snap();
+    for (const f of readdirSync(paths.root)) if (f.includes("index")) rmSync(join(paths.root, f), { recursive: true, force: true });
+    expect((await charter(paths)).maintainer_contacts).toEqual(input.maintainer_contacts);
+    expect(snap()).toEqual(before);
+  });
+
+  it("two log records and one delivered record of one kind and label are one non-recurring contact; no channel counts (spec 475 AC-4)", async () => {
+    const paths = await world();
+    await contact(paths, "2026-11-04T00:00:00.000Z", { channel: "log", text: "a" });
+    await contact(paths, "2026-11-04T01:00:00.000Z", { channel: "log", text: "b" });
+    await contact(paths, "2026-11-04T02:00:00.000Z", { channel: "telegram", text: "c" });
+    await record(paths, "maintainer.contact", "2026-11-04T03:00:00.000Z", { kind: "funds", label: "f", text: "nochan" });
+    const g = (await charter(paths)).maintainer_contacts as { kind: string; label: string; count: number; first: string; examples: string[]; recurring: boolean }[];
+    expect(g.find((x) => x.label === "ci")).toMatchObject({ count: 1, first: "2026-11-04T02:00:00.000Z", examples: ["c"], recurring: false });
+    expect(g.find((x) => x.label === "f")).toMatchObject({ count: 1, examples: ["nochan"] });
   });
 
   it("includes contacts of the 2026-10-26 week for a reflection at 2026-12-22", async () => {
