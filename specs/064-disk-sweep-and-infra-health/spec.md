@@ -166,7 +166,7 @@ only, as in spec 059. The *stale leftovers* of a volume at an age are:
   worktree list --porcelain` names under `paths.worktrees` that no longer
   exists on disk (pruned with `git worktree prune`, no action needed).
 
-- AC-1. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-4 and AC-5: the report of each volume also holds `largest`, `files`, `usage` and `low_since`. **The routine sweep.** Given a tick at least `SWEEP_INTERVAL_MS` after
+- AC-1. Amended by [498-disk-measurement-after-hourly-sweep-and-linked-root](../498-disk-measurement-after-hourly-sweep-and-linked-root/spec.md) AC-1: after a routine sweep that requested the action, the free space is read again, and the report's `free_bytes` and `free_inodes` are that reading. Amended by [323-disk-sweep-names-what-holds-the-bytes](../323-disk-sweep-names-what-holds-the-bytes/spec.md) AC-4 and AC-5: the report of each volume also holds `largest`, `files`, `usage` and `low_since`. **The routine sweep.** Given a tick at least `SWEEP_INTERVAL_MS` after
   the last sweep recorded in `disk-sweep.json` (or the first tick after
   start), when the loop reaches the step after `pruneUsage`, then for each
   checked volume it lists the stale leftovers at the stale age and, given at
