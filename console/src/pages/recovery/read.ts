@@ -2,7 +2,7 @@
 // never trusted: a value of the wrong kind reads as `undefined` ("not recognised"), a null as `null`, and no text of
 // the document reaches the page unless a table of words.ts holds it or it passes the instant and day forms.
 import { isDay, isInstant } from "../../shared/lib/format.ts";
-import { CODES } from "./words.ts";
+import { HEALTH_CODES } from "./words.ts";
 
 export type Rec = Record<string, unknown>;
 export const rec = (v: unknown): Rec => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Rec) : {});
@@ -24,12 +24,12 @@ export interface Counted {
   count: number;
 }
 /** The entries of a counted list whose code is a member of the closed lists and whose count is a number. */
-export function counted(v: unknown): Counted[] {
+export function counted(v: unknown, vocab: ReadonlySet<string> = HEALTH_CODES): Counted[] {
   const out: Counted[] = [];
   for (const x of list(v, 8)) {
     const r = rec(x);
     const n = num(r.count);
-    if (typeof r.code === "string" && CODES.has(r.code) && typeof n === "number") out.push({ code: r.code, count: n });
+    if (typeof r.code === "string" && vocab.has(r.code) && typeof n === "number") out.push({ code: r.code, count: n });
   }
   return out;
 }

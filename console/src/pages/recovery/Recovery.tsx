@@ -32,8 +32,10 @@ import {
   DECISION,
   DUE,
   type Entry,
+  GAP_CODES,
   GAP_STATES,
   NOT_RECOGNISED,
+  POLICY_CODES,
   POLICY_EVIDENCE,
   PRIORITY,
   PROTECTION,
@@ -588,7 +590,7 @@ function Coverage({ ctx }: { ctx: Ctx }) {
         })}
       </ul>
       <h3>Inventory gaps</h3>
-      <Codes title="Inventory gaps" items={counted(d.gaps)} />
+      <Codes title="Inventory gaps" items={counted(d.gaps, GAP_CODES)} />
       {evKey === undefined && d.evidence === null ? (
         <p className="rc-top c-muted">No policy summary</p>
       ) : (
@@ -620,7 +622,7 @@ function Coverage({ ctx }: { ctx: Ctx }) {
             })}
           />
           <h3>Policy reasons</h3>
-          <Codes title="Policy reasons" items={counted(d.reasons)} />
+          <Codes title="Policy reasons" items={counted(d.reasons, POLICY_CODES)} />
           <div className="hw-group-head rc-top">
             <h3>Recovery targets</h3>
             <p className="hw-lede">A target is not a guarantee.</p>

@@ -1165,11 +1165,24 @@ describe("Recovery: what has to be done (AC-12)", () => {
     expect(text()).toMatch(/Capture deferred\. Check again at 26 Dec \d\d:\d\d UTC\./);
     expect(text()).toContain("The estimate does not fit the budget assumptions.");
   });
-  it("nothing to list says so without a mark; no sentence asks for a key, a payment or a restore", async () => {
+  it("nothing to list says so, without an action or a mark", async () => {
+    const doc = structuredClone(RECOVERY_DOCS.verified) as RecoveryDoc & {
+      coverage: { states: Record<string, number>; ready: boolean };
+    };
+    doc.coverage.ready = true;
+    doc.coverage.states["local-copy-only"] = 0;
+    await openRc(withRecovery(doc));
+    const section = screen.getByRole("region", { name: "Required actions" });
+    expect(section.textContent).toContain("Nothing is asked for now.");
+    expect(section.querySelector(".rc-action")).toBeNull();
+    expect(section.querySelector(".ok, .rc-ok, [data-mark='success']")).toBeNull();
+    expect(section.querySelector("svg")).toBeNull();
+  });
+  it("no sentence asks for a key, a payment or a restore", async () => {
     await openRc(rcVerified);
-    expect(text()).toMatch(/Nothing is asked for now\.|Required actions/);
     expect(text()).not.toMatch(/\b(key|payment|pay)\b/i);
   });
+
 });
 
 describe("Recovery: backups beside restores, coverage, capacity and cost (AC-13 to AC-15)", () => {
@@ -1268,6 +1281,17 @@ describe("Recovery: limits, no control, fixed words only (AC-9, AC-16, AC-18)", 
     const doc = walk(RECOVERY_DOCS.largest) as RecoveryDoc;
     await openRc({ ...rcLargest, recovery: { read: "ok", document: doc } } as ConsoleState);
     expect(document.body.innerHTML).not.toContain(C);
+  });
+  it("a code from another list's vocabulary reads as not recognised (AC-9)", async () => {
+    const doc = structuredClone(RECOVERY_DOCS.mixedCoverage) as RecoveryDoc & {
+      coverage: { gaps: unknown[] };
+      capacity: { reasons: unknown[] };
+    };
+    doc.coverage.gaps = [{ code: "over-cap", count: 7 }];
+    doc.capacity.reasons = [{ code: "root-missing", count: 7 }];
+    await openRc(withRecovery(doc));
+    expect(text()).not.toContain("over-cap");
+    expect(text()).not.toContain("root-missing");
   });
   it("a value no table holds is shown as not recognised", async () => {
     const doc = structuredClone(RECOVERY_DOCS.mixedCoverage) as RecoveryDoc & { health: { backup: { state: string } } };
