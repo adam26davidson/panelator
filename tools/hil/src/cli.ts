@@ -7,6 +7,7 @@ import { CheckError, completeCheck, createCheck, type CheckApi } from "./check.t
 import { Log } from "./board.ts";
 import { hostKind, realHostProbe, ssProbe, type HostKind, type LinkProbe } from "./link.ts";
 import { forRun, loadConfig, type BoardConfig } from "./config.ts";
+import { clearEvidence, publish } from "./evidence.ts";
 import { dockerHardware } from "./docker.ts";
 import { realEndToEnd, type Artifacts, type EndToEnd } from "./e2e.ts";
 import { cacheDir, readLastGood } from "./last-good.ts";
@@ -53,6 +54,7 @@ const OPTIONS = {
   "build-dir": { type: "string" },
   "build-failed": { type: "boolean", default: false },
   result: { type: "string", default: "hil-result.json" },
+  "console-log": { type: "string", default: "hil-console.log" },
   state: { type: "string", default: "check-run.json" },
   "relay-stub": { type: "string" },
   backend: { type: "string" },
@@ -174,6 +176,8 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
   // pnpm passes the `--` of `run net-config -- --url ...` on.
   const { values } = parseArgs({ args: rest[0] === "--" ? rest.slice(1) : rest, options: OPTIONS, allowPositionals: false });
   const env = deps.env;
+  // A file of an earlier invocation is never what this run publishes (spec 478 AC-5): cleared before anything can fail.
+  if (command === "run") clearEvidence(values["console-log"]);
   const mode = values.mode;
   if (mode !== "interp" && mode !== "aot") {
     deps.out(`--mode must be interp or aot, got ${mode}`);
@@ -240,6 +244,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
           ...(deps.commands ? { commands: deps.commands } : {}),
           ...(artifacts ? { e2e: deps.endToEnd ? deps.endToEnd(artifacts) : realEndToEnd(artifacts, { env, cache: cacheDir(env) }) } : {}),
           ...(deps.nvs ? { network: { env, relay: relayRig(deps, values["relay-stub"]), nvs: deps.nvs, probe: deps.linkProbe ?? ssProbe(), hostKind: deps.hostKind ?? ((h: string) => hostKind(h, realHostProbe)) } } : {}),
+          writeEvidence: (text) => publish(values["console-log"], text),
           writeResult: (r) => {
             const errors = schemaErrors(r);
             if (errors) throw new Error(`the result does not validate against hil-result.json: ${errors}`);
@@ -355,7 +360,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     }
   }
 
-  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--backend B --test-host B --modules D] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N]");
+  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--backend B --test-host B --modules D] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N] [--console-log F]");
   return 2;
 }
 
