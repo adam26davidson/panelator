@@ -154,7 +154,7 @@ At most one claim holds at a time, by (d).
   AC-3, and an update that ends in a conflict, take no hold. Everything else
   in spec 403 AC-2 is as it was.
 
-- **AC-2. While a chain holds, every other merge step waits and starts
+- **AC-2. Amended by [486-waiting-chain-stacks-on-holder](../486-waiting-chain-stacks-on-holder/spec.md) AC-1: a chain that waits behind a hold is stacked on the last head of the train when that criterion's conditions hold, and for that it fetches, merges and pushes. While a chain holds, every other merge step waits and starts
   nothing.** Given a chain X in the merge stage whose pull request is open,
   not a draft, with GitHub's head equal to H and `mergeable` not `false`,
   when X's merge step runs and another claim holds the next merge, then the
@@ -172,7 +172,7 @@ At most one claim holds at a time, by (d).
   pull request GitHub reports merged is recorded as merged, and a moved head,
   a draft and `mergeable: false` are handled as today, hold or no hold.
 
-- **AC-3. With no hold, a merge that needs no update goes at once, and the
+- **AC-3. Amended by [486-waiting-chain-stacks-on-holder](../486-waiting-chain-stacks-on-holder/spec.md) AC-6: a stacked claim that holds the next merge makes the tree test in place of the fetch and comparison, and takes no update. With no hold, a merge that needs no update goes at once, and the
   chain approved first updates next.** The chain state carries `mergeQueued`,
   `{ pr, at }`: the time of the chain's first merge step for P. It is set
   when any merge step for P runs, one that waits under AC-2 as much as any
@@ -221,7 +221,7 @@ At most one claim holds at a time, by (d).
   ended and which reaches `merge` again is ordered by its `mergeQueued` like
   any other.
 
-- **AC-6. The holder's ready launch is tried first among the claims on
+- **AC-6. Amended by [486-waiting-chain-stacks-on-holder](../486-waiting-chain-stacks-on-holder/spec.md) AC-10: the ready launches of the stacked claims of the train are tried next after the holder's, in train order. The holder's ready launch is tried first among the claims on
   disk.** Given a free running slot that the tick is about to grant to a
   chain, and the claim that holds the next merge is among those that may
   start (its review, its security pass, or its postponed review whose reset
@@ -254,7 +254,7 @@ At most one claim holds at a time, by (d).
   `merge.hold` with `ended_by: "merged"`, and is counted by the existing
   check that every kind is produced.
 
-- **AC-9. Nothing is weakened.** Given any merge request the scheduler
+- **AC-9. Amended by [486-waiting-chain-stacks-on-holder](../486-waiting-chain-stacks-on-holder/spec.md) AC-9: a stacked head is merged when the tree test holds in place of containing `main`'s head, and a stacking sends a push that spec 403 would not. Nothing is weakened.** Given any merge request the scheduler
   sends, then spec 403 AC-11's conditions hold as before: GitHub's head
   equals H, H is the sha passed, H has passed verify's gates and holds the
   approvals its diff requires, and H contains `main`'s head or spec 403 AC-3
