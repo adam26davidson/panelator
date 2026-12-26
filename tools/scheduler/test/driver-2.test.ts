@@ -643,7 +643,7 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
       deps.log = (r) => { logs.push(r); };
       return (kind: string) => logs.filter((r) => r.kind === kind);
     };
-    const archived = (paths: ReturnType<typeof statePaths>) => readdirSync(paths.escalations).filter((f) => f.startsWith("7.abandoned-")).map((f) => JSON.parse(readFileSync(join(paths.escalations, f), "utf8")));
+    const archived = (paths: { escalations: string }) => readdirSync(paths.escalations).filter((f) => f.startsWith("7.abandoned-")).map((f) => JSON.parse(readFileSync(join(paths.escalations, f), "utf8")));
     const pushIssueBranch = (run: StageRun) => {
       commitIn(run.worktree, { "work.txt": "w\n" });
       git(run.worktree, "push", "-q", "origin", "HEAD:refs/heads/issue-7");
