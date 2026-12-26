@@ -146,8 +146,12 @@ head; the prerequisites; the checklist of spec 447 (`renderChecklist`,
 verbatim); the stages in order, each with its steps, its gate and its
 rollback, the stage `reissue-secrets` also listing the `reissue` classes in
 the order of `checklistOrder`; the table of AC-6 for no recovery point; the
-limits. It reads no file, clock or environment. Every line is at most 100
-characters, the text is ASCII and it holds no URL.
+limits. It reads no file, clock or environment. Every line outside the
+checklist block is at most 100 characters; the checklist block (the lines
+`renderChecklist` returns, kept as it returns them and not wrapped, because
+spec 447's text and `tools/recovery/custody.yaml` are not changed here) is
+exempt from that limit and from nothing else. The text is ASCII and it
+holds no URL.
 
 AC-5. Given the rendered runbook, when its head and limits are read, then
 they state, each as a fixed sentence the test names:
