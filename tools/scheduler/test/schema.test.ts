@@ -940,3 +940,16 @@ describe("recovery console schemas (spec 476 AC-4, AC-6)", () => {
     expect(v({ read: "ok", document: base(), extra: 1 })).toBe(false);
   });
 });
+
+describe("spec 516 AC-5: claim state pendingFixHead", () => {
+  it("admits a 40-character sha, null or nothing, and not a number", () => {
+    const claim = (state: object) => ({ issue: 7, state, worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null });
+    const state = initialChainState(7);
+    expect(validate("claim", claim({ ...state, pendingFixHead: "a".repeat(40) })).ok).toBe(true);
+    expect(validate("claim", claim({ ...state, pendingFixHead: null })).ok).toBe(true);
+    const { pendingFixHead: _omitted, ...legacy } = state;
+    expect("pendingFixHead" in legacy).toBe(false);
+    expect(validate("claim", claim(legacy)).ok).toBe(true);
+    expect(validate("claim", claim({ ...state, pendingFixHead: 5 })).ok).toBe(false);
+  });
+});

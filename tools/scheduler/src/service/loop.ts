@@ -57,6 +57,7 @@ import { expiryEvents } from "../credentials/check.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
 import type { CredentialStore } from "../credentials/store.ts";
 import { statfsFreeSpace, STATE_WRITE_FLOOR_BYTES, STATE_WRITE_FLOOR_INODES, underWriteFloor, type FreeSpace } from "../runner/host-space.ts";
+import type { OutsideReader } from "./outside.ts";
 import { checkedVolumes, newSweepMemory, SPACE_WATCH_MS, sweepVolumes, underSweepFloor } from "./sweep.ts";
 import { HostMonitor } from "./host.ts";
 import { TickSteps, type StepTime } from "./tick-steps.ts";
@@ -87,6 +88,8 @@ export interface SchedulerDeps extends DriverDeps {
   /** Spec 281: startTelegram found credentials; distinct from the channel being attached. */
   scopeTelegramConfigured?:boolean;
   botLogin: string;
+  /** Spec 519 AC-7: reads the consumers outside the state directory, for the state volume's measurement. */
+  outside?: OutsideReader;
   serviceLog: ServiceLog;
   /** Spec 072: the store, the two configured plain-file paths and the credentials this process read from the store. */
   plainFiles?: { store: CredentialStore; paths: Partial<Record<"github-app-key" | "telegram-bot", string>>; fromStore: ReadonlySet<string> };
@@ -1118,7 +1121,7 @@ export class Scheduler {
     const seq = ++this.#sweepSeq;
     this.#sweepStartedAt = d.now().getTime();
     const run = Promise.resolve()
-      .then(() => sweepVolumes({ paths: d.paths, repoDir: d.repoDir, agentsDir: d.agentsDir, now: d.now, gh: d.gh, parameters: d.parameters, freeSpace: d.freeSpace, log: (rec) => d.serviceLog.write(rec), notifier: d.notifier, emitEvent: d.emitEvent, memory: this.#sweepMemory, buildSpace: d.buildSpace, activeIssues: () => [...this.#active.keys()] }))
+      .then(() => sweepVolumes({ paths: d.paths, repoDir: d.repoDir, agentsDir: d.agentsDir, now: d.now, gh: d.gh, parameters: d.parameters, freeSpace: d.freeSpace, log: (rec) => d.serviceLog.write(rec), notifier: d.notifier, emitEvent: d.emitEvent, memory: this.#sweepMemory, buildSpace: d.buildSpace, outside: d.outside, activeIssues: () => [...this.#active.keys()] }))
       .catch((e) => {
         const message = (e as Error).message;
         this.#sweepFailures.push({ seq, message });

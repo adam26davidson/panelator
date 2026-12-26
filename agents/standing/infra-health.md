@@ -88,7 +88,11 @@ Limits. Every action needs a `why` of at least 20 characters naming the evidence
   alarmed. Judge the volume in `disk_sweep` by what is short: bytes when `free_bytes` is, inodes when
   `free_inodes` is. Read `usage.change` first: growth elsewhere on the volume points outside the state
   directory (Docker's images and layers, another program, a deleted file still held open), and growth in
-  the state directory points at `largest` and `files`. Then judge the holders: a `panelator-test-*` root is
+  the state directory points at `largest` and `files`. Then read `usage.outside` and
+  `usage.change.outside`: a consumer that grew names the source outside the state directory (for
+  `deleted-open`, its `processes` name the programs that hold the files), and growth in
+  `usage.change.unattributed_bytes` lies outside that list; report such growth as not attributed rather
+  than guess its source. Then judge the holders: a `panelator-test-*` root is
   a killed test run; an entry the sweep may not touch (`claude-<uid>`, caches, run or usage records,
   anything else) is the maintainer's. Only a worktree whose `held` is `none` is a chain that did not clean
   up. One that is `claim`, `paused` or `blocked` is kept on purpose and one that is `running` is in use:
