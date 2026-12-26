@@ -5,6 +5,9 @@ import { emptyTelegram } from '../src/state/paused.ts';
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { readdirSync as readdirSync475 } from "node:fs";
+import { notifierChain as notifierChain475 } from "../src/notify/chain.ts";
+import { fakeChannel as fakeChannel475 } from "./helpers/fake-channel.ts";
 import { MAX_CHAIN_FAILURES } from "../src/service/loop.ts";
 import { listClaims, writeClaim } from "../src/state/claims.ts";
 import { initialChainState } from "../src/chain/machine.ts";
@@ -468,6 +471,25 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     await s.tick();
     expect(gh.calls.filter((c) => c.method === "POST" && c.url === "/repos/o/r/issues/7/comments")).toHaveLength(1);
     expect(notifications).toHaveLength(1);
+  }, 30_000);
+
+  it("one question is one contact and one reminder is one contact (spec 475 AC-3)", async () => {
+    const { s, deps, paths, setNow } = await setup(routes([waiting(["validated", "class:product", "in-progress"])]));
+    const ch = fakeChannel475();
+    deps.notifier = notifierChain475({ paths, telegram: () => ch, now: () => deps.now(), log: () => {}, hours: 4, repeatHours: 24 });
+    await writePaused(paths, record({ phase: "pausing", question_comment_id: null, asked_at: null }));
+    await s.tick();
+    setNow(new Date(deps.now().getTime() + 25 * 3600_000));
+    await s.tick();
+    await deps.notifier.notify({ issue: 7, gate: "abandoned", label: "x", text: "t" });
+    const events = readdirSync475(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(paths.events, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))).filter((e) => e.kind === "maintainer.contact");
+    expect(events.filter((e) => e.payload.kind === "question").map((e) => e.payload.channel)).toEqual(["issue"]);
+    expect(events.filter((e) => e.payload.kind === "reminder").map((e) => e.payload.channel)).toEqual(["issue"]);
+    expect(events.filter((e) => e.payload.label === "needs-decision")).toEqual([]);
+    expect(events.filter((e) => e.payload.channel === "telegram" && e.payload.label === "x")).toHaveLength(1);
+    const notifies = readFileSync(paths.serviceLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.kind === "notify");
+    expect(notifies.filter((l) => l.gate === "question").map((l) => l.channel)).toEqual(["log"]);
+    expect(notifies.filter((l) => l.gate === "question-reminder").map((l) => l.channel)).toEqual(["log"]);
   }, 30_000);
 
   it("drops the record of a paused issue that is no longer open, claiming nothing (AC-15, review focus 5)", async () => {

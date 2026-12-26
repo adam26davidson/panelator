@@ -50,10 +50,11 @@ not. A one-off contact needs no item.
 Judge the autonomy goal from data, not from hand counts. In `metrics_note` cite
 `maintainer_contacts_per_week`, the weekly count of recorded maintainer contacts, and read weekly
 contact totals and label trends from `maintainer_contacts_by_week` (per bucket, `count` and
-`by_label`) rather than counting `events_summary` or the raw groups yourself. Both leave out every
-contact whose channel is `log`, because those did not reach the maintainer, so their totals can be
-lower than the period-wide `maintainer_contacts` groups and `events_summary`, which count every
-record. `questions_per_week` keeps its own meaning: the questions that pause an issue, a part of
+`by_label`) rather than counting `events_summary` or the `maintainer_contacts` groups yourself.
+`maintainer_contacts`, `maintainer_contacts_per_week` and `maintainer_contacts_by_week` all leave
+out every contact whose channel is `log`, because those did not reach the maintainer; only
+`events_summary` counts every record, so the contact totals can be lower than `events_summary`.
+`questions_per_week` keeps its own meaning: the questions that pause an issue, a part of
 the contacts, not a replacement for them. For an earlier `automate_contact` item that has merged
 (find it through `previous_plans`, the filed and pointed-at issues, or the repository), give in the
 plan the `by_label` counts of the relevant label in the buckets before and after the merge, or the

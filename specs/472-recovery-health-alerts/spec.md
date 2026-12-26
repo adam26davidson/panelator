@@ -345,7 +345,7 @@ the chain not at all: the directory is as it was.
 
 ### Inactive
 
-AC-16. **No real message, no store, no caller.** Given the repository after
+AC-16. Amended by [476-recovery-console](../476-recovery-console/spec.md) AC-21: `console-summary.ts` may import `health.ts` only, with every other import restriction unchanged. **No real message, no store, no caller.** Given the repository after
 the implementation, then: no test file of this spec (the files named
 `health-*.test.ts` and `health-*.ts` under `tools/recovery/test/`) imports a
 network module or calls `fetch(`; no file under `tools/recovery/src/` other than
@@ -358,7 +358,7 @@ spec 449 AC-20, both unchanged, still pass; and the implementation adds no
 state path, no catalog entry and no line of the store register. A test in
 `test/absence.test.ts` holds the first two.
 
-AC-17. **Amendment of spec 465 AC-21.** Spec 465 AC-21 let no file under
+AC-17. Amended by [476-recovery-console](../476-recovery-console/spec.md) AC-21: `console-summary.ts` may also import `drill-record.ts` only, with every other import restriction unchanged. **Amendment of spec 465 AC-21.** Spec 465 AC-21 let no file under
 `tools/recovery/src/` but the four drill files import one of them. Once this
 spec is built, `src/health.ts` may import `drill-record.ts` and
 `drill-readiness.ts`, for the record's type, `GAP_VOCABULARY` and

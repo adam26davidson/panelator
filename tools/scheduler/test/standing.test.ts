@@ -251,9 +251,11 @@ describe('the reflection agents (spec 028 AC-1 to AC-3)', () => {
     expect(body).not.toContain('does not exist');
     for (const w of ['console_available', '`console`', '`url`', 'deployed_commit', 'main_commit', 'behind_main', 'last_check_at', 'last_check_ok', 'tests included', 'no client id', 'failed check', 'existing_issue', '`parameters`']) expect(body).toContain(w);
   });
-  it('the charter prompt cites the contacts metric and the weekly label view (spec 372 AC-5)', () => {
+  it('the charter prompt cites the contacts metric and the weekly label view (spec 372 AC-5, spec 475 AC-5)', () => {
     const body = r['charter-reflection']!.prompt.replace(/\s+/g, ' ');
-    for (const w of ['maintainer_contacts_per_week', 'maintainer_contacts_by_week', 'by_label', 'automate_contact', 'before and after', 'partial week', 'limitation', 'channel is `log`', 'lower than the period-wide', 'questions_per_week', 'recurring: true', 'deferred', 'causal']) expect(body).toContain(w);
+    expect(body).not.toContain('raw groups');
+    expect(body).not.toContain('lower than the period-wide');
+    for (const w of ['maintainer_contacts_per_week', 'maintainer_contacts_by_week', 'by_label', 'automate_contact', 'before and after', 'partial week', 'limitation', 'channel is `log`', 'lower than `events_summary`', 'questions_per_week', 'recurring: true', 'deferred', 'causal']) expect(body).toContain(w);
   });
   it('every prompt renders and forbids posting to GitHub', () => {
     for (const n of ['delivery-reflection', 'charter-reflection', 'meta-reflection']) {

@@ -813,8 +813,11 @@ function botIdentity(deps: DriverDeps): { name: string; email: string } {
  * Spec 268: with `held` (the kept head of a hold the preparation keeps on this branch) a branch on origin at `held` or at
  * an ancestor of it is left alone, because the stage's push fast-forwards it; any other head is dropped as above, with
  * its own comment and a `held` field on the record. The hold, worktree and local branch are not touched.
+ *
+ * Spec 474: an abandonment's `done` also calls it, for each of the issue's branches, with `abandoned` (and no hold): the
+ * comment says the issue was abandoned and the log record carries `abandoned: true`.
  */
-async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: string, held?: string): Promise<void> {
+async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: string, held?: string, opts: { abandoned?: boolean } = {}): Promise<void> {
   const ref = `refs/heads/${branch}`;
   const listed = (await gitOut(claim.worktree, "ls-remote", "--heads", "origin", ref)).trim();
   if (!listed) return;
@@ -839,14 +842,16 @@ async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: str
     await writeLedger(deps.paths, claim.issue, ledgerOf(claim.state));
   }
   for (const pr of prs) {
-    await deps.gh.comment(pr, held === undefined
+    await deps.gh.comment(pr, opts.abandoned
+      ? `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, and the issue was abandoned after its escalation path. Its commits are saved as a patch, and a retried chain is pointed to it.`
+      : held === undefined
       ? `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, which starts again from origin/main. Its commits are saved as a patch.`
       : `Closed by the scheduler: this PR is from a failed attempt at issue #${claim.issue}, which continues from its held work at ${held}, not from this branch. Its commits are saved as a patch.`);
     await deps.gh.closePullRequest(pr);
   }
   await deps.gh.deleteBranch(branch);
   await gitOut(claim.worktree, "update-ref", "-d", tracking).catch(() => "");
-  deps.log({ kind: "stale-branch-dropped", issue: claim.issue, branch, prs, patch: saved, ...(held === undefined ? {} : { held }) });
+  deps.log({ kind: "stale-branch-dropped", issue: claim.issue, branch, prs, patch: saved, ...(held === undefined ? {} : { held }), ...(opts.abandoned ? { abandoned: true } : {}) });
 }
 
 /** Spec 171: the branches and PR numbers a chain with work to come back to names. */
@@ -3275,6 +3280,16 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         if (claim.state.stage === "abandoned") {
           // Spec 005: nothing the worktree removal discards goes unsaved (the last run's leftovers, commits never in a PR).
           await saveWorktreeWork(deps, claim, "abandoned");
+          // Spec 474: nothing of the chain stays open on GitHub. The cleanup of a preparation runs for each of the issue's
+          // branches; a failure is logged and does not hold up the abandonment.
+          const own = branchOf(claim.state);
+          for (const branch of [own, ...[`spec-${claim.issue}`, `design-${claim.issue}`, `issue-${claim.issue}`].filter((b) => b !== own)]) {
+            try {
+              await dropStaleRemoteBranch(deps, claim, branch, undefined, { abandoned: true });
+            } catch (e) {
+              deps.log({ kind: "abandon-cleanup-failed", issue: claim.issue, branch, msg: (e as Error).message });
+            }
+          }
           // AC-7: an abandoned issue's ledger is archived, after its finding; a later claim starts with fresh counts,
           // but an answer not yet recorded on main is carried into the fresh ledger (Tm4).
           await archiveLedger(deps.paths, claim.issue, deps.now());

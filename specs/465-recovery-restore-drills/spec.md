@@ -373,7 +373,7 @@ the laid-out target was held at every point at which it existed, and a
 of them (spec 457 AC-9). The drill has no parameter that names a URL, a
 service, a unit or a device.
 
-AC-21. Amended by [472-recovery-health-alerts](../472-recovery-health-alerts/spec.md) AC-17: the health model's `src/health.ts` may import `drill-record.ts` and `drill-readiness.ts`, and no other file may. **Nothing calls it, schedules stay disabled, and the entry says what
+AC-21. Amended by [476-recovery-console](../476-recovery-console/spec.md) AC-21: `console-summary.ts` may also import `drill-record.ts` only, with every other import restriction unchanged. Amended by [472-recovery-health-alerts](../472-recovery-health-alerts/spec.md) AC-17: the health model's `src/health.ts` may import `drill-record.ts` and `drill-readiness.ts`, and no other file may. **Nothing calls it, schedules stay disabled, and the entry says what
 it is.** Given the repository after the implementation, then: no file under
 `tools/recovery/src/` other than `drill.ts`, `drill-checks.ts`,
 `drill-record.ts` and `drill-readiness.ts` imports one of those four; the
