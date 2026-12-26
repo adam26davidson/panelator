@@ -357,7 +357,7 @@ tests and for the device, calling no ESP-IDF function.
   option, and no `time` without the option. The stub stays test equipment;
   it stores nothing.
 
-- AC-12. **Three HIL tests,** after `reset-button`, in this order, each
+- AC-12. Amended by [500-hil-time-set-reads-boot-before-stub](../500-hil-time-set-reads-boot-before-stub/spec.md) AC-1: `time-set` reads the boot after its write, whose `tz source=boot` and `screen source=boot` lines say `state=none`, before it starts its stub. **Three HIL tests,** after `reset-button`, in this order, each
   skipped with a message when the one it starts from did not succeed, and
   failing with the lines seen and the stub's events otherwise. Their stubs
   run with `--down-rate 0`. `tools/hil/src/relay-stub.ts` gains the options
