@@ -149,3 +149,114 @@ export function stackCheckLocal(
   else if (!ownHoldInForce(c, now, downtime)) own = "bound";
   return { aheadSettled, own };
 }
+
+/** Spec 486 AC-1: the most claims of one train that are stacked. A named constant: no setting changes it. */
+export const STACK_MAX = 3;
+
+/** The parts of a claim the train reads. */
+export interface TrainClaim extends OrderClaim {
+  state: OrderClaim["state"] & {
+    stack?: { pr: number; head: string; base: string; base_pr: number; base_issue: number } | null;
+  };
+}
+const stackedOf = (c: TrainClaim): NonNullable<TrainClaim["state"]["stack"]> | null => {
+  const s = c.state.stack, pr = c.state.pr;
+  return s && pr && s.pr === pr.number && s.head === pr.head_sha ? s : null;
+};
+
+/**
+ * Spec 486 section 3: the train is the holder and then, repeatedly, the claim on disk that is stacked on the member before it
+ * (`stack.base_issue`, `stack.base_pr` and `stack.base` name that member's issue, pull request and bound head) and whose own
+ * hold is in force. Empty when no claim holds.
+ */
+export function mergeTrain<C extends TrainClaim>(claims: C[], now: Date, downtime: DowntimeMs = () => 0): C[] {
+  const holder = mergeHolder(claims, now, downtime);
+  if (!holder) return [];
+  const train: C[] = [holder];
+  for (;;) {
+    const last = train[train.length - 1];
+    const next = claims.find((c) => {
+      const s = stackedOf(c);
+      return !!s && !train.includes(c) && s.base_issue === last.issue && s.base_pr === last.state.pr?.number && s.base === last.state.pr?.head_sha && ownHoldInForce(c, now, downtime);
+    });
+    if (!next) return train;
+    train.push(next);
+  }
+}
+
+/**
+ * Spec 486 AC-1: the conditions that need no request. Returns the last member of the train (B is its bound head) when `y`
+ * may be stacked on it, otherwise null. `wasStackedOnHead` is spec 482 AC-1's function applied to `y`.
+ */
+export function mayStack<C extends TrainClaim>(claims: C[], y: C, now: Date, wasStacked: boolean, downtime: DowntimeMs = () => 0): C | null {
+  if (stackedOf(y) || wasStacked) return null;
+  const train = mergeTrain(claims, now, downtime);
+  if (train.length === 0 || train.includes(y)) return null;
+  if (claims.some((c) => c !== y && stackedOf(c) && !train.includes(c))) return null;
+  if (firstAhead(claims.filter((c) => !train.includes(c)), y, now)) return null;
+  if (train.filter((c) => stackedOf(c)).length >= STACK_MAX) return null;
+  const last = train[train.length - 1];
+  return last.state.pr ? last : null;
+}
+
+/** Spec 486 AC-1: after the fetch, M is B or an ancestor of B. */
+export async function mainWithinBase(cwd: string, main: string, base: string): Promise<boolean> {
+  return main === base || containsMain(cwd, base, main);
+}
+
+const treeOf = async (cwd: string, rev: string): Promise<string> => (await git(cwd, "rev-parse", `${rev}^{tree}`)).trim();
+/** `git merge-tree --write-tree a b`: the tree it gives when it ends clean, otherwise null. */
+async function mergedTree(cwd: string, a: string, b: string): Promise<string | null> {
+  try {
+    return (await git(cwd, "merge-tree", "--write-tree", a, b)).split("\n")[0].trim() || null;
+  } catch (e) {
+    if ((e as { code?: number }).code === 1) return null;
+    throw e;
+  }
+}
+
+/** Spec 486 AC-6 (a): the tree of `main` is the tree of `base`. */
+export async function mainHoldsBaseTree(cwd: string, main: string, base: string): Promise<boolean> {
+  return (await treeOf(cwd, main)) === (await treeOf(cwd, base));
+}
+/** Spec 486 AC-6 (b): merging `head` into `main` ends clean and gives the tree of `head`. */
+export async function mergeGivesHeadTree(cwd: string, main: string, head: string): Promise<boolean> {
+  try { return (await mergedTree(cwd, main, head)) === (await treeOf(cwd, head)); } catch { return false; }
+}
+/** Spec 486 AC-6 (c): the paths that differ between the trees of `main` and `head`, sorted and distinct, as spec 473 reads `judged_paths`. */
+export async function differingPaths(cwd: string, main: string, head: string): Promise<string[]> {
+  const out = await git(cwd, "diff", "--name-only", "-z", main, head);
+  return [...new Set(out.split("\0").filter(Boolean))].sort();
+}
+export async function judgedPathsHold(cwd: string, main: string, head: string, judged: string[] | null): Promise<boolean> {
+  if (judged === null) return false;
+  try {
+    const now = await differingPaths(cwd, main, head);
+    const want = [...new Set(judged)].sort();
+    return now.length === want.length && now.every((p, i) => p === want[i]);
+  } catch { return false; }
+}
+/** Spec 486 AC-6: the first of `a`, `b`, `c` that fails, or null when the test holds. */
+export async function stackTest(cwd: string, main: string, stack: { base: string; head: string; judged_paths: string[] | null }): Promise<"a" | "b" | "c" | null> {
+  try {
+    if (!(await mainHoldsBaseTree(cwd, main, stack.base))) return "a";
+    if (!(await mergeGivesHeadTree(cwd, main, stack.head))) return "b";
+    if (!(await judgedPathsHold(cwd, main, stack.head, stack.judged_paths))) return "c";
+    return null;
+  } catch { return "a"; }
+}
+
+/**
+ * Spec 486 AC-2: the prediction of the squash merge. C has B's tree and M as its only parent, made with no ref and never pushed;
+ * it holds when `git merge-tree --write-tree C H` ends clean with the tree of H.
+ */
+export async function predictSquash(cwd: string, base: string, main: string, head: string): Promise<boolean> {
+  try {
+    const c = (await git(cwd, "-c", "user.name=panelator", "-c", "user.email=panelator@localhost", "commit-tree", await treeOf(cwd, base), "-p", main, "-m", "prediction")).trim();
+    return predictsHead(cwd, c, head);
+  } catch { return false; }
+}
+/** The pure part of the prediction: merging `squash` and `head` ends clean with the tree of `head`. */
+export async function predictsHead(cwd: string, squash: string, head: string): Promise<boolean> {
+  return mergeGivesHeadTree(cwd, squash, head);
+}

@@ -1593,6 +1593,8 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
   return undoneStep(state,event);
  }
  const step=plainTransition(state,event,bounds);
+ // Spec 486 AC-1, AC-8: the merge of P is no undo in any track; the stack ends with the merge.
+ if(isStacked(state)&&event.type==='merge_result'&&event.status==='merged')return {...step,state:{...step.state,stack:null,stackKept:null}};
  if(!isStacked(state)||staysStacked(step))return step;
  const undone=undoneStep(state,{type:'stack_undone',reason:'left',firstParent:false,cause:describeLeave(event)});
  if(event.type==='liveness_expired'||event.type==='chain_error')return plainTransition(undone.state,event,bounds);
@@ -1602,6 +1604,7 @@ export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAU
 /** Spec 482 AC-4: whether the ordinary result of `event` leaves the stack's path; a speculative call, the machine has no side effects. */
 export function leavesStack(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):boolean{
  if(!isStacked(state)||event.type==='stack_undone')return false;
+ if(event.type==='merge_result'&&event.status==='merged')return false;
  try{return !staysStacked(plainTransition(state,event,bounds));}catch{return false;}
 }
 
@@ -1844,6 +1847,20 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           mainRetest: null, unchangedWithoutVerdict: false,
           // Spec 439 AC-1: the update takes the hold; the holder's own earlier `since` is kept.
           mergeHold: { pr: state.pr.number, head: event.after, since: event.holdSince ?? event.at },
+        }, actions: [{ type: "verify" }] };
+      }
+      if (event.type === "stacked") {
+        if (!state.pr || state.pr.head_sha !== event.before || isStacked(state)) invalid(state, event);
+        const pr = state.pr;
+        return { state: { ...state, stage: "verify", attempt: 1,
+          pr: { ...pr, head_sha: event.after }, approvals: null, refusal: null, resumeSession: null, securityPass: false,
+          pendingSince: null, checksRerun: false, checkRerun: null, hilJudged: null, hilUnconfirmed: null,
+          mainRetest: null, unchangedWithoutVerdict: false, mainUpdate: null, mainUpdateScope: null,
+          stack: { pr: pr.number, before: event.before, head: event.after, base: event.base, base_pr: event.base_pr, base_issue: event.base_issue,
+            main_sha: event.main_sha, since: event.at, patch_unchanged: event.patch_unchanged, judged_paths: null },
+          stackKept: { pr: pr.number, head: event.before, approvals: state.approvals ?? null, mainUpdate: state.mainUpdate ?? null,
+            review_record: event.review_record, security_review_record: event.security_review_record },
+          mergeHold: { pr: pr.number, head: event.after, since: event.at },
         }, actions: [{ type: "verify" }] };
       }
       if (event.type === "merge_result") {
