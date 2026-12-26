@@ -106,8 +106,17 @@ describe("bounds (spec 519 AC-3)", () => {
   it("stops when the clock passes OUTSIDE_MS during a walk", async () => {
     const w = filled();
     let calls = 0;
-    const clock = () => (++calls > 6 ? OUTSIDE_MS + 1 : 0);
-    cut(await createOutsideReader({ ...w.deps, tempDir: w.temp, clock })(ctxOf(w)));
+    // temp gets a subdirectory, so its walk checks the clock again after counting the top level's files.
+    mkdirSync(join(w.temp, "sub"));
+    writeFileSync(join(w.temp, "sub", "g"), "x");
+    // Clock reads: 1 begin; 2 to 5 the loop's check before docker and its two limits; 6 the loop's check before temp;
+    // 7 readDirectory's check; 8 walk's first check; 9 before the top directory's readdir; 10 before its batch.
+    // The 11th is the check before the subdirectory's readdir, after the top level was counted, so temp is cut
+    // during its walk and keeps a partial lower bound.
+    const clock = () => (++calls > 10 ? OUTSIDE_MS + 1 : 0);
+    const r = await createOutsideReader({ ...w.deps, tempDir: w.temp, clock })(ctxOf(w));
+    cut(r);
+    expect(r.find((c) => c.name === "temp")!.bytes!).toBeGreaterThan(0);
   });
   it("stops when the walks have counted the entry bound", async () => {
     const w = filled();
