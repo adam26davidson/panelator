@@ -1,4 +1,4 @@
-import { AGED_PATHS_PARAGRAPH, OUT_OF_SCOPE_PARAGRAPH, UNCHANGED_WITHOUT_VERDICT_PARAGRAPH, specMoveReason } from "../src/chain/driver.ts";
+import { recordTransition, AGED_PATHS_PARAGRAPH, OUT_OF_SCOPE_PARAGRAPH, UNCHANGED_WITHOUT_VERDICT_PARAGRAPH, specMoveReason } from "../src/chain/driver.ts";
 import { PROBE } from "./helpers/probe-file.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,10 +13,11 @@ import type { Action, ChainState } from "../src/chain/types.ts";
 import { writeBlocked } from "../src/state/blocked.ts";
 import { writePaused } from "../src/state/paused.ts";
 import { CLOSING_KEYWORD, driveChain, step, type DriverDeps } from "../src/chain/driver.ts";
+import { recordEvent } from "../src/events/store.ts";
 import { openIndex } from "../src/events/index.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
-import { BUILD_FLOOR_BYTES, BUILD_RESERVE_BYTES, createBuildSpace } from "../src/runner/build-space.ts";
+import { BUILD_FLOOR_BYTES, BUILD_RESERVE_BYTES, LIGHT_RESERVE_BYTES, createBuildSpace } from "../src/runner/build-space.ts";
 import { listClaims, readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
 import type { Question } from "../src/types.ts";
@@ -2471,6 +2472,7 @@ describe("driver: a stage that builds starts only when its volume has room (spec
     expect(ev).toEqual({
       type: "stage_failed", stage: "implement", postpone: true, until,
       reason: `space: implement needs 8192 MiB, ${Math.floor((floor + BUILD_RESERVE_BYTES - 1) / 2 ** 20)} MiB free, 0 MiB reserved for 0 running builds, floor 2048 MiB`,
+      space: { free_bytes: floor + BUILD_RESERVE_BYTES - 1, need_bytes: BUILD_RESERVE_BYTES, reserved_bytes: 0, floor_bytes: floor, running: [], reserve: "build" },
     });
     expect(logs.find((l) => l.kind === "build-space-defer")).toEqual({
       kind: "build-space-defer", issue: 7, stage: "implement", free_bytes: floor + BUILD_RESERVE_BYTES - 1, need_bytes: BUILD_RESERVE_BYTES, reserved_bytes: 0, floor_bytes: floor, running: [],
@@ -2482,6 +2484,40 @@ describe("driver: a stage that builds starts only when its volume has room (spec
     expect(r.claim.state).toMatchObject({ attempt: c.state.attempt, fixes: c.state.fixes, chainFailures: c.state.chainFailures });
     expect(r.claim.outage).toEqual(outage);
     expect(bs.takeSweepRequest()).toBe(true);
+  }, 60_000);
+
+  it("admits an implement step whose plan names only tools/ files with the light need (spec 517 AC-3)", async () => {
+    const { deps, claim, paths } = await setup((sha) => ({ implement: [impl(sha)] }));
+    const logs: Record<string, unknown>[] = [];
+    deps.log = (r) => { logs.push(r); };
+    space(deps, floor + LIGHT_RESERVE_BYTES);
+    const light = { ...plan, tasks: [{ id: "T1", description: "x", files: ["tools/scheduler/src/a.ts"] }] };
+    const c = at(claim, { stage: "implement", plan: light as never });
+    await writeClaim(paths, c);
+    await step(deps, c);
+    expect(logs.find((l) => l.kind === "build-space-admit")).toMatchObject({ need_bytes: LIGHT_RESERVE_BYTES });
+    expect(logs.find((l) => l.kind === "build-space-defer")).toBeUndefined();
+  }, 60_000);
+
+  it("records the cause of a transition into waiting, and none for another stage (spec 517 AC-1)", async () => {
+    const { deps, claim } = await setup((sha) => ({ implement: [impl(sha)] }));
+    const read = () => readdirSync(deps.paths.events).flatMap((f) => readFileSync(join(deps.paths.events, f), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; payload: Record<string, any> })).filter((e) => e.kind === "chain.transition");
+    const from = { ...claim.state, stage: "implement" as const };
+    const wait = { ...from, stage: "waiting" as const };
+    const figures = { free_bytes: 5, need_bytes: 4, reserved_bytes: 3, floor_bytes: 2, running: [1, 2], reserve: "build" as const };
+    await recordTransition(deps, 7, from, wait, "stage_failed", { type: "stage_failed", stage: "implement", reason: "space: " + "x".repeat(600), postpone: true, space: figures });
+    await recordTransition(deps, 7, from, wait, "stage_failed", { type: "stage_failed", stage: "implement", reason: "limit", postpone: true, quota: true });
+    await recordTransition(deps, 7, from, wait, "stage_failed", { type: "stage_failed", stage: "implement", reason: "gh read failed", postpone: true });
+    await recordTransition(deps, 7, from, { ...from, stage: "verify" as const }, "stage_ok");
+    const [sp, qu, ot, nx] = read().map((e) => e.payload);
+    expect(sp).toMatchObject({ cause: "space", space: figures });
+    expect(sp.reason).toHaveLength(500);
+    expect(qu).toMatchObject({ cause: "quota", reason: "limit", quota: true });
+    expect(qu.space).toBeUndefined();
+    expect(ot).toMatchObject({ cause: "other", reason: "gh read failed" });
+    expect(ot.space).toBeUndefined();
+    for (const k of ["cause", "reason", "space"]) expect(k in nx).toBe(false);
+    await expect(recordEvent(deps.paths, { kind: "chain.transition", at: deps.now().toISOString(), issue: 7, payload: { ...sp, cause: "bogus" } } as never)).rejects.toThrow();
   }, 60_000);
 
   it("launches with room, logs build-space-admit, and counts nothing as building after the step, also when the run throws (AC-1, AC-3)", async () => {

@@ -101,7 +101,21 @@
           "track": true,
           "rescue": true,
           "failed_checks": { "type": "array", "items": { "type": "string" } },
-          "failed_step": { "type": ["string", "null"] }
+          "failed_step": { "type": ["string", "null"] },
+          "cause": { "type": "string", "enum": ["quota", "space", "other"] },
+          "reason": { "type": "string" },
+          "space": {
+            "type": "object",
+            "properties": {
+              "free_bytes": { "type": "number" },
+              "need_bytes": { "type": "number" },
+              "reserved_bytes": { "type": "number" },
+              "floor_bytes": { "type": "number" },
+              "running": { "type": "array", "items": { "type": "integer" } },
+              "reserve": { "type": "string", "enum": ["build", "light"] }
+            },
+            "required": ["free_bytes", "need_bytes", "reserved_bytes", "floor_bytes", "running", "reserve"]
+          }
         },
         "required": [
           "from",

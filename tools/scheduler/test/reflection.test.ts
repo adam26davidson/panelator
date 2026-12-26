@@ -218,6 +218,27 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(JSON.stringify(input.metrics ?? input)).toContain("quota_hours");
   });
 
+  it("counts the period's postponements by cause and carries the cause on the timeline (spec 517 AC-5)", async () => {
+    const paths = await world();
+    const empty = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-0", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    expect((empty.events_summary as { postponements: unknown }).postponements).toEqual({ by_cause: {}, by_week: {} });
+    const sp = { free_bytes: 1, need_bytes: 2, reserved_bytes: 3, floor_bytes: 4, running: [5], reserve: "build" };
+    const w = (at: string, extra: Record<string, unknown>) => record(paths, "chain.transition", at, { from: "implement", to: "waiting", event: "stage_failed", attempt: 1, fixes: 0, track: "issue", rescue: 0, ...extra }, { issue: 430 });
+    await w("2026-11-05T10:00:00.000Z", { cause: "space", reason: "space: x", space: sp });
+    await w("2026-11-05T10:05:00.000Z", { cause: "space", reason: "space: y", space: sp });
+    await w("2026-11-06T10:00:00.000Z", { cause: "quota", reason: "limit", quota: true });
+    await w("2026-11-07T10:00:00.000Z", {});
+    await record(paths, "merge", "2026-11-08T10:00:00.000Z", { issue: 430, pr: 9, cls: "feature", work: "product", pr_type: "spec", at: "2026-11-08T10:00:00.000Z" }, { issue: 430 });
+    await record(paths, "chain.transition", "2026-11-05T11:00:00.000Z", { from: "waiting", to: "implement", event: "tick", attempt: 1, fixes: 0, track: "issue", rescue: 0 }, { issue: 430 });
+    const input = await buildReflectionInput(deps(paths), registry()["delivery-reflection"]!, "run-1", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    const pp = (input.events_summary as { postponements: { by_cause: Record<string, number>; by_week: Record<string, Record<string, number>> } }).postponements;
+    expect(pp.by_cause).toEqual({ space: 2, quota: 1, unknown: 1 });
+    expect(pp.by_week["2026-11-02"]).toEqual({ space: 2, quota: 1, unknown: 1 });
+    const t = (input.issues as { issue: number; transitions: { to: string; cause?: string; reason?: string; space?: unknown }[] }[]).find((i) => i.issue === 430)!;
+    expect(t.transitions.find((x) => x.cause === "space")).toMatchObject({ reason: "space: x", space: sp });
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
   it("carries a timeline for an issue with only spec and design merges, and fate ignores them (spec 253 AC-6, AC-7)", async () => {
     const paths = await world();
     const m = (pr: number, pr_type: string, at: string) => record(paths, "merge", at, { issue: 430, pr, cls: "feature", work: "product", pr_type, at }, { issue: 430 });

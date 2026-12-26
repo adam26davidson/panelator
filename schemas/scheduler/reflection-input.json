@@ -50,6 +50,14 @@
         },
         "by_week": {
           "type": "object"
+        },
+        "postponements": {
+          "type": "object",
+          "properties": {
+            "by_cause": { "type": "object", "additionalProperties": { "type": "integer" } },
+            "by_week": { "type": "object", "additionalProperties": { "type": "object", "additionalProperties": { "type": "integer" } } }
+          },
+          "required": ["by_cause", "by_week"]
         }
       },
       "required": [
