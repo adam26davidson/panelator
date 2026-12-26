@@ -73,7 +73,7 @@ import { classOf } from "../shortlist/rank.ts";
 import type {
   AgentStageName, NoChangeClaim, FixOutcome, Harness, ImplementOutcome, ImplementResult, IssueData, PlanOutcome, Profile, SpecResult, DesignResult, StageDefinition,
 } from "../types.ts";
-import { describeLeave, leavesStack, MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition, withoutEndedHold } from "./machine.ts";
+import { describeLeave, leavesStack, PENDING_WAIT_S, MAIN_CHECK_STALE_S, CLAIM_LABEL, NEEDS_DECISION_LABEL, POSTPONE_WAIT_S, isDraftRefusal, addDroppedWork, branchOf, heldOn, initialChainState, keyed, ledgerOf, owesFixWork, specChangeFixText, transition, withoutEndedHold } from "./machine.ts";
 import { HARNESS_AUTH, HARNESS_START, transientRun } from "./transient.ts";
 import { formatQuestion, questionBody, questionMarker, withReply } from "./question.ts";
 import { replyStands, replySuffix, replyToRead, type ReplyRead } from "./reply-as-it-stands.ts";
@@ -149,6 +149,8 @@ export interface DriverDeps {
   /** Spec 192 AC-6: the wait between reads of a cancelled run; a setTimeout promise when absent. */
   sleep?: (ms: number) => Promise<void>;
   log: (rec: Record<string, unknown>) => void;
+  /** Spec 482 AC-6: how often a stacked claim's stack is checked while a run is in flight; default PENDING_WAIT_S seconds. */
+  stackCheckMs?: number;
   fetchOrigin: () => Promise<void>;
   /** Spec 059 test seam: reads free space for the pre-flight check; production leaves it unset (statfs). */
   freeSpace?: (path: string) => Promise<FreeSpace>;
@@ -1250,8 +1252,25 @@ async function fetchIssue(deps: DriverDeps, issue: number): Promise<{ title: str
 }
 
 /** Spec 065 AC-2: a handled result frees its ADR number, unless the branch holds an ADR of its own that a PR does not carry yet. */
-async function runAgentStage(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null> {
-  const event = await runAgentStageOnce(deps, claim, stage);
+/** Spec 482 AC-6: a run of a stacked claim that the scheduler ended because its stack was found broken; the undo follows. */
+class StackBrokenInRun extends Error {
+  reason: StackUndoReason;
+  constructor(reason: StackUndoReason) { super(`stack broken (${reason}) while a run was in flight`); this.reason = reason; }
+}
+/** The step's result when a run in flight was ended and the stack undone: the claim has been replaced in place. */
+const STACK_UNDONE = Symbol("stack-undone");
+
+async function runAgentStage(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null | typeof STACK_UNDONE> {
+  let event: ChainEvent | null;
+  try {
+    event = await runAgentStageOnce(deps, claim, stage);
+  } catch (e) {
+    if (!(e instanceof StackBrokenInRun)) throw e;
+    const undone = await undoStack(deps, claim, e.reason, { locked: false });
+    for (const k of Object.keys(claim) as (keyof Claim)[]) if (!(k in undone)) delete claim[k];
+    Object.assign(claim, undone);
+    return STACK_UNDONE;
+  }
   const state = claim.state;
   if (event === null || state.conversation || state.reserved.adr === null || !["spec", "implement", "fix"].includes(stage)) return event;
   if (event.type !== "stage_ok" && !(event.type === "stage_failed" && !event.postpone)) return event;
@@ -1890,15 +1909,33 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: checkTree ?? claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
           resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined };
-      const out = await runStage(
+      // Spec 482 AC-6: while a review of a stacked claim runs, its stack is checked at least every PENDING_WAIT_S seconds.
+      const watch = stage === "review" && !state.conversation && isStacked(claim.state) && stackCheckStage(claim.state) ? new AbortController() : null;
+      let brokenBy: StackUndoReason | null = null;
+      let watching = false;
+      const timer = watch ? setInterval(() => {
+        if (watching || watch.signal.aborted) return;
+        watching = true;
+        stackBrokenReason(deps, claim).then((r) => { if (r && !watch.signal.aborted) { brokenBy = r; watch.abort(); } }, (err) => deps.log({ kind: "warn", issue: claim.issue, msg: `stack check: ${(err as Error).message}` })).finally(() => { watching = false; });
+      }, deps.stackCheckMs ?? PENDING_WAIT_S * 1000) : null;
+      timer?.unref();
+      if (watch) request.stop = watch.signal;
+      let out: StageOutcome;
+      try {
+       out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
         },
         cont ? freshRequest(request, cont) : request,
-      );
+       );
+      } finally {
+        clearInterval(timer ?? undefined);
+      }
       // I2: a killed run can leave processes behind in its scope; stop the unit (best-effort).
       if ((out.outcome === "timeout" || out.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(runId)).catch(() => {});
+      // Spec 482 AC-6: the run was ended because the stack broke: its result is not read and no attempt, failure or outage is counted.
+      if (brokenBy !== null && watch?.signal.aborted && out.outcome === "bounds") throw new StackBrokenInRun(brokenBy);
       if(stage!=='question-check'&&out.outcome==='ok'){
         const r=out.result as {escalation?:unknown;question?:unknown};
         if(r.escalation||r.question)claim.asking_session={harness:out.usage.harness,model:out.usage.model,session_id:out.sessionId,worktree:claim.worktree};
@@ -3644,6 +3681,7 @@ async function stepBody(deps: DriverDeps, claim: Claim): Promise<{ claim: Claim;
       event = { type: "start" };
     } else if (AGENT_STAGES.includes(stage as AgentStageName)) {
       const ev = await runAgentStage(deps, claim, stage as AgentStageName);
+      if (ev === STACK_UNDONE) return { claim, status: "continue" };
       if (ev === null) return { claim, status: "waiting" };
       event = ev;
     } else if (draftEvent) {

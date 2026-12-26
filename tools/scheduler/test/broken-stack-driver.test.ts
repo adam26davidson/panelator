@@ -164,3 +164,41 @@ describe("a push that does not go through (spec 482 AC-7)", () => {
     expect(stackLines(w)[0]).toMatchObject({ result: "undone", reason: "ahead" });
   }, 60_000);
 });
+
+describe("a run in flight (spec 482 AC-6)", () => {
+  /** A review run that does not end on its own; the test ends it only through the driver's stop. */
+  const hanging = (w: W) => {
+    const base = w.adapter;
+    const pids: number[] = [];
+    w.deps.adapterFor = () => ({ ...base, buildCommand(run) { const c = base.buildCommand(run); c.argv[5] = "600000"; return c; } });
+    w.deps.stackCheckMs = 150;
+    return pids;
+  };
+  it("ends the run through its process group when the claim ahead leaves the path, counts nothing and undoes the stack", async () => {
+    const w = await world();
+    hanging(w);
+    await writeClaim(w.paths, w.aheadClaim());
+    const c = w.claim("review");
+    await writeClaim(w.paths, c);
+    // the claim ahead leaves the path a moment after the run started
+    setTimeout(() => { void writeClaim(w.paths, w.aheadClaim({ stage: "fix" })); }, 400);
+    const r = await step(w.deps, c);
+    expect(r.status).toBe("continue");
+    const f = (await readClaim(w.paths, 7))!;
+    expect(f.state).toMatchObject({ stack: null, pr: { head_sha: w.s.before }, attempt: 1, fixes: 0 });
+    expect(f.run_id).toBeNull();
+    expect(w.origin()).toBe(w.s.before);
+    expect(stackLines(w)[0]).toMatchObject({ reason: "ahead" });
+  }, 60_000);
+  it("leaves the run of a claim whose stack holds alone", async () => {
+    const w = await world();
+    w.deps.adapterFor = () => w.adapter;
+    w.deps.stackCheckMs = 50;
+    await writeClaim(w.paths, w.aheadClaim());
+    const c = w.claim("review");
+    await writeClaim(w.paths, c);
+    const r = await step(w.deps, c);
+    expect(r.claim.state.stack).toBeTruthy();
+    expect(w.origin()).toBe(w.sha);
+  }, 60_000);
+});

@@ -129,3 +129,15 @@ describe("the machine undoes a stack (spec 482 AC-4, AC-5, AC-8)", () => {
     expect(up.state.stackedOnce ?? null).toBeNull();
   });
 });
+
+describe("the runner ends a run at the caller's request (spec 482 AC-6)", () => {
+  it("signals the process group it started and reports the stop", async () => {
+    const { spawnBounded, isProcessGroupAlive } = await import("../src/runner/process.ts");
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), 200);
+    const r = await spawnBounded({ argv: [process.execPath, "-e", "setInterval(()=>{},1000)"], env: {}, cwd: process.cwd(), timeoutMs: 60_000, graceMs: 500, onStdoutChunk: () => {}, stop: ac.signal });
+    clearTimeout(t);
+    expect(r).toMatchObject({ stoppedByCaller: true, killedByEvent: false, timedOut: false });
+    expect(isProcessGroupAlive(r.pgid)).toBe(false);
+  });
+});
