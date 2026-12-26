@@ -144,11 +144,15 @@ describe("spec 458 AC-22: inactive archive and export", () => {
 describe("spec 465 AC-21: nothing calls the drill, and the entry says what it is", () => {
   const src = join(repo, "tools/recovery/src");
   const DRILL = ["drill.ts", "drill-checks.ts", "drill-record.ts", "drill-readiness.ts"];
-  it("is imported by no file of src/ other than the four drill files themselves", () => {
+  it("is imported by no file of src/ other than the four drill files and health.ts, which may name the record and the readiness only (spec 472 AC-17)", () => {
     for (const n of readdirSync(src).filter((x) => x.endsWith(".ts") && !DRILL.includes(x))) {
       const text = readFileSync(join(src, n), "utf8");
-      for (const d of DRILL) expect(text.includes(`./${d}`), `${n} imports ${d}`).toBe(false);
+      for (const d of DRILL) {
+        const allowed = n === "health.ts" && (d === "drill-record.ts" || d === "drill-readiness.ts");
+        expect(text.includes(`./${d}`), `${n} imports ${d}`).toBe(allowed);
+      }
     }
+    expect(readFileSync(join(src, "health.ts"), "utf8")).toContain("./drill-readiness.ts");
   });
   it("has the three phrases in the README entry, before the sentence on CI's typecheck", () => {
     const text = readFileSync(join(repo, "tools/README.md"), "utf8");
@@ -167,6 +171,50 @@ describe("spec 465 AC-21: nothing calls the drill, and the entry says what it is
       const text = readFileSync(join(repo, "tools/recovery/test", n), "utf8");
       expect(/from "node:(net|http|https|http2|dns|dgram|tls)"|from "(undici|octokit|node-fetch)"/.test(text), n).toBe(false);
       expect(/\bfetch\(/.test(text), n).toBe(false);
+    }
+  });
+});
+
+describe("spec 472 AC-16: no real message, no store, no caller", () => {
+  const src = join(repo, "tools/recovery/src");
+  const NET = /from "node:(net|http|https|http2|dns|dgram|tls)"|from "(undici|octokit|node-fetch)"/;
+  it("has no network module and no fetch in the test files of this spec", () => {
+    const mine = readdirSync(join(repo, "tools/recovery/test")).filter((n) => /^health-.*\.ts$/.test(n));
+    expect(mine.length).toBeGreaterThanOrEqual(5);
+    for (const n of mine) {
+      const text = readFileSync(join(repo, "tools/recovery/test", n), "utf8");
+      expect(NET.test(text), n).toBe(false);
+      expect(/\bfetch\(/.test(text), n).toBe(false);
+    }
+  });
+  it("has no network module in src/, and no file but the two new ones names either of them", () => {
+    for (const n of readdirSync(src).filter((x) => x.endsWith(".ts"))) {
+      const text = readFileSync(join(src, n), "utf8");
+      expect(NET.test(text), n).toBe(false);
+      if (n !== "health.ts" && n !== "health-notice.ts") expect(/\.\/health(-notice)?\.ts/.test(text), `${n} imports a health file`).toBe(false);
+    }
+    for (const n of ["health.ts", "health-notice.ts"]) {
+      const text = readFileSync(join(src, n), "utf8");
+      const mods = [...text.matchAll(/(?:from|import)\s+["']([^"']+)["']/g)].map((m) => m[1]!);
+      expect(mods.every((m) => m.startsWith("./")), `${n}: ${mods.join()}`).toBe(true);
+      expect(/process\.argv|process\.env|\bfetch\(/.test(text), n).toBe(false);
+    }
+  });
+});
+
+describe("spec 472 AC-18: the entry says what the health model is, and what it cannot report", () => {
+  it("has the five phrases after the first spec 472 and before the sentence on CI's typecheck", () => {
+    const text = readFileSync(join(repo, "tools/README.md"), "utf8");
+    const at = text.indexOf("- `recovery/`");
+    const entry = text.slice(at, text.indexOf("\n- `scheduler/`", at));
+    const from = entry.indexOf("spec 472");
+    const ci = entry.indexOf("CI's `node-e2e` job runs `pnpm -F @panelator/recovery typecheck`");
+    expect(from).toBeGreaterThan(0);
+    expect(ci).toBeGreaterThan(from);
+    for (const phrase of ["nothing calls the health model", "no notice is sent", "unknown is not healthy", "a host that is off reports nothing", "no off-host monitor exists"]) {
+      const i = entry.indexOf(phrase, from);
+      expect(i, phrase).toBeGreaterThan(from);
+      expect(i, phrase).toBeLessThan(ci);
     }
   });
 });
