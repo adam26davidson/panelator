@@ -183,7 +183,7 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     const t = await chain();
     const c = await drive(t.deps, t.claim);
     t.later(7 * 3_600_000);
-    t.deps.host = { downtimeMs: () => 2 * 3_600_000 } as unknown as DriverDeps["host"];
+    t.deps.host = { wakeCheck: async () => null, downtimeMs: () => 2 * 3_600_000 } as unknown as DriverDeps["host"];
     expect((await step(t.deps, c)).claim.state).toMatchObject({ stage: "verify", refusal: { phase: "waiting" } });
     t.deps.host = undefined;
     const fresh = (await readClaim(t.paths, 7))!;
