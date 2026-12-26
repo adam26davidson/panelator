@@ -1,11 +1,10 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Octokit } from "octokit";
 import { describe, expect, it, vi } from "vitest";
 import { splitDesignOf, step } from "../src/chain/driver.ts";
 import { ownChangedFiles } from "../src/chain/own-patch.ts";
 import { initialChainState } from "../src/chain/machine.ts";
+import * as machine from "../src/chain/machine.ts";
 import type { ChainState, Stack } from "../src/chain/types.ts";
 import { markBricked } from "../src/firmware/board.ts";
 import { firmwareHold } from "../src/firmware/tick.ts";
@@ -42,10 +41,12 @@ async function world(holder: Record<string, string>, own: Record<string, string>
 }
 
 describe("verify and the board read the own patch for firmware (spec 473 AC-8)", () => {
-  it("does not wait for or count a failed HIL check on H when the own patch touches no firmware path", async () => {
-    const w = await world(firmwareHolder, { "a.txt": "own\n" }, [hilRun(11, "fail")]);
+  it.each(["queued", "in_progress", "completed"] as const)("does not wait for or count a %s HIL check on H when the own patch touches no firmware path", async (status) => {
+    const check = { ...hilRun(11, "fail"), status, conclusion: status === "completed" ? "failure" : null };
+    const w = await world(firmwareHolder, { "a.txt": "own\n" }, [check]);
     const r = await step(w.deps, w.verify());
-    expect(r.claim.state.stage).not.toBe("fix");
+    expect(r.claim.state.stage).toBe("review");
+    expect(r.claim.state.pendingSince).toBeNull();
     expect(r.claim.state.pendingFixInput ?? "").toBe("");
     expect(w.gh.calls.some((c) => c.url.includes("check_name"))).toBe(false);
   }, 60_000);
@@ -106,9 +107,18 @@ describe("a stacked head's review reads the own patch (spec 473 AC-5, AC-9)", ()
     expect(head(w.claim.worktree)).not.toBe(w.sha);
     // A resumed session's worktree is not prepared again, so its HEAD can stand off the bound head.
     const session = { harness: "fake" as const, model: "m", session_id: "asking-session", worktree: w.claim.worktree };
-    const r = await step(w.deps, at(w.claim, { stage: "review", pr: { number: 9, head_sha: w.sha }, stack: w.stack, plan: plan as never, answer: "Question #1: done", resumeSession: session }));
-    expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "review" });
-    expect(w.adapter.ran).toHaveLength(0);
+    const transition = vi.spyOn(machine, "transition");
+    try {
+      const r = await step(w.deps, at(w.claim, { stage: "review", pr: { number: 9, head_sha: w.sha }, stack: w.stack, plan: plan as never, answer: "Question #1: done", resumeSession: session }));
+      expect(transition).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        type: "stage_failed", stage: "review", postpone: true,
+        reason: expect.stringMatching(/^pr diff: worktree HEAD .* is not the stacked head /),
+      }), expect.anything());
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "review" });
+      expect(w.adapter.ran).toHaveLength(0);
+    } finally {
+      transition.mockRestore();
+    }
   }, 60_000);
 });
 
@@ -126,7 +136,16 @@ describe("the split design of a stacked spec pull request is read against B (spe
     const diff = await ownChangedFiles(wt, state);
     return { stacked: await splitDesignOf(wt, "specs/011-split/spec.md", diff, state), plain: await splitDesignOf(wt, "specs/011-split/spec.md", diff, { ...state, stack: undefined }) };
   };
-  it("finds no split design when only the holder added the children", async () => {
+  it("ignores a design changed only by the holder", async () => {
+    const pair = repoPair({ "a.txt": "a\n", [D]: design("# Split", "a") });
+    const wt = (await ensureWorktree(pair.repo, pair.worktrees, 7)).path;
+    const s = stackedRepo(wt, { [D]: design("# Split", "a", "b", "c") }, README);
+    const state: ChainState = { ...initialChainState(7), track: "spec", pr: { number: 9, head_sha: s.H }, stack: s.stack };
+    const diff = await ownChangedFiles(wt, state);
+    expect(diff).toEqual(Object.keys(README));
+    expect(await splitDesignOf(wt, "specs/011-split/spec.md", diff, state)).toBeNull();
+  }, 60_000);
+  it("finds no split design when only the holder added the children, even if the own patch edits its title", async () => {
     const r = await run(design("# Split", "a", "b", "c"), design("# Split (own)", "a"));
     expect(r.stacked).toBeNull();
     expect(r.plain).toBe(D);
@@ -140,11 +159,10 @@ describe("the split design of a stacked spec pull request is read against B (spe
 describe("the firmware hold reads a stacked pull request from git (spec 473 AC-7)", () => {
   const prs = [{ number: 9, user: { login: "app[bot]" }, head: { ref: "issue-7", repo: { id: 1 } }, base: { repo: { id: 1 } } }];
   const hold = async (own: Record<string, string>, stackedClaim: boolean) => {
-    const root = mkdtempSync(join(tmpdir(), "fw-"));
-    const paths = statePaths(root);
+    const pair = repoPair({ "a.txt": "a\n" });
+    const paths = statePaths(join(pair.root, "state"));
     await ensureStateDirs(paths);
     await markBricked(paths, new Date("2026-12-01T00:00:00Z"), "x");
-    const pair = repoPair({ "a.txt": "a\n" });
     const wt = (await ensureWorktree(pair.repo, pair.worktrees, 7)).path;
     const s = stackedRepo(wt, { "firmware/main/x.c": "x\n" }, own);
     const state: ChainState = { ...initialChainState(7), pr: { number: 9, head_sha: s.H }, stack: stackedClaim ? s.stack : null };
@@ -153,7 +171,10 @@ describe("the firmware hold reads a stacked pull request from git (spec 473 AC-7
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9\/files$/, reply: () => ({ body: [{ filename: "firmware/main/x.c", status: "added" }, ...Object.keys(own).map((filename) => ({ filename, status: "added" }))] }) },
     ]);
     const c = new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r");
-    return firmwareHold(paths, c, ["firmware/**"], ["app[bot]"], { claims: [{ state }], repoDir: wt });
+    // The service supplies the scheduler clone, not the claim's worktree.
+    git(wt, "push", "-q", "origin", "HEAD:refs/heads/issue-7");
+    git(pair.repo, "fetch", "-q", "origin");
+    return firmwareHold(paths, c, ["firmware/**"], ["app[bot]"], { claims: [{ state }], repoDir: pair.repo });
   };
   it("does not hold for a pull request whose own patch touches no firmware path", async () => {
     expect([...(await hold({ "own.txt": "o\n" }, true))!.issues]).toEqual([]);
@@ -165,4 +186,3 @@ describe("the firmware hold reads a stacked pull request from git (spec 473 AC-7
     expect([...(await hold({ "firmware/main/own.c": "o\n" }, true))!.issues]).toEqual([7]);
   });
 });
-void vi;
