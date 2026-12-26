@@ -252,10 +252,6 @@ portal.test.ts, portal-join.test.ts) give the board a stand-in for
   the tests of AC-5 hold the order instead. No on-panel or optical check
   is asked.
 
-## 6. UI design
-
-Not applicable: the domain is firmware test equipment, with no screen.
-
-## 7. Open decisions
+## 6. Open decisions
 
 None.
