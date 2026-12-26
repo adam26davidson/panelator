@@ -444,7 +444,7 @@ message ids replaced.
 - Tests: `tools/scheduler/test/adapters.test.ts` or the file that holds the
   Claude adapter's tests (AC-1), `transient.test.ts` (AC-2),
   `harness-probe.test.ts` (new, AC-4), `host.test.ts` (AC-3 to AC-5),
-  `driver.test.ts` and `standing.test.ts` (AC-3, AC-6), `credentials.test.ts`
+  `driver-2.test.ts` and `standing.test.ts` (AC-3, AC-6), `credentials.test.ts`
   (AC-6), `schema.test.ts` (the enum), the `loop-*.test.ts` and
   `e2e*.test.ts` files (AC-7, AC-8), and
   `tools/scheduler/test/helpers/e2e-routes.ts` and `loop-harness.ts` (a

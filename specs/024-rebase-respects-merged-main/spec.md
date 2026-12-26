@@ -144,7 +144,7 @@ mocked GitHub API, as in the worktree and driver tests.
 - `tools/scheduler/src/chain/types.ts`: the `conflict_gone` event.
 - `tools/scheduler/src/chain/driver.ts`: the check before a conflict-pending fix.
 - Tests: `tools/scheduler/test/worktree.test.ts` (AC-1, AC-2),
-  `chain.test.ts` (AC-3 to AC-6), `driver.test.ts` (AC-1, AC-3 to AC-5).
+  `chain.test.ts` (AC-3 to AC-6), `driver-1.test.ts` (AC-1, AC-3 to AC-5).
 - `docs/delivery-system-design.md`: this spec under `## Children`.
 
 `tools/scheduler/` and `docs/delivery-system-design.md` are sensitive paths; the

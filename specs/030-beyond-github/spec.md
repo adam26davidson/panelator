@@ -612,7 +612,7 @@ this spec. "Telegram on" is spec 007's. *Store directory*: the
   shims, commands, expiry producer, secrets never logged, AC-1 to AC-5),
   `contacts.test.ts` (gate, the `gh` shim refusals, approval, commands,
   AC-8, AC-11, AC-12), `notify.test.ts` (the Telegram notifier, alert
-  replies, AC-9, AC-10), `question-check.test.ts` and `driver.test.ts`
+  replies, AC-9, AC-10), `question-check.test.ts`
   (AC-6 to AC-8), `actions.test.ts` (`renew_credential`, AC-14), the
   registry test over the two new agents, and the recorded runs of section 6
   in `e2e-9.test.ts` and `e2e-sweep.test.ts`; the fake `systemd-creds` under `test/helpers/`.

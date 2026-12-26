@@ -106,7 +106,7 @@ is the number of distinct issues among those claims and the running chains.
   slots`) as today. The `TickInfo` returned by `tick` and written to the
   service log gains `held: number`, so the service log shows why no issue
   was claimed. *(agent's call)*
-- `tools/scheduler/test/loop.test.ts`: tests for AC-1 to AC-6 built on the
+- `tools/scheduler/test/loop-5.test.ts`: tests for AC-1 to AC-6 built on the
   file's `setup` helper (the "claims only as many issues as there are
   slots" and "claims two with slots: 2" tests are the models; a `waiting`
   claim is written with `writeClaim` and `initialChainState` with `stage:

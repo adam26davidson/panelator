@@ -375,7 +375,7 @@ New or changed by the implementation, all under spec 030 section 5's rule
   (AC-14).
 - `tools/scheduler/test/`: `credentials.test.ts` (AC-1 to AC-3, AC-13),
   `contacts.test.ts` (AC-5's approval, AC-8 to AC-11), `notify.test.ts`
-  (AC-6, AC-7), `driver.test.ts` and `telegram.test.ts` (AC-4, AC-5), the
+  (AC-6, AC-7), `telegram.test.ts` (AC-4, AC-5), the
   registry test, `test/helpers/fakecmd`, and the recorded runs of section 6
   in `e2e-9.test.ts`.
 - `tools/README.md`: `contacts list|remove`, `cred exec`, the scope check.

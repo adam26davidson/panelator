@@ -260,7 +260,7 @@ The earlier text stays as the record.
 - `schemas/scheduler/fix-result.json`: the optional `spec_path` property,
   with the spec result's pattern, allowed beside `head_sha` only.
 - `agents/stages/fix.md`, `agents/stages/spec.md`: the wording of AC-6.
-- Tests: `tools/scheduler/test/driver.test.ts` (AC-1 to AC-5 with the fake
+- Tests: `tools/scheduler/test/driver-2.test.ts` (AC-1 to AC-5 with the fake
   client), `spec.test.ts` (`withSpecPath`), `schema.test.ts` (the fix result
   with and without `spec_path`, a bad pattern refused), `stages.test.ts`
   (the prompt wording), `e2e-6.test.ts` (AC-7).

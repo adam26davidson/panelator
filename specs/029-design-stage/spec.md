@@ -289,8 +289,8 @@ shape of a file changed here changes with it and is listed.
   log.
 - **Tests, under `tools/scheduler/test/`.** `gates.test.ts` (AC-7 and
   `designScopeGate`), `chain.test.ts` (AC-1, AC-3, AC-4),
-  `driver.test.ts` (the stage input and result validation),
-  `shortlist.test.ts` (the eligible UI-design failure), `loop.test.ts`
+  `driver-1.test.ts` (the stage input and result validation),
+  `shortlist.test.ts` (the eligible UI-design failure), `loop-1.test.ts`
   (AC-8), `config.test.ts`, `schema.test.ts`, `stages.test.ts`,
   `profiles.test.ts`, `state.test.ts` (the new paths), `workspace-config.test.ts`
   (the two build approvals of AC-6), the recorded runs of section 6 in

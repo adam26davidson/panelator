@@ -220,7 +220,7 @@ body carries the marker `<!-- panelator-capability:security-advisories -->`.
   a batch aborted half way.
 - `tools/scheduler/test/client.test.ts`: AC-7 (a first listing that is
   short, then one that agrees; and a persistent mismatch).
-- `tools/scheduler/test/loop.test.ts`: AC-8, and the client takes zero
+- `tools/scheduler/test/loop-2.test.ts`: AC-8, and the client takes zero
   delays in its setup.
 
 `tools/scheduler/` and `agents/` are sensitive paths; the security review applies (spec 006

@@ -227,7 +227,7 @@ step 5 still ends with the `telegram: connected` line) hold as written.
   outage and handler tests are updated for the connect step (one `getMe`
   request before the first `getUpdates`, the `connected` line first in the
   log) and otherwise keep their assertions.
-- `tools/scheduler/test/loop.test.ts`: AC-3 (a pause that
+- `tools/scheduler/test/loop-6.test.ts`: AC-3 (a pause that
   completes with no channel attached is a spec 006 question with
   `channel: issue` and `telegram: null` in its record; after the attach the
   next question is sent to Telegram) and AC-4 (a tick completes while

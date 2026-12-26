@@ -234,7 +234,7 @@ before its bold title:
 - Tests: `tools/scheduler/test/plain-files.test.ts` (new; AC-3 to AC-6),
   `tools/scheduler/test/telegram.test.ts` (AC-1),
   `tools/scheduler/test/credentials.test.ts` (AC-2's source reporting, AC-7),
-  `tools/scheduler/test/loop.test.ts` (the hourly call and that a failure
+  `tools/scheduler/test/loop-4.test.ts` (the hourly call and that a failure
   does not stop the tick).
 - The four marked specs (section 4) and the `## Children` section of
   `docs/delivery-system-design.md`.

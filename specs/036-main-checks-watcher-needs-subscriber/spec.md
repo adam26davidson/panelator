@@ -66,7 +66,7 @@ for), and removing the watcher or the event is out of scope.
 ## 3. Acceptance criteria
 
 "Given" states use a temporary state directory and a mocked GitHub client,
-as in `tools/scheduler/test/loop.test.ts`. "Subscribes" means the agent's
+as in the `tools/scheduler/test/loop-*.test.ts` files. "Subscribes" means the agent's
 `trigger.events` includes `ci_failure_main`; the registry fixtures are
 built as the existing tests build them (`loadRegistry` over
 `agents/standing`, with an event pushed onto a copy's `trigger.events`
@@ -122,7 +122,7 @@ where an AC needs a subscriber).
   implementer's choice; the test of AC-1 drives the loop, not the helper.
 - `tools/scheduler/src/standing/events.ts`: `watchMainChecks` is
   unchanged.
-- `tools/scheduler/test/loop.test.ts`: new tests for AC-1 (the existing
+- `tools/scheduler/test/loop-6.test.ts`: new tests for AC-1 (the existing
   registry-loaded harness with a `checks` spy on the mocked client: zero
   calls after a tick), AC-2 (a copy of an agent definition with
   `ci_failure_main` pushed onto `trigger.events`: one `checks` call, one

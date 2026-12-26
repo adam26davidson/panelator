@@ -254,7 +254,7 @@ as spec 080 has it. What a reviewer cannot read it reports in
   - the existing guard tests of that file hold without change: every profile
     has a committed `skills/.gitkeep`, and no `pnpm test` sentence lacks
     `shell` (spec 017 AC-3);
-  - `tools/scheduler/test/driver.test.ts`'s test "fails a plan whose domain
+  - `tools/scheduler/test/driver-2.test.ts`'s test "fails a plan whose domain
     names a profile that does not exist" expects the history entry
     `profile not available: firmware (implementation profiles: backend, web-ui)`;
   - `tools/scheduler/test/stages.test.ts`'s test of spec 077 AC-4 passes
@@ -285,7 +285,7 @@ adds or edits:
 - `agents/stages/plan.md`: the one name of AC-5.
 - `tools/scheduler/test/profiles.test.ts`: the list assertions and the new
   test of AC-4.
-- `tools/scheduler/test/driver.test.ts`: the reason string of AC-4.
+- `tools/scheduler/test/driver-2.test.ts`: the reason string of AC-4.
 
 The spec PR itself adds this file and replaces the planned child
 `web-ui-profile` under `## Children` in `docs/delivery-system-design.md` with

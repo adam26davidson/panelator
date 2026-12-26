@@ -185,7 +185,7 @@ including a resumed session that continues its work with an answer.
   check): AC-1 for a plain run with the conversation
   shape (the reason, the one `resultErrors` entry, `result` null) and for a
   conversation turn with the same shape (accepted).
-- `tools/scheduler/test/driver.test.ts`: AC-2 with a scripted review run
+- `tools/scheduler/test/driver-1.test.ts` and `tools/scheduler/test/driver-2.test.ts`: AC-2 with a scripted review run
   returning the conversation shape: `step` resolves, the history entry, the
   state at review attempt 2, `chainFailures` null, no chain-error log line
   or finding, no approve or merge call to the mocked GitHub. AC-3 for at

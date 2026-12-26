@@ -60,7 +60,7 @@ field is removed rather than turned into a real slot identity.
 ## 3. Acceptance criteria
 
 "Given" states use a temporary state directory and a mocked GitHub client,
-as in `tools/scheduler/test/loop.test.ts`, except where an AC says it reads
+as in the `tools/scheduler/test/loop-*.test.ts` files, except where an AC says it reads
 files as text.
 
 - AC-1. **A new claim has no `slot`.** Given a free slot and a shortlisted
@@ -122,8 +122,8 @@ files as text.
 - `schemas/scheduler/claim.json`: `slot` removed from `required` and from
   `properties`; `additionalProperties: false` kept (AC-3).
 - `tools/scheduler/test/`: every fixture that sets `slot: 0` on a claim
-  (`loop.test.ts`, `state.test.ts`, `schema.test.ts`, `chain.test.ts`,
-  `driver.test.ts`) drops it. New tests for AC-1, AC-2 (in `loop.test.ts`),
+  (`loop-*.test.ts`, `state.test.ts`, `schema.test.ts`, `chain.test.ts`,
+  `driver-*.test.ts`) drops it. New tests for AC-1, AC-2 (in `loop-1.test.ts` and `loop-2.test.ts`),
   AC-3 (in `schema.test.ts`) and AC-4 (in `state.test.ts`: a file with
   `slot` written directly to the claims directory, then read and touched).
 - `specs/001-scheduler-core/spec.md` section 11 and

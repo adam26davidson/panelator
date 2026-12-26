@@ -161,7 +161,7 @@ the branch are considered; no ADR (design section 3, item 2).
 
 "Given" states use the fake harness, the mocked GitHub API and the recorded
 worlds of `tools/scheduler/test/helpers/e2e-routes.ts`, and the unit tests of
-`tools/scheduler/test/chain.test.ts`, `driver.test.ts` and `loop.test.ts`.
+`tools/scheduler/test/chain.test.ts`, `driver-*.test.ts` and `loop-*.test.ts`.
 *The PR's scope* is the set of paths `specScopeGate` (spec track) or
 `designScopeGate` (design track) allows for the chain's PR; a path is
 *outside the scope* when a diff of that one path would be a violation.
@@ -385,8 +385,8 @@ excerpt as fix input are kept.
   value, a `mainChecks` option on the worlds (default green), a `moveMain`
   helper that advances the fixture's `origin/main` with named files.
 - Tests: `chain.test.ts` (AC-2, AC-3, AC-6, AC-8, AC-9 and the bounds
-  assertion), `driver.test.ts` (AC-1's read and its failure, `rebase_push`,
-  `block`), `loop.test.ts` (AC-7's two conditions, the recheck interval,
+  assertion), `driver-2.test.ts` (AC-1's read and its failure, `rebase_push`,
+  `block`), `loop-6.test.ts` (AC-7's two conditions, the recheck interval,
   the slot order), `e2e-7.test.ts` (AC-10).
 - `specs/001-scheduler-core/spec.md` AC-14 and
   `specs/006-no-human-stops/spec.md` AC-5 and AC-6: the marks of section 4.

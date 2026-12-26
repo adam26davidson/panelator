@@ -449,7 +449,7 @@ gives one) and no other.
   matching, the board state and its one-way rule, the criteria table with
   each criterion false in turn, promotion, superseding, demotion, the
   off-main release, an invalid HIL result); `config.test.ts`,
-  `chain.test.ts`, `driver.test.ts`, `shortlist.test.ts`, `loop.test.ts`,
+  `chain.test.ts`, `driver-*.test.ts`, `shortlist.test.ts`, `loop-*.test.ts`,
   `actions.test.ts`, `parameters.test.ts`, `schema.test.ts`, the recorded
   runs of section 6 in `e2e-firmware.test.ts` with `helpers/e2e-routes.ts`, and a
   firmware fixture spec under `fixtures/`.
