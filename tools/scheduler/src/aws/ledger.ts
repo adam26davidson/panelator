@@ -23,7 +23,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0,
 /**
  * Spec 022 AC-6: the one function any code that creates a billable resource calls first. A reservation is written only
  * when AWS is on, the cap is above 0, the forecast is not over the cap and stays at or below it with the reservation
- * added; anything else is refused and becomes a funds request (AC-7).
+ * added; anything else is refused. A refusal at cap 0 or over the cap becomes a funds request (AC-7); one because AWS is off does not (spec 507).
  */
 export async function reserveSpend(ctx: AwsContext, req: ReserveRequest): Promise<ReserveResult> {
   const bad = invalid(req);
@@ -41,7 +41,7 @@ export async function reserveSpend(ctx: AwsContext, req: ReserveRequest): Promis
     const current = forecastUsd(actual, reserved, elapsed, dim);
     const withIt = forecastUsd(actual, reserved + req.expected_monthly_usd, elapsed, dim);
     const refuse = (reason: string, shortfall: number) => ({ ok: false as const, reason, shortfall_usd: round(shortfall), forecast: current, reserved });
-    if (!on) return refuse(`aws is off: ${ctx.state.reason}`, req.expected_monthly_usd);
+    if (!on) return refuse(`aws is off: ${ctx.state.reason}`, 0);
     if (cap === 0) return refuse("aws_cap_usd is 0: nothing is launched", req.expected_monthly_usd);
     if (current > cap) return refuse(`the forecast ${current} USD is over the cap of ${cap} USD`, withIt - cap);
     if (withIt > cap) return refuse(`the forecast with this reservation, ${withIt} USD, is over the cap of ${cap} USD`, withIt - cap);
@@ -59,7 +59,8 @@ export async function reserveSpend(ctx: AwsContext, req: ReserveRequest): Promis
   }
   const refusal = { ok: false as const, reason: result.reason, shortfall_usd: result.shortfall_usd };
   await record(ctx.paths, "aws.reserve", ctx.now(), { id: "", ...base, outcome: "refused" });
-  await fundsRequest(ctx, req, refusal, cap, result.forecast, result.reserved);
+  // Spec 507: a refusal because AWS is off is no funds request; the aws-access notice stands for it.
+  if (on) await fundsRequest(ctx, req, refusal, cap, result.forecast, result.reserved);
   return refusal;
 }
 
