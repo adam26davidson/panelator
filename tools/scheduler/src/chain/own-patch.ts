@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { diffFilesAgainstBase } from "../runner/worktree.ts";
-import type { ChainState } from "./types.ts";
+import type { ChainState, Stack } from "./types.ts";
 
 const exec = promisify(execFile);
 const git = async (cwd: string, ...args: string[]): Promise<string> => (await exec("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })).stdout;
@@ -77,4 +77,24 @@ export function stackedPatchOf(claims: { state: ChainState }[], pr: number): { b
     if (base !== null) return { base, head: c.state.stack!.head };
   }
   return null;
+}
+
+/**
+ * Spec 479 AC-3: the pull requests of the train ahead of a stacked claim, nearest first, and whether the walk ended on a claim it
+ * could not read. It only reads: no claim is visited twice, and nothing here assigns or removes a `stack` record.
+ */
+export async function trainAhead(s: Stack, readClaimOf: (issue: number) => Promise<{ state: ChainState } | null>): Promise<{ prs: number[]; unread: boolean }> {
+  const prs = [s.base_pr];
+  const seen = new Set<number>();
+  let at = s;
+  for (;;) {
+    if (seen.has(at.base_issue)) return { prs, unread: true };
+    seen.add(at.base_issue);
+    const c = await readClaimOf(at.base_issue);
+    const pr = c?.state.pr;
+    if (!c || !pr || pr.number !== at.base_pr || pr.head_sha !== at.base) return { prs, unread: true };
+    if (stackedBase(c.state) === null) return { prs, unread: false };
+    at = c.state.stack!;
+    prs.push(at.base_pr);
+  }
 }

@@ -127,6 +127,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      # The runner reuses one checkout: a console file of an earlier run is never what this run uploads (spec 478 AC-5).
+      - name: Clear the console evidence of an earlier run
+        run: rm -f hil-console.log hil-console.log.tmp
       # `hil` for the default mode, the scene spike and no budget (and for every soak run and every other trigger);
       # else hil-<mode>[-<scene>][-b<budget_us>] (spec 191 AC-5). Only a `hil` run stores a last-good image.
       - name: Name the check
@@ -193,6 +196,16 @@ jobs:
           name: hil-result
           path: hil-result.json
           if-no-files-found: ignore
+      # The whole redacted console and the relay stubs' events of this run (spec 478); absent when the run could not finalize.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hil-console
+          path: hil-console.log
+          if-no-files-found: ignore
+      - name: Remove the console evidence from the checkout
+        if: always()
+        run: rm -f hil-console.log hil-console.log.tmp
       # The laptop's runner reuses one checkout, and every run's fetch leaves a pack that no ref reaches (120 packs,
       # 7 GiB by 2026-12-11): drop them at the end of every run. It never fails the job.
       - name: Prune the checkout's unreachable objects
