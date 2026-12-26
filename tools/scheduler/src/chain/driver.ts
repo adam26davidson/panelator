@@ -599,7 +599,7 @@ async function earlierAnswersText(deps: DriverDeps, state: ChainState, issue: nu
  * Spec 463 AC-1, AC-2: the design a split spec PR is read from (a README.md beside the missing spec.md), the design whose
  * `## Children` gained two entries in the PR, with the worktree's texts on the head and the merge base's on the base; null otherwise.
  */
-async function splitDesignOf(worktree: string, specPath: string, diff: string[], st?: ChainState): Promise<string | null> {
+export async function splitDesignOf(worktree: string, specPath: string, diff: string[], st?: ChainState): Promise<string | null> {
   const readme = await readFile(join(worktree, specPath.replace(/[^/]*$/, "README.md")), "utf8").catch(() => null);
   if (readme === null) return null;
   // Spec 473 AC-12: a stacked head's base is the head it was stacked on.
