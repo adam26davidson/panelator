@@ -121,7 +121,7 @@ describe("stage prompts (spec 099 AC-14)", () => {
     expect(readFileSync(join(agentsDir, "standing", "credential-check.md"), "utf8")).toContain("renew_credential");
   });
 
-  it("spec 261, spec 329, spec 489: the four with a shell tell an own repository from an outside party's", () => {
+  it("spec 261, spec 329, spec 489, spec 502: the four with a shell tell an own repository from an outside party's", () => {
     const paragraphs: string[] = [];
     for (const f of ["implement", "fix", "spec", "design"]) {
       const raw = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
@@ -142,7 +142,12 @@ describe("stage prompts (spec 099 AC-14)", () => {
       const start = raw.indexOf("**Reach of the App's token.**");
       expect(start, f).toBeGreaterThanOrEqual(0);
       const end = raw.indexOf("\n\n", start);
-      paragraphs.push(raw.slice(start, end).replace(/\s+/g, " "));
+      const para = raw.slice(start, end).replace(/\s+/g, " ");
+      paragraphs.push(para);
+      expect(para, f).toContain(
+        "who is asked once about each distinct scope and whose answer is recorded (ADR 0014, ADR 0030)",
+      );
+      expect(para, f).not.toContain("every day");
       if (f === "design") {
         expect(raw.split("**Reach of the App's token.**"), f).toHaveLength(2);
         expect(raw.slice(end).trimStart().startsWith("**Mentions.**"), f).toBe(true);

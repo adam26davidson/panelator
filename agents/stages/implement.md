@@ -247,7 +247,8 @@ that the button pressed after acting is the answer: the files are pushed to the 
 the repository is made public; and, when you can name one, the way the work goes ahead without
 them. Do not offer granting the App access to the repository: the installation covers
 `adam26davidson/panelator` alone, `checkInstallationScope` reports any wider scope to the
-maintainer every day (ADR 0014), and the App's write permissions would cover that repository too.
+maintainer, who is asked once about each distinct scope and whose answer is recorded
+(ADR 0014, ADR 0030), and the App's write permissions would cover that repository too.
 Once the files are pushed, read them with `git fetch origin ref/<repository>` and
 `git show FETCH_HEAD:<path>`; once the repository is public, read it with `gh api` or `git`. A write
 to such a repository needs a `credential` request and no `first_contact` request. Any other
