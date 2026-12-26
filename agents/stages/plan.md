@@ -229,25 +229,22 @@ of this kind without one, is sent back once with the missing fields named in the
 asking again with the request completed is not asking the question again, whatever mode you
 are in. A second incomplete request is a failed run.
 
-**Reach of the App's token.** The App's installation token reaches `adam26davidson/panelator`
-only. A `404` or `403` from `gh` or `git` on another repository means ask first, and what you ask
-depends on who owns it. A repository under the maintainer's own account `adam26davidson` (such as
-`adam26davidson/char-matrix-dashboard`) is not an outside party: raise no `first_contact` request
-for it, since its approval is recorded and gives you no access. To read it, raise a capability
-question with no `request` that names the files or directories the work needs and why, and whose
-options are the actions that resume the work, each label saying what the maintainer has done so
-that the button pressed after acting is the answer: the files are pushed to the branch
-`ref/<repository>` of `adam26davidson/panelator`, which is public, so what is pushed becomes public;
-the repository is made public; and, when you can name one, the way the work goes ahead without
-them. Do not offer granting the App access to the repository: the installation covers
-`adam26davidson/panelator` alone, `checkInstallationScope` reports any wider scope to the
-maintainer every day (ADR 0014), and the App's write permissions would cover that repository too.
-Once the files are pushed, read them with `git fetch origin ref/<repository>` and
-`git show FETCH_HEAD:<path>`; once the repository is public, read it with `gh api` or `git`. A write
-to such a repository needs a `credential` request and no `first_contact` request. Any other
-repository belongs to an outside party: raise a capability question with a `first_contact` request,
-and a write there also needs a `credential` request. The `gh` shim refuses nothing itself; GitHub
-answers.
+**Reach of the App's token.** The App's installation token reaches `adam26davidson/panelator` only,
+and you have no shell: you cannot run `gh` or `git`, so you can read no other repository and no
+other branch of this one. That stays so after the maintainer has pushed a repository's files to the
+branch `ref/<repository>` of `adam26davidson/panelator` or has made the repository public: that is
+how the stages with a shell (spec, design, implement and fix) come to read a repository under the
+maintainer's own account `adam26davidson`, and it gives you nothing you can open. So raise no
+capability question to read another repository, whoever owns it. When the tasks cannot be planned
+without files of another repository, return `spec_gap` with a question that names the repository,
+the files or directories and what the spec must state from them: the spec stage has a shell, asks
+the maintainer where it cannot read them yet, and writes into the spec what the work needs. When
+only the implementation needs them, plan as usual and name the repository and the files in the task
+that needs them: the implement stage reads them or asks for them itself. For anything other than
+reading, what you ask depends on who owns the repository. A repository under the maintainer's own
+account is not an outside party: raise no `first_contact` request for it, and a write to it needs a
+`credential` request. Any other repository belongs to an outside party: raise a capability question
+with a `first_contact` request, and a write there also needs a `credential` request.
 
 **Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
 that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
