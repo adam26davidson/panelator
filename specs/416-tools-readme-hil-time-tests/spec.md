@@ -85,7 +85,7 @@ description names the difference.
     (at most 14) and its last status line, then `stub events:` with the last
     events (at most 8) of the stubs these tests started.
 
-- AC-3. **What each test checks.** Given the section, when a reader looks
+- AC-3. Amended by [500-hil-time-set-reads-boot-before-stub](../500-hil-time-set-reads-boot-before-stub/spec.md) AC-5: the `time-set` item also says that the harness reads the boot after the write, with nothing stored, before it starts its stub. **What each test checks.** Given the section, when a reader looks
   for what a test checks, then the section says, for each test:
   - `time-set`: the boot after `reset-button`'s wipe printed
     `tz source=boot state=none`. The harness ends every stub, writes the
