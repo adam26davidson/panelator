@@ -1,5 +1,5 @@
 import { existsSync, type Stats } from "node:fs";
-import { lstat, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { lstat, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { ActionLog } from "../actions/log.ts";
 import { applyAction, flushHeldActions, loadActionLevels, type ActionContext } from "../actions/index.ts";
@@ -14,6 +14,7 @@ import { appendFindings } from "../state/findings.ts";
 import { readJsonFile, StateFileError } from "../state/json-file.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { BuildSpace } from "../runner/build-space.ts";
+import { CONSUMERS as CONSUMER_ORDER, type ConsumerReading, type OutsideReader } from "./outside.ts";
 import { SWEEP_FREE_BYTES, SWEEP_FREE_INODES } from "../runner/disk-floors.ts";
 
 export { SWEEP_FREE_BYTES, SWEEP_FREE_INODES };
@@ -79,7 +80,10 @@ export interface Usage {
   used_bytes?: number;
   elsewhere_bytes?: number;
   cut?: true;
-  change?: { since: string; free_bytes: number; walked_bytes: number; elsewhere_bytes?: number };
+  /** Spec 519 AC-4: the fixed list of consumers outside the state directory, in its order. */
+  outside?: ConsumerReading[];
+  unattributed_bytes?: number;
+  change?: { since: string; free_bytes: number; walked_bytes: number; elsewhere_bytes?: number; outside?: Record<string, number>; unattributed_bytes?: number };
 }
 
 export interface Measurement {
@@ -311,6 +315,8 @@ export async function allocatedBytes(root: string, max = HOLDER_WALK_MAX): Promi
 export type MeasureDeps = ListDeps & {
   /** Monotonic milliseconds, for the walk's time bound. */
   clock?: () => number;
+  /** Spec 519 AC-1: reads the consumers outside the state directory; used for the state root only. */
+  outside?: OutsideReader;
 };
 
 /** One accumulator of the walk; `done` once everything under its entry is counted. */
@@ -428,9 +434,32 @@ export async function measure(volume: string, free: FreeSpace, previous: Usage |
     usage.elsewhere_bytes = Math.max(0, free.used - walked);
   }
   if (cut) usage.cut = true;
+  if (state && deps.outside) {
+    const readings = await realpath(volume)
+      .then((root) => deps.outside!({ root, device, linked }))
+      .catch(() => null);
+    if (readings) {
+      usage.outside = readings;
+      if (usage.elsewhere_bytes !== undefined) {
+        usage.unattributed_bytes = Math.max(0, usage.elsewhere_bytes - readings.reduce((sum, r) => sum + (r.bytes ?? 0), 0));
+      }
+    }
+  }
   if (previous && !previous.cut && !cut) {
     usage.change = { since: previous.at, free_bytes: free.bytes - previous.free_bytes, walked_bytes: walked - previous.walked_bytes };
     if (usage.elsewhere_bytes !== undefined && previous.elsewhere_bytes !== undefined) usage.change.elsewhere_bytes = usage.elsewhere_bytes - previous.elsewhere_bytes;
+    if (usage.outside && previous.outside) {
+      const was = new Map(previous.outside.map((r) => [r.name, r]));
+      const outside: Record<string, number> = {};
+      for (const r of usage.outside) {
+        const w = was.get(r.name);
+        if (r.bytes !== undefined && !r.cut && w?.bytes !== undefined && !w.cut) outside[r.name] = r.bytes - w.bytes;
+      }
+      usage.change.outside = outside;
+      if (usage.unattributed_bytes !== undefined && previous.unattributed_bytes !== undefined && !usage.outside.some((r) => r.cut) && !previous.outside.some((r) => r.cut)) {
+        usage.change.unattributed_bytes = usage.unattributed_bytes - previous.unattributed_bytes;
+      }
+    }
   }
   const measurement: Measurement = {
     holders: holders.sort((a, b) => (byInodes ? b.inodes - a.inodes : b.bytes - a.bytes)).slice(0, TOP)
@@ -501,10 +530,30 @@ function breakdownText({ holders = [], largest, files, usage }: Partial<Measurem
   if (largest?.length) text.push(`Largest parts: ${largest.map((p) => `${code(p.name)} (${atLeast(p.cut)}${mib(p.bytes)} MiB${p.held ? `, held: ${p.held}` : ""})`).join("; ")}.`);
   if (files?.length) text.push(`Largest files: ${files.map((f) => `${code(f.name)} (${mib(f.bytes)} MiB)`).join("; ")}.`);
   if (usage?.elsewhere_bytes !== undefined) text.push(`Used elsewhere on the volume: ${usage.cut ? "at most " : ""}${mib(usage.elsewhere_bytes)} MiB.`);
+  if (usage?.outside) {
+    const reading = (r: ConsumerReading): string => {
+      const note = r.error !== undefined ? "unreadable"
+        : r.skipped === "other-volume" ? "another file system"
+        : r.skipped === "overlap" ? "overlaps another entry"
+        : r.skipped === "missing" ? "absent"
+        : r.skipped === "unavailable" ? "not available" : null;
+      if (note === null && r.bytes === undefined) return `${code(r.name)} (unreadable)`;
+      if (note !== null) return `${code(r.name)} (${note})`;
+      return `${code(r.name)} (${atLeast(r.cut)}${mib(r.bytes!)} MiB${r.files !== undefined ? `, ${r.files} files` : ""})`;
+    };
+    const anyCut = Boolean(usage.cut) || usage.outside.some((r) => r.cut);
+    const rest = usage.unattributed_bytes === undefined ? "" : ` Not attributed: ${anyCut ? "at most " : ""}${mib(usage.unattributed_bytes)} MiB.`;
+    text.push(`Outside the state directory: ${usage.outside.map(reading).join("; ")}.${rest}`);
+  }
   const change = usage?.change;
   if (change) {
     const elsewhere = change.elsewhere_bytes === undefined ? "" : `, elsewhere on the volume ${signedMib(change.elsewhere_bytes)}`;
     text.push(`Change since ${change.since}: free space ${signedMib(change.free_bytes)}, checked directory ${signedMib(change.walked_bytes)}${elsewhere}.`);
+    if (change.outside) {
+      const clauses = CONSUMER_ORDER.filter((n) => change.outside![n] !== undefined).map((n) => `${code(n)} ${signedMib(change.outside![n])}`);
+      if (change.unattributed_bytes !== undefined) clauses.push(`not attributed ${signedMib(change.unattributed_bytes)}`);
+      if (clauses.length) text.push(`Change outside the state directory since ${change.since}: ${clauses.join("; ")}.`);
+    }
   }
   return text.join(" ");
 }
