@@ -119,9 +119,9 @@ No path here is sensitive.
   AC-22, written by this spec's own PR.
 
 Tests: no test file asserts the Compose file's environment or the README's
-text. `tools/hil/test/workflows.test.ts` asserts that CI's `backend` job runs
+text. tools/hil/test/workflows.test.ts asserts that CI's `backend` job runs
 `backend/compose-smoke.sh`, which stays true. `backend/dev-db.sh` and
-`tools/hil/src/e2e.ts` read only the Postgres image from `backend/compose.yaml`,
+tools/hil/src/e2e.ts read only the Postgres image from `backend/compose.yaml`,
 which does not change. The smoke itself is the test of AC-1, and AC-2
 changes it.
 
