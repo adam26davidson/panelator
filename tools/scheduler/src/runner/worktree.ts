@@ -228,6 +228,22 @@ export async function mergeMain(worktree: string, main: string, identity: GitIde
 }
 
 /**
+ * Spec 486 AC-2: merges `other` into the checked-out head with a real merge commit (parents: the head, then `other`).
+ * Any conflict, a Children append included, aborts back to the head: no resolution is made.
+ */
+export async function mergeNoResolve(worktree: string, other: string, identity: GitIdentity): Promise<RebaseResult> {
+  try {
+    await gitMerging(worktree, identity, "merge", "--no-ff", "--no-edit", other);
+    return { ok: true, moved: true };
+  } catch (e) {
+    const output = errOutput(e);
+    if (!existsSync(await gitPath(worktree, "MERGE_HEAD"))) throw e;
+    await git(worktree, "merge", "--abort");
+    return { ok: false, conflict: output };
+  }
+}
+
+/**
  * Spec 201 AC-3: merges `base` into a branch holding a merge when every conflict is a Children append, and commits it with
  * git's default message; otherwise aborts the merge, leaving the tree as it was, and returns null.
  */
