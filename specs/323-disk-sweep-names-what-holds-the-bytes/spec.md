@@ -106,7 +106,7 @@ directory, giving `holders`, `largest`, `files` and `usage` (AC-1 to AC-4). The
 with several hard links counts once in a measurement, where the walk meets it
 first.
 
-- AC-1. **Holders carry bytes.** Given a measurement, then each holder is
+- AC-1. Amended by [498-disk-measurement-after-hourly-sweep-and-linked-root](../498-disk-measurement-after-hourly-sweep-and-linked-root/spec.md) AC-3: the checked directory's file system is that of the directory its path resolves to, also when the path is a symlink. **Holders carry bytes.** Given a measurement, then each holder is
   `{ name, inodes, bytes, cut?, mtime }`, with `inodes` counted as today. The
   walk follows no symlink and does not enter a directory on another file system
   than the checked directory (Docker mounts some under `/tmp`). The holders of
@@ -143,7 +143,7 @@ first.
   A measurement of the temp directory gives neither: its direct entries are the
   holders, and the names of other programs' files deeper in it do not belong in
   a finding, which becomes a public issue. No file's contents are read.
-- AC-4. **The rest of the volume, and what changed.** `FreeSpace` gains an
+- AC-4. Amended by [498-disk-measurement-after-hourly-sweep-and-linked-root](../498-disk-measurement-after-hourly-sweep-and-linked-root/spec.md) AC-1: after an hourly sweep that requested a removal, the free space is read again before the measurement, and that reading is the one `usage` takes. **The rest of the volume, and what changed.** `FreeSpace` gains an
   optional `used` (bytes), which `statfsFreeSpace` fills with the volume's
   blocks less its free blocks, times the block size. Given a measurement, then
   `usage` is `{ at, free_bytes, walked_bytes, used_bytes?, elsewhere_bytes?,
