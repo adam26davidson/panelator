@@ -242,7 +242,8 @@ aws:
   `dynamodb-throughput`), within the cap; infra health uses it on an `aws_forecast_over_cap` alarm.
 - A refused reservation is a funds request: the `aws-funds` message lists `Amount`, `Purpose` and `Charter goal`, then the two
   steps that raise the cap (`param set aws_cap_usd <cap + shortfall>` and the budget amount in the management account),
-  and is recorded once as a `maintainer.contact` event of kind `funds` with the request.
+  and, when it was sent or queued (not when it only reached the service log, spec 475), is recorded once as a
+  `maintainer.contact` event of kind `funds` with the request.
 
 The four policy actions `aws_scale` needs, beside spec 022's `sts:GetCallerIdentity` and `ce:GetCostAndUsage`, are added
 to the `PanelatorDelivery` permission set's inline policy: the Lambda and DynamoDB actions on functions and tables whose

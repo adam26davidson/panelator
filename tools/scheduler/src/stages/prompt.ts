@@ -40,6 +40,8 @@ export interface StageInput {
   /** Spec 300 AC-5: a review's changed files (`git diff --name-status`), and the file the runner wrote the diff to. */
   pr_files?: string;
   pr_diff_path?: string;
+  /** Spec 473 AC-10: for a stacked head, the commit its own patch is read against; the file list and the diff name it in place of a merge base with origin/main. */
+  patch_base?: string;
   /** Spec 401: the bound PR, readable worktree and comparison main of this review's artifacts. */
   review_tree?: string;
   /** Spec 305 AC-1: the plan's list of the paths the spec's section 4 names, as the scope gate reads them. */
@@ -64,11 +66,11 @@ export interface StageInput {
 }
 
 /** Specs 300 AC-7, 401 AC-4: only a working review gets its current tree and diff, after any resume-tree note. */
-const reviewNotes = (input: { stage: string; conversation?: boolean; review_tree?: string; pr_diff_path?: string }): string[] => {
+const reviewNotes = (input: { stage: string; conversation?: boolean; review_tree?: string; pr_diff_path?: string; patch_base?: string }): string[] => {
   if (input.stage !== "review" || input.conversation) return [];
   return [
     ...(input.review_tree ? [input.review_tree, "For findings and newly judged criteria, cite repo-relative paths and lines in the declared review worktree, including when its HEAD differs from the remote PR head."] : []),
-    ...(input.pr_diff_path ? [`The review worktree's diff against its merge base with the declared comparison origin/main, at the declared review worktree head, is the file ${input.pr_diff_path}.`] : []),
+    ...(input.pr_diff_path ? [input.patch_base ? `The pull request's own patch against the head it was stacked on (${input.patch_base}), at the declared review worktree head, is the file ${input.pr_diff_path}.` : `The review worktree's diff against its merge base with the declared comparison origin/main, at the declared review worktree head, is the file ${input.pr_diff_path}.`] : []),
   ];
 };
 
@@ -82,6 +84,7 @@ interface ContinuationInput {
  result_path: string;
  resume_tree?: string;
  pr_diff_path?: string;
+ patch_base?: string;
  review_tree?: string;
  spec_number?: string;
  adr_number?: string;
@@ -149,6 +152,12 @@ export function renderPrompt(template: string, input: StageInput): string {
     spec_change: input.spec_change ?? NONE,
     pr_files: input.pr_files?.trim() ? input.pr_files.replace(/\n+$/, "") : NONE,
     pr_diff_path: input.pr_diff_path ?? NONE,
+    // Spec 473 AC-10: the words of the review prompt that say what the file list and the diff are taken against.
+    files_against: input.patch_base ? `against the head it was stacked on (${input.patch_base}), as the pull request's own patch` : "against its merge base\nwith the named comparison origin/main",
+    diff_against: input.patch_base ? `against ${input.patch_base}, the pull request's own patch,` : "against that merge base",
+    diff_base_note: input.patch_base
+      ? `A changed file as it was at ${input.patch_base} is the diff's removed and\ncontext lines; a file the list does not name is in the review worktree as the pull requests\nahead left it, which the diff does not show.`
+      : "A\nchanged file as it was at that merge base is the diff's removed and\ncontext lines; a file the list does not name is in the review worktree as it was\nat the merge base, not necessarily as it was at the remote PR head's merge base.",
     review_tree: input.review_tree ?? NONE,
     listed_paths: input.listed_paths ?? NONE,
     open_issues: input.open_issues ?? NONE,

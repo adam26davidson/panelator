@@ -39,7 +39,8 @@ export type ReReview =
   | { handed: true; text: string; from_run_id: string; reviewed_head: string; head: string; paths: string[]; diff_chars: number; decisions: CriterionDecision[]; criteria: number; may_carry: number }
   | { handed: false; reason: "no record" | "other pr" | "other profile" | "rescue" | "reviewed head missing" | "diff too long" };
 
-export interface HandInput { record: ReviewRecord | undefined; pr: number; head: string; profile: string; rescue: boolean }
+/** `stack`/`ownBase`: spec 473 AC-9, the stacked record and the start of the own patch of the bound head `head`; absent when it is not stacked. */
+export interface HandInput { record: ReviewRecord | undefined; pr: number; head: string; profile: string; rescue: boolean; ownBase?: string | null }
 
 const lines = (out: string): string[] => out.split("\0").filter(Boolean);
 
@@ -60,7 +61,8 @@ export async function prepareReReview(git: Git, i: HandInput): Promise<ReReview>
   } catch {
     return { handed: false, reason: "reviewed head missing" };
   }
-  const union = [...new Set([...(await changedAt(git, rec.head_sha)), ...(await changedAt(git, i.head))])].sort();
+  const boundPaths = i.ownBase ? lines(await git("diff", "--name-only", "-z", i.ownBase, i.head)) : await changedAt(git, i.head);
+  const union = [...new Set([...(await changedAt(git, rec.head_sha)), ...boundPaths])].sort();
   // An empty pathspec after `--` would diff the whole tree.
   const diff = union.length ? await git("diff", rec.head_sha, i.head, "--", ...union) : "";
   // The paths the diff since touches: the files in that diff, not the whole union.

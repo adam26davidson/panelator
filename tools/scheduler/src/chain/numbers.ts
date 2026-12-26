@@ -5,6 +5,7 @@ import type { Claim } from "../state/claims.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { PausedRecord } from "../state/paused.ts";
 import type { BlockedRecord } from "../state/blocked.ts";
+import { stackedPatchFiles, stackedPatchOf } from "./own-patch.ts";
 
 const execFileP = promisify(execFile);
 
@@ -80,12 +81,16 @@ async function mainListing(repoDir: string): Promise<string[]> {
 export async function holders(deps: NumberDeps, except: number, exceptPrs: number[] = []): Promise<Holder[]> {
   const out: Holder[] = [];
   for (const p of numberedPaths(await (deps.mainFiles ?? (() => mainListing(deps.repoDir)))())) out.push({ kind: p.kind, number: p.number, holder: p.path });
+  const claims = await deps.listClaims(deps.paths);
   for (const pr of await deps.gh.openPullRequestsAddedFiles(deps.authors)) {
     if (exceptPrs.includes(pr.number)) continue;
-    for (const p of numberedPaths(pr.added)) out.push({ kind: p.kind, number: p.number, holder: `PR #${pr.number}` });
+    // Spec 473 AC-7: a pull request some claim binds as stacked holds only its own patch's added files.
+    const own = stackedPatchOf(claims, pr.number);
+    const added = own ? await stackedPatchFiles(deps.repoDir, own.base, own.head, true) : pr.added;
+    for (const p of numberedPaths(added)) out.push({ kind: p.kind, number: p.number, holder: `PR #${pr.number}` });
   }
   const held = [
-    ...(await deps.listClaims(deps.paths)),
+    ...claims,
     ...(await deps.listPaused(deps.paths)),
     ...(await deps.listBlocked(deps.paths)),
   ];

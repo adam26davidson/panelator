@@ -575,3 +575,99 @@ describe("TelegramNotifier refusals and the message limit (spec 206)", () => {
     expect(s.sent.at(-1)!.text.split("\n")[0]).toBe("abandoned: third #5");
   });
 });
+
+// ---- spec 475: only a notice that was sent or queued is a maintainer contact ----
+import { readdirSync as rdd475, readFileSync as rd475 } from "node:fs";
+import { notifierChain as chain475 } from "../src/notify/chain.ts";
+import { recordedNotifier as rec475 } from "../src/notify/recorded.ts";
+import { ensureStateDirs as ensure475, statePaths as sp475 } from "../src/state/paths.ts";
+import { fakeChannel as fakeCh475 } from "./helpers/fake-channel.ts";
+import { TelegramApiError as ApiErr475 } from "../src/telegram/client.ts";
+import type { NotifyResult } from "../src/notify/types.ts";
+
+const FUNDS475: NonNullable<Notification["contact"]> = { kind: "funds", request: { type: "funds", amount_usd: 1, purpose: "p", charter_goal: "g" } };
+async function world475() {
+  const paths = sp475(mkdtempSync(join(tmpdir(), "panelator-test-475-")));
+  await ensure475(paths);
+  const events = () => rdd475(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => rd475(join(paths.events, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))).filter((e) => e.kind === "maintainer.contact");
+  const serviceLog = () => rd475(paths.serviceLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  return { paths, events, serviceLog };
+}
+
+describe("the recorder writes an event only for a delivering result (spec 475 AC-1)", () => {
+  const cases: [string, NotifyResult | void, boolean][] = [["telegram", { channel: "telegram" }, true], ["queued", { channel: "queued" }, true], ["log", { channel: "log" }, false], ["suppressed", { channel: "suppressed" }, false], ["no result", undefined, false]];
+  for (const [name, result, recorded] of cases) {
+    for (const contact of [undefined, FUNDS475]) {
+      it(`${name}, ${contact ? "funds" : "notification"}: ${recorded ? "one event" : "no event"}, inner called once, result passed through`, async () => {
+        const w = await world475();
+        const inner = { notify: vi.fn(async () => result) };
+        const r = rec475(inner, w.paths, () => new Date("2026-12-20T00:00:00Z"));
+        const note: Notification = { issue: 3, gate: "abandoned", label: "x", text: "t", ...(contact ? { contact } : {}) };
+        expect(await r.notify(note)).toBe(result);
+        expect(inner.notify).toHaveBeenCalledExactlyOnceWith(note, undefined);
+        const expected = recorded ? [{ channel: result!.channel, kind: contact?.kind ?? "notification", issue: 3, label: "x", text: "t", ...(contact ? { request: contact.request } : {}) }] : [];
+        expect(w.events().map((e) => e.payload)).toEqual(expected);
+        await r.flush!();
+        expect(w.events().map((e) => e.payload)).toEqual(expected);
+      });
+    }
+  }
+  it("a rejection is passed on and records nothing", async () => {
+    const w = await world475();
+    const error = new Error("boom");
+    const inner = { notify: vi.fn(async () => { throw error; }) };
+    const r = rec475(inner, w.paths);
+    await expect(r.notify({ issue: 1, gate: "g", label: "l", text: "t" })).rejects.toBe(error);
+    expect(inner.notify).toHaveBeenCalledTimes(1);
+    await r.flush!();
+    expect(w.events()).toHaveLength(0);
+  });
+});
+
+describe("the chain's contact events (spec 475 AC-2)", () => {
+  const build = async (tel: () => ReturnType<typeof fakeCh475> | null) => {
+    const w = await world475();
+    const logged: Record<string, unknown>[] = [];
+    let t = Date.parse("2026-12-20T00:00:00Z");
+    const chain = chain475({ paths: w.paths, telegram: tel, now: () => new Date((t += 1000)), log: (r) => logged.push(r), hours: 6, repeatHours: 24 });
+    return { ...w, chain, logged };
+  };
+  it("the question gates leave a log line and no event", async () => {
+    const ch = fakeCh475();
+    const c = await build(() => ch);
+    expect(await c.chain.notify({ issue: 1, gate: "question", label: "needs-decision", text: "q" })).toEqual({ channel: "log" });
+    expect(await c.chain.notify({ issue: 2, gate: "question-reminder", label: "needs-decision", text: "r" })).toEqual({ channel: "log" });
+    expect(ch.sent).toEqual([]);
+    expect(c.events()).toHaveLength(0);
+    expect(c.serviceLog().filter((l) => l.kind === "notify").map((l) => [l.gate, l.channel])).toEqual([["question", "log"], ["question-reminder", "log"]]);
+  });
+  it("another gate: one telegram event, or with a funds contact one funds event", async () => {
+    const c = await build(() => fakeCh475());
+    await c.chain.notify({ issue: 1, gate: "abandoned", label: "a", text: "t" });
+    await c.chain.notify({ issue: 2, gate: "abandoned", label: "b", text: "t", contact: FUNDS475 });
+    expect(c.events().map((e) => [e.payload.channel, e.payload.kind])).toEqual([["telegram", "notification"], ["telegram", "funds"]]);
+    expect(c.events()[1].payload.request).toEqual(FUNDS475.request);
+  });
+  it("no channel or an outage: one queued event, none more after the flush", async () => {
+    const holder = { ch: null as ReturnType<typeof fakeCh475> | null };
+    const c = await build(() => holder.ch);
+    expect(await c.chain.notify({ issue: 1, gate: "abandoned", label: "a", text: "t" })).toEqual({ channel: "queued" });
+    const ch = fakeCh475(); ch.failNext = 1; holder.ch = ch;
+    expect(await c.chain.notify({ issue: 2, gate: "abandoned", label: "b", text: "t", contact: FUNDS475 })).toEqual({ channel: "queued" });
+    expect(c.events().map((e) => [e.payload.channel, e.payload.kind])).toEqual([["queued", "notification"], ["queued", "funds"]]);
+    expect(c.events()[1].payload.request).toEqual(FUNDS475.request);
+    expect(await c.chain.flush!()).toBe(2);
+    expect(ch.sent).toHaveLength(2);
+    expect(c.events()).toHaveLength(2);
+  });
+  it("a refused send leaves the refusal record, a log line and no event", async () => {
+    const refusing = fakeCh475();
+    refusing.sendReply = async () => { throw new ApiErr475(400, "Bad Request: message is too long", true); };
+    const c = await build(() => refusing);
+    expect(await c.chain.notify({ issue: 1, gate: "abandoned", label: "a", text: "t" })).toEqual({ channel: "log" });
+    expect(await c.chain.notify({ issue: 2, gate: "abandoned", label: "b", text: "t", contact: FUNDS475 })).toEqual({ channel: "log" });
+    expect(c.logged.filter((r) => r.kind === "telegram-send-refused")).toHaveLength(2);
+    expect(c.serviceLog().filter((l) => l.kind === "notify").map((l) => l.channel)).toEqual(["log", "log"]);
+    expect(c.events()).toHaveLength(0);
+  });
+});

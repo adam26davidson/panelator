@@ -137,9 +137,10 @@ export function openQuestions(db: DatabaseSync) {
     }));
 }
 
+/** Spec 475 AC-4: groups non-log contacts using the same selection as `contactsByWeek` and the weekly contacts metric. */
 export function groupContacts(db: DatabaseSync, from: string, to: string) {
   const groups = new Map<string, { kind: string; label: string; count: number; first: string; last: string; examples: string[]; recurring: boolean }>();
-  for (const e of rows(db, "SELECT * FROM events WHERE kind = 'maintainer.contact' AND at >= ? AND at < ? ORDER BY at", from, to)) {
+  for (const e of rows(db, "SELECT * FROM events WHERE kind = 'maintainer.contact' AND coalesce(json_extract(payload, '$.channel'), '') <> 'log' AND at >= ? AND at < ? ORDER BY at", from, to)) {
     const key = `${e.payload.kind}\u0000${e.payload.label}`;
     const g = groups.get(key) ?? { kind: String(e.payload.kind), label: String(e.payload.label), count: 0, first: e.at, last: e.at, examples: [] as string[], recurring: false };
     g.count++; g.last = e.at;

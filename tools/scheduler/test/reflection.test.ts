@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -1328,9 +1328,55 @@ describe("the charter input's weekly contacts (spec 372 AC-3, AC-4, AC-6)", () =
     const w = weeks.find((x) => x.bucket === "2026-11-02")!;
     expect(w).toEqual({ bucket: "2026-11-02", count: 4, by_label: [{ label: "Zed", count: 1 }, { label: "alpha", count: 1 }, { label: "spec", count: 2 }] });
     expect(weeks.find((x) => x.bucket === "2026-10-26")).toEqual({ bucket: "2026-10-26", count: 0, by_label: [] });
-    // The raw views still count the log record.
-    expect((input.maintainer_contacts as { label: string; count: number }[]).find((g) => g.label === "ci")!.count).toBe(1);
+    // Spec 475 AC-4: the groups leave the log record out; events_summary still counts it.
+    expect((input.maintainer_contacts as { label: string }[]).some((g) => g.label === "ci")).toBe(false);
     expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["maintainer.contact"]).toBe(5);
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+  });
+
+  it("the groups leave out log records already stored (spec 475 AC-4)", async () => {
+    const paths = await world();
+    await contact(paths, "2026-11-04T00:00:00.000Z", { channel: "log", kind: "notification", label: "needs-decision", text: "a" });
+    await contact(paths, "2026-11-04T01:00:00.000Z", { channel: "log", kind: "notification", label: "needs-decision", text: "b" });
+    await contact(paths, "2026-11-04T02:00:00.000Z", { channel: "issue", kind: "question", label: "spec", text: "q" });
+    await contact(paths, "2026-11-04T03:00:00.000Z", { channel: "telegram", kind: "reminder", label: "spec", text: "r" });
+    const input = await charter(paths);
+    expect(input.maintainer_contacts).toEqual([
+      { kind: "question", label: "spec", count: 1, first: "2026-11-04T02:00:00.000Z", last: "2026-11-04T02:00:00.000Z", examples: ["q"], recurring: false },
+      { kind: "reminder", label: "spec", count: 1, first: "2026-11-04T03:00:00.000Z", last: "2026-11-04T03:00:00.000Z", examples: ["r"], recurring: false },
+    ]);
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["maintainer.contact"]).toBe(4);
+    expect((input.maintainer_contacts_by_week as Week[]).find((w) => w.bucket === "2026-11-02")).toEqual({ bucket: "2026-11-02", count: 2, by_label: [{ label: "spec", count: 2 }] });
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+    // The store is untouched and a rebuilt index gives the same groups.
+    const snap = () => readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).sort().map((f) => ({ file: f, bytes: readFileSync(join(paths.events, f)) }));
+    const before = snap();
+    rmSync(paths.eventsIndex);
+    const { openIndex } = await import("../src/events/index.ts");
+    const { groupContacts } = await import("../src/reflection/input.ts");
+    const db = openIndex(paths);
+    try {
+      expect(groupContacts(db, FROM.toISOString(), NOW.toISOString())).toEqual(input.maintainer_contacts);
+    } finally { db.close(); }
+    expect(snap()).toEqual(before);
+    // Building the full input also records its own metrics.snapshot, but gives the same contact groups.
+    expect((await charter(paths)).maintainer_contacts).toEqual(input.maintainer_contacts);
+  });
+
+  it("two log records and one delivered record of one kind and label are one non-recurring contact (spec 475 AC-4)", async () => {
+    const paths = await world();
+    await contact(paths, "2026-11-04T00:00:00.000Z", { channel: "log", text: "a" });
+    await contact(paths, "2026-11-04T01:00:00.000Z", { channel: "log", text: "b" });
+    await contact(paths, "2026-11-04T02:00:00.000Z", { channel: "telegram", text: "c" });
+    // A legacy contact with no channel still counts, as in the weekly metric.
+    await recordBackfillEvent(paths, { kind: "maintainer.contact", at: "2026-11-04T03:00:00.000Z", payload: { kind: "question", label: "legacy", text: "no channel" } });
+    const input = await charter(paths);
+    expect(input.maintainer_contacts).toEqual([
+      { kind: "notification", label: "ci", count: 1, first: "2026-11-04T02:00:00.000Z", last: "2026-11-04T02:00:00.000Z", examples: ["c"], recurring: false },
+      { kind: "question", label: "legacy", count: 1, first: "2026-11-04T03:00:00.000Z", last: "2026-11-04T03:00:00.000Z", examples: ["no channel"], recurring: false },
+    ]);
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["maintainer.contact"]).toBe(4);
+    expect((input.maintainer_contacts_by_week as Week[]).find((w) => w.bucket === "2026-11-02")).toEqual({ bucket: "2026-11-02", count: 2, by_label: [{ label: "ci", count: 1 }, { label: "legacy", count: 1 }] });
     expect(validate("reflection-input", input)).toEqual({ ok: true });
   });
 

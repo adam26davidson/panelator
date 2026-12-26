@@ -69,7 +69,23 @@ export interface MergeHold { pr: number; head: string; since: string }
 /** Spec 439: the time of the chain's first merge step for `pr`; it orders the chains that wait. */
 export interface MergeQueued { pr: number; at: string }
 
+/** Stacked merge updates (design section 2): the pull request's head is its approved head merged with the head of the pull request ahead. */
+export interface Stack {
+  pr: number;
+  base_pr: number;
+  base_issue: number;
+  before: string;
+  head: string;
+  base: string;
+  main_sha: string;
+  since: string;
+  patch_unchanged: boolean;
+  judged_paths: string[] | null;
+}
+
 export interface ChainState {
+  /** Counts only for the bound pull request and head (own-patch.ts); a claim without it is not stacked. */
+  stack?: Stack | null;
   /** Spec 439 AC-1, AC-5: removed by the transition that ends it. */
   mergeHold?: MergeHold | null;
   /** Spec 439 AC-3: kept through updates, fixes and reviews of the same pull request. */

@@ -9,7 +9,9 @@ export const CONTACTS_KEPT = 100;
 interface Kept { at: Date; payload: Record<string, unknown>; issue?: number }
 
 /**
- * Records a `maintainer.contact` event beside each send (spec 026 AC-2). Wrap the sender inside `rateLimited`, so a
+ * Records a `maintainer.contact` event beside each notice that was sent to the maintainer (`telegram`) or queued for
+ * sending (`queued`). A notice that only reached the service log (`log`, or no result) is not a contact and writes no
+ * event (spec 475 AC-1). Wrap the sender inside `rateLimited`, so a
  * suppressed notification is not a contact. A send that happened is a delivered notification whatever happens to its
  * event: one that cannot be written for lack of space is kept and written later (spec 114 AC-5).
  */
@@ -44,7 +46,8 @@ export function recordedNotifier(inner: Notifier, paths: StatePaths, clock: () =
   return {
     async notify(n, extra) {
       const res = await inner.notify(n, extra);
-      const item: Kept = { at: clock(), issue: n.issue || undefined, payload: { channel: res?.channel ?? "log", kind: n.contact?.kind ?? "notification", ...(n.issue ? { issue: n.issue } : {}), label: n.label || n.gate, text: n.text, ...(n.contact?.request ? { request: n.contact.request } : {}) } };
+      if (res?.channel !== "telegram" && res?.channel !== "queued") return res;
+      const item: Kept = { at: clock(), issue: n.issue || undefined, payload: { channel: res.channel, kind: n.contact?.kind ?? "notification", ...(n.issue ? { issue: n.issue } : {}), label: n.label || n.gate, text: n.text, ...(n.contact?.request ? { request: n.contact.request } : {}) } };
       await serial(async () => {
         if (await drain()) {
           try {
