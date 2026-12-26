@@ -1,5 +1,5 @@
 import { sendBoardAlert, boardHeld, readBoard, type AlertDeps } from "./board.ts";
-import type { PromoteDeps, FirmwareTick } from "./promote.ts";
+import type { PromotionStepDeps, FirmwareTick } from "./promote.ts";
 import { promotionStep } from "./promote.ts";
 import { readStep, type ReleaseDeps } from "./releases.ts";
 import { isFirmwarePr } from "./paths.ts";
@@ -11,7 +11,7 @@ import { stackedPatchFiles, stackedPatchOf } from "../chain/own-patch.ts";
  * The release step of a tick: read, then evaluate. A failed read is reported and the stored records are still evaluated,
  * but the scheduler promotes only at a tick whose read listed the releases (spec 296 AC-3).
  */
-export async function releaseTick(d: ReleaseDeps & PromoteDeps, errors: string[]): Promise<FirmwareTick | null> {
+export async function releaseTick(d: ReleaseDeps & PromotionStepDeps, errors: string[]): Promise<FirmwareTick | null> {
   const read = await readStep(d).catch((e: Error) => {
     errors.push(`firmware releases: ${e.message}`);
     return false;

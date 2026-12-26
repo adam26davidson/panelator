@@ -127,7 +127,7 @@ is not a reduction of the real-conflict budget.
   tests pin the new refusal limit at 2 and the reuse of the pending interval
   and ceiling. No new setting can weaken the limits.
 
-- AC-5. **Head movement and other work cannot inherit stale approvals.**
+- AC-5. Amended by [482-broken-stack-restores-approved-head](../482-broken-stack-restores-approved-head/spec.md) AC-5: when the scheduler undoes a stacked head, the claim binds the approved head again with the approvals kept for that pull request and head, and no review finding or failed check on the stacked head sends it to a fix. **Head movement and other work cannot inherit stale approvals.**
   Given the head moves, whether by rebase, an external push, or a stage's
   result, when the scheduler binds or observes that head, then it invalidates
   the previous completed approvals before selecting the next action. Verify

@@ -205,7 +205,7 @@ At most one claim holds at a time, by (d).
   `since`. A scheduler stopped between the push and the claim's write takes
   spec 403 AC-2's `head_moved` route, and no claim holds.
 
-- **AC-5. A hold ends when its chain merges, leaves the path or reaches the
+- **AC-5. Amended by [482-broken-stack-restores-approved-head](../482-broken-stack-restores-approved-head/spec.md) AC-4: for a stacked claim, a transition that would remove the hold for any reason but the merge of P undoes the stack instead, and the claim returns to `merge` on its approved head without a hold. A hold ends when its chain merges, leaves the path or reaches the
   bound.** Given a claim with `mergeHold`, when a transition gives a state
   that fails (a) or (b), then the field is removed in that transition: the
   merge of P; a failed check, a finding or a request for changes that leads

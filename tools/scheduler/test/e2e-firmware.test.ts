@@ -172,7 +172,8 @@ describe("end to end: firmware (spec 070)", () => {
     releases.push({ tag_name: "firmware-v1", prerelease: true, draft: false, published_at: "2026-10-01T00:00:00Z" });
     await w.tick();
     expect(edits).toEqual([{ prerelease: false }]);
-    expect(sent.filter((t) => t.includes("firmware-v1"))).toHaveLength(1);
+    expect(w.notifications.filter((n) => n.gate === "firmware" && n.label === "promoted-firmware-v1")).toHaveLength(1);
+    expect(sent.filter((t) => t.includes("firmware-v1"))).toEqual([]);
     await demoteByHand({ paths: w.paths, gh: w.deps.gh, now: () => new Date() }, "firmware-v1", "regression");
     await w.tick();
     expect(edits).toEqual([{ prerelease: false }, { prerelease: true }]);

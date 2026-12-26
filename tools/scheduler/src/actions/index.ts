@@ -36,8 +36,8 @@ export interface ActionContext {
  credentials?:{store:CredentialStore;catalogue:Record<string,CredentialEntry>;probe:CheckContext;secret?:()=>Promise<string>;onResult?:(name:string,result:CheckResult)=>void;shim?:ShimOptions;onRenewFailure?:(name:string,reason:string)=>void;configPaths:{'github-app-key':string;'telegram-bot':string}};
  /** Spec 068 AC-7: the one AwsContext the scheduler builds, for `aws_scale`. */
  aws?:AwsContext;
- /** Spec 070 AC-12: the release edit and the notice's channel; absent while firmware handling is off. */
- firmware?:{gh:Pick<GitHubClient,'setReleasePrerelease'>;telegram?:{sendReply(text:string):Promise<number>}|null};
+ /** Spec 070 AC-12: the release edit (the promotion's message is the service's, spec 480); absent while firmware handling is off. */
+ firmware?:{gh:Pick<GitHubClient,'setReleasePrerelease'>};
  /** Spec 064: `sweep_volume` needs the repository, the service log, the issues running in this process and a way to report what it removed. */
  repoDir?:string; serviceLog?:(rec:Record<string,unknown>)=>void; activeIssues?:()=>number[]; onSweep?:(r:SweepResult)=>void;
 }
