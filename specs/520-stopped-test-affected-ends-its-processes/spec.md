@@ -6,6 +6,9 @@ marks no other spec: no landed criterion asks how `tools/test-affected/src/cli.t
 starts its commands or what it does when it is signalled, so this is new
 behaviour and not a correction (spec 200). The criteria of spec 263 (AC-9 to
 AC-11) and spec 460 (AC-3) that the CLI already meets stay as they are.
+Revised 2026-12-27 to answer the plan stage: a dry run keeps the
+selection's probes (`git` and `vitest list`) and, with them, AC-3's
+handlers (AC-1, AC-3).
 Class: bug. Domain: automation.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../../docs/delivery-system-design.md)
@@ -97,15 +100,28 @@ On `main` at c549e087:
   directory, with the same environment and through a shell as on `main`
   (spec 263 AC-9 to AC-11, spec 460 AC-3), prints the same summary line, and
   exits 0 when every command passed, 1 when one failed and 2 for an unknown
-  argument before anything runs. A dry run starts no command and installs no
-  signal handler. Each command's standard output and standard error are the
+  argument before anything runs. A dry run makes the same selection as a run
+  that is not dry, with the same probes: it runs `git` and, when a `related`
+  rule needs it, `vitest list`, as on `main`, so that it prints the same
+  files and the same full-mode fallback. It starts no test run (`vitest`,
+  `pnpm run test` or `pnpm run test:docs`) and no package check, and exits 0
+  once it has printed the selection *(agent's call, answering the plan
+  stage: the dry run's purpose is to show what a run would select (spec 263
+  AC-11), and without `vitest list` it would select other files and could
+  miss the fallback of spec 263 AC-10)*. Its `vitest list` is a command
+  like any other: it starts as AC-2 says, and AC-3's handlers are installed
+  in a dry run too, so that a dry run stopped during it ends that group and
+  exits as AC-3 step 4 says *(agent's call: in its own group, a `vitest
+  list` without handlers would outlive a `timeout` that stops the dry run,
+  where on `main` the group signal reached it)*. Each command's standard output and standard error are the
   CLI's, as on `main`; its standard input is closed (`"ignore"`)
   *(agent's call: a command in a process group of its own that read from
   the terminal would be stopped by `SIGTTIN`, and none of the commands reads
   its input)*. The `vitest list` step keeps its outcome: its standard output
   is captured and parsed as on `main`, an exit other than 0, an output over
   64 MiB or one that cannot be parsed is an error, and an error makes the
-  mode `full` with the error named (spec 263 AC-10). `git` may still run
+  mode `full` with the error named (spec 263 AC-10); as on `main`, it prints
+  no `$` line. `git` may still run
   with `spawnSync`.
 
 - AC-2. **Each command runs asynchronously, as the leader of its own process
@@ -116,7 +132,8 @@ On `main` at c549e087:
   without blocking the event loop. At most one command runs at a time.
 
 - AC-3. **A stop signal ends the running command's group, and only it.**
-  Given a run that is not a dry run, then from before its first command the
+  Given a run whose arguments are known, a dry run included (AC-1), then
+  from before its first command (before the selection's first `git`) the
   CLI handles `SIGINT`, `SIGTERM` and `SIGHUP` *(agent's call: `SIGHUP` is
   what a terminal or a harness that closes its shell sends; the issue names
   the other two)*. When the first of them arrives:
@@ -131,7 +148,8 @@ On `main` at c549e087:
      `SIGHUP` during steps 2 and 3 sends `SIGKILL` to the group at once.
   4. It starts no further command, prints
      `test:affected: stopped by <signal> after <t> s` (with `t` in whole
-     seconds since the CLI started) in place of the summary line, and, when
+     seconds since the CLI started) in place of the summary line (a dry run,
+     which prints no summary line, prints it as its last line), and, when
      processes of the group are still left after step 3,
      `test:affected: process group <pgid> still has processes`, and exits
      with 128 plus the signal's number: 129 for `SIGHUP`, 130 for `SIGINT`,
@@ -241,8 +259,10 @@ The spec PR adds this spec's bullet to the parent design's section
   exit codes and the `vitest list` handling are as on `main`, and each
   command's standard input is `"ignore"`. AC-2: every command and
   `vitest list` start with `spawn` and `detached: true`, and no command runs
-  with `spawnSync`. AC-3: the three handlers are installed only outside a
-  dry run; the steps run in that order with the 5 s and 3 s bounds; every
+  with `spawnSync`; a dry run still runs `vitest list` when a `related` rule
+  needs it and starts no test run and no package check. AC-3: the three
+  handlers are installed after the argument check and before the
+  selection's first `git`, in a dry run too; the steps run in that order with the 5 s and 3 s bounds; every
   `process.kill` in tools/test-affected/src/ (cli.ts and process-group.ts, not the tests) names the negative id of a command's group;
   and that directory holds no `process.kill(0`, no signal to the CLI's own group
   and no `pkill`, `killall` or `pgrep`. AC-4: the fixtures are written under
