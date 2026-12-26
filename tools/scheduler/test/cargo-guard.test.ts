@@ -131,11 +131,11 @@ describe("runStage sets PANELATOR_WORKTREE (spec 511 AC-3)", () => {
       const adapter = fakeAdapter({ events: [], scriptPath: script });
       const build = adapter.buildCommand.bind(adapter);
       adapter.buildCommand = (r) => ({ ...build(r), argv: [process.execPath, script], env: { PANELATOR_WORKTREE: "/conflict" } });
-      const def: StageDefinition = {
+      const def = {
         name: "plan", kind, harness: "claude", model: "claude-fable-5-2", tier: "strong",
         bounds: { timeout_min: 1, max_turns: 10, max_cost_usd: 1 }, permission: "no-prompt", worktree: "issue", profile: "none",
         input: "stage-input", output: "plan-result", prompt: "Do the thing",
-      };
+      } as unknown as StageDefinition;
       const ctx: RunnerContext = { paths, adapter, systemdScope: false, binDir: BIN, now: () => new Date("2026-10-12T00:00:00Z"), sessionId: () => "s" };
       const req: StageRequest = { def, input: { issue: { number: 7, title: "t", body: "b" }, spec: "# s", result_path: "", profile_instructions: "", mention_accounts: "`@m`" }, issue: 7, attempt: 1, worktree: wt, profile: null };
       await runStage(ctx, req).catch(() => undefined);
