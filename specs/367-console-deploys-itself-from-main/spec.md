@@ -165,7 +165,7 @@ three entries of `CONSOLE_PARTS`.
   `failed` lines of the second check, or the message it threw, and after them
   the message of a rollback that failed. The API key is in no state, log line
   or finding.
-- AC-4. **A deploy that did not succeed is a finding.** Given an attempt ends
+- AC-4. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: a finding is appended on the first attempt, not the third, and names the retries. **A deploy that did not succeed is a finding.** Given an attempt ends
   with `outcome` `failed` and `attempts` 3, or with `rolled-back` or
   `check-failed`, then the service appends one finding with `appendFindings`,
   under the envelope `{ issue: 0, stage: "scheduler", run_id:
@@ -174,7 +174,7 @@ three entries of `CONSOLE_PARTS`.
   `reason` with the attempt count, and its `noticed_how` is `automatic console
   deploy`. A first or second failed attempt appends none, and no finding is
   appended twice for one console tree. No notification is sent.
-- AC-5. **One at a time, and across a restart.** At most one automatic deploy
+- AC-5. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: a state found `running` is reported on its first attempt by the same rule. **One at a time, and across a restart.** At most one automatic deploy
   runs in a process. Given one is in flight, then the service does not exit
   for a self-update restart until it has ended. The wait is finite: a deploy
   is the install (10 minutes), two builds (10 minutes each), `deployConsole`

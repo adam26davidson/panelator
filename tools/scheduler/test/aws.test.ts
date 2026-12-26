@@ -368,13 +368,32 @@ describe("the launch gate (spec 022 AC-6, AC-7)", () => {
 
   it("refuses when AWS is off, and validates its input without notifying", async () => {
     const w = await awsWorld({ config: null });
-    expect(await reserveSpend(w.ctx, ask())).toMatchObject({ ok: false, reason: expect.stringContaining("aws is off") });
+    expect(await reserveSpend(w.ctx, ask())).toMatchObject({ ok: false, reason: expect.stringContaining("aws is off"), shortfall_usd: 0 });
+    expect(w.notes).toEqual([]);
+    expect(w.events("maintainer.contact")).toEqual([]);
+    expect(w.events("aws.reserve").map((e) => e.payload.outcome)).toEqual(["refused"]);
+    expect((await readNotices(w.ctx.paths, "2026-11")).funds).toEqual({});
     const w2 = await awsWorld();
     expect(await reserveSpend(w2.ctx, { ...ask(), expected_monthly_usd: -1 })).toMatchObject({ ok: false });
     expect(await reserveSpend(w2.ctx, { ...ask(), what: "short" })).toMatchObject({ ok: false });
     expect(await reserveSpend(w2.ctx, { ...ask(), why: "short" })).toMatchObject({ ok: false });
     expect(w2.notes).toEqual([]);
     expect(w2.events("aws.reserve")).toEqual([]);
+  });
+
+  it("an off refusal sends only the aws-access notice, and a cap refusal of the same what is notified at once (spec 507 AC-1, AC-3)", async () => {
+    const w = await awsWorld({ cap: 0 });
+    w.fail("sts", true);
+    const req = ask("a tiny thing for the console", 5);
+    expect(await reserveSpend(w.ctx, req)).toMatchObject({ ok: false, reason: expect.stringContaining("aws is off"), shortfall_usd: 0 });
+    expect(labels(w)).toEqual(["aws-access"]);
+    expect(w.events("maintainer.contact").map((e) => e.payload.kind)).not.toContain("funds");
+    expect((await readNotices(w.ctx.paths, "2026-11")).funds).toEqual({});
+    w.fail("sts", false);
+    await checkIdentity(w.ctx);
+    expect(await reserveSpend(w.ctx, req)).toMatchObject({ ok: false, shortfall_usd: 5 });
+    expect(labels(w)).toEqual(["aws-access", "aws-funds"]);
+    expect(w.events("maintainer.contact").filter((e) => e.payload.kind === "funds")).toHaveLength(1);
   });
 
   it("accepts a zero-cost reservation and releases one, counting it only while open", async () => {
