@@ -1460,7 +1460,7 @@ export class Scheduler {
       steps.enter("firmware");
       // Spec 070 AC-8 to AC-10: the releases, the HIL results and promotion; a failure never stops the tick.
       if (d.cfg.firmware) {
-        const firmware = await releaseTick({ cfg: d.cfg.firmware, paths: d.paths, gh: d.gh, repoDir: d.repoDir, now: d.now, log: (rec) => d.serviceLog.write(rec), fetchOrigin: d.fetchOrigin, parameters: d.parameters, telegram: d.telegram ?? null }, info.errors);
+        const firmware = await releaseTick({ cfg: d.cfg.firmware, paths: d.paths, gh: d.gh, repoDir: d.repoDir, now: d.now, log: (rec) => d.serviceLog.write(rec), fetchOrigin: d.fetchOrigin, parameters: d.parameters, notifier: d.notifier }, info.errors);
         if (firmware) info.firmware = firmware;
       }
 

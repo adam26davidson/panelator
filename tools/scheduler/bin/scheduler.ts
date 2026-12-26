@@ -264,7 +264,7 @@ if(['param','agent','action','cred','contacts','board','firmware'].includes(args
       if(!kind)throw new Error('usage: board [back|bricked <reason>]; firmware [promote <tag>|demote <tag> <reason>]');
       const kindArgs:Record<string,unknown>=kind==='board_back'?{}:kind==='board_bricked'?{reason:words.slice(2).join(' ')}:kind==='firmware_promote'?{tag:target}:{tag:target,reason:words.slice(3).join(' ')};
       const log=(rec:Record<string,unknown>)=>new ServiceLog(paths.serviceLog).write(rec);
-      const firmware=cfg.firmware&&command==='firmware'?{gh:{setReleasePrerelease:async(tag:string,prerelease:boolean)=>(await remote()).setReleasePrerelease(tag,prerelease)},telegram:kind==='firmware_promote'?await startTelegram(cfg,credStore,log).catch(()=>null):null}:undefined;
+      const firmware=cfg.firmware&&command==='firmware'?{gh:{setReleasePrerelease:async(tag:string,prerelease:boolean)=>(await remote()).setReleasePrerelease(tag,prerelease)}}:undefined;
       const row=await applyAction({...ctx,firmware,repoDir:repoRoot,serviceLog:log},{agent:'maintainer',run_id:'command',kind,args:kindArgs,why:`Maintainer command line ${command} ${sub} request`},'maintainer');
       if(row.status!=='applied')throw new Error(row.reason);console.log(JSON.stringify(row));
     }

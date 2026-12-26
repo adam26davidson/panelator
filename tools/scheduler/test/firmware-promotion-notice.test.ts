@@ -7,6 +7,7 @@ import { readReleases, writeReleases, type FirmwareRelease } from "../src/firmwa
 import { releaseTick } from "../src/firmware/tick.ts";
 import { notifierChain } from "../src/notify/chain.ts";
 import type { Notification, Notifier, NotifyResult } from "../src/notify/types.ts";
+import { writeJson } from "../src/firmware/json.ts";
 import { validate } from "../src/schema/validate.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { fakeChannel } from "./helpers/fake-channel.ts";
@@ -32,6 +33,7 @@ async function world() {
   const sha = git(pair.repo, "rev-parse", "origin/main").trim();
   const p = statePaths(mkdtempSync(join(tmpdir(), "fwn-")));
   await ensureStateDirs(p);
+  await writeJson(p.board, { status: "ok", since: null, reason: null, check_run_id: null, pr: null, confirmed_at: null, confirmed_by: null, as_of: null });
   const logs: Record<string, unknown>[] = [];
   const edits: string[] = [];
   let broken = false;
@@ -47,8 +49,8 @@ async function world() {
     get ch() { return ch!; },
     seed: (rs: FirmwareRelease[]) => writeReleases(p, rs),
     notices: () => jsonl(p.serviceLog).filter((l) => l.kind === "notify" && l.gate === "firmware"),
-    contacts: () => readdirSync(p.events).flatMap((f) => jsonl(join(p.events, f))).filter((e) => e.kind === "maintainer.contact"),
-    kinds: (k: string) => readdirSync(p.events).flatMap((f) => jsonl(join(p.events, f))).filter((e) => e.kind === k),
+    contacts: () => readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => jsonl(join(p.events, f))).filter((e) => e.kind === "maintainer.contact"),
+    kinds: (k: string) => readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => jsonl(join(p.events, f))).filter((e) => e.kind === k),
   };
 }
 const text = (tag: string, by: string) => `Firmware ${tag} was promoted to stable by the ${by}. Nothing to do.`;
@@ -106,7 +108,7 @@ describe("the promotion message through the Notifier (spec 480)", () => {
 
   it("AC-2: a stable record without a mark owes nothing; a marked beta or superseded record loses the mark silently", async () => {
     const w = await world();
-    await w.seed([stable("firmware-v1", w.sha, "2026-11-10T00:00:00Z", { notice_owed: undefined }), release("firmware-v2", w.sha, { notice_owed: true }), stable("firmware-v3", w.sha, "2026-11-11T00:00:00Z", { promoted_by: "superseded" })]);
+    await w.seed([stable("firmware-v1", w.sha, "2026-11-10T00:00:00Z", { notice_owed: undefined }), release("firmware-v2", w.sha, { notice_owed: true, hil: null }), stable("firmware-v3", w.sha, "2026-11-11T00:00:00Z", { promoted_by: "superseded" })]);
     const f = fake(() => undefined);
     await w.step(f.n);
     expect(f.calls).toHaveLength(0);
@@ -173,9 +175,10 @@ describe("the promotion message through the Notifier (spec 480)", () => {
     const f = fake(() => (down ? new Error("down") : { channel: "telegram" }));
     const errors: string[] = [];
     const rd = { ...w.base, notifier: f.n, cfg: {} as never, fetchOrigin: async () => {}, gh: { ...w.base.gh, listReleases: async () => [], tagCommit: async () => w.sha, checkRunsNamed: async () => [], workflowRuns: async () => [] } };
+    await promoteByHand(w.hand, "firmware-v1");
     for (let i = 0; i < 4; i++) expect((await releaseTick(rd as never, errors))?.stable).toBe("firmware-v1");
     expect(errors.filter((e) => e.startsWith("firmware promotion"))).toEqual([]);
-    expect((await readReleases(w.p))[0]).toMatchObject({ channel: "stable", promoted_by: "scheduler", notice_owed: true, promoted_at: T0.toISOString() });
+    expect((await readReleases(w.p))[0]).toMatchObject({ channel: "stable", notice_owed: true, promoted_at: T0.toISOString(), promoted_by: "maintainer" });
     expect(w.edits).toHaveLength(1);
     expect(w.kinds("firmware.promoted")).toHaveLength(1);
     expect(w.contacts()).toHaveLength(0);
