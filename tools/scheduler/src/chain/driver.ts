@@ -2710,7 +2710,9 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     }
     if (conflicts) deps.log({ kind: "verify-not-mergeable", issue: claim.issue, pr: pr.number, sha: pr.head_sha });
     // Spec 100 AC-7: the downtime inside the pending window, so the six-hour bound counts running time only.
-    const at = deps.now();
+    // Spec 505 AC-4: the judgement check's reading, so a suspend before it is in the downtime log first.
+    const checked = await deps.host?.wakeCheck();
+    const at = checked == null ? deps.now() : new Date(checked);
     const since = claim.state.pendingSince;
     const downtime_ms = since ? deps.host?.downtimeMs(since, at.getTime()) ?? 0 : 0;
     const began = claim.state.refusal?.since;
@@ -2818,13 +2820,16 @@ async function refusalEvent(deps: DriverDeps, claim: Claim, refusal: Refusal): P
     if ("moved_head" in r) return { type: "head_moved", head_sha: r.moved_head };
     return "conflict" in r ? { type: "rebase_conflict", detail: r.conflict } : { type: "refusal_rebased", ...r, at: deps.now().toISOString() };
   }
-  const at = deps.now();
+  // Spec 505 AC-5: the judgement check's reading; the due poll's downtime is read before any further await.
+  const checked = await deps.host?.wakeCheck();
+  const at = checked == null ? deps.now() : new Date(checked);
   if (refusal.next_poll_at && new Date(refusal.next_poll_at) > at) return null;
+  const downtime_ms = refusal.since ? deps.host?.downtimeMs(refusal.since, at.getTime()) ?? 0 : 0;
   const info = await deps.gh.pullRequest(refusal.pr);
   await deps.fetchOrigin();
   return {
     type: "refusal_poll", head_sha: info.head_sha, main_sha: await originMain(deps), mergeable_state: info.mergeable_state, merged: info.merged,
-    at: at.toISOString(), downtime_ms: refusal.since ? deps.host?.downtimeMs(refusal.since, at.getTime()) ?? 0 : 0,
+    at: at.toISOString(), downtime_ms,
   };
 }
 

@@ -268,6 +268,9 @@ export class Scheduler {
   #wakeSleep:(()=>void)|null=null;
   /** Spec 164, spec 336: the clock readings the last wake check set; null outside run(). */
   #references: { wall: number; mono: number } | null = null;
+  /** Spec 505: the span the loop is in, and the reports of a suspend still saving. */
+  #span: "tick" | "sleep" = "tick";
+  #reports = new Set<Promise<void>>();
   telegramAnswers:TelegramAnswers;
   wake():void{this.#wakeRequested=true;this.#wakeSleep?.();}
   handleTelegramUpdate(u:import('../telegram/client.ts').TelegramUpdate){return this.#serializeQuestions(()=>this.telegramAnswers.handle(u));}
@@ -625,7 +628,8 @@ export class Scheduler {
     if (await d.host!.onTransient(cause, error)) return;
     const claim = await readClaim(d.paths, issue);
     if (!claim) return;
-    const now = d.now();
+    // Spec 505 AC-6: the judgement check's reading, so a suspend before it is in the downtime log first.
+    const now = new Date((await d.host!.wakeCheck()) ?? d.now().getTime());
     const prev = claim.outage;
     // Spec 100 AC-8: the outage's age counts running time only.
     const ageMs = outageAgeMs(prev?.since ?? now.toISOString(), now.getTime(), prev ? d.host!.downtimeMs(prev.since, now.getTime()) : 0);
@@ -1074,7 +1078,8 @@ export class Scheduler {
       if (this.#pathsChanged(rec.issue, c, head)) return { holds: true, rec };
       // Spec 125 AC-2: the board gate's path is a fact it read; a fix's paths are a guess, so that block also ends by age.
       if (c.source === "gate") return { holds: false, rec };
-      const at = d.now().getTime();
+      // Spec 505 AC-7: the judgement check's reading, with the downtime read right after it.
+      const at = (await d.host!.wakeCheck()) ?? d.now().getTime();
       // Running time only (spec 100 AC-7); a `since` that is no time gives NaN, and the chain verifies again.
       const age = at - Date.parse(rec.since) - d.host!.downtimeMs(rec.since, at);
       return Number.isNaN(age) || age >= BLOCK_PATHS_MAX_S * 1000 ? { holds: true, rec, by: "age" } : { holds: false, rec };
@@ -1849,18 +1854,35 @@ export class Scheduler {
     const sleptMs = wall - last.wall - (mono - last.mono);
     const suspended = sleptMs > d.cfg.poll_interval_s * 1000;
     // The references move before any await.
-    if (suspended || at === "span-end") this.#references = { wall, mono };
-    if (!suspended) return wall;
-    d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
+    if (suspended || at === "span-end") {
+      this.#references = { wall, mono };
+      // Spec 505 AC-2: a span-end check starts the next span.
+      if (at === "span-end") this.#span = during === "tick" ? "sleep" : "tick";
+    }
+    if (suspended) {
+      d.serviceLog.write({ kind: "resumed", slept_ms: sleptMs, during });
+      const report = this.#report(sleptMs);
+      this.#reports.add(report);
+      void report.then(() => this.#reports.delete(report), () => this.#reports.delete(report));
+      await report;
+    }
+    // Spec 505 AC-3: a check resolves only after every report in flight has settled.
+    while (this.#reports.size > 0) await Promise.allSettled([...this.#reports]);
+    return wall;
+  }
+
+  async #report(sleptMs: number): Promise<void> {
+    const d = this.#deps;
     await d.host!.recordSleep(sleptMs).catch((e) => d.log({ kind: "error", error: `host sleep: ${(e as Error).message}` }));
     await this.#refreshToken();
-    return wall;
   }
 
   async run(): Promise<void> {
     const d = this.#deps;
     const intervalMs = d.cfg.poll_interval_s * 1000;
     this.#references = { wall: d.now().getTime(), mono: d.monotonic() };
+    this.#span = "tick";
+    d.host?.useWakeCheck(() => this.#checkWake(this.#span, "liveness"));
     const stopWatch = (d.spaceWatch ?? defaultSpaceWatch)(() => { this.watchSpace().catch((e) => d.serviceLog.write({ kind: "error", error: `space watch: ${(e as Error).message}` })); }, SPACE_WATCH_MS);
     while (!this.#stopping) {
       const startedAt = d.now();
@@ -1876,6 +1898,7 @@ export class Scheduler {
       await this.#checkWake("sleep");
     }
     this.#references = null;
+    d.host?.useWakeCheck(null);
     stopWatch();
     await Promise.allSettled([...this.#active.values(),...this.#activeStanding.values()]);
     await this.sweepIdle();

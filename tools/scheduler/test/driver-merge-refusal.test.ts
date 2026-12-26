@@ -183,7 +183,7 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     const t = await chain();
     const c = await drive(t.deps, t.claim);
     t.later(7 * 3_600_000);
-    t.deps.host = { downtimeMs: () => 2 * 3_600_000 } as unknown as DriverDeps["host"];
+    t.deps.host = { wakeCheck: async () => null, downtimeMs: () => 2 * 3_600_000 } as unknown as DriverDeps["host"];
     expect((await step(t.deps, c)).claim.state).toMatchObject({ stage: "verify", refusal: { phase: "waiting" } });
     t.deps.host = undefined;
     const fresh = (await readClaim(t.paths, 7))!;
@@ -196,6 +196,24 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     const u = await chain();
     const d = await drive(u.deps, u.claim);
     u.later(7 * 3_600_000);
+    expect((await step(u.deps, d)).claim.state).toMatchObject({ stage: "fix", rescues: 1 });
+  }, 120_000);
+
+  it("a due refusal poll reads its downtime after the check has recorded the suspend (spec 505 AC-5)", async () => {
+    const t = await chain();
+    const c = await drive(t.deps, t.claim);
+    t.later(7 * 3_600_000 + 2_000);
+    // The suspend of two hours is in the log only once the check has run; a read before it would see none.
+    let recorded = false;
+    t.deps.host = { wakeCheck: async () => { recorded = true; return t.deps.now().getTime(); }, downtimeMs: () => (recorded ? 7_200_000 : 0) } as unknown as DriverDeps["host"];
+    expect((await step(t.deps, c)).claim.state).toMatchObject({ stage: "verify", refusal: { phase: "waiting" } });
+    expect(recorded).toBe(true);
+
+    // The same step with a check that resolves null counts the sleep as running time: the six-hour ceiling applies.
+    const u = await chain();
+    const d = await drive(u.deps, u.claim);
+    u.later(7 * 3_600_000 + 2_000);
+    u.deps.host = { wakeCheck: async () => null, downtimeMs: () => 0 } as unknown as DriverDeps["host"];
     expect((await step(u.deps, d)).claim.state).toMatchObject({ stage: "fix", rescues: 1 });
   }, 120_000);
 

@@ -247,9 +247,11 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  // Spec 045 AC-2 to AC-6: a transient failure postpones the agent with backoff and counts nothing until the outage passes its ceiling.
  let keepOutage=false;
  if(transient!==null) {
-  const cause=transient,at=d.now(),nowMs=at.getTime(),prev=state.outage;
+  const cause=transient,prev=state.outage;
   // Spec 100 AC-2: when the host cannot work the scheduler pauses; the agent keeps its failures, events and schedule and nothing is recorded on it.
   if(d.host&&await d.host.onTransient(cause,error)){d.log({kind:'standing-host-paused',agent:def.name,cause,error});return;}
+  // Spec 505 AC-8: the judgement check's reading, so a suspend before it is in the downtime log first.
+  const at=new Date((await d.host?.wakeCheck())??d.now().getTime()),nowMs=at.getTime();
   const count=(prev?.count??0)+1,since=prev?.since??at.toISOString(),last=error.slice(0,HISTORY_ENTRY_MAX);
   const until=new Date(nowMs+outageBackoffS(count)*1000).toISOString(),age=outageAgeMs(since,nowMs,d.host?.downtimeMs(since,nowMs)??0);
   if(!prev)d.log({kind:'standing-outage',agent:def.name,cause,error});
