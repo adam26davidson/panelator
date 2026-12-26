@@ -1,0 +1,2866 @@
+{
+  "disabled": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "never-enabled",
+      "heartbeat": {
+        "state": "disabled",
+        "last_at": null,
+        "silence_s": null,
+        "expected_s": null
+      },
+      "backup": {
+        "state": "disabled",
+        "last_success_at": null,
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "disabled",
+        "sample": {
+          "state": "disabled",
+          "last_real_at": null
+        },
+        "full": {
+          "state": "disabled",
+          "last_real_at": null
+        }
+      },
+      "capacity": {
+        "state": "disabled",
+        "next_check_at": null
+      },
+      "conditions": []
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T10:21:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": {
+        "at": "2026-12-26T10:30:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "proceed",
+      "next_check_at": null,
+      "reasons": [],
+      "source_bytes": 13096,
+      "peak_bytes": 13096,
+      "growth_bytes_per_hour": null,
+      "incomplete": 0,
+      "free_bytes": 107374182400,
+      "after_bytes": 107374169304
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-12-12",
+      "price_age_days": 14,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": true,
+      "months_within_cap": 2,
+      "reasons": [],
+      "expected_monthly_cents": 270,
+      "cap_cents": 10000,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  },
+  "synthetic": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "test",
+      "heartbeat": {
+        "state": "test",
+        "last_at": "2026-12-26T10:06:00Z",
+        "silence_s": 1800,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "test",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "test",
+        "sample": {
+          "state": "test",
+          "last_real_at": null
+        },
+        "full": {
+          "state": "test",
+          "last_real_at": null
+        }
+      },
+      "capacity": {
+        "state": "test",
+        "next_check_at": null
+      },
+      "conditions": [
+        {
+          "code": "restore-never",
+          "count": 2,
+          "total": 2,
+          "age_s": null,
+          "reasons": []
+        }
+      ]
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T09:36:00Z",
+        "evidence": "synthetic",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": {
+        "at": "2026-12-26T09:36:00Z",
+        "evidence": "synthetic",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "proceed",
+      "next_check_at": null,
+      "reasons": [],
+      "source_bytes": 13096,
+      "peak_bytes": 13096,
+      "growth_bytes_per_hour": null,
+      "incomplete": 0,
+      "free_bytes": 107374182400,
+      "after_bytes": 107374169304
+    },
+    "cost": {
+      "available": true,
+      "basis": "synthetic",
+      "price_date": "2026-12-12",
+      "price_age_days": 14,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": false,
+      "months_within_cap": 2,
+      "reasons": [
+        {
+          "code": "basis-synthetic",
+          "count": 1
+        }
+      ],
+      "expected_monthly_cents": 270,
+      "cap_cents": 10000,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  },
+  "hostWasOff": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "stale",
+        "last_at": "2026-12-25T04:36:00Z",
+        "silence_s": 108000,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "stale",
+        "last_success_at": "2026-12-25T04:36:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 1,
+            "due": 0,
+            "current": 0
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 1,
+            "current": 0
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "verified",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        }
+      },
+      "capacity": {
+        "state": "current",
+        "next_check_at": null
+      },
+      "conditions": [
+        {
+          "code": "heartbeat-missing",
+          "count": 30,
+          "total": 0,
+          "age_s": 108000,
+          "reasons": []
+        },
+        {
+          "code": "backup-stale",
+          "count": 1,
+          "total": 2,
+          "age_s": 108000,
+          "reasons": []
+        }
+      ]
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T10:21:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": {
+        "at": "2026-12-26T10:30:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "proceed",
+      "next_check_at": null,
+      "reasons": [],
+      "source_bytes": 13096,
+      "peak_bytes": 13096,
+      "growth_bytes_per_hour": null,
+      "incomplete": 0,
+      "free_bytes": 107374182400,
+      "after_bytes": 107374169304
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-12-12",
+      "price_age_days": 14,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": true,
+      "months_within_cap": 2,
+      "reasons": [],
+      "expected_monthly_cents": 270,
+      "cap_cents": 10000,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  },
+  "mixedCoverage": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "current",
+        "last_at": "2026-12-26T10:16:00Z",
+        "silence_s": 1200,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "stale",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 1,
+            "due": 0,
+            "current": 0
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "never-run",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "never-run",
+          "last_real_at": null
+        }
+      },
+      "capacity": {
+        "state": "current",
+        "next_check_at": null
+      },
+      "conditions": [
+        {
+          "code": "backup-stale",
+          "count": 1,
+          "total": 2,
+          "age_s": 259200,
+          "reasons": []
+        },
+        {
+          "code": "backup-partial",
+          "count": 1,
+          "total": 3,
+          "age_s": null,
+          "reasons": [
+            {
+              "code": "source-busy",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "code": "restore-never",
+          "count": 1,
+          "total": 2,
+          "age_s": null,
+          "reasons": []
+        }
+      ]
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 1,
+        "not-present": 1,
+        "denied": 1,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [
+        {
+          "code": "local-copy-only",
+          "count": 2
+        },
+        {
+          "code": "directory-denied",
+          "count": 1
+        }
+      ],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-25T10:36:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": null
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "proceed",
+      "next_check_at": null,
+      "reasons": [],
+      "source_bytes": 13096,
+      "peak_bytes": 13096,
+      "growth_bytes_per_hour": null,
+      "incomplete": 0,
+      "free_bytes": 107374182400,
+      "after_bytes": 107374169304
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-12-12",
+      "price_age_days": 14,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": true,
+      "months_within_cap": 2,
+      "reasons": [],
+      "expected_monthly_cents": 270,
+      "cap_cents": 10000,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  },
+  "overCap": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "current",
+        "last_at": "2026-12-26T10:06:00Z",
+        "silence_s": 1800,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "current",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "verified",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        }
+      },
+      "capacity": {
+        "state": "unhealthy",
+        "next_check_at": "2026-12-26T11:30:00Z"
+      },
+      "conditions": [
+        {
+          "code": "capacity-deferred",
+          "count": 0,
+          "total": 1,
+          "age_s": null,
+          "reasons": [
+            {
+              "code": "peak-exceeds-headroom",
+              "count": 1
+            }
+          ]
+        },
+        {
+          "code": "capacity-cost",
+          "count": 1,
+          "total": 1,
+          "age_s": null,
+          "reasons": [
+            {
+              "code": "over-cap",
+              "count": 1
+            },
+            {
+              "code": "prices-stale",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T10:21:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": {
+        "at": "2026-12-26T10:30:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "defer",
+      "next_check_at": "2026-12-26T10:51:00Z",
+      "reasons": [
+        {
+          "code": "volume-low",
+          "count": 1
+        }
+      ],
+      "source_bytes": 13096,
+      "peak_bytes": 13096,
+      "growth_bytes_per_hour": null,
+      "incomplete": 0,
+      "free_bytes": 1000,
+      "after_bytes": 0
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-06-01",
+      "price_age_days": 208,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": false,
+      "months_within_cap": 0,
+      "reasons": [
+        {
+          "code": "over-cap",
+          "count": 1
+        },
+        {
+          "code": "prices-stale",
+          "count": 1
+        }
+      ],
+      "expected_monthly_cents": 270,
+      "cap_cents": 50,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  },
+  "sectionsUnavailable": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "current",
+        "last_at": "2026-12-26T10:06:00Z",
+        "silence_s": 1800,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "current",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "verified",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        }
+      },
+      "capacity": {
+        "state": "current",
+        "next_check_at": null
+      },
+      "conditions": []
+    },
+    "coverage": {
+      "available": false,
+      "reason": "no-input"
+    },
+    "drills": {
+      "available": false,
+      "reason": "no-input"
+    },
+    "capacity": {
+      "available": false,
+      "reason": "no-input"
+    },
+    "cost": {
+      "available": false,
+      "reason": "no-input"
+    }
+  },
+  "shrinkingSource": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "current",
+        "last_at": "2026-12-26T10:06:00Z",
+        "silence_s": 1800,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "current",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "verified",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        }
+      },
+      "capacity": {
+        "state": "current",
+        "next_check_at": null
+      },
+      "conditions": []
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T10:21:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": {
+        "at": "2026-12-26T10:30:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "proceed",
+      "next_check_at": null,
+      "reasons": [],
+      "source_bytes": 4096,
+      "peak_bytes": 4096,
+      "growth_bytes_per_hour": -49995904,
+      "incomplete": 0,
+      "free_bytes": 107374182400,
+      "after_bytes": 107374178304
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-12-12",
+      "price_age_days": 14,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": true,
+      "months_within_cap": 2,
+      "reasons": [],
+      "expected_monthly_cents": 270,
+      "cap_cents": 10000,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  },
+  "futurePrices": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "current",
+        "last_at": "2026-12-26T10:06:00Z",
+        "silence_s": 1800,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "current",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "verified",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        }
+      },
+      "capacity": {
+        "state": "current",
+        "next_check_at": null
+      },
+      "conditions": []
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T10:21:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": {
+        "at": "2026-12-26T10:30:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "proceed",
+      "next_check_at": null,
+      "reasons": [],
+      "source_bytes": 13096,
+      "peak_bytes": 13096,
+      "growth_bytes_per_hour": null,
+      "incomplete": 0,
+      "free_bytes": 107374182400,
+      "after_bytes": 107374169304
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-12-29",
+      "price_age_days": -3,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": true,
+      "months_within_cap": 2,
+      "reasons": [],
+      "expected_monthly_cents": 270,
+      "cap_cents": 10000,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  },
+  "largest": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "current",
+        "last_at": "2026-12-26T10:06:00Z",
+        "silence_s": 1800,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "current",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "verified",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        }
+      },
+      "capacity": {
+        "state": "current",
+        "next_check_at": null
+      },
+      "conditions": [
+        {
+          "code": "evidence-missing",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "never-run",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "heartbeat-missing",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "backup-stale",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "backup-never",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "backup-failing",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "backup-partial",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "restore-failed",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "restore-partial",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "restore-stale",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "restore-never",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "capacity-deferred",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        },
+        {
+          "code": "capacity-cost",
+          "count": 9007199254740991,
+          "total": 9007199254740991,
+          "age_s": 9007199254740991,
+          "reasons": [
+            {
+              "code": "check-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "evidence-not-synthetic",
+              "count": 9007199254740991
+            },
+            {
+              "code": "fallback-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "kind-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "no-points",
+              "count": 9007199254740991
+            },
+            {
+              "code": "sample-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "work-invalid",
+              "count": 9007199254740991
+            },
+            {
+              "code": "other",
+              "count": 9007199254740991
+            }
+          ]
+        }
+      ]
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [
+        {
+          "code": "depth-limit",
+          "count": 1
+        },
+        {
+          "code": "directory-denied",
+          "count": 1
+        },
+        {
+          "code": "entry-limit",
+          "count": 1
+        },
+        {
+          "code": "entry-unreadable",
+          "count": 1
+        },
+        {
+          "code": "mount-not-crossed",
+          "count": 1
+        },
+        {
+          "code": "root-denied",
+          "count": 1
+        },
+        {
+          "code": "root-link",
+          "count": 1
+        },
+        {
+          "code": "other",
+          "count": 2
+        }
+      ],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 9007199254740991,
+          "capture": 9007199254740991,
+          "deny": 9007199254740991,
+          "absent": 9007199254740991,
+          "exclude": 9007199254740991,
+          "bytes": 9007199254740991
+        },
+        {
+          "class": "standard",
+          "datasets": 9007199254740991,
+          "capture": 9007199254740991,
+          "deny": 9007199254740991,
+          "absent": 9007199254740991,
+          "exclude": 9007199254740991,
+          "bytes": 9007199254740991
+        },
+        {
+          "class": "other",
+          "datasets": 9007199254740991,
+          "capture": 9007199254740991,
+          "deny": 9007199254740991,
+          "absent": 9007199254740991,
+          "exclude": 9007199254740991,
+          "bytes": 9007199254740991
+        },
+        {
+          "class": "unclassified",
+          "datasets": 9007199254740991,
+          "capture": 9007199254740991,
+          "deny": 9007199254740991,
+          "absent": 9007199254740991,
+          "exclude": 9007199254740991,
+          "bytes": 9007199254740991
+        },
+        {
+          "class": "excluded",
+          "datasets": 9007199254740991,
+          "capture": 9007199254740991,
+          "deny": 9007199254740991,
+          "absent": 9007199254740991,
+          "exclude": 9007199254740991,
+          "bytes": 9007199254740991
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 9007199254740991
+        },
+        {
+          "code": "stale-evidence",
+          "count": 9007199254740990
+        },
+        {
+          "code": "evidence-from-future",
+          "count": 9007199254740989
+        },
+        {
+          "code": "no-evidence",
+          "count": 9007199254740988
+        },
+        {
+          "code": "state-unsupported",
+          "count": 9007199254740987
+        },
+        {
+          "code": "state-denied",
+          "count": 9007199254740986
+        },
+        {
+          "code": "state-unknown",
+          "count": 9007199254740985
+        },
+        {
+          "code": "other",
+          "count": 9007199254740991
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T10:36:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 9007199254740991,
+        "rto_s": 9007199254740991,
+        "rto_met": false,
+        "loss": [
+          {
+            "priority": "critical",
+            "window_s": 9007199254740991,
+            "rpo_s": 9007199254740991,
+            "met": false
+          },
+          {
+            "priority": "standard",
+            "window_s": 9007199254740991,
+            "rpo_s": 9007199254740991,
+            "met": false
+          }
+        ],
+        "coverage": {
+          "restore-verified": 9007199254740991,
+          "digest-verified": 9007199254740991,
+          "check-failed": 9007199254740991,
+          "not-in-set": 9007199254740991,
+          "not-restored": 9007199254740991
+        },
+        "gaps": [
+          {
+            "code": "evidence-not-synthetic",
+            "count": 9007199254740991
+          },
+          {
+            "code": "kind-invalid",
+            "count": 9007199254740990
+          },
+          {
+            "code": "sample-invalid",
+            "count": 9007199254740989
+          },
+          {
+            "code": "fallback-invalid",
+            "count": 9007199254740988
+          },
+          {
+            "code": "work-invalid",
+            "count": 9007199254740987
+          },
+          {
+            "code": "check-invalid",
+            "count": 9007199254740986
+          },
+          {
+            "code": "no-points",
+            "count": 9007199254740985
+          },
+          {
+            "code": "other",
+            "count": 9007199254740991
+          }
+        ]
+      },
+      "full": {
+        "at": "2026-12-26T10:36:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 9007199254740991,
+        "rto_s": 9007199254740991,
+        "rto_met": false,
+        "loss": [
+          {
+            "priority": "critical",
+            "window_s": 9007199254740991,
+            "rpo_s": 9007199254740991,
+            "met": false
+          },
+          {
+            "priority": "standard",
+            "window_s": 9007199254740991,
+            "rpo_s": 9007199254740991,
+            "met": false
+          }
+        ],
+        "coverage": {
+          "restore-verified": 9007199254740991,
+          "digest-verified": 9007199254740991,
+          "check-failed": 9007199254740991,
+          "not-in-set": 9007199254740991,
+          "not-restored": 9007199254740991
+        },
+        "gaps": [
+          {
+            "code": "evidence-not-synthetic",
+            "count": 9007199254740991
+          },
+          {
+            "code": "kind-invalid",
+            "count": 9007199254740990
+          },
+          {
+            "code": "sample-invalid",
+            "count": 9007199254740989
+          },
+          {
+            "code": "fallback-invalid",
+            "count": 9007199254740988
+          },
+          {
+            "code": "work-invalid",
+            "count": 9007199254740987
+          },
+          {
+            "code": "check-invalid",
+            "count": 9007199254740986
+          },
+          {
+            "code": "no-points",
+            "count": 9007199254740985
+          },
+          {
+            "code": "other",
+            "count": 9007199254740991
+          }
+        ]
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "defer",
+      "next_check_at": "2026-12-26T11:00:00Z",
+      "reasons": [
+        {
+          "code": "catalog-mismatch",
+          "count": 1
+        },
+        {
+          "code": "check-invalid",
+          "count": 1
+        },
+        {
+          "code": "evidence-not-synthetic",
+          "count": 1
+        },
+        {
+          "code": "fallback-invalid",
+          "count": 1
+        },
+        {
+          "code": "kind-invalid",
+          "count": 1
+        },
+        {
+          "code": "no-points",
+          "count": 1
+        },
+        {
+          "code": "policy-mismatch",
+          "count": 1
+        },
+        {
+          "code": "other",
+          "count": 2
+        }
+      ],
+      "source_bytes": 9007199254740991,
+      "peak_bytes": 9007199254740991,
+      "growth_bytes_per_hour": -9007199254740991,
+      "incomplete": 9007199254740991,
+      "free_bytes": 9007199254740991,
+      "after_bytes": 9007199254740991
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-12-12",
+      "price_age_days": -9007199254740991,
+      "horizon_months": 36,
+      "protection": "locked-compliance",
+      "copy": "other-region",
+      "lock_days": 365,
+      "repository_bytes": 9007199254740991,
+      "added_bytes_per_day": 9007199254740991,
+      "fits": true,
+      "months_within_cap": 9007199254740991,
+      "reasons": [
+        {
+          "code": "catalog-mismatch",
+          "count": 1
+        },
+        {
+          "code": "check-invalid",
+          "count": 1
+        },
+        {
+          "code": "evidence-not-synthetic",
+          "count": 1
+        },
+        {
+          "code": "fallback-invalid",
+          "count": 1
+        },
+        {
+          "code": "kind-invalid",
+          "count": 1
+        },
+        {
+          "code": "no-points",
+          "count": 1
+        },
+        {
+          "code": "policy-mismatch",
+          "count": 1
+        },
+        {
+          "code": "other",
+          "count": 2
+        }
+      ],
+      "expected_monthly_cents": 9007199254740991,
+      "cap_cents": 9007199254740991,
+      "committed_cents": 9007199254740991,
+      "first_month": {
+        "low_cents": 253,
+        "expected_cents": 465,
+        "high_cents": 890
+      },
+      "last_month": {
+        "low_cents": 2376,
+        "expected_cents": 4711,
+        "high_cents": 9381
+      }
+    }
+  },
+  "verified": {
+    "schema": "panelator-recovery-console",
+    "version": 1,
+    "generated_at": "2026-12-26T10:36:00Z",
+    "fresh_until": "2026-12-26T12:36:00Z",
+    "health": {
+      "available": true,
+      "at": "2026-12-26T10:36:00Z",
+      "activation": "enabled",
+      "heartbeat": {
+        "state": "current",
+        "last_at": "2026-12-26T10:06:00Z",
+        "silence_s": 1800,
+        "expected_s": 3600
+      },
+      "backup": {
+        "state": "current",
+        "last_success_at": "2026-12-26T10:06:00Z",
+        "by_priority": {
+          "critical": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "standard": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 1
+          },
+          "other": {
+            "on-creation": 0,
+            "never-run": 0,
+            "overdue": 0,
+            "due": 0,
+            "current": 0
+          }
+        }
+      },
+      "restore": {
+        "state": "verified",
+        "sample": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        },
+        "full": {
+          "state": "verified",
+          "last_real_at": "2026-12-25T10:36:00Z"
+        }
+      },
+      "capacity": {
+        "state": "current",
+        "next_check_at": null
+      },
+      "conditions": []
+    },
+    "coverage": {
+      "available": true,
+      "observed_at": "2026-12-26T10:06:00Z",
+      "states": {
+        "unknown": 0,
+        "not-present": 0,
+        "denied": 0,
+        "excluded": 0,
+        "rebuildable": 0,
+        "local-copy-only": 1,
+        "remotely-protected": 1,
+        "restore-verified": 1
+      },
+      "gaps": [],
+      "evidence": "fresh",
+      "ready": false,
+      "targets": [
+        {
+          "priority": "critical",
+          "rpo_s": 3600,
+          "rto_s": 14400
+        },
+        {
+          "priority": "standard",
+          "rpo_s": 86400,
+          "rto_s": null
+        }
+      ],
+      "classes": [
+        {
+          "class": "critical",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "standard",
+          "datasets": 2,
+          "capture": 1,
+          "deny": 1,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 100
+        },
+        {
+          "class": "unclassified",
+          "datasets": 0,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 0,
+          "bytes": 0
+        },
+        {
+          "class": "excluded",
+          "datasets": 1,
+          "capture": 0,
+          "deny": 0,
+          "absent": 0,
+          "exclude": 1,
+          "bytes": 0
+        }
+      ],
+      "reasons": [
+        {
+          "code": "nonconforming",
+          "count": 1
+        },
+        {
+          "code": "state-denied",
+          "count": 1
+        }
+      ]
+    },
+    "drills": {
+      "available": true,
+      "sample": {
+        "at": "2026-12-26T10:21:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      },
+      "full": {
+        "at": "2026-12-26T10:30:00Z",
+        "evidence": "real",
+        "outcome": "verified",
+        "fallback": false,
+        "total_s": 3,
+        "rto_s": null,
+        "rto_met": null,
+        "loss": [],
+        "coverage": {
+          "restore-verified": 1,
+          "digest-verified": 0,
+          "check-failed": 0,
+          "not-in-set": 0,
+          "not-restored": 0
+        },
+        "gaps": []
+      }
+    },
+    "capacity": {
+      "available": true,
+      "observed_at": "2026-12-26T10:36:00Z",
+      "decision": "proceed",
+      "next_check_at": null,
+      "reasons": [],
+      "source_bytes": 13096,
+      "peak_bytes": 13096,
+      "growth_bytes_per_hour": null,
+      "incomplete": 0,
+      "free_bytes": 107374182400,
+      "after_bytes": 107374169304
+    },
+    "cost": {
+      "available": true,
+      "basis": "measured",
+      "price_date": "2026-12-12",
+      "price_age_days": 14,
+      "horizon_months": 2,
+      "protection": "versioned",
+      "copy": "none",
+      "lock_days": null,
+      "repository_bytes": 10737418240,
+      "added_bytes_per_day": 1073741824,
+      "fits": true,
+      "months_within_cap": 2,
+      "reasons": [],
+      "expected_monthly_cents": 270,
+      "cap_cents": 10000,
+      "committed_cents": 0,
+      "first_month": {
+        "low_cents": 52,
+        "expected_cents": 84,
+        "high_cents": 147
+      },
+      "last_month": {
+        "low_cents": 83,
+        "expected_cents": 145,
+        "high_cents": 269
+      }
+    }
+  }
+}

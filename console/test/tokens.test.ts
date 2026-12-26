@@ -127,7 +127,7 @@ describe("the console's measurement record (spec 364)", () => {
 
   it("checks every real media condition, its direction and its conjunctions, not mapping comments", () => {
     for (const [file, css, expectedCount] of [
-      [STYLES, read(STYLES), 28],
+      [STYLES, read(STYLES), 30],
       [KIT, kitCss(), 15],
     ] as const) {
       expect(mediaConditions(css), file).toHaveLength(expectedCount);

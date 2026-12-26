@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { validate } from "../../tools/scheduler/src/schema/validate.ts";
 import { CONFLICT_SECTION, DUE, STATE, WORDS } from "../src/pages/hardware/words.tsx";
+import { TABLES } from "../src/pages/recovery/words.ts";
 import {
   blockedEndedIdle,
   blockedFive,
@@ -26,6 +27,20 @@ import {
   hwUsbOnly,
   mergeAfterFix,
   noRunningStage,
+  rcDisabled,
+  rcExpired,
+  rcFuturePrices,
+  rcHostWasOff,
+  rcLargest,
+  rcMixed,
+  rcNone,
+  rcOffline,
+  rcOverCap,
+  rcRefused,
+  rcShrinking,
+  rcSynthetic,
+  rcUnavailable,
+  rcVerified,
   snapshot,
 } from "./fixtures.ts";
 
@@ -150,5 +165,75 @@ describe("the label table of the Hardware screen holds every member of the evide
     const list = members(sum.items as Node);
     has(WORDS.conflict, list);
     has(CONFLICT_SECTION, list);
+  });
+});
+
+describe("the Recovery fixtures (spec 476 AC-19)", () => {
+  it("every case is a valid console-state document, which holds its recovery to the schema of AC-4", () => {
+    for (const s of [
+      rcDisabled,
+      rcSynthetic,
+      rcHostWasOff,
+      rcMixed,
+      rcOverCap,
+      rcUnavailable,
+      rcShrinking,
+      rcFuturePrices,
+      rcLargest,
+      rcVerified,
+      rcNone,
+      rcRefused,
+      rcExpired,
+      rcOffline,
+    ])
+      expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("a document the schema refuses makes the snapshot invalid", () => {
+    const bad = {
+      ...rcMixed,
+      recovery: { read: "ok", document: { ...(rcMixed.recovery?.document as object), extra: 1 } },
+    };
+    expect(validate("console-state", bad).ok).toBe(false);
+  });
+});
+
+// Spec 476 AC-9: a change to the document's schema fails here until the screen's label tables follow.
+describe("the label tables of the Recovery screen hold every enumeration of the document's schema (spec 476 AC-9)", () => {
+  type Node = {
+    enum?: string[];
+    properties?: Record<string, Node>;
+    items?: Node;
+    oneOf?: Node[];
+    $defs?: Record<string, Node>;
+    type?: string;
+  };
+  const schema = JSON.parse(
+    readFileSync(new URL("../../schemas/scheduler/recovery-console.json", import.meta.url), "utf8"),
+  ) as Node;
+  const enums: string[][] = [];
+  const keySets: string[][] = [];
+  const walk = (n: Node): void => {
+    if (n.enum) enums.push(n.enum);
+    const props = Object.entries(n.properties ?? {});
+    if (props.length > 1 && props.every(([, p]) => p.type === "integer")) keySets.push(props.map(([k]) => k));
+    for (const [, p] of props) walk(p);
+    if (n.items) walk(n.items);
+    for (const o of n.oneOf ?? []) walk(o);
+    for (const d of Object.values(n.$defs ?? {})) walk(d);
+  };
+  walk(schema);
+  const covered = (list: string[]): boolean =>
+    Object.values(TABLES).some((t) => list.every((m) => Object.hasOwn(t, m)));
+  it("has a table with an entry for each member of each enumeration", () => {
+    expect(enums.length).toBeGreaterThan(15);
+    expect(enums.filter((e) => !covered(e))).toEqual([]);
+  });
+  it("has a table with an entry for each key of each record of counts", () => {
+    expect(keySets.length).toBeGreaterThan(3);
+    expect(
+      keySets.filter(
+        (k) => !covered(k) && !k.includes("datasets") && !k.includes("low_cents") && !k.includes("by_priority"),
+      ),
+    ).toEqual([]);
   });
 });

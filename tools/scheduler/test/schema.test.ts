@@ -897,3 +897,38 @@ describe("claim chain state mainRetest (spec 398 AC-5)", () => {
     expect(validate("claim", claim({ ...initialChainState(7), mainRetest: { asked: null } })).ok).toBe(false);
   });
 });
+
+describe("recovery console schemas (spec 476 AC-4, AC-6)", () => {
+  const T = "2026-11-22T10:00:00Z";
+  const un = { available: false, reason: "no-input" };
+  const base = () => ({ schema: "panelator-recovery-console", version: 1, generated_at: T, fresh_until: "2026-11-22T12:00:00Z", health: un, coverage: un, drills: un, capacity: un, cost: un });
+  const cap = (g: number | null) => ({
+    available: true, observed_at: T, decision: "proceed", next_check_at: null, reasons: [], source_bytes: 1, peak_bytes: 1,
+    growth_bytes_per_hour: g, incomplete: 0, free_bytes: null, after_bytes: null,
+  });
+  const ok = (d: unknown) => validate("recovery-console", d).ok;
+  it("validates the unavailable form and signed growth", () => {
+    expect(ok(base())).toBe(true);
+    for (const g of [-5, 0, null, 9007199254740991, -9007199254740991]) expect(ok({ ...base(), capacity: cap(g) })).toBe(true);
+  });
+  it("refuses an extra key, version 2, bounds, fractions and a ninth counted entry", () => {
+    expect(ok({ ...base(), extra: 1 })).toBe(false);
+    expect(ok({ ...base(), version: 2 })).toBe(false);
+    for (const g of [9007199254740992, -9007199254740992, 1.5]) expect(ok({ ...base(), capacity: cap(g) })).toBe(false);
+    expect(ok({ ...base(), capacity: { ...cap(1), source_bytes: -1 } })).toBe(false);
+    expect(ok({ ...base(), capacity: { ...cap(1), reasons: [{ code: "nonsense", count: 1 }] } })).toBe(false);
+    const nine = Array.from({ length: 9 }, () => ({ code: "other", count: 1 }));
+    expect(ok({ ...base(), capacity: { ...cap(1), reasons: nine } })).toBe(false);
+  });
+  it("the snapshot's recovery key has two forms", () => {
+    const snap = { generated_at: T, repo: "a/b", tick_s: 60, questions: [], current: [], next_tick_at: null, up_next: [], blocked: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: 0 } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };
+    const v = (recovery: unknown) => validate("console-state", { ...snap, recovery }).ok;
+    expect(validate("console-state", snap).ok).toBe(true);
+    expect(v({ read: "ok", document: base() })).toBe(true);
+    expect(v({ read: "refused", document: null })).toBe(true);
+    expect(v({ read: "ok", document: null })).toBe(false);
+    expect(v({ read: "refused", document: base() })).toBe(false);
+    expect(v({ read: "ok", document: { ...base(), extra: 1 } })).toBe(false);
+    expect(v({ read: "ok", document: base(), extra: 1 })).toBe(false);
+  });
+});

@@ -95,6 +95,42 @@
           ]
         }
       }
+    },
+    "recovery": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "read",
+            "document"
+          ],
+          "properties": {
+            "read": {
+              "const": "ok"
+            },
+            "document": {
+              "$ref": "recovery-console.json"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "read",
+            "document"
+          ],
+          "properties": {
+            "read": {
+              "const": "refused"
+            },
+            "document": {
+              "type": "null"
+            }
+          }
+        }
+      ]
     }
   },
   "properties": {
@@ -573,6 +609,9 @@
     },
     "hardware": {
       "$ref": "#/$defs/hardware"
+    },
+    "recovery": {
+      "$ref": "#/$defs/recovery"
     }
   }
 }
