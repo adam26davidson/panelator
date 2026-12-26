@@ -5,7 +5,9 @@ import { writeClaim, type Claim, type ReviewRecord } from "../src/state/claims.t
 import { openIndex } from "../src/events/index.ts";
 import { at, commitIn, ghRoutes, inputOf, plan, setup, rateLimited, spec, type Scripted } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
-import { stackedRepo } from "./helpers/stacked-repo.ts";
+import { unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { holdStack, stackedRepo } from "./helpers/stacked-repo.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import type { Stack } from "../src/chain/types.ts";
 
@@ -335,6 +337,7 @@ describe("reviews after a stacked update (spec 479)", () => {
     }, files);
     const logs: Record<string, unknown>[] = [];
     w.deps.log = (r) => { logs.push(r); };
+    await holdStack(w, s);
     const stack: Stack = { ...s.stack, head: w.sha, ...over };
     const rec = (over2: Partial<ReviewRecord> = {}): ReviewRecord => ({ pr: 9, head_sha: s.before, profile: "backend", run_id: "7-review-earlier", verdict: "approve", findings_on_pr: [], criteria: [E("AC-1")], ...over2 });
     const normal = rec();
@@ -402,7 +405,7 @@ describe("reviews after a stacked update (spec 479)", () => {
 
   it("names the train nearest first, the unread rest, and a title that could not be read", async () => {
     const w = await stackedWorld({ review: [res([E("AC-1")])] }, { 8: { title: "Holder\ntitle" }, 5: { titleFails: true } });
-    const ahead = { ...initialChainState(3), pr: { number: 8, head_sha: w.stack.base }, stack: { ...w.stack, pr: 8, head: w.stack.base, base_pr: 5, base_issue: 4, base: "9".repeat(40) } };
+    const ahead = { ...initialChainState(3), stage: "merge" as const, pr: { number: 8, head_sha: w.stack.base }, mergeHold: { pr: 8, head: w.stack.base, since: new Date().toISOString() }, stack: { ...w.stack, pr: 8, head: w.stack.base, base_pr: 5, base_issue: 4, base: "9".repeat(40) } };
     await writeClaim(w.paths, { ...w.claim(), issue: 3, state: ahead });
     await w.run(w.claim());
     const t = inputOf(w.paths, "7-review-").main_update!;
@@ -411,7 +414,11 @@ describe("reviews after a stacked update (spec 479)", () => {
   }, 60_000);
 
   it("names only the holder's pull request when its claim is missing", async () => {
-    const w = await stackedWorld({ review: [res([E("AC-1")])] });
+    // Spec 482: with no claim ahead on disk the stack holds only when pull request 8 merged at B.
+    const ref = { B: "" };
+    const w = await stackedWorld({ review: [res([E("AC-1")])] }, { 8: { title: "Holder title", merged: true, head: () => ref.B } as never });
+    ref.B = w.stack.base;
+    await unlink(join(w.paths.claims, "3.json"));
     await w.run(w.claim());
     expect(inputOf(w.paths, "7-review-").main_update).toContain("#8 Holder title\nThe pull requests ahead of #8 could not be read.");
   }, 60_000);
