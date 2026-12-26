@@ -9,7 +9,7 @@ import { pruneWorktrees, removeWorktree } from "../runner/worktree.ts";
 import type { RestartPhase } from "../service/restart.ts";
 import { appendFindings } from "../state/findings.ts";
 import type { StatePaths } from "../state/paths.ts";
-import { CONSOLE_PARTS, type deployConsole } from "./deploy.ts";
+import { CONSOLE_PARTS, EARLIER_CONSOLE_WHAT, type deployConsole } from "./deploy.ts";
 import { consoleSource, readDeployRecord } from "./source.ts";
 
 /**
@@ -69,6 +69,8 @@ export interface DecisionFacts {
   parameterOn: boolean;
   awsOn: boolean | null;
   parts: { open: boolean; down: boolean }[];
+  /** Spec 509 AC-7: the ledger holds an open reservation of the earlier single-reservation layout. */
+  earlier: boolean;
   stopping: boolean;
   restartPhase: RestartPhase;
   now: Date;
@@ -90,7 +92,8 @@ export function autoDeployDecision(f: DecisionFacts): AutoDeployDecision {
   if (f.inFlight) return { nothing: true };
   if (!f.parameterOn) return { wait: "parameter off" };
   if (f.awsOn !== true) return { wait: "aws off" };
-  if (f.parts.some((p) => !p.open)) return { wait: "not deployed" };
+  // Spec 509 AC-7: with no part reserved and the earlier reservation open, the deploy replaces it by the parts.
+  if (f.parts.some((p) => !p.open) && !(f.earlier && f.parts.every((p) => !p.open))) return { wait: "not deployed" };
   if (f.parts.some((p) => p.down)) return { wait: "scaled down" };
   if (f.stopping || f.restartPhase !== "clean") return { wait: "restart pending" };
   if (same && s && (s.outcome === "failed" || s.outcome === "running") && f.now.getTime() - new Date(s.last_attempt_at).getTime() < AUTO_DEPLOY_RETRY_MS) return { wait: "retry later" };
@@ -247,6 +250,7 @@ export class ConsoleAutoDeploy {
         const r = ledger.reservations.find((x) => x.what === p.what && x.released_at === null);
         return { open: !!r, down: r?.scale?.state === "down" };
       }),
+      earlier: ledger.reservations.some((x) => x.what === EARLIER_CONSOLE_WHAT && x.released_at === null),
       stopping: live.stopping(),
       restartPhase: live.restartPhase,
       now: d.now(),
