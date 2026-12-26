@@ -38,8 +38,8 @@ export class GitHubClient {
     return { owner: this.owner, repo: this.repo };
   }
 
-  /** Full pagination, PRs dropped, count asserted against the GraphQL total (process-spec 6.4). */
   /**
+   * Full pagination, PRs dropped, count asserted against the GraphQL total (process-spec 6.4).
    * The open issues without their label events (spec 343 AC-1): a timeline per open issue made every listing take
    * minutes. The shortlist reads `labelEvents(n)` itself, only for the issues whose events decide something.
    */
