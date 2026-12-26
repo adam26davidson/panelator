@@ -693,6 +693,19 @@ datasets:
     treatment: exclude
     exclusion: rebuildable
     reason: The service units are installed from the repository.
+  - id: recovery-offline-kit
+    owner: maintainer
+    source_of_truth: git
+    privacy: public
+    depends_on: []
+    growth: static
+    unique_work: none
+    measure: full
+    producers: []
+    match: []
+    treatment: exclude
+    exclusion: rebuildable
+    reason: The kit, a copy of the rendered runbook and of the pinned Restic release asset that the maintainer keeps outside the laptop, is made again from the repository and the pin.
   - id: aws-sso-session
     owner: maintainer
     source_of_truth: aws
