@@ -224,7 +224,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
 
 **Recording the waits (part 3)**
 
-- AC-8. **A limit hit is an event.** Given any run (chain stage, rescue,
+- AC-8. Amended by [490-one-backoff-step-per-limit-observation](../490-one-backoff-step-per-limit-observation/spec.md) AC-2: a 429 that is the same observation as the limit standing under its key records its event with that limit's key, scope, reset and source. **A limit hit is an event.** Given any run (chain stage, rescue,
   fallback, question check, conversation turn or standing agent) whose 429
   `observeRun` records as a limit, when the runner has recorded it, then one
   `quota.limit` event is recorded with payload `{ key, scope, resets_at,
