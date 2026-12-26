@@ -116,7 +116,11 @@ applies the merge, which its file did not ask for.
   (`applyScheduleChange`), with the value before as the old duration, the
   new default as the new one and its own `now` as the time: `next_run`
   becomes the earlier of itself and the candidate spec 337 section 1 gives,
-  and a lengthened schedule leaves it where it was. Given no state file for
+  and a lengthened schedule leaves it where it was. Given a state whose
+  `next_run` is `null`, then this step leaves it alone, whether or not the
+  interval changed, and AC-4 sets it (a null `next_run` is never moved from
+  `last_run.at` here, so a regained schedule with a changed interval gets T
+  plus the new interval too). Given no state file for
   the agent, then none is written here and the new agent's state is created
   from the new value, one interval out. Given a state file that cannot be
   read, then it is left untouched, as spec 337 AC-6 leaves it.
@@ -147,7 +151,8 @@ implementation changes are:
   with `actor` `"default"`.
 - `tools/scheduler/src/standing/state.ts`: `initializeAgents` applies
   `applyScheduleChange` to each followed `schedule.<agent>` whose agent is
-  in the registry, before its loop over the registry (AC-3), and in that
+  in the registry and whose readable state has a `next_run` that is not
+  `null`, before its loop over the registry (AC-3), and in that
   loop sets `next_run` of an existing scheduled agent whose `next_run` is
   `null`, through `updateAgentState` (AC-4).
 - `tools/scheduler/test/parameters.test.ts`: gains the tests of AC-1 and
@@ -206,7 +211,11 @@ Tests that `pnpm test` runs, so CI's required `test` check carries them:
   `1d` in its registry: after `initializeAgents` at T its `next_run` is T
   plus one day and its other fields are as they were; a paused one stays
   paused; an agent whose `next_run` is already set keeps it; an agent with no
-  schedule keeps `null`.
+  schedule keeps `null`. A regained schedule with a changed interval: an
+  agent with `next_run` `null`, a `last_run` weeks ago and a stored
+  `schedule.<agent>` of `1d` by default, whose registry schedule is now
+  `12h`: after `initializeAgents` at T the parameter is `12h` and `next_run`
+  is T plus twelve hours, not `last_run.at` plus twelve hours.
 - AC-5, in `standing.test.ts`: a second `initializeAgents` after those of
   AC-3 and AC-4 changes no state file and adds no history line.
 
