@@ -255,15 +255,11 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       const a = agents(() => w);
       let retried = false;
       let prNumber = 20;
-      const seen: { head?: string; claim?: { droppedWork: unknown[] }; ledger?: { droppedWork?: unknown[] }; comments?: string[] } = {};
+      const seen: { head?: string } = {};
       const asks = () => ({ verdict: "question", question: ask("capability", "Which branch holds the imported files?") });
       const attempt = (run: StageRun) => {
         if (retried) {
           seen.head = rev(run);
-          // The record was written to the claim file and the ledger before the retried run, with the PR closed by the cleanup's comment.
-          seen.claim = JSON.parse(readFileSync(join(w.paths.claims, "7.json"), "utf8")).state;
-          seen.ledger = ledgerOf7(w);
-          seen.comments = w.prComments.filter((c) => c.pr === prNumber - 1).map((c) => c.body);
           return a.spec(40, { "specs/010-thing/spec.md": specOf() })(run);
         }
         const sha = w.push(run, { "specs/010-thing/spec.md": specOf(), "docs/notes.txt": `attempt ${prNumber}\n` }, "spec");
@@ -280,22 +276,32 @@ describe("end to end: escalation outcomes (spec 006 AC-28)", () => {
       await w.tick();
       if (w.labelLog.at(-2) !== "+abandoned") throw new Error(`not abandoned: ${w.labelLog.join(",")} ran ${w.adapter.ran.join(",")}`);
       const lastPr = prNumber - 1;
-      // No PR was bound, so the abandonment closed none: the last attempt's PR is open on GitHub.
-      expect(w.writes().filter((c) => c === `PATCH /repos/o/r/pulls/${lastPr}`)).toEqual([]);
-      const lastHead = git(w.pair.origin, "rev-parse", "refs/heads/spec-7").trim();
+      // Spec 474 AC-1/AC-2: the abandonment's `done` drops spec-7 and closes the last attempt's PR with its own comment.
+      const closing = () => w.writes().filter((c) => c === `PATCH /repos/o/r/pulls/${lastPr}`);
+      const droppedRecords = () => kinds(w, "stale-branch-dropped").filter((r) => r.branch === "spec-7");
+      expect(closing()).toHaveLength(1);
+      expect(w.prComments.filter((c) => c.pr === lastPr).map((c) => c.body)).toEqual([
+        "Closed by the scheduler: this PR is from a failed attempt at issue #7, and the issue was abandoned after its escalation path. Its commits are saved as a patch, and a retried chain is pointed to it.",
+      ]);
+      expect(git(w.pair.origin, "for-each-ref", "refs/heads/spec-7").trim()).toBe("");
+      const lastHead = git(w.pair.origin, "rev-parse", `refs/pull/${lastPr}/head`).trim();
+      const entry = { branch: "spec-7", head: lastHead, prs: [lastPr], patch: expect.stringMatching(/stale-branch\S*\.patch$/) };
+      const fresh = ledgerOf7(w);
+      expect(fresh.droppedWork!.at(-1)).toEqual(expect.objectContaining(entry));
+      expect(existsSync((fresh.droppedWork!.at(-1) as { patch: string }).patch)).toBe(true);
+      expect([fresh.rescues, fresh.specRescues, fresh.history]).toEqual([0, 0, []]);
+      expect(droppedRecords().filter((r) => r.abandoned)).toEqual([expect.objectContaining({ abandoned: true, prs: [lastPr] })]);
+      const droppedBefore = droppedRecords().length;
 
       retried = true;
       const mainBefore = git(w.pair.origin, "rev-parse", "refs/heads/main").trim();
       w.labels.delete("abandoned");
       await w.tick();
       await expectSettled(w);
-      expect(w.writes()).toContain(`PATCH /repos/o/r/pulls/${lastPr}`);
-      const entry = { branch: "spec-7", head: lastHead, prs: [lastPr], patch: expect.stringMatching(/stale-branch\S*\.patch$/) };
-      expect(seen.claim!.droppedWork.at(-1)).toEqual(expect.objectContaining(entry));
-      expect(seen.ledger!.droppedWork!.at(-1)).toEqual(expect.objectContaining(entry));
-      expect(seen.ledger!.droppedWork).toEqual(seen.claim!.droppedWork);
-      expect(existsSync((seen.ledger!.droppedWork!.at(-1) as { patch: string }).patch)).toBe(true);
-      expect(seen.comments).toEqual([`Closed by the scheduler: this PR is from a failed attempt at issue #7, which starts again from origin/main. Its commits are saved as a patch.`]);
+      // The retried claim's preparation finds nothing to drop.
+      expect(closing()).toHaveLength(1);
+      expect(droppedRecords()).toHaveLength(droppedBefore);
+      expect(seen.head).toBe(mainBefore);
       const input = runsOf(w, "spec").at(-1)!.input;
       expect(seen.head).toBe(mainBefore);
       expect(input.history ?? "(none)").toBe("(none)");
