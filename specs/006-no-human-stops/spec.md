@@ -186,7 +186,7 @@ AC-10 second sentence, AC-13)
   answer (or in `write` mode with it, when the spec is missing), and its spec
   PR must carry the mark; plan runs after it merges.
 
-  **Repeated chain errors.** Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-4: the remaining actions of a chain that ends `done` are also work the driver must finish. Given the scheduler's driver fails on a chain
+  **Repeated chain errors.** Amended by [514-done-chain-leaves-no-failure-count](../514-done-chain-leaves-no-failure-count/spec.md) AC-1: a new claim of the issue never starts with the count its ledger holds, and AC-2 clears the count from the ledger when a merged chain ends. Amended by [341-done-chain-closes-its-issue](../341-done-chain-closes-its-issue/spec.md) AC-4: the remaining actions of a chain that ends `done` are also work the driver must finish. Given the scheduler's driver fails on a chain
   three times in a row (`MAX_CHAIN_FAILURES`), then the claim is released
   with an issue comment quoting the last error (with no @-mention), one
   finding, a history entry and one notification, and the release is counted
