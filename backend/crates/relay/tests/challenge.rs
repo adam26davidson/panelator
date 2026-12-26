@@ -174,11 +174,21 @@ async fn a_bad_signature_is_reported_invalid_and_closed_with_4003_and_nothing_mo
     ws.send(Message::Binary(board.auth(&nonce, true).into()))
         .await
         .unwrap();
-    let auth = rig.event("auth").await;
+    let auth = rig
+        .event_where(|v| {
+            assert!(v["event"] != "sent" && v["event"] != "push", "{v}");
+            v["event"] == "auth"
+        })
+        .await;
     assert_eq!(auth["valid"], false);
     assert_eq!(auth["key_sha256"], board.key_sha256());
     assert_eq!(close_code(&mut ws).await, (4003, 0));
-    let d = rig.event("disconnected").await;
+    let d = rig
+        .event_where(|v| {
+            assert!(v["event"] != "sent" && v["event"] != "push", "{v}");
+            v["event"] == "disconnected"
+        })
+        .await;
     assert_ne!(d["reason"], "shutdown");
     // No `sent`, no `push`, no filler was ever produced.
     rig.stop();
@@ -210,7 +220,11 @@ async fn another_message_instead_of_auth_closes_with_1008_and_prints_no_auth() {
     let (mut ws, _) = hello_and_challenge(&mut rig).await;
     ws.send(Message::Binary(hello().into())).await.unwrap();
     assert_eq!(close_code(&mut ws).await, (1008, 0));
-    rig.event("disconnected").await;
+    rig.event_where(|v| {
+        assert!(v["event"] != "auth", "{v}");
+        v["event"] == "disconnected"
+    })
+    .await;
     rig.stop();
     while let Some(e) = rig.events.recv().await {
         assert_ne!(e["event"], "auth", "{e}");
@@ -294,8 +308,18 @@ async fn a_factory_reset_is_followed_by_close_1000_and_no_push() {
         BackendMessage::FactoryReset
     ));
     assert_eq!(close_code(&mut ws).await, (1000, 0));
-    assert_eq!(rig.event("sent").await["type"], "factory_reset");
-    rig.event("disconnected").await;
+    let sent = rig
+        .event_where(|v| {
+            assert!(v["event"] != "push", "{v}");
+            v["event"] == "sent"
+        })
+        .await;
+    assert_eq!(sent["type"], "factory_reset");
+    rig.event_where(|v| {
+        assert!(v["event"] != "push", "{v}");
+        v["event"] == "disconnected"
+    })
+    .await;
     rig.stop();
     while let Some(e) = rig.events.recv().await {
         assert_ne!(e["event"], "push", "{e}");
