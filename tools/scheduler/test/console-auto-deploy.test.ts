@@ -15,7 +15,7 @@ const OLD = "b".repeat(40);
 const NOW = new Date("2026-12-22T10:00:00Z");
 const base = (over: Partial<DecisionFacts> = {}): DecisionFacts => ({
   configured: true, main: { commit: "c".repeat(40), tree: T }, recordTree: OLD, state: null, inFlight: false, parameterOn: true, awsOn: true,
-  parts: CONSOLE_PARTS.map(() => ({ open: true, down: false })), stopping: false, restartPhase: "clean", now: NOW, ...over,
+  parts: CONSOLE_PARTS.map(() => ({ open: true, down: false })), earlier: false, stopping: false, restartPhase: "clean", now: NOW, ...over,
 });
 const st = (over: Partial<AutoDeployState> = {}): AutoDeployState => ({ console_tree: T, commit: "c".repeat(40), attempts: 1, last_attempt_at: new Date(NOW.getTime() - 3600_000).toISOString(), outcome: "failed", reason: "x", ...over });
 
@@ -34,6 +34,12 @@ describe("autoDeployDecision (AC-1)", () => {
   it("5: in flight", () => expect(autoDeployDecision(base({ inFlight: true, parameterOn: false }))).toEqual({ nothing: true }));
   it("6: parameter off", () => expect(autoDeployDecision(base({ parameterOn: false, awsOn: false }))).toEqual({ wait: "parameter off" }));
   it.each([false, null])("7: aws %s", (awsOn) => expect(autoDeployDecision(base({ awsOn }))).toEqual({ wait: "aws off" }));
+  it("8: no part open with the earlier reservation open deploys; otherwise not deployed (spec 509 AC-7)", () => {
+    const none = CONSOLE_PARTS.map(() => ({ open: false, down: false }));
+    expect(autoDeployDecision(base({ parts: none, earlier: true }))).toMatchObject({ deploy: expect.anything() });
+    expect(autoDeployDecision(base({ parts: none, earlier: false }))).toEqual({ wait: "not deployed" });
+    expect(autoDeployDecision(base({ parts: [{ open: true, down: false }, { open: false, down: false }, { open: false, down: false }], earlier: true }))).toEqual({ wait: "not deployed" });
+  });
   it("8: not deployed, then scaled down", () => {
     expect(autoDeployDecision(base({ parts: [{ open: true, down: true }, { open: false, down: false }, { open: true, down: false }] }))).toEqual({ wait: "not deployed" });
     expect(autoDeployDecision(base({ parts: [{ open: true, down: true }, { open: true, down: false }, { open: true, down: false }], stopping: true }))).toEqual({ wait: "scaled down" });
@@ -249,6 +255,16 @@ describe("findings (AC-4) and ticks (AC-1, AC-5, AC-7)", () => {
     await p;
     expect(s.sut.inFlight).toBeNull();
     expect((await readAutoDeployState(s.paths.consoleAutoDeploy))?.outcome).toBe("deployed");
+  });
+  it("a tick over a ledger holding only the earlier reservation starts a deploy (spec 509 AC-7)", async () => {
+    const s = await setup();
+    const { writeLedger } = await import("../src/aws/book.ts");
+    const { EARLIER_CONSOLE_WHAT } = await import("../src/console/deploy.ts");
+    await writeLedger(s.paths, { reservations: [{ id: "EARLY", what: EARLIER_CONSOLE_WHAT, expected_monthly_usd: 2, why: "the console is deployed", by: "t", at: "2026-12-01T00:00:00Z", released_at: null }] } as never);
+    await s.sut.tick(live);
+    await s.sut.inFlight;
+    expect(s.logs.filter((l) => l.status === "started")).toHaveLength(1);
+    expect(s.logs.filter((l) => l.status === "waiting")).toEqual([]);
   });
   it("one waiting line over three ticks with the same reason", async () => {
     const s = await setup();
