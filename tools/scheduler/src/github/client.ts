@@ -248,7 +248,7 @@ export class GitHubClient {
 
   async pullRequest(n: number): Promise<PullRequestInfo> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { ...this.base, pull_number: n });
-    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null, draft: Boolean(data.draft), node_id: String(data.node_id ?? "") };
+    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null, draft: Boolean(data.draft), node_id: String(data.node_id ?? ""), merge_commit_sha: data.merge_commit_sha ? String(data.merge_commit_sha) : null };
   }
 
   /** Spec 479 AC-3: one pull request's title, without paging its files. */

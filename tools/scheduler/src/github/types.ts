@@ -18,6 +18,8 @@ export interface PullRequestInfo {
   draft: boolean;
   /** Spec 387: the PR's GraphQL node id as GitHub returns it, empty when absent. */
   node_id: string;
+  /** Spec 486 AC-8: the commit GitHub made when the pull request merged; null before, absent in a fake that gives none. */
+  merge_commit_sha?: string | null;
 }
 
 /** Spec 387 AC-2: the result of marking a pull request ready for review. */
