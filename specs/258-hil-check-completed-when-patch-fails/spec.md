@@ -138,7 +138,7 @@ vitest with spec 106's fakes (fake `fetch`, fake clock), no network.
   `Complete the check unless the harness did`; the order test of
   `tools/hil/test/workflows.test.ts` also checks that name. No other step,
   permission or trigger of the file changes.
-- AC-9. **What is left uncompleted.** Given the runner was online and the
+- AC-9. Amended by [513-hil-check-completed-when-runner-dies](../513-hil-check-completed-when-runner-dies/spec.md) AC-4: the check is left in progress only when GitHub also fails every completing request of the close-check job. **What is left uncompleted.** Given the runner was online and the
   job was not cancelled, then the `hil` check of the commit is left
   `in_progress` only when GitHub fails every request of both the `run`
   step and the last step (eight completing requests over at least two
