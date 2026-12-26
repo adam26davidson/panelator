@@ -2,7 +2,7 @@ import {heldOrUnknown} from '../recovery/hold.ts';
 import {TelegramAnswers} from '../telegram/answers.ts';
 import {questionMessage,reminderText} from '../telegram/questions.ts';
 import { setImmediate } from "node:timers/promises";
-import { mergeHolder, stackCheckStage } from "../chain/merge-freshness.ts";
+import { mergeTrain, stackCheckStage } from "../chain/merge-freshness.ts";
 import { isStacked } from "../chain/own-patch.ts";
 import { stackBrokenReason, undoStackExclusive, applyActions, applyRequestAnswer, sendPausedQuestion, completePause, driveChain as defaultDriveChain, issueMergeClass, launchOutlook, recordTransition, step, type DriverDeps } from "../chain/driver.ts";
 import { CLAIM_LABEL, ENDED, HISTORY_ENTRY_MAX, NEEDS_DECISION_LABEL, initialChainState, ledgerOf, stuckOf as stuckStage, transition } from "../chain/machine.ts";
@@ -1407,9 +1407,11 @@ export class Scheduler {
       // The stopper launches and answered resumes below stay ahead of it.
       if (startable.length > 1) {
         const all = await listClaims(d.paths).catch(() => [] as Claim[]);
-        const holder = mergeHolder(all, d.now(), (from, to) => d.host!.downtimeMs(from, to));
-        const at = holder ? startable.findIndex((c) => c.issue === holder.issue) : -1;
-        if (at > 0) startable.unshift(...startable.splice(at, 1));
+        // Spec 486 AC-10: then the stacked claims of the train, in train order, then the others in today's order.
+        const train = mergeTrain(all, d.now(), (from, to) => d.host!.downtimeMs(from, to)).map((c) => c.issue);
+        const rank = (c: Claim): number => { const i = train.indexOf(c.issue); return i < 0 ? train.length : i; };
+        const ordered = startable.map((c, i) => ({ c, i })).sort((a, b) => rank(a.c) - rank(b.c) || a.i - b.i).map((x) => x.c);
+        startable.splice(0, startable.length, ...ordered);
       }
 
       const heldRecs: HeldRecord[] = [];

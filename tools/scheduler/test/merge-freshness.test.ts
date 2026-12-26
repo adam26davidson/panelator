@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { git, repoPair } from "./helpers/repo-pair.ts";
 import { ensureWorktree, mergeMain } from "../src/runner/worktree.ts";
-import { docsOnlyCanSkip, firstAhead, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged, type OrderClaim } from "../src/chain/merge-freshness.ts";
+import { mergeTrain, mayStack, STACK_MAX, mainWithinBase, stackTest, predictSquash, predictsHead, type TrainClaim, docsOnlyCanSkip, firstAhead, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged, type OrderClaim } from "../src/chain/merge-freshness.ts";
 
 const bot = { name: "bot", email: "bot@example.test" };
 function commit(repo: string, path: string, text: string) {
@@ -162,5 +162,86 @@ describe("spec 479 AC-5: the patch comparison of a stacked head", () => {
     git(w.path, "merge", "-q", "--no-ff", "-m", "merge holder", B);
     const H = git(w.path, "rev-parse", "HEAD").trim();
     expect(await patchUnchanged(w.path, A, before, B, H, false)).toBe(unchanged);
+  });
+});
+
+describe("spec 486: the train and when a waiting claim may be stacked", () => {
+  const now = new Date("2026-12-26T01:00:00.000Z");
+  const sha = (c: string) => c.repeat(40);
+  const since = (min: number) => new Date(now.getTime() - (60 - min) * 60_000).toISOString();
+  /** A member of the train: issue n, pr 10+n, head sha(n). `on` is the member before it. */
+  const member = (n: number, on: number | null, min: number, over: Partial<TrainClaim["state"]> = {}): TrainClaim => ({
+    issue: n,
+    state: {
+      stage: "merge", pr: { number: 10 + n, head_sha: sha(String(n)) }, mergeHold: { pr: 10 + n, head: sha(String(n)), since: since(min) },
+      mergeQueued: { pr: 10 + n, at: since(min) },
+      stack: on === null ? null : { pr: 10 + n, head: sha(String(n)), base: sha(String(on)), base_pr: 10 + on, base_issue: on }, ...over,
+    },
+  });
+  const waiting = (n: number, min: number): TrainClaim => ({ issue: n, state: { stage: "merge", pr: { number: 10 + n, head_sha: sha(String(n)) }, mergeQueued: { pr: 10 + n, at: since(min) }, stack: null } });
+  it("orders the train from the holder through the claims stacked on each member", () => {
+    const claims = [member(3, 2, 30), waiting(6, 1), member(1, null, 10), member(2, 1, 20)];
+    expect(mergeTrain(claims, now).map((c) => c.issue)).toEqual([1, 2, 3]);
+    expect(mergeTrain([waiting(6, 1)], now)).toEqual([]);
+  });
+  it("a stacked claim whose hold is past the bound or whose base is another head is outside the train", () => {
+    const lapsed = member(2, 1, 20, { mergeHold: { pr: 12, head: sha("2"), since: new Date(now.getTime() - 130 * 60_000).toISOString() } });
+    expect(mergeTrain([member(1, null, 10), lapsed], now).map((c) => c.issue)).toEqual([1]);
+    const wrongHead = member(2, 1, 20); wrongHead.state.stack!.base = sha("9");
+    expect(mergeTrain([member(1, null, 10), wrongHead], now).map((c) => c.issue)).toEqual([1]);
+  });
+  it("gives the last member for a waiting claim, and null for each failing condition", () => {
+    const base = [member(1, null, 10), member(2, 1, 20)];
+    const y = waiting(6, 30);
+    expect(mayStack([...base, y], y, now, false)?.issue).toBe(2);
+    expect(mayStack([...base, y], y, now, true)).toBeNull();
+    expect(mayStack([waiting(7, 5), y], y, now, false)).toBeNull(); // no holder
+    const outside = member(5, 4, 25);
+    expect(mayStack([...base, outside, y], y, now, false)).toBeNull();
+    expect(mayStack([...base, waiting(7, 5), y], y, now, false)).toBeNull(); // a claim outside the train is ahead
+    expect(mayStack([...base, member(3, 2, 21), member(4, 3, 22), y], y, now, false)).toBeNull(); // STACK_MAX stacked
+    expect(STACK_MAX).toBe(3);
+  });
+});
+
+describe("spec 486: the tree test and the prediction", () => {
+  /** main holds the squash of the holder; H merges B into the claim's own head. */
+  function world() {
+    const { repo, worktrees } = repoPair({ "a.txt": "a\n" });
+    const ahead = (name: string, file: string, text: string, from = "origin/main") => {
+      git(repo, "checkout", "-q", "-B", name, from); writeFileSync(join(repo, file), text);
+      git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", name); return git(repo, "rev-parse", "HEAD").trim();
+    };
+    const B = ahead("holder", "x.txt", "x\n");
+    const before = ahead("mine", "y.txt", "y\n");
+    git(repo, "merge", "-q", "--no-edit", B);
+    const H = git(repo, "rev-parse", "HEAD").trim();
+    git(repo, "checkout", "-q", "-B", "sq", "origin/main"); git(repo, "merge", "-q", "--squash", B); git(repo, "commit", "-q", "-m", "squash");
+    const M = git(repo, "rev-parse", "HEAD").trim();
+    return { repo, worktrees, B, before, H, M, ahead };
+  }
+  it("holds on a main that is the squash of the holder, and fails a, b and c otherwise", async () => {
+    const w = world();
+    const judged = ["y.txt"];
+    expect(await stackTest(w.repo, w.M, { base: w.B, head: w.H, judged_paths: judged })).toBeNull();
+    expect(await mainWithinBase(w.repo, w.M, w.B)).toBe(false);
+    expect(await mainWithinBase(w.repo, git(w.repo, "rev-parse", "origin/main").trim(), w.B)).toBe(true);
+    expect(await stackTest(w.repo, w.M, { base: w.B, head: w.H, judged_paths: null })).toBe("c");
+    expect(await stackTest(w.repo, w.M, { base: w.B, head: w.H, judged_paths: [] })).toBe("c");
+    expect(await stackTest(w.repo, w.M, { base: w.B, head: w.H, judged_paths: ["y.txt", "z.txt"] })).toBe("c");
+    const later = w.ahead("later", "z.txt", "z\n", w.M);
+    expect(await stackTest(w.repo, later, { base: w.B, head: w.H, judged_paths: judged })).toBe("a");
+    // b: a main of B's tree that shares no history with H and that H's merge cannot be applied to.
+    const orphan = git(w.repo, "commit-tree", `${w.B}^{tree}`, "-m", "orphan").trim();
+    expect(await stackTest(w.repo, orphan, { base: w.B, head: w.H, judged_paths: judged })).toBe("b");
+  });
+  it("predicts a clean squash, and is false for an H that lacks one of B's changes", async () => {
+    const w = world();
+    expect(await predictSquash(w.repo, w.B, w.M, w.H)).toBe(true);
+    const bad = w.ahead("bad", "y.txt", "y\n"); // H without B's x.txt
+    expect(await predictSquash(w.repo, w.B, w.M, bad)).toBe(false);
+    const c = git(w.repo, "commit-tree", `${w.B}^{tree}`, "-p", w.M, "-m", "c").trim();
+    expect(await predictsHead(w.repo, c, w.H)).toBe(true);
+    expect(await predictsHead(w.repo, c, bad)).toBe(false);
   });
 });

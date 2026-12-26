@@ -25,6 +25,7 @@
             "merge.refused",
             "merge.main_update",
             "merge.hold",
+            "merge.stack",
             "pr.opened",
             "ci.check",
             "review.result",
@@ -250,6 +251,19 @@
           "head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
           "since": { "type": "string", "format": "date-time" },
           "ended_by": { "enum": ["merged", "left", "bound"] }
+        }
+      },
+      "merge.stack": {
+        "type": "object", "additionalProperties": false,
+        "required": ["pr", "before", "head", "base", "base_pr", "since", "ended_by"],
+        "properties": {
+          "pr": { "type": "integer", "minimum": 1 },
+          "before": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "base": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "base_pr": { "type": "integer", "minimum": 1 },
+          "since": { "type": "string", "format": "date-time" },
+          "ended_by": { "enum": ["merged", "ahead", "bound", "left", "test"] }
         }
       },
       "merge.refused": {
@@ -917,6 +931,10 @@
     {
       "if": { "type": "object", "properties": { "kind": { "const": "merge.hold" } }, "required": ["kind"] },
       "then": { "type": "object", "properties": { "issue": { "type": "integer" }, "payload": { "$ref": "#/$defs/payloads/merge.hold" } }, "required": ["issue"] }
+    },
+    {
+      "if": { "type": "object", "properties": { "kind": { "const": "merge.stack" } }, "required": ["kind"] },
+      "then": { "type": "object", "properties": { "issue": { "type": "integer" }, "payload": { "$ref": "#/$defs/payloads/merge.stack" } }, "required": ["issue"] }
     },
     {
       "$ref": "#/$defs/envelope"
