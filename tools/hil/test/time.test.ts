@@ -8,7 +8,7 @@ import { serveArgs } from "../src/relay-stub.ts";
 import type { SerialSession } from "../src/serial.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import { notAfterMs, startOf, timeRule } from "../src/suite/time.ts";
-import { bootLines, config, FakeClock, FakeRelay, FakeSerial, NET, network, networkLines, SERVER_CERT, SHA, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
+import { banner, bootLines, config, FakeClock, FakeRelay, FakeSerial, NET, network, networkLines, SERVER_CERT, screenNone, SHA, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
 
 const NAMES = ["time-set", "time-rule", "time-cert-dates"];
 
@@ -31,11 +31,15 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
       await reopen();
     },
   });
+  const starts: { options: Parameters<FakeRelay["start"]>[0]; lines: string[] }[] = [];
   const certDir = mkdtempSync(join(tmpdir(), "hil-time-"));
   writeFileSync(join(certDir, "server.pem"), SERVER_CERT);
   board.relay = {
     genCert: (d) => relay.genCert(d),
-    start: (o) => relay.start(o),
+    start: (o) => {
+      starts.push({ options: o, lines: board.lines().slice() });
+      return relay.start(o);
+    },
     stopAll: () => relay.stopAll(),
     problem: null,
     host: NET.host,
@@ -58,7 +62,7 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
     }
     board.lines = all;
   }
-  return { outcomes, relay, board };
+  return { outcomes, relay, board, starts };
 }
 const statuses = (o: Record<string, TestOutcome>) => NAMES.map((n) => o[n]!.status);
 const failing = (message: string) => ({ status: "fail", message: expect.stringContaining(message) });
@@ -92,6 +96,52 @@ describe("the three time tests (spec 247 AC-12)", () => {
     expect(certNow).not.toContain("--time-start-ms");
     expect(certAgain).toContain("--time --time-zone UTC --time-rule UTC0");
     expect(relay.stubs.slice(-5).map((s) => s.options.downRate)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("time-set starts its stub only after it has read the boot after its write (spec 500 AC-4 b)", async () => {
+    const { starts } = await run(boot());
+    const seen = starts.find((s) => s.options.time)!.lines;
+    const last = seen.map((l, i) => (/panelator boot /.test(l) ? i : -1)).filter((i) => i >= 0).pop()!;
+    const wipeTz = seen.findIndex((l, i) => i > seen.findLastIndex((x) => x.startsWith("panelator reset source=button")) && l.startsWith("panelator tz source=boot state=none"));
+    expect(wipeTz).toBeGreaterThan(0);
+    // the last banner read is the one of time-set's write, after reset-button's wipe boot
+    expect(last).toBeGreaterThan(wipeTz);
+    const after = seen.slice(last);
+    expect(after.some((l) => l.startsWith("panelator tz source=boot state=none"))).toBe(true);
+    expect(after).toContain("panelator screen source=boot state=none");
+  });
+
+  it("time-set fails before its stub when the boot after the write is not empty, or has no lines (spec 500 AC-1, AC-2)", async () => {
+    const part = network(SHA).timeSet;
+    const skipped = { "time-rule": { status: "skip" }, "time-cert-dates": { status: "skip" } };
+    const cases: [string[], string][] = [
+      [part.filter((l) => !/panelator boot /.test(l)), "no boot banner after the network write"],
+      [part.filter((l) => !/tz source=boot/.test(l)), "no tz source=boot line in the boot after the network write"],
+      [part.filter((l) => l !== screenNone), "no screen source=boot line in the boot after the network write"],
+      [part.map((l) => (l === tzLine("boot", "none", "-", 0) ? tzLine("boot", "loaded", "Asia/Kolkata", 19800) : l)), "already holds a stored rule before time-set's stub started: panelator tz source=boot state=loaded"],
+      [part.map((l) => (l === screenNone ? "panelator screen source=boot state=applied placements=1 stored=1" : l)), "already holds a stored screen before time-set's stub started: panelator screen source=boot state=applied"],
+      [part.map((l) => (l === screenNone ? "panelator screen source=boot state=applied placements=1 stored=1" : l === tzLine("boot", "none", "-", 0) ? tzLine("boot", "loaded", "Asia/Kolkata", 19800) : l)), "already holds a stored rule"],
+    ];
+    for (const [timeSet, message] of cases) {
+      const { outcomes, starts } = await run(boot({ timeSet }));
+      expect(outcomes["time-set"]).toMatchObject(failing(message));
+      expect(outcomes["time-set"]!.message).toContain("stub events:");
+      expect(starts.some((s) => s.options.time)).toBe(false);
+      expect(outcomes).toMatchObject(skipped);
+    }
+  });
+
+  it("time-set names a further boot after its stub started (spec 500 AC-3)", async () => {
+    const part = network(SHA).timeSet;
+    const at = part.indexOf(screenNone) + 1;
+    const noPush = (l: string) => !/panelator screen source=push/.test(l);
+    const again = [...part.slice(0, at), banner(SHA), ...part.slice(at)].filter(noPush);
+    const o = await outcome("time-set", boot({ timeSet: again }));
+    expect(o).toMatchObject(failing("no screen source=push state=applied"));
+    expect(o.message).toContain("the board booted again after time-set's stub started: panelator boot ");
+    const plain = await outcome("time-set", boot({ timeSet: part.filter(noPush) }));
+    expect(plain).toMatchObject(failing("no screen source=push state=applied"));
+    expect(plain.message).not.toContain("the board booted again");
   });
 
   it("time-set fails with each thing it checks", async () => {
