@@ -1,6 +1,6 @@
 # 0043. The scheduler deploys the console from main by itself
 
-Status: accepted; amended by [ADR 0054](0054-console-deploy-rebooks-the-earlier-reservation.md) (an open earlier single reservation counts as the parts, and a deploy re-books it at the same cost)
+Status: accepted
 Date: 2026-12-22
 Decided by: the spec stage of issue #894 (agent's call: a decision with one
 clearly right answer, delivery-system design section 3)

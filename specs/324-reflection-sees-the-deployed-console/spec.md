@@ -50,7 +50,7 @@ the scheduler runs the check while it builds this input.
 (`git rev-parse <commit>:console`). *Deploy record* is the file
 `console/deploy.json` in the state directory.
 
-- AC-1. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-3: a deploy whose source is `null` is refused before anything changes, so every deploy that runs to its end writes the record. **A deploy records what it deployed.** `consoleSource(dir)`, in a new
+- AC-1. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-1: a deploy whose source is `null` is refused before anything changes, so every deploy that runs to its end writes the record. **A deploy records what it deployed.** `consoleSource(dir)`, in a new
   file `tools/scheduler/src/console/source.ts`, returns `{ commit,
   console_tree }` for the `HEAD` of the checkout at `dir`, or `null` when git
   fails there or `git status --porcelain -- console` lists any change,
@@ -115,7 +115,7 @@ the scheduler runs the check while it builds this input.
     console configured (`console` is `null`), no client id, or a failed check;
   - to point at an open issue on the same gap with `existing_issue` rather than
     file another.
-- AC-6. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-5: the sentence that a deploy with uncommitted changes under console/ records none is replaced by the refusal. **The README says so.** The console section of `tools/README.md` says
+- AC-6. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-4: the sentence that a deploy with uncommitted changes under console/ records none is replaced by the refusal. **The README says so.** The console section of `tools/README.md` says
   that `console deploy` records the deployed commit in `console/deploy.json` in
   the state directory, that a deploy with uncommitted changes under console/
   records none, and that the charter reflection's input reads the record and

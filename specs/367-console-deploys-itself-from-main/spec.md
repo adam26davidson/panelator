@@ -41,9 +41,7 @@ the stack for the first time.
 
 ## 2. Out of scope
 
-> Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: an automatic deploy re-books the earlier single reservation as the three parts, which adds no expected cost.
-
-- The first launch of the stack and anything that reserves AWS spend. An
+- Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-7: the automatic deploy also goes ahead when no part is reserved and the earlier reservation is open, and then reserves the parts with `replaceSpend`. The first launch of the stack and anything that reserves AWS spend. An
   automatic deploy runs only while the three parts are reserved (AC-1), so it
   reserves nothing and changes no expected cost.
 - `console deploy`, `console check` and `console destroy` as commands: their
@@ -75,7 +73,7 @@ for that tree, the ISO time the last one started, `outcome` one of `running`,
 or `null`. A missing or unreadable state is no state. *The parts* are the
 three entries of `CONSOLE_PARTS`.
 
-- AC-1. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-1: in case 8 an open earlier single reservation counts as the console reserved, so it is not `not deployed`. **When the service starts a deploy.** A function
+- AC-1. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-7: case 8 does not wait `not deployed` when no part is open and the earlier layout's reservation is. **When the service starts a deploy.** A function
   `autoDeployDecision`, in a new file
   `tools/scheduler/src/console/auto-deploy.ts`, takes the facts below and
   returns either `{ deploy: { commit, console_tree, attempt } }` or
@@ -116,7 +114,7 @@ three entries of `CONSOLE_PARTS`.
   A missing or unreadable deploy record equals no tree, so case 3 does not
   apply to it. A state left `running` by a process that has ended is read as a
   failed attempt: cases 4 and 10 treat the two alike.
-- AC-2. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: with the earlier single reservation open, `deployConsole` re-books it as the parts at the same expected cost. **What a deploy does.** Given AC-1 returned a deploy of commit `C`
+- AC-2. **What a deploy does.** Given AC-1 returned a deploy of commit `C`
   with tree `M` as attempt `n`, then the service, without holding up the tick:
   - writes the state `{ console_tree: M, commit: C, attempts: n,
     last_attempt_at: <now>, outcome: "running", reason: null }` before
@@ -167,7 +165,7 @@ three entries of `CONSOLE_PARTS`.
   `failed` lines of the second check, or the message it threw, and after them
   the message of a rollback that failed. The API key is in no state, log line
   or finding.
-- AC-4. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-4: the one finding is appended when an attempt numbered 1 ends other than `deployed`, and none after a later attempt. **A deploy that did not succeed is a finding.** Given an attempt ends
+- AC-4. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: a finding is appended on the first attempt, not the third, and names the retries. **A deploy that did not succeed is a finding.** Given an attempt ends
   with `outcome` `failed` and `attempts` 3, or with `rolled-back` or
   `check-failed`, then the service appends one finding with `appendFindings`,
   under the envelope `{ issue: 0, stage: "scheduler", run_id:
@@ -176,7 +174,7 @@ three entries of `CONSOLE_PARTS`.
   `reason` with the attempt count, and its `noticed_how` is `automatic console
   deploy`. A first or second failed attempt appends none, and no finding is
   appended twice for one console tree. No notification is sent.
-- AC-5. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-4: an interrupted attempt is reported by that rule, when its `attempts` is 1. **One at a time, and across a restart.** At most one automatic deploy
+- AC-5. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: a state found `running` is reported on its first attempt by the same rule. **One at a time, and across a restart.** At most one automatic deploy
   runs in a process. Given one is in flight, then the service does not exit
   for a self-update restart until it has ended. The wait is finite: a deploy
   is the install (10 minutes), two builds (10 minutes each), `deployConsole`

@@ -69,7 +69,7 @@ attached after the stack deploys, through one new ledger function.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The three parts.** `tools/scheduler/src/console/deploy.ts`
+- AC-1. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-4: the `up` figures are 0.70 for the API, 1.00 for the table and 0.30 for the distribution. **The three parts.** `tools/scheduler/src/console/deploy.ts`
   exports `CONSOLE_PARTS`, three entries in this order, each with its `what`,
   its `up` and `down` figures (USD a month) and settings:
 
@@ -101,7 +101,7 @@ attached after the stack deploys, through one new ledger function.
   or by `panelator-scheduler console destroy` and a new deploy. A deploy
   would otherwise put a resource back in its `up` state behind the ledger's
   back.
-- AC-3. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: when the earlier reservation covers the missing parts' figures, `reserveSpend` is not called for them and the earlier reservation is re-booked as them. **The parts are reserved before the launch.** Given no part is
+- AC-3. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-6: with no part open, an earlier reservation open and the parts' sum at most its figure, the deploy reserves nothing here and reserves the parts through `replaceSpend` at the release point. **The parts are reserved before the launch.** Given no part is
   down, when `console deploy` reaches the point where spec 051 AC-7 reserved,
   then for each part in order with no open reservation of its `what`, it
   calls `reserveSpend` with that `what`, `expected_monthly_usd` the part's
@@ -112,7 +112,7 @@ attached after the stack deploys, through one new ledger function.
   `releaseSpend`, nothing is deployed and the command exits non-zero with
   the refusal's reason. Given every part is already held, then nothing is
   reserved (a second deploy keeps the reservations).
-- AC-4. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: when the earlier reservation covers the missing parts' figures, it is re-booked as them in one ledger write just before the launch, without `reserveSpend`. Amended by [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md) AC-2: the earlier reservation is released only after the stack is read and a `ROLLBACK_COMPLETE` one deleted, just before the launch. **The earlier reservation is replaced.** Given an open reservation
+- AC-4. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-6: with no part open and the parts' sum at most the earlier reservation's figure, the deploy replaces the earlier reservation by the parts with `replaceSpend` instead of reserving them beside it. Amended by [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md) AC-2: the earlier reservation is released only after the stack is read and a `ROLLBACK_COMPLETE` one deleted, just before the launch. **The earlier reservation is replaced.** Given an open reservation
   whose `what` is the earlier layout's `maintainer console (CloudFront,
   Lambda, DynamoDB)` (the constant `EARLIER_CONSOLE_WHAT`, spec 051 AC-7 as
   built), when `console deploy` has reserved all three parts (AC-3), then it
@@ -183,7 +183,7 @@ writes only what `reserveSpend` would have accepted (the same
 does not change. Reserving the distribution after the launch instead would
 launch it unreserved.
 
-**The figures** *(agent's call)*. The total stays spec 051's 2 USD and is
+**The figures** *(agent's call)*. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-4: the figures are 0.70, 1.00 and 0.30, with new derivations. The total stays spec 051's 2 USD and is
 split by what drives each part's cost at one user's traffic. The API part
 carries the Lambda invocations, the HTTP API requests (the held change poll,
 about 90,000 requests a month at 1 USD a million) and the logs: 0.80. At
