@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { writeClaim, type Claim, type ReviewRecord } from "../src/state/claims.ts";
@@ -359,6 +359,11 @@ describe("reviews after a stacked update (spec 479)", () => {
     expect(normal.main_update).toContain("#8 Holder title");
     expect(normal.main_update).toContain("main moved on");
     expect(normal.main_update).toContain("A\tother/m.txt");
+    expect(normal.main_update).toContain("A\tother/h.txt");
+    const mt = normal.main_update!;
+    const at_ = [w.stack.before, w.stack.base, w.sha, w.stack.main_sha, "unchanged", "main moved on", "#8 Holder title", "A\tother/h.txt", "Mode: scoped"].map((x) => mt.indexOf(x));
+    expect(at_.every((i) => i >= 0)).toBe(true);
+    expect([...at_].sort((x, y) => x - y)).toEqual(at_);
     expect(normal.main_update!.split("\n").at(-1)).toBe("Mode: scoped");
     expect(normal.re_review).toContain('"criterion":"AC-1"');
     expect(first.claim.state.securityPass).toBe(true);
@@ -383,6 +388,16 @@ describe("reviews after a stacked update (spec 479)", () => {
     expect(inputOf(o.paths, "7-review-").main_update).toContain("scheduler's own merge of main");
     expect(o.stackedLogs()).toHaveLength(0);
     expect(o.logs.filter((l) => l.kind === "main-update-review")).toHaveLength(1);
+  }, 60_000);
+
+  it("gives a conversation turn on a stacked claim no stacked text and logs no stacked line", async () => {
+    const w = await stackedWorld({ review: [res([E("AC-1")])] });
+    const c = w.claim();
+    c.state = { ...c.state, conversation: { asking: "plan", retried: false, next: c.state, actions: [] } };
+    await w.run(c).catch(() => undefined);
+    expect(w.adapter.ran).toHaveLength(1);
+    for (const d of readdirSync(w.paths.runs).filter((x) => x.startsWith("7-review-"))) expect(inputOf(w.paths, d).main_update).toBeUndefined();
+    expect(w.stackedLogs()).toHaveLength(0);
   }, 60_000);
 
   it("names the train nearest first, the unread rest, and a title that could not be read", async () => {
