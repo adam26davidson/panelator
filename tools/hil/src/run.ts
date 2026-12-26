@@ -189,8 +189,10 @@ async function prepareNetwork(deps: RunDeps, buildDir: string, partial: Partial_
     const url = `wss://${file.host}:${file.port}${deps.config.expected.relay.path}`;
     const ca = readFileSync(join(relay.certDir, "ca.pem"), "utf8");
     // Generated once, before the flash and before any serial reader runs. A write in the middle of the run (spec 235
-    // AC-19) writes the same bytes to the file again: the values have not changed, and on the rig docker did not create
-    // the generator's container while the reader's container was alive (hil run 50171268628: four calls, 60 s each).
+    // AC-19) writes the same bytes to the file again: the values have not changed, so no docker step of the generator
+    // runs in the middle of a run. In hil run 50171268628 four generator calls made in the middle of the run each ended
+    // at their 60 s limit, and the host's kernel log of that time reports the docker daemon waiting for writeback
+    // completion for more than two minutes: any docker step can stall when the host's disk is busy.
     const first = await writeNvsImage(network.nvs, dir, { ssid: file.ssid, pass: file.psk, url, ca }, nvs.size);
     const bytes = readFileSync(first);
     const makeImage = async (): Promise<ExtraImage> => {
@@ -307,13 +309,16 @@ async function soak(input: RunInput, deps: RunDeps, log: Log, partial: Partial_,
   return finish(input, log, status ? "pass" : "fail", partial.board, [test]);
 }
 
-async function downloadMode(deps: RunDeps, port: string, log: Log, tries: number): Promise<boolean> {
+/** `note` is the host note (spec 494) of the last chip query when the harness stopped it, as a suffix for a message. */
+async function downloadMode(deps: RunDeps, port: string, log: Log, tries: number): Promise<{ ok: boolean; suffix: string }> {
+  let suffix = "";
   for (let i = 0; i < tries; i++) {
     const r = await deps.flasher.chipQuery(port);
     log.add(r.output);
-    if (r.ok) return true;
+    if (r.ok) return { ok: true, suffix: "" };
+    suffix = r.note ? `: ${r.note}` : "";
   }
-  return false;
+  return { ok: false, suffix };
 }
 
 async function flashing(
@@ -328,7 +333,8 @@ async function flashing(
     partial.board = emptyBoard("bricked");
     return finish(input, log, "bricked", partial.board, tests, reason);
   };
-  if (!(await downloadMode(deps, port, log, 2))) return bricked("download mode could not be entered");
+  const entered = await downloadMode(deps, port, log, 2);
+  if (!entered.ok) return bricked(`download mode could not be entered${entered.suffix}`);
 
   const lastGood = readLastGood(deps.cache);
   const tests: TestResult[] = [];
@@ -346,20 +352,30 @@ async function flashing(
   // The CSV is gone already; the image holds the passphrase too, whatever the flash did.
   if (network?.image) rmSync(network.image.file, { force: true });
   log.add(flashed.output);
-  let noBoot: string | null = flashed.ok ? null : "flashing the image under test failed";
+  const flashFailed = `flashing the image under test failed${flashed.note ? `: ${flashed.note}` : ""}`;
+  let noBoot: string | null = flashed.ok ? null : flashFailed;
   let banner: Banner | null = null;
   let board: LiveBoard | undefined;
   try {
   if (flashed.ok) {
     // The session a test reads through; the board's reset (spec 224 AC-19) swaps what is behind it.
     log.add(consoleMarker(input.sha));
-    let current = await deps.serial.open(port, { reset: true });
+    let current!: SerialSession;
+    // A reader that did not attach is not known to mean the image did not boot: a failed boot-banner, without the
+    // "did not boot" text, and the run restores the last-good image as for any failed test (spec 494 AC-5.2).
+    let attachFailed = false;
+    try {
+      current = await deps.serial.open(port, { reset: true });
+    } catch (e) {
+      attachFailed = true;
+      tests.push({ name: "boot-banner", status: "fail", duration_ms: 0, message: e instanceof Error ? e.message : String(e) });
+    }
     const session: SerialSession = { nextLine: (ms) => current.nextLine(ms), close: () => current.close() };
     const reopen = async (): Promise<void> => {
       await current.close();
       current = await deps.serial.open(port, { reset: true, again: true });
     };
-    try {
+    if (!attachFailed) try {
       const writeNetwork = async (): Promise<void> => {
         if (!network?.makeImage) throw new Error(network?.relay.problem ?? "the run has no network configuration to write");
         // The write resets the board when the flasher finishes and the reader's reopening
@@ -370,14 +386,23 @@ async function flashing(
         await network.relay.stopAll();
         const image = await network.makeImage();
         await current.close();
+        let writeError: Error | undefined;
         try {
           const written = await deps.flasher.writeImage(port, image);
           log.add(written.output);
-          if (!written.ok) throw new Error("writing the network configuration failed");
-        } finally {
-          rmSync(image.file, { force: true });
-          current = await deps.serial.open(port, { reset: true, again: true });
+          if (!written.ok) throw new Error(`writing the network configuration failed${written.note ? `: ${written.note}` : ""}`);
+        } catch (e) {
+          writeError = e instanceof Error ? e : new Error(String(e));
         }
+        rmSync(image.file, { force: true });
+        try {
+          current = await deps.serial.open(port, { reset: true, again: true });
+        } catch (e) {
+          // The write's own error first, then the reader's (a rejection here would otherwise replace it).
+          const reader = e instanceof Error ? e.message : String(e);
+          throw new Error(writeError ? `${writeError.message}; ${reader}` : reader);
+        }
+        if (writeError) throw writeError;
       };
       const holdBoot = async (ms: number): Promise<void> => {
         if (!current.holdBoot) throw new Error("the serial reader cannot hold the BOOT button");
@@ -416,7 +441,7 @@ async function flashing(
       await session.close();
     }
   } else {
-    tests.push({ name: "boot-banner", status: "fail", duration_ms: 0, message: "flashing the image under test failed" });
+    tests.push({ name: "boot-banner", status: "fail", duration_ms: 0, message: flashFailed });
   }
   } finally {
     // Whatever happened, no stub outlives the tests and nothing of the run's keys stays behind.
@@ -485,12 +510,13 @@ async function didNotBoot(
     partial.board = emptyBoard("bricked");
     return finish(input, log, "bricked", partial.board, tests, `the image under test did not boot and the restore of ${lastGood.commit} failed: ${back.message}`);
   }
-  if (await downloadMode(deps, port, log, 1)) {
+  const entered = await downloadMode(deps, port, log, 1);
+  if (entered.ok) {
     annotate("no last-good image exists yet, so none was restored; the board answers in download mode");
     partial.board = { ...emptyBoard("ok"), firmware_sha: input.sha };
     return finish(input, log, "fail", partial.board, tests);
   }
   partial.board = emptyBoard("bricked");
-  return finish(input, log, "bricked", partial.board, tests, "the image under test did not boot, no last-good image exists and download mode does not answer");
+  return finish(input, log, "bricked", partial.board, tests, `the image under test did not boot, no last-good image exists and download mode does not answer${entered.suffix}`);
 }
 

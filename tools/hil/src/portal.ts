@@ -11,7 +11,7 @@ import type { ProbeOutcome } from "./lines.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-export interface RunResult { code: number | null; stdout: string; stderr: string }
+export interface RunResult { code: number | null; stdout: string; stderr: string; /** Set when the command was stopped at its time limit (spec 494). */ stopped?: boolean }
 export type Run = (cmd: string, args: string[], options?: { timeoutMs?: number; env?: Record<string, string> }) => Promise<RunResult>;
 
 /** No shell, including for network names supplied by the rig or the board. */
@@ -21,9 +21,10 @@ export const realRun: Run = (cmd, args, options = {}) => new Promise((done) => {
   let stderr = "";
   child.stdout.on("data", (d: Buffer) => { stdout += d.toString(); });
   child.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
-  const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs ?? 60_000);
+  let stopped = false;
+  const timer = setTimeout(() => { stopped = true; child.kill("SIGKILL"); }, options.timeoutMs ?? 60_000);
   child.on("error", (e) => { clearTimeout(timer); done({ code: null, stdout, stderr: stderr + e.message }); });
-  child.on("close", (code) => { clearTimeout(timer); done({ code, stdout, stderr }); });
+  child.on("close", (code) => { clearTimeout(timer); done(stopped ? { code, stdout, stderr, stopped } : { code, stdout, stderr }); });
 });
 
 export const PORTAL_CONNECTION = "panelator-hil-portal";

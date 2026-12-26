@@ -1,8 +1,10 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { chipQueryArgs, dockerFlasher, dockerHardware, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
+import { ATTACH_LINE, dockerSerial, chipQueryArgs, dockerFlasher, dockerHardware, dockerNvs, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
 import { makeBuild } from "./fakes.ts";
 import { storagePartition } from "../src/partition-table.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
@@ -107,7 +109,7 @@ describe("the docker commands (AC-17)", () => {
 });
 
 describe("the flasher's timeouts come from board.json (spec 259)", () => {
-  const timeouts = { download_mode: 7, flash: 11 };
+  const timeouts = { download_mode: 7, flash: 11, reader_attach: 120 };
   const recorder = () => {
     const ms: Array<number | undefined> = [];
     const exec: Exec = async (_a, t) => {
@@ -142,5 +144,134 @@ describe("the flasher's timeouts come from board.json (spec 259)", () => {
     const { ms, exec } = recorder();
     await dockerHardware({}, timeouts, exec).flasher.chipQuery("/dev/null");
     expect(ms).toEqual([7000]);
+  });
+});
+
+describe("a command the harness stopped carries the host note (spec 494 AC-6)", () => {
+  const timeouts = { download_mode: 7, flash: 11, reader_attach: 120 };
+  const note = (step: string, n: number, what: string): string => `host step slow: docker ${step} did not finish within ${n} s and was stopped; its container ${what}`;
+  const stopped = (output = ""): Exec => async () => ({ code: null, output, stopped: true });
+  const failed: Exec = async () => ({ code: 2, output: "boom" });
+  it("notes a chip query", async () => {
+    expect(await dockerFlasher(IMAGE, timeouts, stopped(), (p) => p).chipQuery("/dev/x")).toEqual({ ok: false, output: "", note: note("chip-query", 7, "printed nothing") });
+  });
+  it("notes a write image", async () => {
+    expect(await dockerFlasher(IMAGE, timeouts, stopped("x"), (p) => p).writeImage("/dev/x", { offset: 0, file: "/tmp/x.bin" })).toEqual({ ok: false, output: "x", note: note("write-image", 11, "had printed output") });
+  });
+  it("notes a stopped erase and a stopped flash", async () => {
+    const dir = makeBuild();
+    writeFileSync(join(dir, "partition_table/partition-table.bin"), tableWithStorage());
+    expect((await dockerFlasher(IMAGE, timeouts, stopped(), (p) => p).flash("/dev/x", dir)).note).toBe(note("erase-storage", 11, "printed nothing"));
+    let n = 0;
+    const second: Exec = async () => (++n === 1 ? { code: 0, output: "" } : { code: null, output: "", stopped: true });
+    expect((await dockerFlasher(IMAGE, timeouts, second, (p) => p).flash("/dev/x", dir)).note).toBe(note("flash", 11, "printed nothing"));
+  });
+  it("gives no note for a command that failed on its own", async () => {
+    const f = dockerFlasher(IMAGE, timeouts, failed, (p) => p);
+    expect(await f.chipQuery("/dev/x")).toEqual({ ok: false, output: "boom" });
+    expect(await f.flash("/dev/x", makeBuild())).toEqual({ ok: false, output: "boom" });
+    expect(await f.writeImage("/dev/x", { offset: 0, file: "/tmp/x.bin" })).toEqual({ ok: false, output: "boom" });
+  });
+  it("notes the generator by its last call only", async () => {
+    expect(await dockerNvs(IMAGE, stopped(), "1:1").generate("/d", "a", "b", 16)).toEqual({ ok: false, output: "", note: note("nvs-image", 60, "printed nothing") });
+    let n = 0;
+    const firstStopped: Exec = async () => (++n === 1 ? { code: null, output: "", stopped: true } : { code: 1, output: "bad csv" });
+    expect(await dockerNvs(IMAGE, firstStopped, "1:1").generate("/d", "a", "b", 16)).toEqual({ ok: false, output: "bad csv" });
+    expect(await dockerNvs(IMAGE, failed, "1:1").generate("/d", "a", "b", 16)).toEqual({ ok: false, output: "boom" });
+  });
+});
+
+describe("the reader's attach line (spec 494 AC-1 to AC-4)", () => {
+  it("prints the attach line once, after the port is opened and before the reset pulse", () => {
+    const src = readFileSync(new URL("../src/reader.py", import.meta.url), "utf8");
+    const lines = src.split("\n");
+    const at = lines.flatMap((l, i) => (l.includes(ATTACH_LINE) ? [i] : []));
+    expect(at).toHaveLength(1);
+    const open = lines.findIndex((l) => l.startsWith("ser.open()"));
+    const pulse = lines.findIndex((l) => l.startsWith('if mode == "reset":'));
+    expect(open).toBeGreaterThanOrEqual(0);
+    expect(at[0]).toBeGreaterThan(open);
+    expect(at[0]).toBeLessThan(pulse);
+    expect(lines[at[0]]).toContain("flush=True");
+  });
+
+  const rig = (attachSeconds = 120) => {
+    const child: any = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = { write: () => true };
+    child.kill = () => {};
+    let fire: (() => void) | undefined;
+    let ms = 0;
+    const removed: string[] = [];
+    const serial = dockerSerial(IMAGE, (p) => p, 600, attachSeconds, {
+      spawn: () => child,
+      setTimer: (fn, t) => {
+        fire = fn;
+        ms = t;
+        return 1;
+      },
+      clearTimer: () => {},
+      removeContainer: (n) => void removed.push(n),
+    });
+    const tick = () => new Promise<void>((r) => setTimeout(r, 5));
+    return { child, serial, removed, fire: () => fire?.(), ms: () => ms, tick };
+  };
+  const ENTRY = ["Activating ESP-IDF 5.5", "Done! You can now compile ESP-IDF projects."];
+  const state = (p: Promise<unknown>) => {
+    const s = { done: false as boolean, value: undefined as unknown, error: undefined as unknown };
+    p.then((v) => ((s.done = true), (s.value = v)), (e) => ((s.done = true), (s.error = e)));
+    return s;
+  };
+
+  it("stays pending through the entrypoint's lines, resolves on the attach line and returns the board's lines", async () => {
+    const r = rig();
+    const opened = state(r.serial.open("/dev/x", { reset: true }));
+    expect(r.ms()).toBe(120_000);
+    r.child.stdout.write(ENTRY.join("\n") + "\n");
+    r.child.stderr.write("some docker noise\n");
+    await r.tick();
+    expect(opened.done).toBe(false);
+    r.child.stdout.write(`${ATTACH_LINE}\nbanner line\n`);
+    await r.tick();
+    expect(opened.done).toBe(true);
+    const session = opened.value as any;
+    expect(await session.nextLine(1000)).toBe("banner line");
+    r.child.stderr.write("oops\n");
+    await r.tick();
+    expect(await session.nextLine(1000)).toBe("reader: oops");
+  });
+
+  it("rejects with the host note of the reader when the limit passes, in both forms", async () => {
+    const a = rig();
+    const pa = state(a.serial.open("/dev/x", { reset: false }));
+    a.fire();
+    await a.tick();
+    expect((pa.error as Error).message).toBe("host step slow: docker reader did not finish within 120 s and was stopped; its container printed nothing");
+    expect(a.removed).toHaveLength(1);
+    const b = rig();
+    const pb = state(b.serial.open("/dev/x", { reset: false }));
+    b.child.stdout.write("Activating ESP-IDF 5.5\n");
+    await b.tick();
+    b.fire();
+    await b.tick();
+    expect((pb.error as Error).message).toBe("host step slow: docker reader did not finish within 120 s and was stopped; its container had printed output");
+    expect(b.removed).toHaveLength(1);
+  });
+
+  it("rejects with the last five printed lines when the command ends first", async () => {
+    const r = rig();
+    const p = state(r.serial.open("/dev/x", { reset: true }));
+    r.child.stdout.write(["1", "2", "3", "4", "5", "6", "7"].join("\n") + "\n");
+    await r.tick();
+    r.child.emit("close", 1);
+    await r.tick();
+    expect((p.error as Error).message).toBe("the serial reader ended before it attached: 3 | 4 | 5 | 6 | 7");
+    expect(r.removed).toHaveLength(1);
+    const q = rig();
+    const pq = state(q.serial.open("/dev/x", { reset: true }));
+    q.child.emit("close", 1);
+    await q.tick();
+    expect((pq.error as Error).message).toBe("the serial reader ended before it attached");
   });
 });

@@ -1,10 +1,11 @@
 // The real flasher and serial source (spec 106 AC-17): esptool and a pyserial reader run from the pinned image
 // with `docker run --rm --device <port>`. The harness opens no device node itself.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { holdBoot } from "./boot-hold.ts";
+import { hostNote, type HostStep } from "./host-note.ts";
 import { readFlasherArgs, type FlasherArgs } from "./flasher-args.ts";
 import { storagePartition } from "./partition-table.ts";
 import type { BoardConfig } from "./config.ts";
@@ -52,7 +53,7 @@ export function dockerNvs(image: string, exec: Exec = dockerExec, user = `${proc
       // and the same call succeeds a moment later; a CSV the generator rejects fails both times.
       let r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
       if (r.code !== 0) r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
-      return { ok: r.code === 0, output: r.output };
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "nvs-image", 60) };
     },
   };
 }
@@ -95,7 +96,13 @@ export function readerArgs(image: string, device: string, name: string, options:
   ];
 }
 
-export type Exec = (args: string[], timeoutMs: number) => Promise<{ code: number | null; output: string }>;
+/** `stopped` is set when the harness killed the command at its limit (spec 494). */
+export type Exec = (args: string[], timeoutMs: number) => Promise<{ code: number | null; output: string; stopped?: boolean }>;
+
+/** The host note of a command the harness stopped, as a spreadable member; nothing for a command that ended on its own. */
+function noteOf(r: { output: string; stopped?: boolean }, step: HostStep, limitSeconds: number): { note?: string } {
+  return r.stopped ? { note: hostNote(step, limitSeconds, r.output) } : {};
+}
 
 export const dockerExec: Exec = (args, timeoutMs) =>
   new Promise((done) => {
@@ -103,10 +110,14 @@ export const dockerExec: Exec = (args, timeoutMs) =>
     let output = "";
     child.stdout.on("data", (d: Buffer) => (output += d.toString()));
     child.stderr.on("data", (d: Buffer) => (output += d.toString()));
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    let stopped = false;
+    const timer = setTimeout(() => {
+      stopped = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code, output });
+      done(stopped ? { code, output, stopped } : { code, output });
     });
     child.on("error", (e) => {
       clearTimeout(timer);
@@ -124,11 +135,11 @@ export function dockerFlasher(image: string, timeouts: FlasherTimeouts, exec: Ex
   return {
     async chipQuery(port) {
       const r = await exec(chipQueryArgs(image, resolveDevice(port)), timeouts.download_mode * 1000);
-      return { ok: r.code === 0, output: r.output } satisfies ToolResult;
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "chip-query", timeouts.download_mode) } satisfies ToolResult;
     },
     async writeImage(port, extra) {
       const r = await exec(writeImageArgs(image, resolveDevice(port), extra), timeouts.flash * 1000);
-      return { ok: r.code === 0, output: r.output } satisfies ToolResult;
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "write-image", timeouts.flash) } satisfies ToolResult;
     },
     async flash(port, dir, extra) {
       const device = resolveDevice(port);
@@ -136,36 +147,114 @@ export function dockerFlasher(image: string, timeouts: FlasherTimeouts, exec: Ex
       const erase = eraseStorageArgs(image, device, dir, flasherArgs);
       if (erase.length > 0) {
         const e = await exec(erase, timeouts.flash * 1000);
-        if (e.code !== 0) return { ok: false, output: e.output } satisfies ToolResult;
+        if (e.code !== 0) return { ok: false, output: e.output, ...noteOf(e, "erase-storage", timeouts.flash) } satisfies ToolResult;
       }
       const r = await exec(flashArgs(image, device, dir, flasherArgs, extra), timeouts.flash * 1000);
-      return { ok: r.code === 0, output: r.output } satisfies ToolResult;
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "flash", timeouts.flash) } satisfies ToolResult;
     },
   };
 }
 
-export function dockerSerial(image: string, resolveDevice: (p: string) => string = deviceOf, maxSeconds = 600): Serial {
+/** The line reader.py prints, flushed, once it has opened the port and before it resets the board (spec 494 AC-1). */
+export const ATTACH_LINE = "--- hil: reader attached ---";
+
+/** What `dockerSerial` takes from outside; the real spawn, timer and container removal are the defaults. */
+export interface SerialIo {
+  spawn?: (args: string[]) => ChildProcessWithoutNullStreams;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
+  removeContainer?: (name: string) => void;
+}
+
+export function dockerSerial(
+  image: string,
+  resolveDevice: (p: string) => string = deviceOf,
+  maxSeconds = 600,
+  attachSeconds = 120,
+  io: SerialIo = {},
+): Serial {
+  const spawnDocker = io.spawn ?? ((args: string[]) => spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"] }));
+  const setTimer = io.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const clearTimer = io.clearTimer ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout));
+  const removeContainer = io.removeContainer ?? ((name: string) => void spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" }));
   return {
     async open(port, options): Promise<SerialSession> {
       const name = `panelator-hil-reader-${process.pid}-${Date.now()}`;
-      const child = spawn("docker", readerArgs(image, resolveDevice(port), name, options, maxSeconds), { stdio: ["pipe", "pipe", "pipe"] });
       const queue: string[] = [];
+      // What the docker command printed before the attach line, on both streams: for the errors only, never the console.
+      const printed: string[] = [];
+      let printedText = "";
+      let attached = false;
       let ended = false;
       let wake: (() => void) | undefined;
       const poke = (): void => wake?.();
-      createInterface({ input: child.stdout }).on("line", (l) => {
-        queue.push(l);
-        poke();
+      let child: ChildProcessWithoutNullStreams;
+      const attachedSignal = new Promise<void>((resolveAttach, rejectAttach) => {
+        let timer: unknown;
+        let settled = false;
+        const fail = (e: Error, stop: boolean): void => {
+          if (settled) return;
+          settled = true;
+          clearTimer(timer);
+          if (stop) child?.kill("SIGKILL");
+          removeContainer(name);
+          rejectAttach(e);
+        };
+        const ranOut = (): void => {
+          if (attached) return;
+          const last = printed.slice(-5);
+          fail(new Error(`the serial reader ended before it attached${last.length > 0 ? `: ${last.join(" | ")}` : ""}`), false);
+        };
+        try {
+          child = spawnDocker(readerArgs(image, resolveDevice(port), name, options, maxSeconds));
+        } catch (e) {
+          printed.push(e instanceof Error ? e.message : String(e));
+          ranOut();
+          return;
+        }
+        timer = setTimer(() => {
+          if (attached || ended) return;
+          fail(new Error(hostNote("reader", attachSeconds, printedText)), true);
+        }, attachSeconds * 1000);
+        createInterface({ input: child.stdout }).on("line", (l) => {
+          if (!attached) {
+            if (l === ATTACH_LINE) {
+              attached = true;
+              settled = true;
+              clearTimer(timer);
+              resolveAttach();
+              return;
+            }
+            printedText += `${l}\n`;
+            printed.push(l);
+            return;
+          }
+          queue.push(l);
+          poke();
+        });
+        child.stderr.on("data", (d: Buffer) => {
+          const text = d.toString();
+          if (!attached) {
+            printedText += text;
+            printed.push(...text.split("\n").map((x) => x.trim()).filter((x) => x !== ""));
+            return;
+          }
+          queue.push(`reader: ${text.trim()}`);
+          poke();
+        });
+        child.on("close", () => {
+          ended = true;
+          ranOut();
+          poke();
+        });
+        child.on("error", (e) => {
+          ended = true;
+          printed.push(e.message);
+          ranOut();
+          poke();
+        });
       });
-      child.stderr.on("data", (d: Buffer) => queue.push(`reader: ${d.toString().trim()}`));
-      child.on("close", () => {
-        ended = true;
-        poke();
-      });
-      child.on("error", () => {
-        ended = true;
-        poke();
-      });
+      await attachedSignal;
       return {
         async nextLine(timeoutMs) {
           const deadline = Date.now() + timeoutMs;
@@ -191,14 +280,14 @@ export function dockerSerial(image: string, resolveDevice: (p: string) => string
         },
         async close() {
           child.kill("SIGKILL");
-          spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+          removeContainer(name);
         },
       };
     },
   };
 }
 
-export function dockerHardware(_env: Record<string, string | undefined>, timeouts: FlasherTimeouts, exec: Exec = dockerExec): { flasher: Flasher; serial: Serial; nvs: NvsGenerator } {
+export function dockerHardware(_env: Record<string, string | undefined>, timeouts: FlasherTimeouts & Partial<Pick<BoardConfig["timeouts_s"], "reader_attach">>, exec: Exec = dockerExec): { flasher: Flasher; serial: Serial; nvs: NvsGenerator } {
   const image = imageName();
-  return { flasher: dockerFlasher(image, timeouts, exec), serial: dockerSerial(image), nvs: dockerNvs(image) };
+  return { flasher: dockerFlasher(image, timeouts, exec), serial: dockerSerial(image, deviceOf, 600, timeouts.reader_attach), nvs: dockerNvs(image) };
 }

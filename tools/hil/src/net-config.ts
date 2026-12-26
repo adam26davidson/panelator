@@ -143,7 +143,7 @@ export async function writeNvsImage(
   try {
     const made = await generator.generate(dir, NVS_CSV, NVS_BIN, size);
     // The generator's output is not passed on: its errors can quote a row of the CSV.
-    if (!made.ok) throw new Error("the NVS partition generator failed");
+    if (!made.ok) throw new Error(`the NVS partition generator failed${made.note ? `: ${made.note}` : ""}`);
   } finally {
     rmSync(csv, { force: true });
     rmSync(join(dir, CA_COPY), { force: true });

@@ -506,3 +506,14 @@ frame dump is the evidence; no optical check is made.
 - **Not in it.** The console of a successful flash back (a failed restore adds only its labelled, bounded tail), backend logs, HTTP bodies, frame-dump payloads and the stub's command line or stderr.
 - **Partial and missing files.** A run that ends through a handled path (no board, lock timeout, failed build or flash, serial error) writes a file with its own identity and names empty sources. A run that is killed, or that fails before the harness can finalize (a bad option, the check could not be created), has no artifact; a file of an earlier run is removed when `run` starts, and the workflow clears the path after checkout and removes it after the upload. When the file cannot be written, the run reports a failed `harness` test instead of a pass. `complete-failed` neither writes nor changes it.
 - **Locally.** `node tools/hil/src/cli.ts run ... --console-log <path>` selects the file (default `hil-console.log` in the working directory). It is written through `<path>.tmp` and renamed, so no partial final file is left.
+
+## HIL host steps (spec 494)
+
+- **A session is open once the reader is attached.** `tools/hil/src/reader.py` prints `--- hil: reader attached ---` once it has opened the port, before it pulses the board's reset line, and the harness's serial source resolves `open` on that line, within `timeouts_s.reader_attach` (120 s, `tools/hil/board.json`). So no wait for a line of the board (`timeouts_s.banner` included) holds the start of the reader's container. What the docker command printed before the line is not the console; it is kept only for the message of a reader that ended before it attached (`the serial reader ended before it attached`, with at most its last five lines).
+- **The host note.** A docker command the harness stopped at its limit adds one line to the message or reason of its step, in one of two forms:
+  - `host step slow: docker <step> did not finish within <n> s and was stopped; its container printed nothing`
+  - `host step slow: docker <step> did not finish within <n> s and was stopped; its container had printed output`
+
+  `<step>` is `reader`, `chip-query`, `erase-storage`, `flash`, `write-image`, `nvs-image` or `postgres`, and `<n>` is the step's limit in whole seconds, rounded up. One function (`hostNote`, `tools/hil/src/host-note.ts`) makes it.
+- **How to read it.** The note is written only for a docker command the harness itself stopped at its limit, never for one that ended on its own with a failure. "Printed nothing" points at a container docker never started. Either form says the run waited on the runner host (for example, a docker daemon blocked on a busy disk) and is not known to be a failure of the board or of the diff.
+- **No outcome changes.** The note is text in a message or a reason; a run that ended `fail`, `bricked` or as a harness failure ends so still, and `hil-result.json` has no new property.

@@ -19,6 +19,8 @@ ser.timeout = 0.2
 ser.dtr = False
 ser.rts = False
 ser.open()
+# The harness's attach line (spec 494 AC-1): the port is open and the board has not been reset yet.
+print("--- hil: reader attached ---", flush=True)
 
 if mode == "reset":
     ser.dtr = False

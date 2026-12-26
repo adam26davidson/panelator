@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
 import { createInterface } from "node:readline";
+import { hostNote } from "./host-note.ts";
 import type { Run } from "./portal.ts";
 
 /** The label of the harness's own containers: what carries it, and nothing else, is removed. */
@@ -236,15 +237,17 @@ export async function startBackend(run: Run, options: BackendOptions, deps: Back
     const remaining = (): number => Math.max(1, deadline - now());
     const late = (what: string): Error => new Error(`${what} within ${options.listenSeconds} s`);
     created = true;
+    const startLimit = remaining();
     const started = await run(
       "docker",
       [
         "run", "-d", "--rm", "--name", name, "--label", POSTGRES_LABEL, "--tmpfs", "/var/lib/postgresql:rw", "-e", "POSTGRES_USER=panelator",
         "-e", "POSTGRES_DB=panelator", "-e", "POSTGRES_PASSWORD", "-p", "127.0.0.1::5432", image,
       ],
-      { env: { POSTGRES_PASSWORD: password }, timeoutMs: remaining() },
+      { env: { POSTGRES_PASSWORD: password }, timeoutMs: startLimit },
     );
     containerId = idOf(started.stdout);
+    if (started.stopped) throw new Error(`docker could not start Postgres: ${hostNote("postgres", startLimit / 1000, `${started.stdout}${started.stderr}`)}`);
     if (started.code !== 0) throw new Error(`docker could not start Postgres (exit ${started.code ?? "none"}): ${started.stderr.split(password).join("<db-password>").trim().split("\n").at(-1)}`);
     let port = "";
     while (port === "") {
