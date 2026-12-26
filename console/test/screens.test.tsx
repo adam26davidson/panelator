@@ -34,6 +34,7 @@ import {
   mergeAfterFix,
   noRunningStage,
   oneStage,
+  rcMixed,
   snapshot,
 } from "./fixtures.ts";
 import { makeNet, makeNet as makeNetBase, mount } from "./harness.tsx";
@@ -62,8 +63,15 @@ const SCREENS = [
     data: /Serial work/,
     base: hwUsbOnly,
   },
+  {
+    path: "/recovery",
+    title: "Recovery",
+    empty: /publishes no recovery summary/,
+    data: /Required actions/,
+    base: rcMixed,
+  },
 ];
-const UNDER_MORE = ["Agents", "Parameters", "Hardware"];
+const UNDER_MORE = ["Agents", "Parameters", "Hardware", "Recovery"];
 
 describe.each(SCREENS)("$title: every state", ({ path, title, empty, data, base }) => {
   const makeNet = (o: Parameters<typeof makeNetBase>[0] = {}) =>
@@ -196,7 +204,7 @@ describe("shell and navigation", () => {
       expect(l.getAttribute("aria-current")).toBe("page");
       expect(within(l).getByText("2")).toBeTruthy();
     }
-    expect(within(screen.getByRole("navigation", { name: "Console" })).getAllByRole("link")).toHaveLength(7);
+    expect(within(screen.getByRole("navigation", { name: "Console" })).getAllByRole("link")).toHaveLength(8);
     const tabs = within(screen.getByRole("navigation", { name: "Console tabs" }));
     expect(tabs.getAllByRole("link")).toHaveLength(4);
     expect(tabs.getByRole("button", { name: "More screens" })).toBeTruthy();
@@ -629,8 +637,8 @@ describe("Home: Blocked PRs (spec 314)", () => {
   });
 });
 
-describe("the seven destinations (spec 446 AC-7)", () => {
-  it("the rail has seven links in order and the tab bar four links and More, whose sheet holds the other three", async () => {
+describe("the eight destinations (spec 446 AC-7, spec 476 AC-8)", () => {
+  it("the rail has eight links in order and the tab bar four links and More, whose sheet holds the other four", async () => {
     mount("/hardware", makeNet({ snapshot: hwUsbOnly }));
     await heading("Hardware");
     const rail = within(screen.getByRole("navigation", { name: "Console" })).getAllByRole("link");
@@ -642,6 +650,7 @@ describe("the seven destinations (spec 446 AC-7)", () => {
       "Agents",
       "Parameters",
       "Hardware",
+      "Recovery",
     ]);
     expect(rail[6]?.getAttribute("aria-current")).toBe("page");
     const tabs = within(screen.getByRole("navigation", { name: "Console tabs" }));
@@ -661,7 +670,7 @@ describe("the seven destinations (spec 446 AC-7)", () => {
       within(sheet)
         .getAllByRole("link")
         .map((l) => l.textContent),
-    ).toEqual(["Agents", "Parameters", "Hardware"]);
+    ).toEqual(["Agents", "Parameters", "Hardware", "Recovery"]);
     expect(within(sheet).getByRole("link", { name: "Hardware" }).getAttribute("aria-current")).toBe("page");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(document.getElementById("hw-more-sheet")).toBeNull();
