@@ -491,6 +491,70 @@ describe("sweepVolumes", () => {
   }
   const ample = (w: { tmp: string; paths: StatePaths }): Space => ({ [w.tmp]: { bytes: 20 * 2 ** 30, inodes: 1_000_000 }, [w.paths.root]: { bytes: 20 * 2 ** 30, inodes: 1_000_000 } });
 
+  // Spec 498 AC-1, AC-2: the hourly sweep reads the free space again after a removal; the floors stay on the first reading.
+  const staleRoot = (w: { tmp: string }) => {
+    const root = join(w.tmp, `${PREFIX}stale`);
+    big(join(root, "blob"), 4 * MIB);
+    return root;
+  };
+  const GIB = 2 ** 30;
+
+  it("hourly removal: the report and measurement hold the reading after it (spec 498 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = staleRoot(w);
+    put(join(w.tmp, "other"));
+    const F = allocated(root);
+    const at = (gone: boolean): Space => ({ ...ample(w), [w.tmp]: { bytes: 20 * GIB - (gone ? 0 : F), inodes: 1_000_000, used: 100 * GIB + (gone ? 0 : F) } });
+    // the world's reader answers by whether the root still exists
+    const spaceOf = () => at(!existsSync(root));
+    space = new Proxy({} as Space, { get: (_t, k: string) => spaceOf()[k], has: (_t, k: string) => k in spaceOf() });
+    await w.step();
+    const first = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(existsSync(root)).toBe(true);
+    age(root, 180);
+    w.advance(3600_000);
+    await w.step();
+    expect(existsSync(root)).toBe(false);
+    const second = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(second.free_bytes).toBe(20 * GIB);
+    expect(second.usage!.used_bytes).toBe(first.usage!.used_bytes! - F);
+    expect(second.usage!.elsewhere_bytes).toBe(first.usage!.elsewhere_bytes);
+    expect(second.usage!.change).toEqual(expect.objectContaining({ walked_bytes: -F, free_bytes: F, elsewhere_bytes: 0 }));
+  });
+
+  it("hourly removal: a failed later reading is logged and the first reading stands (spec 498 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = staleRoot(w); age(root, 180);
+    const all = ample(w);
+    space = new Proxy({} as Space, { get: (_t, k: string) => (k === w.tmp && !existsSync(root) ? undefined : all[k]), has: () => true });
+    await w.step();
+    expect(w.logs.filter((l) => l.kind === "host-space-unknown")).toEqual([expect.objectContaining({ path: w.tmp, error: "no such volume" })]);
+    const rep = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(rep.free_bytes).toBe(20 * GIB);
+  });
+
+  it("hourly removal: the floors are judged on the first reading (spec 498 AC-2)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = staleRoot(w); age(root, 180);
+    const all = ample(w);
+    const low: FreeSpace = { bytes: GIB, inodes: 1_000_000 };
+    space = new Proxy({} as Space, { get: (_t, k: string) => (k === w.tmp && !existsSync(root) ? low : all[k]), has: () => true });
+    await w.step();
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep"]);
+    let rep = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(rep.free_bytes).toBe(GIB);
+    expect(rep.low_since).toBeUndefined();
+    expect(w.notes).toEqual([]); expect(w.events).toEqual([]);
+    w.advance(60_000);
+    await w.step();
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep", "disk-sweep-urgent", "disk-sweep-holders"]);
+    rep = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(rep.low_since).toBeDefined();
+  });
+
   it("sweeps urgently once for a waiting build above the sweep floors, and not again without a new request (spec 362 AC-5)", async () => {
     let space: Space = {};
     const w = await tickWorld(() => space); space = ample(w);
