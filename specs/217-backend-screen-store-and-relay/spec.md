@@ -456,7 +456,7 @@ sent.
   through from the environment, and the README of AC-24 says how to mount a
   certificate.
 
-- AC-22. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-17: the smoke checks that `GET /api/v0/boards` answers 401 `unauthenticated` and `GET /api/v0/auth/methods` names email only, in place of the empty board list. **The Compose file is run.** `backend/compose-smoke.sh`, from any
+- AC-22. Amended by [515-compose-passes-s3-credentials](../515-compose-passes-s3-credentials/spec.md) AC-2: before `up` the smoke also checks that the rendered configuration passes AWS's three credential variables to the backend. Amended by [231-backend-accounts-and-login](../231-backend-accounts-and-login/spec.md) AC-17: the smoke checks that `GET /api/v0/boards` answers 401 `unauthenticated` and `GET /api/v0/auth/methods` names email only, in place of the empty board list. **The Compose file is run.** `backend/compose-smoke.sh`, from any
   directory: with a generated password, a project name of its own and a
   free loopback port, it runs `docker compose up --build --wait`, checks
   that `/healthz` answers 200 and `GET /api/v0/boards` answers
