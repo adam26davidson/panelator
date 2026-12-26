@@ -4,9 +4,9 @@ Status: written 2026-12-26 from the delivery-system design for issue #1671;
 specs derived from that design need no maintainer approval (design section
 11). Amends [022-delivery-aws-account](../022-delivery-aws-account/spec.md)
 AC-6, [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md)
-AC-1 and AC-4, [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md)
+AC-1, AC-3 and AC-4 and the paragraph **The figures** in its section 4, [322-console-deploy-releases-before-launch](../322-console-deploy-releases-before-launch/spec.md)
 AC-2 and [367-console-deploys-itself-from-main](../367-console-deploys-itself-from-main/spec.md)
-AC-1, each marked in this spec's PR; all four are built.
+AC-1 and the first bullet of its section 2, each marked in this spec's PR; all four are built.
 Class: bug. Domain: backend.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../../docs/delivery-system-design.md)
@@ -226,6 +226,9 @@ The implementation changes or adds:
   are.
 - `tools/scheduler/test/console-auto-deploy.test.ts`: AC-7 (case 8's test
   and the facts' default).
+- `tools/README.md`: AC-7 (the service's waiting reasons no longer include a
+  part of the console not being reserved when the earlier reservation is
+  open).
 
 Searches made for the tests that pin these changes: `CONSOLE_PARTS`,
 `EARLIER_CONSOLE_WHAT`, `not deployed`, `DynamoTable`, `putState`,
@@ -245,8 +248,9 @@ the recovery catalog, in a new encoding of the same data; the ledger gains
 no new kind of record. So tools/recovery/catalog.yaml and
 tools/recovery/stores.yaml are unchanged.
 
-Marks written in this spec's PR: 022 AC-6, 140 AC-1 and AC-4, 322 AC-2,
-367 AC-1.
+Marks written in this spec's PR: 022 AC-6, 140 AC-1, AC-3 and AC-4 and the
+paragraph **The figures**, 322 AC-2, 367 AC-1 and the first bullet of its
+section 2.
 
 ## 5. Verification
 

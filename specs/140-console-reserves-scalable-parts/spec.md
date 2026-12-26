@@ -101,7 +101,7 @@ attached after the stack deploys, through one new ledger function.
   or by `panelator-scheduler console destroy` and a new deploy. A deploy
   would otherwise put a resource back in its `up` state behind the ledger's
   back.
-- AC-3. **The parts are reserved before the launch.** Given no part is
+- AC-3. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-6: with no part open, an earlier reservation open and the parts' sum at most its figure, the deploy reserves nothing here and reserves the parts through `replaceSpend` at the release point. **The parts are reserved before the launch.** Given no part is
   down, when `console deploy` reaches the point where spec 051 AC-7 reserved,
   then for each part in order with no open reservation of its `what`, it
   calls `reserveSpend` with that `what`, `expected_monthly_usd` the part's
@@ -183,7 +183,7 @@ writes only what `reserveSpend` would have accepted (the same
 does not change. Reserving the distribution after the launch instead would
 launch it unreserved.
 
-**The figures** *(agent's call)*. The total stays spec 051's 2 USD and is
+**The figures** *(agent's call)*. Amended by [509-console-storage-under-its-reservation](../509-console-storage-under-its-reservation/spec.md) AC-4: the figures are 0.70, 1.00 and 0.30, with new derivations. The total stays spec 051's 2 USD and is
 split by what drives each part's cost at one user's traffic. The API part
 carries the Lambda invocations, the HTTP API requests (the held change poll,
 about 90,000 requests a month at 1 USD a million) and the logs: 0.80. At
