@@ -137,7 +137,7 @@ is.
 
 ## 3. Acceptance criteria
 
-- AC-1. **CI runs both scripts.** Given `.github/workflows/ci.yml`, when the
+- AC-1. Amended by [488-schema-types-and-test-affected-typechecks-run-in-ci](../488-schema-types-and-test-affected-typechecks-run-in-ci/spec.md) AC-1: the steps of `node-e2e` from the eighth to the last are nine `run`s, the six of this criterion, then `pnpm -F @panelator/recovery typecheck` (spec 431 AC-1), then `pnpm -F @panelator/schema-types typecheck` and `pnpm -F @panelator/test-affected typecheck`, which are the job's last steps. **CI runs both scripts.** Given `.github/workflows/ci.yml`, when the
   steps of the job `node-e2e` are read, then its steps from the eighth to the
   last are six `run`s, in this order: `pnpm test` (with
   `env: { PANELATOR_TEST_PART: e2e-chains }`, as on `main`),
@@ -174,7 +174,7 @@ is.
   file to fix it: it stops and reports the error (the file, the line and the
   diagnostic) as a finding, since the files of `tools/hil/` other than the one
   named in section 4 are outside its scope.
-- AC-3. **A test guards the steps, the scripts and their coverage.** Given
+- AC-3. Amended by [488-schema-types-and-test-affected-typechecks-run-in-ci](../488-schema-types-and-test-affected-typechecks-run-in-ci/spec.md) AC-3: the table also holds `@panelator/schema-types` and `@panelator/test-affected`, each with the globs `src/**/*.ts` and `test/**/*.ts`, and beside the table a test asks every package under `tools/` that has a `typecheck` script for its step (that spec's AC-4). **A test guards the steps, the scripts and their coverage.** Given
   `pnpm test` from the repository root, then a test in
   `tools/scheduler/test/workspace-config.test.ts`, in a `describe` block of
   its own, reads `.github/workflows/ci.yml` (every job's steps),
@@ -204,7 +204,7 @@ is.
   removed; the script as `tsc -p tsconfig.json`; `strict` set to `false`; the
   package's first glob dropped from `include`; an `exclude` of `["test"]`
   added. The blocks already in the file are unchanged and still pass.
-- AC-4. **The test that pins the job's steps follows.** Given
+- AC-4. Amended by [488-schema-types-and-test-affected-typechecks-run-in-ci](../488-schema-types-and-test-affected-typechecks-run-in-ci/spec.md) AC-5: both assertions also expect the two `run`s of that spec's AC-1, after `pnpm -F @panelator/recovery typecheck`. **The test that pins the job's steps follows.** Given
   `tools/hil/test/workflows.test.ts`, then in its `ci.yml` block the
   assertion on the `run`s of `node-e2e` from its eighth step to its last
   expects the six of AC-1 in order, and the assertion that a `run` occurs
