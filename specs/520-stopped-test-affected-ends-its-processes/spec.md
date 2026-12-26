@@ -202,7 +202,7 @@ The implementation changes or adds:
   handling of AC-3 (AC-1 to AC-3).
 - `tools/test-affected/src/process-group.ts`, new and optional: the
   implementation may put the starting, waiting and stopping of a command's
-  group there and import it from `cli.ts`, or keep it in `cli.ts` (AC-2,
+  group there and import it from tools/test-affected/src/cli.ts, or keep it in that file (AC-2,
   AC-3).
 - `tools/test-affected/test/cli.test.ts`: the `describe` of AC-4 and its
   fixtures (AC-4).
@@ -210,14 +210,14 @@ The implementation changes or adds:
 None of these is a sensitive path, and the implementation changes none: the
 root package.json (whose `test:affected` script stays
 `node tools/test-affected/src/cli.ts`), the root vitest.config.ts and
-tools/scheduler/test/helpers/e2e-files.ts, which `cli.ts` imports, stay as
+tools/scheduler/test/helpers/e2e-files.ts, which tools/test-affected/src/cli.ts imports, stay as
 they are. The package's tsconfig.json already includes every file under its
-`src/` and `test/`, so a new module needs no change there.
+src and test directories, so a new module needs no change there.
 
 Tests that pin what changes: no test names how the CLI starts a command.
 `tools/test-affected/test/cli.test.ts` holds the CLI's behaviour of spec 263
 AC-10 and AC-11 and spec 460 AC-3, which AC-1 keeps, and gains AC-4's tests.
-The other files that name `cli.ts` (tools/test-affected/test/names.test.ts,
+The other files that name tools/test-affected/src/cli.ts (tools/test-affected/test/names.test.ts,
 which names it as an example path, and tools/test-affected/test/wiring.test.ts,
 which reads the root script) hold nothing this change makes false, and
 tools/test-affected/test/command.test.ts tests `vitestRun`, which is
@@ -243,8 +243,8 @@ The spec PR adds this spec's bullet to the parent design's section
   `vitest list` start with `spawn` and `detached: true`, and no command runs
   with `spawnSync`. AC-3: the three handlers are installed only outside a
   dry run; the steps run in that order with the 5 s and 3 s bounds; every
-  `process.kill` in the change names the negative id of a command's group;
-  and the change holds no `process.kill(0`, no signal to the CLI's own group
+  `process.kill` in tools/test-affected/src/ (cli.ts and process-group.ts, not the tests) names the negative id of a command's group;
+  and that directory holds no `process.kill(0`, no signal to the CLI's own group
   and no `pkill`, `killall` or `pgrep`. AC-4: the fixtures are written under
   the temp directory and removed, their processes end by themselves within
   two minutes, the cleanup stops by pid, and the four earlier tests are
