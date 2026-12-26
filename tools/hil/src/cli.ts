@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { CheckError, completeCheck, createCheck, type CheckApi } from "./check.ts";
+import { CheckError, completeCheck, createCheck, listCheckRuns, type CheckApi } from "./check.ts";
 import { Log } from "./board.ts";
 import { hostKind, realHostProbe, ssProbe, type HostKind, type LinkProbe } from "./link.ts";
 import { forRun, loadConfig, type BoardConfig } from "./config.ts";
@@ -47,6 +47,7 @@ export interface CliDeps {
 const OPTIONS = {
   "check-name": { type: "string", default: "hil" },
   sha: { type: "string" },
+  "board-result": { type: "string", default: "" },
   soak: { type: "boolean", default: false },
   mode: { type: "string", default: "interp" },
   scene: { type: "string" },
@@ -102,7 +103,7 @@ export function runUrl(env: CliDeps["env"]): string | undefined {
 
 async function checkId(deps: CliDeps, statePath: string, name: string, sha: string): Promise<number> {
   if (existsSync(statePath)) return readState(statePath).id;
-  const id = await createCheck(api(deps), name, sha, runUrl(deps.env));
+  const id = await createCheck(api(deps), name, sha, runUrl(deps.env), deps.env.GITHUB_RUN_ID || undefined);
   writeFileSync(statePath, JSON.stringify({ id, name, sha }));
   return id;
 }
@@ -221,7 +222,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
   };
 
   if (command === "start") {
-    const id = await createCheck(api(deps), values["check-name"], sha, runUrl(deps.env));
+    const id = await createCheck(api(deps), values["check-name"], sha, runUrl(deps.env), env.GITHUB_RUN_ID || undefined);
     writeFileSync(values.state, JSON.stringify({ id, name: values["check-name"], sha }));
     deps.out(`check run ${id} started on ${sha}`);
     return 0;
@@ -317,6 +318,39 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     return 0;
   }
 
+  if (command === "complete-abandoned") {
+    // Spec 513 AC-2: completes this workflow run's HIL check runs that the board job left in progress.
+    if (!env.GITHUB_RUN_ID) {
+      deps.out("GITHUB_RUN_ID is not set");
+      return 2;
+    }
+    const client = api(deps);
+    let found;
+    try {
+      found = await listCheckRuns(client, sha);
+    } catch (e) {
+      deps.out(`hil: the check runs of ${sha} could not be read: ${errText(e)}`);
+      return 1;
+    }
+    const mine = found.filter((c) => c.status !== "completed" && (c.name === "hil" || c.name.startsWith("hil-")) && c.external_id === env.GITHUB_RUN_ID);
+    if (mine.length === 0) {
+      deps.out("hil: no check run of this workflow run was left in progress");
+      return 0;
+    }
+    let code = 0;
+    for (const c of mine) {
+      const message = `the board job ended (${values["board-result"]}) without completing this check run: its runner stopped or lost the job`;
+      try {
+        await completeCheck(client, c.id, fitResult(harnessFailure(sha, kind, runId, message)));
+        deps.out(`hil: completed abandoned check run ${c.id} (${c.name})`);
+      } catch (e) {
+        deps.out(`hil: check run ${c.id} was not completed: ${errText(e)}`);
+        code = 1;
+      }
+    }
+    return code;
+  }
+
   if (command === "net-config") return netConfig(deps, values, ports, config);
 
   if (command === "restore") {
@@ -360,7 +394,7 @@ export async function main(argv: string[], deps: CliDeps): Promise<number> {
     }
   }
 
-  deps.out("usage: cli.ts start|run|complete-failed|restore|net-config [--relay-stub B] [--backend B --test-host B --modules D] [--url U] [--ca F] [--check-name N] [--sha S] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N] [--console-log F]");
+  deps.out("usage: cli.ts start|run|complete-failed|complete-abandoned|restore|net-config [--relay-stub B] [--backend B --test-host B --modules D] [--url U] [--ca F] [--check-name N] [--sha S] [--board-result R] [--soak] [--build-dir D] [--build-failed] [--mode interp|aot] [--scene S] [--budget-us N] [--console-log F]");
   return 2;
 }
 
