@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -420,7 +420,7 @@ describe("the design package's typecheck covers the stories and kits (spec 298)"
   });
 });
 
-describe("CI runs the typechecks of the HIL harness and the hardware check (spec 299)", () => {
+describe("CI runs the typechecks of the HIL harness and the hardware check (spec 299; spec 488)", () => {
   type Step = { run?: string; if?: unknown; "continue-on-error"?: unknown; [key: string]: unknown };
   type Tsconfig = { compilerOptions?: { strict?: unknown }; include?: unknown; exclude?: unknown };
   type Row = { name: string; dir: string; globs: [string, ...string[]] };
@@ -428,6 +428,8 @@ describe("CI runs the typechecks of the HIL harness and the hardware check (spec
     { name: "@panelator/hil", dir: "tools/hil", globs: ["src/**/*.ts", "test/**/*.ts"] },
     { name: "@panelator/hardware-check", dir: "tools/hardware-check", globs: ["test/**/*.ts"] },
     { name: "@panelator/recovery", dir: "tools/recovery", globs: ["src/**/*.ts", "test/**/*.ts"] },
+    { name: "@panelator/schema-types", dir: "tools/schema-types", globs: ["src/**/*.ts", "test/**/*.ts"] },
+    { name: "@panelator/test-affected", dir: "tools/test-affected", globs: ["src/**/*.ts", "test/**/*.ts"] },
   ];
   const INSTALL = "pnpm install --frozen-lockfile";
   const runOf = (row: Row): string => `pnpm -F ${row.name} typecheck`;
@@ -519,6 +521,100 @@ describe("CI runs the typechecks of the HIL harness and the hardware check (spec
         expect(problems.length, `${row.name}: ${label}`).toBeGreaterThan(0);
       }
     }
+  });
+
+  // Spec 488 AC-4: every package under tools/ with a typecheck script has its step.
+  type Pkg = { name: string; scripts: Record<string, string>; tsconfig: Tsconfig | undefined };
+
+  function checkRule(
+    allJobs: Record<string, Step[]>,
+    name: string,
+    scripts: Record<string, string>,
+    tsconfig: Tsconfig | undefined,
+  ): string[] {
+    const problems: string[] = [];
+    const run = `pnpm -F ${name} typecheck`;
+    const found = Object.entries(allJobs).flatMap(([id, steps]) => steps.filter((s) => s.run === run).map(() => id));
+    if (found.length !== 1 || found[0] !== "node-e2e") {
+      problems.push(`expected one typecheck step, in node-e2e, found them in [${found.join(", ")}]`);
+    }
+    for (const steps of Object.values(allJobs)) {
+      const at = steps.findIndex((s) => s.run === run);
+      const step = steps[at];
+      if (step === undefined) continue;
+      const frozen = steps.findIndex((s) => s.run === INSTALL);
+      if (frozen < 0 || at < frozen) problems.push("the typecheck step must come after the frozen install");
+      if (Object.keys(step).some((k) => k !== "run")) problems.push("the typecheck step must have no key but run");
+    }
+    const words = (scripts.typecheck ?? "").split(/\s+/);
+    const tsc = words.indexOf("tsc");
+    if (tsc < 0 || words.indexOf("--noEmit", tsc + 1) < 0) problems.push("the typecheck script lacks tsc --noEmit in order");
+    if (tsconfig === undefined) {
+      problems.push("no tsconfig.json");
+      return problems;
+    }
+    if (tsconfig.compilerOptions?.strict !== true) problems.push("tsconfig.json is not strict");
+    if (!Array.isArray(tsconfig.include) || tsconfig.include.length === 0) problems.push("tsconfig.json has no include");
+    if ("exclude" in tsconfig) problems.push("tsconfig.json has an exclude");
+    return problems;
+  }
+
+  const listPackages = (): Pkg[] => {
+    const out: Pkg[] = [];
+    for (const entry of readdirSync(join(root, "tools"), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const manifest = join(root, "tools", entry.name, "package.json");
+      if (!existsSync(manifest)) continue;
+      const pkg = JSON.parse(readFileSync(manifest, "utf8")) as { name: string; scripts?: Record<string, unknown> };
+      const script = pkg.scripts?.typecheck;
+      if (typeof script !== "string") continue;
+      const tsPath = join(root, "tools", entry.name, "tsconfig.json");
+      out.push({
+        name: pkg.name,
+        scripts: { typecheck: script },
+        tsconfig: existsSync(tsPath) ? (JSON.parse(readFileSync(tsPath, "utf8")) as Tsconfig) : undefined,
+      });
+    }
+    return out;
+  };
+
+  it("has a step, a script and a project for every package under tools/ with a typecheck script", () => {
+    const pkgs = listPackages();
+    expect(pkgs.map((p) => p.name)).toEqual(expect.arrayContaining(ROWS.map((r) => r.name)));
+    for (const p of pkgs) {
+      expect(checkRule(jobs, p.name, p.scripts, p.tsconfig), p.name).toEqual([]);
+    }
+  });
+
+  it("fails the rule when a step, a script or a project goes away, or a package has no step", () => {
+    for (const p of listPackages()) {
+      const run = `pnpm -F ${p.name} typecheck`;
+      const mapStep = (f: (s: Step) => Step[]): Record<string, Step[]> =>
+        Object.fromEntries(
+          Object.entries(jobs).map(([id, steps]) => [id, steps.flatMap((s) => (s.run === run ? f(s) : [s]))]),
+        );
+      const tsconfig: Tsconfig = p.tsconfig ?? {};
+      const variants: [string, string[]][] = [
+        ["step removed", checkRule(mapStep(() => []), p.name, p.scripts, p.tsconfig)],
+        [
+          "continue-on-error",
+          checkRule(mapStep((s) => [{ ...s, "continue-on-error": true }]), p.name, p.scripts, p.tsconfig),
+        ],
+        ["script without --noEmit", checkRule(jobs, p.name, { typecheck: "tsc -p tsconfig.json" }, p.tsconfig)],
+        [
+          "strict false",
+          checkRule(jobs, p.name, p.scripts, { ...tsconfig, compilerOptions: { ...tsconfig.compilerOptions, strict: false } }),
+        ],
+        ["empty include", checkRule(jobs, p.name, p.scripts, { ...tsconfig, include: [] })],
+        ["exclude added", checkRule(jobs, p.name, p.scripts, { ...tsconfig, exclude: ["test"] })],
+      ];
+      for (const [label, problems] of variants) {
+        expect(problems.length, `${p.name}: ${label}`).toBeGreaterThan(0);
+      }
+    }
+    const probe = listPackages().find((p) => p.name === "@panelator/test-affected");
+    const problems = checkRule(jobs, "@panelator/zz-probe", { typecheck: "tsc --noEmit -p tsconfig.json" }, probe?.tsconfig);
+    expect(problems.length, "a package with the script and no step").toBeGreaterThan(0);
   });
 });
 
