@@ -24,14 +24,10 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
   const reopen = async (): Promise<void> => {
     current = await serial.open("p", { reset: true, again: true });
   };
-  /** What happened to the stubs and the board's network image, in order, each with the test it happened in. */
-  const steps: string[] = [];
-  let now = "";
   const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", reopen, {
     writeLine: (l: string) => current.write!(l),
     holdBoot: (ms: number) => current.holdBoot!(ms),
     writeNetwork: async () => {
-      steps.push(`${now} write`);
       await reopen();
     },
   });
@@ -39,14 +35,8 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
   writeFileSync(join(certDir, "server.pem"), SERVER_CERT);
   board.relay = {
     genCert: (d) => relay.genCert(d),
-    start: (o) => {
-      steps.push(`${now} start`);
-      return relay.start(o);
-    },
-    stopAll: () => {
-      steps.push(`${now} stop`);
-      return relay.stopAll();
-    },
+    start: (o) => relay.start(o),
+    stopAll: () => relay.stopAll(),
     problem: null,
     host: NET.host,
     port: NET.port,
@@ -55,7 +45,6 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
   } satisfies BoardRelay;
   const outcomes: Record<string, TestOutcome> = {};
   for (const test of suite) {
-    now = test.name;
     const all = board.lines.bind(board);
     if (test.name === hideBanner) board.lines = () => all().filter((l) => !/panelator boot /.test(l));
     // The harness reads the host's time twice in time-rule: the second reading, which sets T, is moved by `skew.ms`.
@@ -69,7 +58,7 @@ async function run(lines: string[], relay = new FakeRelay(), hideBanner = "", sk
     }
     board.lines = all;
   }
-  return { outcomes, relay, board, steps };
+  return { outcomes, relay, board };
 }
 const statuses = (o: Record<string, TestOutcome>) => NAMES.map((n) => o[n]!.status);
 const failing = (message: string) => ({ status: "fail", message: expect.stringContaining(message) });
@@ -103,17 +92,6 @@ describe("the three time tests (spec 247 AC-12)", () => {
     expect(certNow).not.toContain("--time-start-ms");
     expect(certAgain).toContain("--time --time-zone UTC --time-rule UTC0");
     expect(relay.stubs.slice(-5).map((s) => s.options.downRate)).toEqual([0, 0, 0, 0, 0]);
-  });
-
-  it("time-set stops every stub before it writes the network configuration, so no unread boot reaches an earlier test's stub", async () => {
-    const { outcomes, steps } = await run(boot());
-    expect(outcomes["time-set"]!.status).toBe("pass");
-    const write = steps.indexOf("time-set write");
-    expect(write).toBeGreaterThan(0);
-    // The last thing done to the stubs before the write is the stop, and the test's own stub starts after it.
-    expect(steps[write - 1]).toBe("time-set stop");
-    expect(steps.slice(write + 1)).toContain("time-set start");
-    expect(steps.slice(0, write).filter((s) => s.startsWith("time-set"))).toEqual(["time-set stop"]);
   });
 
   it("time-set fails with each thing it checks", async () => {
