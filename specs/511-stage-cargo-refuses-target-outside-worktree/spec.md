@@ -257,13 +257,13 @@ its TypeScript files for imports from the recovery package), and every test nami
 `CARGO_TARGET_DIR`, `--target-dir` or `PANELATOR_WORKTREE`. None holds an
 assertion this spec makes false: `stageEnv` is unchanged, the environment dump
 of contacts-log.test.ts reads only the actor and the run id, bin/gh is
-unchanged, and `cargo-guard.ts` imports nothing from the recovery package.
+unchanged, and cargo-guard.ts imports nothing from the recovery package.
 
 The guard writes no file and the spec adds no persistent data store, so the
 recovery catalog and register are unchanged.
 
 Unchanged: the sweep's sources and the sweep action, `stageEnv` and
-`CARGO_STAGE_ENV`, the `gh` shim, the stage prompts and profiles, and the root
+`CARGO_STAGE_ENV`, the gh shim, the stage prompts and profiles, and the root
 instructions file.
 
 ## 5. Verification
