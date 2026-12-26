@@ -31,8 +31,13 @@ export async function flashAndAwaitBanner(
   beforeFlash?.();
   const flashed = await hw.flasher.flash(port, image.dir);
   log.add(flashed.output);
-  if (!flashed.ok) return { ok: false, why: "flash-failed", message: `flashing ${image.commit} failed` };
-  const session = await hw.serial.open(port, { reset: true });
+  if (!flashed.ok) return { ok: false, why: "flash-failed", message: `flashing ${image.commit} failed${flashed.note ? `: ${flashed.note}` : ""}` };
+  let session;
+  try {
+    session = await hw.serial.open(port, { reset: true });
+  } catch (e) {
+    return { ok: false, why: "no-banner", message: `the serial reader did not attach after flashing ${image.commit}: ${e instanceof Error ? e.message : String(e)}` };
+  }
   try {
     const board = new LiveBoard(session, hw.clock, log, image.commit, hw.config);
     const line = await board.waitForLine(BANNER_PATTERN, hw.config.timeouts_s.banner * 1000);

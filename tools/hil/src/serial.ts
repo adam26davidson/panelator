@@ -23,5 +23,6 @@ export interface SerialSession {
 }
 
 export interface Serial {
+  /** Resolves when the reader is attached to the port (it has printed its attach line), not when its container is spawned. */
   open(port: string, options: SerialOptions): Promise<SerialSession>;
 }

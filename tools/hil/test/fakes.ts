@@ -248,8 +248,11 @@ export class FakeSerial implements Serial {
     this.passive = passive;
     this.order = order;
   }
+  /** Makes the open with this 1-based number (every open counts) reject with the message (spec 494 AC-5). */
+  rejectOpen?: { at: number; message: string };
   async open(port: string, options: SerialOptions): Promise<SerialSession> {
     this.opens.push({ port, options });
+    if (this.rejectOpen && this.opens.length === this.rejectOpen.at) throw new Error(this.rejectOpen.message);
     this.order.push(options.reset ? "open:reset" : "open:passive");
     if (!options.reset && !options.again) return this.session(this.passive.shift() ?? []);
     if (options.again) return this.session(this.rebooted.shift() ?? []);
@@ -328,10 +331,18 @@ export class FakeFlasher implements Flasher {
   chip: boolean[] = [];
   flashes: boolean[] = [];
   throwOnFlash = false;
+  /** Host notes (spec 494) for the next chip queries, flashes and image writes, in order; undefined for none. */
+  chipNotes: (string | undefined)[] = [];
+  flashNotes: (string | undefined)[] = [];
+  writeNotes: (string | undefined)[] = [];
+  private noted(r: ToolResult, queue: (string | undefined)[]): ToolResult {
+    const note = queue.shift();
+    return note === undefined ? r : { ...r, note };
+  }
   async chipQuery(): Promise<ToolResult> {
     this.calls.push("chip");
     this.order.push("chip");
-    return { ok: this.chip.shift() ?? true, output: "chip query" };
+    return this.noted({ ok: this.chip.shift() ?? true, output: "chip query" }, this.chipNotes);
   }
   extras: (ExtraImage | undefined)[] = [];
   written: ExtraImage[] = [];
@@ -341,14 +352,14 @@ export class FakeFlasher implements Flasher {
     this.order.push("write");
     this.written.push(image);
     this.writtenBytes.push(existsSync(image.file) ? readFileSync(image.file, "utf8") : null);
-    return { ok: this.flashes.shift() ?? true, output: "write output" };
+    return this.noted({ ok: this.flashes.shift() ?? true, output: "write output" }, this.writeNotes);
   }
   async flash(_port: string, dir: string, extra?: ExtraImage): Promise<ToolResult> {
     this.calls.push(`flash:${dir}`);
     this.order.push("flash");
     this.extras.push(extra);
     if (this.throwOnFlash) throw new Error("docker exploded");
-    return { ok: this.flashes.shift() ?? true, output: "flash output" };
+    return this.noted({ ok: this.flashes.shift() ?? true, output: "flash output" }, this.flashNotes);
   }
 }
 
@@ -485,10 +496,11 @@ export class FakeRelay implements RelayRig {
 export class FakeNvs implements NvsGenerator {
   calls: { dir: string; csv: string; bin: string; size: number; text: string; ca: string }[] = [];
   ok = true;
-  async generate(dir: string, csv: string, bin: string, size: number) {
+  note?: string;
+  async generate(dir: string, csv: string, bin: string, size: number): Promise<ToolResult> {
     this.calls.push({ dir, csv, bin, size, text: readFileSync(join(dir, csv), "utf8"), ca: readFileSync(join(dir, "net-ca.pem"), "utf8") });
     if (this.ok) writeFileSync(join(dir, bin), "nvs");
-    return { ok: this.ok, output: `generator output quoting ${NET.psk}` };
+    return { ok: this.ok, output: `generator output quoting ${NET.psk}`, ...(this.note ? { note: this.note } : {}) };
   }
 }
 
