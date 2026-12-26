@@ -510,7 +510,7 @@ section 2, second bullet)
   `label`, whatever they are. `reflection.test.ts` gains a sent credential
   request that is still open and asserts its question text (the sentence
   the send event carries) in `open_questions`.
-- AC-4. Amended by [102-scheduler-alerts-reach-telegram](../102-scheduler-alerts-reach-telegram/spec.md) AC-2: `channel` is also `queued` when the Telegram notifier held the notice for the channel's return. **A notification's event names the channel that carried it.**
+- AC-4. Amended by [475-log-only-notices-are-not-contacts](../475-log-only-notices-are-not-contacts/spec.md) AC-1: the recorder writes no event, for a notification with a `contact` either, when the inner notifier's result is channel `log` or absent. Amended by [102-scheduler-alerts-reach-telegram](../102-scheduler-alerts-reach-telegram/spec.md) AC-2: `channel` is also `queued` when the Telegram notifier held the notice for the channel's return. **A notification's event names the channel that carried it.**
   `Notifier.notify` resolves to `{ channel: "telegram" | "log" }`: the
   `LogNotifier` returns `log`; the `TelegramNotifier` of spec 030 AC-9
   returns `telegram` after a successful send and `log` when Telegram is off
