@@ -393,6 +393,7 @@ describe("sweep_volume", () => {
     expect(existsSync(wt)).toBe(true);
     expect(existsSync(join(wt, "Cargo.toml"))).toBe(true);
     expect(existsSync(join(wt, "keep.txt"))).toBe(true);
+    cargoTarget(wt, 180); age(wt, 5);
     expect(await listed("stale", { activeIssues: () => [9] })).toEqual([]);
     expect(await listed("urgent", { activeIssues: () => [9] })).toEqual([]);
     cargoTarget(wt, 5); age(wt, 5);
