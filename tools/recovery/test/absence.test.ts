@@ -148,11 +148,12 @@ describe("spec 465 AC-21: nothing calls the drill, and the entry says what it is
     for (const n of readdirSync(src).filter((x) => x.endsWith(".ts") && !DRILL.includes(x))) {
       const text = readFileSync(join(src, n), "utf8");
       for (const d of DRILL) {
-        const allowed = n === "health.ts" && (d === "drill-record.ts" || d === "drill-readiness.ts");
+        const allowed = (n === "health.ts" && (d === "drill-record.ts" || d === "drill-readiness.ts")) || (n === "console-summary.ts" && d === "drill-record.ts");
         expect(text.includes(`./${d}`), `${n} imports ${d}`).toBe(allowed);
       }
     }
     expect(readFileSync(join(src, "health.ts"), "utf8")).toContain("./drill-readiness.ts");
+    expect(readFileSync(join(src, "console-summary.ts"), "utf8")).toContain("./drill-record.ts");
   });
   it("has the three phrases in the README entry, before the sentence on CI's typecheck", () => {
     const text = readFileSync(join(repo, "tools/README.md"), "utf8");
@@ -191,8 +192,12 @@ describe("spec 472 AC-16: no real message, no store, no caller", () => {
     for (const n of readdirSync(src).filter((x) => x.endsWith(".ts"))) {
       const text = readFileSync(join(src, n), "utf8");
       expect(NET.test(text), n).toBe(false);
-      if (n !== "health.ts" && n !== "health-notice.ts") expect(/\.\/health(-notice)?\.ts/.test(text), `${n} imports a health file`).toBe(false);
+      const own = n === "health.ts" || n === "health-notice.ts";
+      // spec 476 AC-21: console-summary.ts alone may import health.ts, and no file but the two health files imports health-notice.ts
+      expect(/\.\/health\.ts/.test(text), `${n} imports health.ts`).toBe(own ? /\.\/health\.ts/.test(text) : n === "console-summary.ts");
+      if (!own) expect(/\.\/health-notice\.ts/.test(text), `${n} imports health-notice.ts`).toBe(false);
     }
+    expect(readFileSync(join(src, "console-summary.ts"), "utf8")).toContain("./health.ts");
     for (const n of ["health.ts", "health-notice.ts"]) {
       const text = readFileSync(join(src, n), "utf8");
       const mods = [...text.matchAll(/(?:from|import)\s+["']([^"']+)["']/g)].map((m) => m[1]!);

@@ -29,6 +29,7 @@ export const DECISIONS = ["proceed", "defer"] as const;
 
 const MAX_SAFE = Number.MAX_SAFE_INTEGER;
 const MAX_LIST = 8;
+const MAX_NOW_MS = Date.parse("9999-01-01T00:00:00Z");
 
 type Obj = Record<string, unknown>;
 export type Counted = Array<{ code: string; count: number }>;
@@ -265,7 +266,7 @@ function costSection(input: unknown): Obj {
 
 /** The recovery console document at `nowMs`. It never throws: a section it cannot read is unavailable, with a reason. */
 export function consoleSummary(input: ConsoleSummaryInput, nowMs: number): ConsoleSummary {
-  const now = Math.floor(finite(nowMs) / 1000) * 1000;
+  const now = Math.floor(Math.min(MAX_NOW_MS, Math.max(0, Number.isFinite(nowMs) ? nowMs : 0)) / 1000) * 1000;
   const i = isObj(input) ? input : ({} as Obj);
   const get = (k: string): unknown => (Object.hasOwn(i, k) && i[k] !== undefined ? i[k] : null);
   const guard = (f: () => Obj): Obj => { try { return f(); } catch { return unavailable("invalid-input"); } };
