@@ -27,7 +27,7 @@ import type { RequestOutcome } from "../state/questions.ts";
 import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../profiles/resolve.ts";
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
-import { BUILD_DEFER_S, isBuildDefer, isBuildStage, type BuildSpace } from "../runner/build-space.ts";
+import { BUILD_DEFER_S, isBuildDefer, isBuildStage, reserveFor, type BuildSpace } from "../runner/build-space.ts";
 import { admitPinnedRun, blocking, modelLimitFallback, peekDecision, planLaunch, refreshOpenAIForLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit, type Book, type Limit } from "../quota/book.ts";
 import { OUTSIDE_CONVERSATION, PriorityHold, freshRequest, runStage, type FreshContinuation, type StageOutcome, type StageRequest } from "../runner/run.ts";
 import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority.ts";
@@ -1578,12 +1578,13 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   await checkHostSpace(deps.paths, claim.worktree, { freeSpace: deps.freeSpace, log: deps.log });
   // Spec 362 AC-1, AC-4: a stage that builds starts only when the volume has room for what it may still write.
   if (deps.buildSpace && isBuildStage(stage) && !state.conversation) {
-    const r = await deps.buildSpace.admit(claim.issue, stage, claim.worktree);
+    const reserve = reserveFor(claim.state);
+    const r = await deps.buildSpace.admit(claim.issue, stage, claim.worktree, reserve);
     if (!r.admitted) {
       const until = new Date(deps.now().getTime() + BUILD_DEFER_S * 1000).toISOString();
       const m = (b: number): number => Math.floor(b / 2 ** 20);
       deps.log({ kind: "build-space-defer", issue: claim.issue, stage, free_bytes: r.free, need_bytes: r.need, reserved_bytes: r.reserved, floor_bytes: r.floor, running: r.running });
-      return { type: "stage_failed", stage, reason: `space: ${stage} needs ${m(r.need)} MiB, ${m(r.free ?? 0)} MiB free, ${m(r.reserved)} MiB reserved for ${r.running.length} running builds, floor ${m(r.floor)} MiB`, postpone: true, until };
+      return { type: "stage_failed", stage, reason: `space: ${stage} needs ${m(r.need)} MiB, ${m(r.free ?? 0)} MiB free, ${m(r.reserved)} MiB reserved for ${r.running.length} running builds, floor ${m(r.floor)} MiB`, postpone: true, until, space: { free_bytes: r.free ?? 0, need_bytes: r.need, reserved_bytes: r.reserved, floor_bytes: r.floor, running: r.running, reserve } };
     }
     if (r.free !== null) deps.log({ kind: "build-space-admit", issue: claim.issue, stage, free_bytes: r.free, need_bytes: r.need, reserved_bytes: r.reserved });
   }
@@ -3676,11 +3677,18 @@ async function logQuestion(deps: DriverDeps, before: ChainState, after: ChainSta
 }
 
 /** `chain.transition` on every change of stage, and `pr.opened` when the PR appears or changes (spec 012 AC-2). */
+/** Spec 517 AC-1: a postponement into `waiting` names its cause, its reason and, for a build-space deferral, its figures. */
+function postponeCause(after: ChainState, cause?: ChainEvent): Record<string, unknown> {
+  if (after.stage !== "waiting" || cause?.type !== "stage_failed" || cause.postpone !== true) return {};
+  const space = isBuildDefer(cause);
+  return { cause: cause.quota === true ? "quota" : space ? "space" : "other", reason: cause.reason.slice(0, 500), ...(space && cause.space ? { space: cause.space } : {}) };
+}
+
 export async function recordTransition(deps: DriverDeps, issue: number, before: ChainState, after: ChainState, event: string, cause?: ChainEvent): Promise<void> {
   if (before.stage !== after.stage) {
     // Spec 229 AC-1: a failed checks event names the failed checks and the failed step.
     const failed = cause?.type === "checks" && cause.status === "failed" ? { failed_checks: cause.failed ?? [], failed_step: cause.step ?? null } : {};
-    await record(deps.paths, "chain.transition", deps.now(), { from: before.stage, to: after.stage, event, attempt: after.attempt, fixes: after.fixes, track: after.track, rescue: after.rescueRun, ...failed, ...(after.stage === "waiting" && cause?.type === "stage_failed" && cause.quota ? { quota: true } : {}) }, { issue });
+    await record(deps.paths, "chain.transition", deps.now(), { from: before.stage, to: after.stage, event, attempt: after.attempt, fixes: after.fixes, track: after.track, rescue: after.rescueRun, ...failed, ...(after.stage === "waiting" && cause?.type === "stage_failed" && cause.quota ? { quota: true } : {}), ...postponeCause(after, cause) }, { issue });
   }
   if (after.pr && after.pr.number !== before.pr?.number) await record(deps.paths, "pr.opened", deps.now(), { pr: after.pr.number, track: after.track }, { issue });
   await recordHoldEnd(deps, issue, before, after, cause);
