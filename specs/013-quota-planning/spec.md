@@ -182,7 +182,7 @@ directory, written under the state lock.
 
 **Model-specific limits**
 
-- AC-9. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a run over `retry_cost_limit_usd` cut off by such a limit gets no in-run retry but is relaunched on that model at the next tick through the launch decision. Given a strong-tier Claude stage (an ordinary chain stage, a
+- AC-9. Amended by [491-strong-stage-openai-peer-under-claude-limit](../491-strong-stage-openai-peer-under-claude-limit/spec.md) AC-1: under a session or weekly limit a strong-tier stage that is not independent and names an approved OpenAI peer as its `fallback` runs on that peer instead of waiting, and a stage whose peer is `openai/gpt-6.3-astra` takes it before the Claude fallback model under a model limit. Amended by [190-model-limit-cutoff-relaunches-on-fallback](../190-model-limit-cutoff-relaunches-on-fallback/spec.md) AC-1: a run over `retry_cost_limit_usd` cut off by such a limit gets no in-run retry but is relaunched on that model at the next tick through the launch decision. Given a strong-tier Claude stage (an ordinary chain stage, a
   rescue or a standing agent) whose model is blocked by a `model`-scope
   limit only,
   `quota.model_limit_fallback` true (default) and
