@@ -261,10 +261,17 @@ The suite carries every criterion; CI's required `test` check runs it.
 - The review, by reading: the list of changed files holds only the paths of
   section 4. `escalate`'s other routes (re-plan, spec revision, abandonment)
   and the `resume` function are unchanged in the diff.
-- The implement stage, once, before the change: the AC-2 and AC-3 tests of
-  `tools/scheduler/test/chain-516.test.ts` fail on `main`. It reports the
-  output in the pull request's description. The tests above carry the
-  criteria; this report is a claim only.
+- The implement stage, once, before the change: on `main`, the tests that
+  assert the new behaviour fail: AC-2's #905 sequence (the moved head still
+  runs the fix on `start`), AC-3's moved-head failure on the issue track and
+  on the spec track, and AC-4's tests that start from AC-2's verify state.
+  The tests that assert unchanged behaviour pass on `main`: AC-2's cases with
+  `pr.head_sha` equal to H, with held work, with `conflictPending: true` and
+  with a review-findings input and a moved head, AC-3's case with the head
+  unchanged, AC-1's `waiting` case with no `pendingFixHead` property, and the
+  AC-1 assertions on `pendingFixHead` fail on `main` where the property does
+  not exist. It reports the output in the pull request's description. The
+  tests above carry the criteria; this report is a claim only.
 
 ## 6. Open decisions
 
