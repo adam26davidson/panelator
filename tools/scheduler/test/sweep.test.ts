@@ -380,6 +380,30 @@ describe("sweep_volume", () => {
     expect((await run(c, { path: w.tmp })).status).toBe("refused");
   });
 
+  it("releases a finished issue's stale target in a fresh worktree, and keeps a held one (spec 511 AC-6)", async () => {
+    const w = await world();
+    const wt = w.worktree(9, false);
+    const target = cargoTarget(wt, 180);
+    writeFileSync(join(wt, "keep.txt"), "x");
+    age(wt, 5);
+    const listed = async (a: "stale" | "urgent", extra: Partial<SweepDeps> = {}) => (await staleLeftovers(w.paths.root, a, { ...w.deps, ...extra })).map((l) => `${l.kind}:${l.name}`);
+    expect(await listed("stale")).toEqual(["build-output:issue-9/target"]);
+    expect((await run(ctxOf(w), { path: w.paths.root, age: "stale" })).status).toBe("applied");
+    expect(existsSync(target)).toBe(false);
+    expect(existsSync(wt)).toBe(true);
+    expect(existsSync(join(wt, "Cargo.toml"))).toBe(true);
+    expect(existsSync(join(wt, "keep.txt"))).toBe(true);
+    expect(await listed("stale", { activeIssues: () => [9] })).toEqual([]);
+    expect(await listed("urgent", { activeIssues: () => [9] })).toEqual([]);
+    cargoTarget(wt, 5); age(wt, 5);
+    expect(await listed("stale")).toEqual([]);
+    expect(existsSync(target)).toBe(true);
+    cargoTarget(wt, 180); age(wt, 5);
+    await writeClaim(w.paths, { issue: 9, state: initialChainState(9), worktree: wt, started_at: NOW.toISOString(), last_activity_at: NOW.toISOString(), run_id: "9-implement-1-x" });
+    expect(await listed("stale")).toEqual([]);
+    expect(await listed("urgent")).toEqual([]);
+  });
+
   it("saves the swept worktree's commits with the bytes git wrote (spec 415 AC-7)", async () => {
     const w = await world();
     const w8 = w.worktree(8, true);
