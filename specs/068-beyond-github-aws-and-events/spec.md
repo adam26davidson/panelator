@@ -546,7 +546,7 @@ section 2, second bullet)
 **The funds request over Telegram** (design section 8, "Funds"; spec 022
 AC-7; spec 030 section 2, third bullet)
 
-- AC-5. **A refused reservation reads as a funds request.** Given a refused
+- AC-5. Amended by [507-aws-off-refusal-is-no-funds-request](../507-aws-off-refusal-is-no-funds-request/spec.md) AC-1: a reservation refused because AWS is off sends no funds request, so this text and `contact` are for the cap-0 and over-cap refusals only. **A refused reservation reads as a funds request.** Given a refused
   reservation (spec 022 AC-6), then the `aws-funds` notification's `text` is
   the labelled list spec 030 AC-7 renders for a `funds` request, built from
   the refusal: `Amount: <shortfall_usd> USD a month` (the shortfall against
