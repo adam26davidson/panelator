@@ -1,4 +1,5 @@
 import type { ScopeResult } from "../gates/scope.ts";
+import type { ReviewRecord } from "../state/claims.ts";
 import type {
   AgentStageName, AskingStage, Finding, FixOutcome, ImplementOutcome, NoChangeCheckResult, NoChangeClaim, PendingAnswer, NonWaitingPlanResult, PlanOutcome, Question, QuestionCheckResult, ReviewResult, SpecMode,
   SpecResult, DesignResult, BoardRun,
@@ -83,9 +84,23 @@ export interface Stack {
   judged_paths: string[] | null;
 }
 
+/** Spec 482 AC-1: what the claim held for `before` when it was stacked; it counts only while `pr` and `head` are the stack's `pr` and `before`. */
+export interface StackKept {
+  pr: number;
+  head: string;
+  approvals: Approvals | null;
+  mainUpdate: MainUpdate | null;
+  review_record: ReviewRecord | null;
+  security_review_record: ReviewRecord | null;
+}
+
 export interface ChainState {
   /** Counts only for the bound pull request and head (own-patch.ts); a claim without it is not stacked. */
   stack?: Stack | null;
+  /** Spec 482 AC-1: written by the stacking of the sibling spec; this spec only removes it. */
+  stackKept?: StackKept | null;
+  /** Spec 482 AC-1, AC-8: the head the claim was stacked on once; removed with the head. */
+  stackedOnce?: { pr: number; head: string } | null;
   /** Spec 439 AC-1, AC-5: removed by the transition that ends it. */
   mergeHold?: MergeHold | null;
   /** Spec 439 AC-3: kept through updates, fixes and reviews of the same pull request. */
@@ -261,6 +276,8 @@ export function describeWait(issue: number, kind: WaitClass): string {
   return `#${issue} ${descriptions[kind]}`;
 }
 
+export type StackUndoReason = "ahead" | "bound" | "left" | "test";
+
 export type ChainEvent =
   | { type: "start" }
   /** C14: a result with an `escalation` need not carry the stage's other fields, and its event carries no `scope` (AC-17). */
@@ -331,6 +348,11 @@ export type ChainEvent =
   | { type: "unblocked"; main_sha: string; by?: "age" | "abandoned" | "stops_pipeline"; /** Spec 390 AC-4: the issues closed as abandoned, with `by: "abandoned"`. */ abandoned?: number[] }
   | { type: "answered"; answer: string; questionId: number }
   | { type: "liveness_expired" }
+  /**
+   * Spec 482 AC-5: the stack is undone; `before` is bound again. `reason` as AC-2 gives it (`test` is given by the sibling's
+   * merge step). `firstParent`: the driver read that `stack.before` is the first parent of `stack.head`.
+   */
+  | { type: "stack_undone"; reason: StackUndoReason; firstParent: boolean; /** What the event that left the path reported; one more history line. */ cause?: string }
   /** C7: the driver failed MAX_CHAIN_FAILURES times in a row on this chain; `error` is the last error. */
   | { type: "chain_error"; error: string };
 

@@ -12,8 +12,10 @@ export interface SpawnOptions {
   graceMs?: number;
   scope?: { enabled: boolean; unitName: string; systemdRunBin?: string; runtimeMaxSec?: number };
   killOnEvent?: () => boolean;
+  /** Spec 482 AC-6: the caller ends the run at any time; the process group the runner started is signalled, never a name match. */
+  stop?: AbortSignal;
   /** Spec 245 AC-1: called before the first signal of a kill. */
-  onKill?: (why: "timeout" | "event") => void;
+  onKill?: (why: "timeout" | "event" | "stop") => void;
   /** Spec 370 AC-2: called once, from the child's successful `spawn` event; never on a spawn error. */
   onSpawn?: () => void;
 }
@@ -23,6 +25,8 @@ export interface SpawnResult {
   signal: NodeJS.Signals | null;
   timedOut: boolean;
   killedByEvent: boolean;
+  /** Spec 482 AC-6: the caller's `stop` ended the run. */
+  stoppedByCaller: boolean;
   pgid: number;
   wallMs: number;
 }
@@ -76,11 +80,13 @@ export function spawnBounded(o: SpawnOptions): Promise<SpawnResult> {
     let killTimer: NodeJS.Timeout | undefined;
     const grace = o.graceMs ?? 10_000;
 
-    const kill = (why: "timeout" | "event") => {
+    let stoppedByCaller = false;
+    const kill = (why: "timeout" | "event" | "stop") => {
       if (killing) return;
       killing = true;
       o.onKill?.(why);
       if (why === "timeout") timedOut = true;
+      else if (why === "stop") stoppedByCaller = true;
       else killedByEvent = true;
       killGroup(pgid, "SIGTERM");
       killTimer = setTimeout(() => killGroup(pgid, "SIGKILL"), grace);
@@ -88,6 +94,8 @@ export function spawnBounded(o: SpawnOptions): Promise<SpawnResult> {
     };
 
     const timer = setTimeout(() => kill("timeout"), o.timeoutMs);
+    if (o.stop?.aborted) kill("stop");
+    else o.stop?.addEventListener("abort", () => kill("stop"), { once: true });
     child.stdout!.on("data", (c: Buffer) => {
       o.onStdoutChunk(c);
       if (o.killOnEvent?.()) kill("event");
@@ -105,7 +113,7 @@ export function spawnBounded(o: SpawnOptions): Promise<SpawnResult> {
         killGroup(pgid, "SIGKILL");
         await waitGroupGone(pgid, 30_000);
       }
-      resolve({ exitCode, signal, timedOut, killedByEvent, pgid, wallMs: Date.now() - started });
+      resolve({ exitCode, signal, timedOut, killedByEvent, stoppedByCaller, pgid, wallMs: Date.now() - started });
     });
   });
 }

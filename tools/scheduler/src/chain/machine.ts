@@ -1,5 +1,6 @@
 import { fixBound, fixLoopGate, MAX_CONFLICT_ROUNDS, readyGate, type ScopeResult } from "../gates/index.ts";
 import { noChangeComment } from "./no-change.ts";
+import { isStacked, stackKeptCounts } from "./own-patch.ts";
 import type { BoardRun, NoChangeClaim, Finding, AgentStageName, AskingStage, ImplementResult, PendingAnswer, PlanResult, Question, ReviewFinding, SpecMode } from "../types.ts";
 import { checkRequest } from "./question.ts";
 import { boardCheckName } from "./board-runs.ts";
@@ -1007,15 +1008,20 @@ function refusalPoll(state: ChainState, event: Extract<ChainEvent, { type: "refu
 
 /** Spec 352 AC-5: nothing judged on the old head carries over: no approval, and no waiting session that a review of the new head would resume. */
 function headMoved(state: ChainState, head_sha: string): Step {
-  // Spec 406 AC-6: a request or an open wait on another head is dropped, with a note; the runs already dispatched are left to end.
+  state = boardDroppedFor(state, head_sha);
+  return { state: { ...state, stage: "verify", checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
+}
+
+/** Spec 406 AC-6: a request or an open wait on another head is dropped, with a note; the runs already dispatched are left to end. */
+function boardDroppedFor(state: ChainState, head_sha: string): ChainState {
   const openWait = state.boardWait && !boardEnded(state.boardWait) ? state.boardWait : null;
   // A queued evidence fix has not recorded its completed wait yet. If the branch advances, abandon that fix too:
   // its input promises to start on C, and must not survive into verification or a later fix on the new head.
   // The ended wait itself stays: it is the chain's last board wait, and AC-9 compares its head with the tree a later stage reads.
   const staleEvidence = state.boardEvidenceRun === true && state.boardWait?.head !== head_sha;
   const stale = (state.boardRequest && state.boardRequest.head !== head_sha) || (openWait && openWait.head !== head_sha) || staleEvidence;
-  if (stale) state = { ...note(state, `board runs dropped: the head moved to ${head_sha.slice(0, 12)}`), boardRequest: null, boardWait: openWait ? null : state.boardWait, ...(staleEvidence ? { boardEvidenceRun: false, pendingFixInput: null } : {}) };
-  return { state: { ...state, stage: "verify", checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, pendingSince: null, securityPass: false, approvals: null, refusal: null, resumeSession: null, pr: { ...state.pr!, head_sha } }, actions: [{ type: "verify" }] };
+  if (stale) return { ...note(state, `board runs dropped: the head moved to ${head_sha.slice(0, 12)}`), boardRequest: null, boardWait: openWait ? null : state.boardWait, ...(staleEvidence ? { boardEvidenceRun: false, pendingFixInput: null } : {}) };
+  return state;
 }
 
 /** The name and entry of the latest failed-check history entry (spec 056 AC-2), or nulls. */
@@ -1567,12 +1573,83 @@ function chainError(state: ChainState, error: string): Step {
 export function keyed(state: ChainState): ChainState {
   const off = (e: { pr: number; head_sha: string } | null | undefined) => !!e && (e.pr !== state.pr?.number || e.head_sha !== state.pr.head_sha);
   const staleUpdate = !!state.mainUpdate && (state.mainUpdate.pr !== state.pr?.number || state.mainUpdate.head !== state.pr.head_sha);
+  // Spec 482 AC-8: the record that the head was stacked once goes with the head, as approvals of another head do.
+  const onceOff = !!state.stackedOnce && (state.stackedOnce.pr !== state.pr?.number || state.stackedOnce.head !== state.pr.head_sha);
+  if (onceOff) state = { ...state, stackedOnce: null };
   return off(state.approvals) || off(state.refusal) || staleUpdate
     ? { ...state, approvals: off(state.approvals) ? null : state.approvals, refusal: off(state.refusal) ? null : state.refusal, mainUpdate: staleUpdate ? null : state.mainUpdate, ...(staleUpdate ? { hilUnconfirmed: null } : {}) }
     : state;
 }
 
+/**
+ * Spec 482 AC-4, AC-5: a stacked state leaves the path only through the undo. `stack_undone` is valid for a stacked state in
+ * verify, review, merge, or a wait that resumes review. Any other event whose ordinary result is no longer stacked with its
+ * hold on the path (or starts a fix, a rebase, a pause or a block, or refuses a merge) is not applied: the stack is undone
+ * with reason `left`, and an event that ends the claim is then applied to the restored state.
+ */
 export function transition(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):Step {
+ if(event.type==='stack_undone'){
+  if(!isStacked(state)||!stackStage(state))invalid(state,event);
+  return undoneStep(state,event);
+ }
+ const step=plainTransition(state,event,bounds);
+ if(!isStacked(state)||staysStacked(step))return step;
+ const undone=undoneStep(state,{type:'stack_undone',reason:'left',firstParent:false,cause:describeLeave(event)});
+ if(event.type==='liveness_expired'||event.type==='chain_error')return plainTransition(undone.state,event,bounds);
+ return undone;
+}
+
+/** Spec 482 AC-4: whether the ordinary result of `event` leaves the stack's path; a speculative call, the machine has no side effects. */
+export function leavesStack(state:ChainState,event:ChainEvent,bounds:Bounds=DEFAULT_BOUNDS):boolean{
+ if(!isStacked(state)||event.type==='stack_undone')return false;
+ try{return !staysStacked(plainTransition(state,event,bounds));}catch{return false;}
+}
+
+const stackStage=(s:ChainState):boolean=>["verify","review","merge"].includes(s.stage)||(s.stage==="waiting"&&s.resumeStage==="review");
+
+function staysStacked(step:Step):boolean{
+ const s=step.state;
+ if(s.stage==="done")return true;
+ if(!isStacked(s)||!holdOnPath(s)||s.refusal)return false;
+ return !step.actions.some(a=>a.type==="rebase_push"||a.type==="pause"||a.type==="block"||(a.type==="run_stage"&&a.stage!=="review"));
+}
+
+/** Spec 482 AC-4: one line that names the event and what it reported. */
+export function describeLeave(event:ChainEvent):string{
+ switch(event.type){
+  case "checks": return event.status==="failed"?`checks failed: ${(event.failed&&event.failed.length?event.failed.join(", "):event.log?.split("\n")[0])||"a required check"}`:`checks ${event.status}${event.conflicts?" (the pull request conflicts with main)":""}${event.firmware?" (board gate)":""}`;
+  case "stage_ok": {
+   const r=event.result as unknown as {verdict?:string;findings_on_pr?:{what?:string}[];escalation?:{question?:string}};
+   if(r.escalation)return `${event.stage} asked a question: ${String(r.escalation.question??"").split("\n")[0]}`;
+   return `${event.stage}${event.stage==="review"?(event.security?" (security)":""):""}: ${r.verdict??"result"}${r.findings_on_pr?.length?`; finding: ${r.findings_on_pr[0]?.what??""}`:""}`;
+  }
+  case "stage_failed": return `${event.stage} failed: ${event.reason}`;
+  case "merge_result": return `merge ${event.status}${event.detail?`: ${event.detail}`:""}`;
+  case "verify_scope_failed": return `scope failed: ${event.scope.violations.join(", ")}`;
+  case "head_moved": return `the head moved to ${event.head_sha.slice(0,12)}`;
+  case "chain_error": return `chain error: ${event.error}`;
+  default: return event.type;
+ }
+}
+
+/** Spec 482 AC-5 step 2: the state the undo leaves; `event.firstParent` and the kept approvals decide whether approvals return. */
+function undoneStep(state:ChainState,event:Extract<ChainEvent,{type:'stack_undone'}>):Step{
+ const s=state.stack!,pr=state.pr!,k=stackKeptCounts(state)?state.stackKept!:null,a=k?.approvals??null;
+ const restore=!!k&&event.firstParent&&!!a&&a.pr===pr.number&&a.head_sha===s.before&&a.normal&&(!state.sensitive||a.security);
+ const lines=[`stack undone (${event.reason}): the branch returns from ${s.head.slice(0,12)} to ${s.before.slice(0,12)}`,...(event.cause?[`the stack was undone by: ${event.cause}`]:[])];
+ const dropped=boardDroppedFor(state,s.before);
+ const reset:Partial<ChainState>={pr:{...pr,head_sha:s.before},stack:null,stackKept:null,mergeHold:null,stackedOnce:{pr:pr.number,head:s.before},
+  securityPass:false,pendingSince:null,checksRerun:false,checkRerun:null,hilJudged:null,hilUnconfirmed:null,mainRetest:null,unchangedWithoutVerdict:false,refusal:null,resumeSession:null,
+  mainUpdateScope:null,resumeStage:null,postponedUntil:null};
+ const base=lines.reduce((st,l)=>note(st,l),dropped);
+ if(restore){
+  const mu=k!.mainUpdate&&k!.mainUpdate.pr===pr.number&&k!.mainUpdate.head===s.before?k!.mainUpdate:null;
+  return {state:keyed({...base,...reset,stage:"merge",approvals:a,mainUpdate:mu}),actions:[{type:"merge"}]};
+ }
+ return {state:keyed({...base,...reset,stage:"verify",attempt:1,approvals:null,mainUpdate:null}),actions:[{type:"verify"}]};
+}
+
+function plainTransition(state:ChainState,event:ChainEvent,bounds:Bounds):Step {
  const step=routed(state,event,bounds);
  // Provenance is narrower than approval evidence: any fix, non-approval,
  // external movement, restoration, or change of track ends the scoped handoff.
