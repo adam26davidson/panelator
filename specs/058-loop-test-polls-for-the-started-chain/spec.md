@@ -68,7 +68,7 @@ three lines are the ones above.
   is the deliverable; widening it to every fixed wait would make the PR a
   different change from the one the filer verified.)*
 - The bounded loops that already poll (`loop.test.ts` lines 94, 320 and
-  1384; `e2e.test.ts`; `standing-wakes.test.ts`;
+  1384; the `e2e-*.test.ts` files; `standing-wakes.test.ts`;
   `helpers/e2e-routes.ts` line 287): unchanged.
 - A shared polling helper exported for every scheduler test file: not
   required. The implementation may add a local helper inside

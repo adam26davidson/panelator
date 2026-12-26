@@ -417,7 +417,7 @@ shape of a file changed here changes with it and is listed.
   fixture tree, including the race, the failure counter and the finding);
   `loop.test.ts` (AC-3: first tick, moved, not moved); `client.test.ts`
   (`listIssues`); `chain.test.ts` and `driver.test.ts` (AC-9);
-  `e2e.test.ts` with `helpers/e2e-routes.ts` and `helpers/repo-pair.ts`
+  `e2e-3.test.ts` with `helpers/e2e-routes.ts` and `helpers/repo-pair.ts`
   (the recorded runs of section 6) and fixtures under `fixtures/` (a design
   with planned children; a split spec directory with a `README.md`).
 

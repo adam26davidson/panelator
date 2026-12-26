@@ -301,7 +301,7 @@ behaviour; no earlier clause covers a re-run after the run ended.
   the claim path forgives transient chain errors (AC-11).
 - Tests: `tools/scheduler/test/transient.test.ts` (new, AC-4, AC-11),
   `worktree.test.ts` (AC-3's helper), `driver.test.ts` (AC-1 to AC-3,
-  AC-10), `loop.test.ts` (AC-5 to AC-9, AC-11, AC-13), `e2e.test.ts`
+  AC-10), `loop.test.ts` (AC-5 to AC-9, AC-11, AC-13), `e2e-5.test.ts`
   (AC-12).
 - `specs/001-scheduler-core/spec.md` AC-15 and
   `specs/006-no-human-stops/spec.md` AC-7: a one-line amendment note each,

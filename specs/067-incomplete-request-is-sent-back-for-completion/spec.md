@@ -271,7 +271,7 @@ credential, funds or first_contact`. `MAX_INCOMPLETE_REQUESTS` is 1.
   the question again; a second incomplete request is a failed run. The
   decide-mode paragraph of each prompt is unchanged. `stages.test.ts` pins
   each of the five files on the phrase `request completed is not asking`.
-- AC-5. Amended by [137-spec-067-matches-its-machine](../137-spec-067-matches-its-machine/spec.md) AC-1: the third case's failed run is implement attempt 1, since the rerun of the first incomplete request starts the stage at attempt 1. **Live cases end to end.** Recorded worlds (`e2e.test.ts`, scripted
+- AC-5. Amended by [137-spec-067-matches-its-machine](../137-spec-067-matches-its-machine/spec.md) AC-1: the third case's failed run is implement attempt 1, since the rerun of the first incomplete request starts the stage at attempt 1. **Live cases end to end.** Recorded worlds (`e2e-3.test.ts`, scripted
   results in `e2e-routes.ts`) drive and assert, beside spec 006 AC-28's
   capability case:
   - an issue-track chain whose implement run returns a capability
@@ -355,7 +355,7 @@ written.
   `implement.md`, `fix.md`, `review.md`, `spec.md` (AC-4).
 - Tests: `tools/scheduler/test/question.test.ts` (new, AC-1),
   `chain.test.ts` (AC-2, AC-3), `stages.test.ts` (AC-3, AC-4),
-  `schema.test.ts` (the four schemas), `e2e.test.ts` and
+  `schema.test.ts` (the four schemas), `e2e-3.test.ts` and
   `helpers/e2e-routes.ts` (AC-5).
 - `specs/030-beyond-github/spec.md` AC-6 and section 6,
   `specs/006-no-human-stops/spec.md` AC-12 and AC-14: the marks of section
