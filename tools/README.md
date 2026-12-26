@@ -314,8 +314,9 @@ permission set (added to its inline policy) so the pipeline can deploy, check an
   a `ROLLBACK_COMPLETE` stack before it deploys.
   A deploy that stops before `cloudformation deploy` (for example a refused `describe-stacks` or a failed delete of a
   `ROLLBACK_COMPLETE` stack) releases the reservations that run made and leaves those open before it as they were.
-  A deploy that runs to its end records the deployed commit in `console/deploy.json` in the state directory; one made
-  with uncommitted changes under console/ records none. The charter reflection's input reads that record and runs the
+  A deploy with uncommitted changes under console/, or with no git commit, is refused before anything is reserved or
+  launched, so every deploy that runs to its end records the deployed commit in `console/deploy.json` in the state
+  directory (commit it and deploy again). The charter reflection's input reads that record and runs the
   check below against the `console` block's URL. `deployed_commit` is unknown until a deploy has recorded it.
 - `panelator-scheduler console check [--url <url>] [--client-id <id>]` (each defaulting to the block's value) checks a
   deployed console: the site answers with HTML, `/state` is refused without a session, a push with the API key is taken,
@@ -333,8 +334,8 @@ permission set (added to its inline policy) so the pipeline can deploy, check an
   spend and so without the forecast gate, spec 509), a part is scaled down,
   or a restart is pending or the service is stopping; after a failed attempt it waits 30 minutes, and it makes at most
   3 attempts for one console tree. It then runs the console check (once more after 60 seconds when it fails) and puts
-  the earlier recorded console back when both fail. A deploy that fails 3 times, is rolled back or fails its check is a
-  finding (no Telegram notice). Its state is `console/auto-deploy.json` in the state directory. Each console tree of
+  the earlier recorded console back when both fail. A deploy that fails, is rolled back or fails its check is one
+  finding, on its first attempt, which names the retries that follow (no Telegram notice, and none for later attempts). Its state is `console/auto-deploy.json` in the state directory. Each console tree of
   `main` is taken up once, so a console deployed by hand from another commit stays until `main`'s console changes.
   `console.auto_deploy` set to `false` turns this off and leaves deploys to the hand-run command.
 
