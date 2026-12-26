@@ -410,7 +410,13 @@ export class FakeRelay implements RelayRig {
     writeFileSync(join(dir, "ca.pem"), this.ca);
     writeFileSync(join(dir, "server.pem"), SERVER_CERT);
   }
+  /** When set, each start and stopAll adds an entry to it (the flasher's ordered record in a rig). */
+  order?: string[];
+  /** The number of stopAll calls that reject with `stopError`. */
+  stopFailures = 0;
+  stopError = "the stubs could not be stopped";
   async start(options: StubOptions) {
+    this.order?.push("start");
     if (this.failStart) throw new Error(`the relay stub did not start listening: cannot bind ${options.host}:${options.port}`);
     const events: StubEvent[] = options.certDir.endsWith("impostor")
       ? [{ event: "handshake_failed", peer: "192.168.7.31:5000" }]
@@ -466,7 +472,12 @@ export class FakeRelay implements RelayRig {
   /** Called by each stopAll with the stubs started so far, for an event that arrives during shutdown. */
   onStopAll?: (stubs: FakeStub[]) => void;
   async stopAll() {
+    this.order?.push("stopAll");
     this.stoppedAll++;
+    if (this.stopFailures > 0) {
+      this.stopFailures--;
+      throw new Error(this.stopError);
+    }
     this.onStopAll?.(this.stubs);
   }
 }
@@ -543,6 +554,7 @@ export function rig(scripts: string[][], opts: { ports?: string[]; lastGood?: st
   const written: HilResult[] = [];
   const evidence: string[] = [];
   const relay = new FakeRelay();
+  relay.order = flasher.order;
   const nvs = new FakeNvs();
   const deps: RunDeps = {
     flasher,

@@ -51,6 +51,23 @@ describe("claims", () => {
     expect(await readClaim(p, 7)).toEqual(c);
     await expect(writeClaim(p, { ...c, state: { ...c.state, mainUpdate: { ...c.state.mainUpdate, main_sha: "invalid" } } })).rejects.toThrow("invalid claim");
   });
+  it("round-trips stackKept and stackedOnce (spec 482 AC-1); an old claim loads without them", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    const c: Claim = { issue: 7, state: initialChainState(7), worktree: "/w/7", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null };
+    await writeClaim(p, c);
+    expect((await readClaim(p, 7))!.state.stackKept ?? null).toBeNull();
+    expect((await readClaim(p, 7))!.state.stackedOnce ?? null).toBeNull();
+    const before = "a".repeat(40);
+    const record = { pr: 9, head_sha: before, profile: "normal", run_id: "r1", verdict: "approve" as const, findings_on_pr: [], criteria: [] };
+    const stackKept = { pr: 9, head: before, approvals: { pr: 9, head_sha: before, normal: true, security: false }, mainUpdate: null, review_record: record, security_review_record: null };
+    const full: Claim = { ...c, state: { ...c.state, stackKept, stackedOnce: { pr: 9, head: before } } };
+    await writeClaim(p, full);
+    const back = (await readClaim(p, 7))!;
+    expect(back.state.stackKept).toEqual(stackKept);
+    expect(back.state.stackedOnce).toEqual({ pr: 9, head: before });
+    await expect(writeClaim(p, { ...full, state: { ...full.state, stackKept: { ...stackKept, extra: 1 } as never } })).rejects.toThrow("invalid claim");
+  });
   it("round-trips hilUnconfirmed and refuses a malformed one (spec 440 AC-5)", async () => {
     const p = fresh();
     await ensureStateDirs(p);

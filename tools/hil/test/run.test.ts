@@ -808,6 +808,33 @@ describe("the evidence file's text (spec 478)", () => {
     expect(text).toContain("started_by=first");
   });
 
+  it("the mid-run network write ends every stub before it touches the board (spec 484 AC-1)", async () => {
+    const r = rig([bootLines(SHA)]);
+    r.deps.tests = [{ name: "first", async run(b) { await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 }); await b.writeNetwork!(); return { status: "pass" }; } }];
+    await runHil(input(), r.deps);
+    const order = r.flasher.order;
+    expect(order.filter((e) => e === "write")).toHaveLength(1);
+    const start = order.indexOf("start");
+    const write = order.indexOf("write");
+    const between = order.slice(start + 1, write);
+    expect(between, `order: ${order.join(" ")}`).toContain("stopAll");
+    expect(between).not.toContain("start");
+    expect(order[write + 1]).toBe("open:reset");
+  });
+
+  it("a stop that fails writes nothing (spec 484 AC-2)", async () => {
+    const r = rig([bootLines(SHA)]);
+    r.relay.stopFailures = 1;
+    r.relay.stopError = "stop exploded";
+    r.deps.tests = [{ name: "first", async run(b) { await b.relay!.start({ certDir: b.relay!.certDir, host: b.relay!.host, port: b.relay!.port, downRate: 0, downSize: 0 }); await b.writeNetwork!(); return { status: "pass" }; } }];
+    const res = await runHil(input(), r.deps);
+    expect(r.flasher.order).not.toContain("write");
+    expect(r.flasher.written).toEqual([]);
+    const t = res.tests.find((x) => x.name === "first");
+    expect(t?.status).toBe("fail");
+    expect(t?.message).toContain("stop exploded");
+  });
+
   it("keeps a stub's heading when it has no events", async () => {
     const r = rig([bootLines(SHA)]);
     r.relay.silent = ["listening", "connected", "hello", "stats"];
