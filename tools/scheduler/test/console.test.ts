@@ -197,7 +197,7 @@ describe("fitSnapshot (spec 219 AC-2)", () => {
   });
 });
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { KINDS, type ActionContext } from "../src/actions/index.ts";
 import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
 import { applyChange, cursor } from "../src/console/apply.ts";
@@ -1733,5 +1733,90 @@ describe("the hardware evidence in the snapshot (spec 446 AC-6)", () => {
     expect(sizeOf(r)).toBeLessThanOrEqual(300000);
     expect(r.hardware).toEqual(file);
     expect(r.trimmed!.actions).toBeGreaterThan(0);
+  });
+});
+
+describe("the recovery document in the snapshot (spec 476 AC-6)", () => {
+  const T = "2026-11-22T10:00:00Z";
+  const doc = (over: Record<string, unknown> = {}) => ({
+    schema: "panelator-recovery-console", version: 1, generated_at: T, fresh_until: "2026-11-22T12:00:00Z",
+    health: { available: false, reason: "no-input" }, coverage: { available: false, reason: "no-input" },
+    drills: { available: false, reason: "no-input" }, capacity: { available: false, reason: "no-input" }, cost: { available: false, reason: "no-input" }, ...over,
+  });
+  const signed = doc({
+    capacity: {
+      available: true, observed_at: T, decision: "proceed", next_check_at: null, reasons: [], source_bytes: 1, peak_bytes: 1,
+      growth_bytes_per_hour: -5, incomplete: 0, free_bytes: null, after_bytes: null,
+    },
+    cost: {
+      available: true, basis: "synthetic", price_date: "2026-11-25", price_age_days: -3, horizon_months: 12, protection: "versioned", copy: "none", lock_days: null,
+      repository_bytes: 1, added_bytes_per_day: 1, fits: true, months_within_cap: 12, reasons: [],
+      expected_monthly_cents: 1, cap_cents: 100, committed_cents: 0,
+      first_month: { low_cents: 1, expected_cents: 1, high_cents: 1 }, last_month: { low_cents: 1, expected_cents: 1, high_cents: 1 },
+    },
+  });
+  const build = async (src?: () => any) => {
+    const { base, paths } = await consoleCtx();
+    return { s: (await buildConsoleState(src ? { ...base, recoveryConsole: src } : base)) as any, paths };
+  };
+  const logText = (paths: { serviceLog: string }) => { try { return readFileSync(paths.serviceLog, "utf8"); } catch { return ""; } };
+
+  it("has no recovery key without a member or when it returns null", async () => {
+    expect("recovery" in (await build()).s).toBe(false);
+    expect("recovery" in (await build(() => null)).s).toBe(false);
+    expect("recovery" in (await build(async () => null)).s).toBe(false);
+  });
+  it("carries valid text whole, signed values included", async () => {
+    for (const d of [doc(), signed]) {
+      const { s } = await build(() => JSON.stringify(d));
+      expect(s.recovery).toEqual({ read: "ok", document: d });
+      expect(validate("console-state", s)).toEqual({ ok: true });
+    }
+  });
+  it("refuses everything else, logs only the kind, and does not fail", async () => {
+    const canary = "CANARY-9f3a";
+    const cases: Array<() => any> = [
+      () => JSON.stringify(doc({ pad: canary })).padEnd(16385, " "), () => `{not json ${canary}`, () => JSON.stringify(doc({ version: 2 })),
+      () => JSON.stringify({ canary }), () => "7", () => { throw new Error(canary); }, async () => { throw new Error(canary); }, () => 5,
+    ];
+    for (const c of cases) {
+      const { s, paths } = await build(c);
+      expect(s.recovery).toEqual({ read: "refused", document: null });
+      expect(validate("console-state", s)).toEqual({ ok: true });
+      const log = logText(paths);
+      expect(log).toContain("recovery-console-refused");
+      expect(log).not.toContain(canary);
+    }
+  });
+  it("accepts exactly the byte bound", async () => {
+    const text = JSON.stringify(doc());
+    const { s } = await build(() => text + " ".repeat(16384 - Buffer.byteLength(text)));
+    expect(s.recovery.read).toBe("ok");
+  });
+  it("never cuts recovery or hardware: an over-size snapshot loses questions, actions and changes first", () => {
+    const actions = Array.from({ length: 3000 }, (_, i) => ({ id: i, pad: "z".repeat(100) }));
+    const recovery = { read: "ok", document: doc() };
+    const hardware = { read: { state: "ok", at: T }, evidence: null };
+    const s = { generated_at: "t", questions: [], actions, changes: [], metrics: { m: "y".repeat(100) }, recovery, hardware };
+    expect(sizeOf(s)).toBeGreaterThan(SNAPSHOT_MAX_BYTES);
+    const r = fitSnapshot(s);
+    expect(sizeOf(r)).toBeLessThanOrEqual(300000);
+    expect(r.recovery).toEqual(recovery);
+    expect(r.hardware).toEqual(hardware);
+  });
+  it("is named in the scheduler's sources by state.ts alone, and they import nothing from the recovery package", () => {
+    const root = join(import.meta.dirname, "..");
+    const files: string[] = [];
+    const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".ts")) files.push(p); } };
+    walk(join(root, "src")); walk(join(root, "bin"));
+    const holders = files.filter((f) => /\brecoveryConsole\b/.test(readFileSync(f, "utf8"))).map((f) => f.slice(root.length + 1));
+    expect(holders).toEqual(["src/console/state.ts"]);
+    const recoveryDir = join(root, "..", "recovery");
+    for (const f of files) {
+      for (const m of readFileSync(f, "utf8").matchAll(/(?:from|import)\s+["'](\.[^"']*)["']/g)) {
+        const target = join(f, "..", m[1]!);
+        expect(target === recoveryDir || target.startsWith(`${recoveryDir}/`), `${f}: ${m[1]}`).toBe(false);
+      }
+    }
   });
 });
