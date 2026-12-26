@@ -45,7 +45,7 @@ import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/p
 import type { StageInput } from "../stages/prompt.ts";
 import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
 import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
-import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackedBase } from "./own-patch.ts";
+import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackedBase, trainAhead } from "./own-patch.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, writeLedger } from "../state/ledger.ts";
@@ -81,7 +81,7 @@ import { namedEntries, namesEntry } from "./named-answers.ts";
 import { boardEnded, describeWait, type Action, type ChainEvent, type ChainState, type DroppedWait, type Refusal, type WaitClass } from "./types.ts";
 import type { ReviewResult } from "../types.ts";
 import { containsMain, docsOnlyCanSkip, exclusivelyMerge, firstAhead, mergeBase, MERGE_HOLD_MAX_MIN, mergeHolder, ownHoldInForce, patchUnchanged } from "./merge-freshness.ts";
-import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, prepareReview, type FindingCounts } from "./review-record.ts";
+import { NO_COUNTS, buildRecord, checkEarlierFindings, checkReReview, countFindings, prepareReReview, prepareReview, type FindingCounts, type StackTrain } from "./review-record.ts";
 
 const execFileP = promisify(execFile);
 
@@ -1787,12 +1787,17 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   let reviewHandoff: StageRunRecord["review_handoff"] = null;
   if (stage === "review" && !state.conversation && state.pr) {
     const record = security ? claim.security_review_record : claim.review_record;
+    const stack = stackedBase(state) !== null ? state.stack! : null;
+    const train = stack ? await stackTrain(deps, stack, true) : undefined;
     const prepared = await prepareReview((...a) => gitOut(claim.worktree, ...a), {
       record, pr: state.pr.number, head: state.pr.head_sha, profile: profile?.name ?? "",
-      rescue: state.rescueRun, security, mainUpdate: state.mainUpdate, specPath, ownBase: stackedBase(state),
+      rescue: state.rescueRun, security, mainUpdate: state.mainUpdate, specPath, ownBase: stackedBase(state), stack, train,
     });
     input.main_update = prepared.main_update;
-    if (prepared.mode) deps.log({ kind: "main-update-review", issue: claim.issue, pr: state.pr.number, security,
+    if (prepared.stacked && stack) deps.log({ kind: "stacked-update-review", issue: claim.issue, pr: state.pr.number, security,
+      mode: prepared.mode, reason: prepared.reason ?? null, approved_head: stack.before, head: stack.head, base: stack.base,
+      base_pr: stack.base_pr, main_sha: stack.main_sha });
+    else if (prepared.mode) deps.log({ kind: "main-update-review", issue: claim.issue, pr: state.pr.number, security,
       mode: prepared.mode, reason: prepared.reason, approved_head: state.mainUpdate!.approved_head,
       head: state.pr.head_sha, main_sha: state.mainUpdate!.main_sha });
     const rr = prepared.re_review;
@@ -2187,6 +2192,23 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   return stageEvent(deps, claim, stage, out.result, { runId: out.runId, issueBody: issue.body, specText, sensitiveGlobs, start, security, sensitive, mainSha, model: out.usage.model });
 }
 
+/** Spec 479 AC-3: the train ahead of a stacked claim; a title that cannot be read is null and the run goes on. */
+async function stackTrain(deps: DriverDeps, stack: NonNullable<ChainState["stack"]>, titles: boolean): Promise<StackTrain> {
+  const walk = await trainAhead(stack, (n) => readClaim(deps.paths, n).catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; }));
+  const prs: StackTrain["prs"] = [];
+  for (const number of walk.prs) {
+    let title: string | null = null;
+    if (titles) {
+      try {
+        const t = (await deps.gh.pullRequestTitle(number)).replace(/\s+/g, " ").trim();
+        title = t.length > 200 ? t.slice(0, 200) : t;
+      } catch { title = null; }
+    }
+    prs.push({ number, title });
+  }
+  return { prs, unread: walk.unread };
+}
+
 /** Resolve a handed record once, or use the exact persisted handoff on a kept run. */
 async function reviewHandoffFor(deps: DriverDeps, claim: Claim, security: boolean): Promise<StageRunRecord["review_handoff"]> {
   const state = claim.state;
@@ -2201,10 +2223,13 @@ async function reviewHandoffFor(deps: DriverDeps, claim: Claim, security: boolea
   }
   const record = security ? claim.security_review_record : claim.review_record;
   const profile = pickProfile(deps, deps.stages.review, state, security)?.name ?? "";
-  const issue = state.mainUpdate ? await fetchIssue(deps, claim.issue) : null;
+  const stack = stackedBase(state) !== null ? state.stack! : null;
+  const issue = state.mainUpdate || stack ? await fetchIssue(deps, claim.issue) : null;
+  // The mode does not depend on titles, so this recomputation reads none.
+  const train = stack ? await stackTrain(deps, stack, false) : undefined;
   const prepared = await prepareReview((...a) => gitOut(claim.worktree, ...a), {
     record, pr: state.pr.number, head: state.pr.head_sha, profile, rescue: state.rescueRun,
-    security, mainUpdate: state.mainUpdate, specPath: issue ? specPathFromIssueBody(issue.body) : null, ownBase: stackedBase(state),
+    security, mainUpdate: state.mainUpdate, specPath: issue ? specPathFromIssueBody(issue.body) : null, ownBase: stackedBase(state), stack, train,
   });
   return prepared.re_review?.handed && record ? { record, review: prepared.re_review } : null;
 }
