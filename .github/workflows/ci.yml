@@ -99,6 +99,9 @@ jobs:
       - run: pnpm -F @panelator/hil typecheck
       - run: pnpm -F @panelator/hardware-check typecheck
       - run: pnpm -F @panelator/recovery typecheck
+      # The schema types and the affected-test selection, type-checked nowhere else on a pull request (spec 488).
+      - run: pnpm -F @panelator/schema-types typecheck
+      - run: pnpm -F @panelator/test-affected typecheck
 
   node-rest:
     needs: changes
