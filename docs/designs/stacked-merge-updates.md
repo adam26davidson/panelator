@@ -223,7 +223,7 @@ added, moved or reclassified.
 | --- | --- |
 | Sections 2 and 5: the `stack` record and the own patch | `specs/473-stacked-head-own-patch/spec.md` |
 | Section 6: the reviews' context and mode | `specs/479-review-after-stacked-update/spec.md` |
-| Section 7: undoing a broken stack | `broken-stack-restores-approved-head` |
+| Section 7: undoing a broken stack | `specs/482-broken-stack-restores-approved-head/spec.md` |
 | Sections 3, 4 and 8: the test, stacking, the hold, slots, records | `waiting-chain-stacks-on-holder` |
 
 No child is larger than one chain; should one prove so, it is split as a
@@ -233,18 +233,7 @@ sub-design of this one.
 
 - `specs/473-stacked-head-own-patch/spec.md` (issue #1895)
 - `specs/479-review-after-stacked-update/spec.md` (issue #1896)
-- planned: broken-stack-restores-approved-head
-  title: A broken stack is undone: the branch returns to the approved head with its approvals, in its place in the order
-  brief: Section 7 of this design. The three ways a stack breaks, checked on each step of a stacked
-    claim and in the transitions spec 439 AC-5 names; the push of `before` with a lease on the
-    stacked head; the claim's return to `merge` on `before` with the approval evidence, review
-    records and `mainUpdate` kept beside the stack, without a hold and with `mergeQueued` unchanged;
-    the ending of a run in flight; the record that the head was stacked once; and that a stacked
-    head never enters a fix stage. Approvals are restored only to the head they were given for. The
-    spec marks spec 439 AC-5 and spec 352 AC-5. Tests build a stacked claim and branch by hand. It
-    leaves the event of section 8 and the creation of a stack to `waiting-chain-stacks-on-holder`.
-  after: specs/473-stacked-head-own-patch/spec.md
-  class: class:tooling
+- `specs/482-broken-stack-restores-approved-head/spec.md` (issue #1897)
 - planned: waiting-chain-stacks-on-holder
   title: A chain that waits behind the merge hold is stacked on the head ahead of it and merges when main holds that head's tree
   brief: Sections 3, 4 and 8 of this design. The merge step stacks the first chain in the order when
@@ -259,5 +248,5 @@ sub-design of this one.
     input. The spec marks spec 403 AC-1 and AC-11 and spec 439 AC-2, AC-3, AC-6 and AC-9, with
     end-to-end tests of a train of two that merges with no `merge.main_update`, of a holder that
     fails, and of a `main` moved by hand.
-  after: specs/473-stacked-head-own-patch/spec.md, specs/479-review-after-stacked-update/spec.md, broken-stack-restores-approved-head
+  after: specs/473-stacked-head-own-patch/spec.md, specs/479-review-after-stacked-update/spec.md, specs/482-broken-stack-restores-approved-head/spec.md
   class: class:tooling
