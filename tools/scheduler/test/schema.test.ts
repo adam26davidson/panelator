@@ -367,6 +367,14 @@ describe("spec 006 schemas", () => {
     expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), incompleteRequests: -1 }).ok).toBe(false);
   });
 
+  it("claim and ledger accept prMerged, a boolean (spec 493 AC-3)", () => {
+    const claim = (state: unknown) => validate("claim", { issue: 7, state, worktree: "/w", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null }).ok;
+    expect(claim({ ...initialChainState(7), prMerged: true })).toBe(true);
+    expect(claim({ ...initialChainState(7), prMerged: 1 })).toBe(false);
+    expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), prMerged: true }).ok).toBe(true);
+    expect(validate("escalation-ledger", { ...ledgerOf(initialChainState(7)), prMerged: 1 }).ok).toBe(false);
+  });
+
   it("question options need label and cost", () => {
     expect(validate("question", q).ok).toBe(true);
     expect(validate("question", { ...q, options: [{ label: "x" }] }).ok).toBe(false);
