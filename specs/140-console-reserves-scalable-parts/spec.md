@@ -101,7 +101,7 @@ attached after the stack deploys, through one new ledger function.
   or by `panelator-scheduler console destroy` and a new deploy. A deploy
   would otherwise put a resource back in its `up` state behind the ledger's
   back.
-- AC-3. **The parts are reserved before the launch.** Given no part is
+- AC-3. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-2: when the earlier reservation covers the missing parts' figures, `reserveSpend` is not called for them and the earlier reservation is re-booked as them. **The parts are reserved before the launch.** Given no part is
   down, when `console deploy` reaches the point where spec 051 AC-7 reserved,
   then for each part in order with no open reservation of its `what`, it
   calls `reserveSpend` with that `what`, `expected_monthly_usd` the part's

@@ -7,8 +7,8 @@ specs derived from that design need no maintainer approval (design section
 Amends [367-console-deploys-itself-from-main](../367-console-deploys-itself-from-main/spec.md)
 section 2, AC-1, AC-2, AC-4 and AC-5,
 [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md)
-AC-4 and [324-reflection-sees-the-deployed-console](../324-reflection-sees-the-deployed-console/spec.md)
-AC-1, each marked in this spec's PR. All three are built.
+AC-3 and AC-4 and [324-reflection-sees-the-deployed-console](../324-reflection-sees-the-deployed-console/spec.md)
+AC-1 and AC-6, each marked in this spec's PR. All three are built.
 Class: tooling. Domain: backend.
 Parent: docs/delivery-system-design.md
 Derives from: [delivery-system design](../../docs/delivery-system-design.md)
@@ -88,7 +88,10 @@ A part's *figure* is its `up.expected_monthly_usd`.
 
 - AC-1. **The earlier reservation counts as the console reserved.**
   `DecisionFacts` gains `earlier: boolean`, true when the ledger holds the
-  earlier reservation. The service's tick reads it from the same ledger read
+  earlier reservation and its `expected_monthly_usd` covers the figures of
+  the parts with no open reservation (their sum, rounded to the cent, is at
+  most it: AC-2's re-booking condition). With the earlier reservation open
+  but smaller than those figures, `earlier` is `false`. The service's tick reads it from the same ledger read
   as `parts`. Case 8 of spec 367 AC-1 becomes:
   - given any part has no open reservation and `earlier` is `false`, then
     wait, reason `not deployed`;
@@ -226,10 +229,13 @@ as `check-failed` (spec 367's note), and AC-4 reports it.
   section 2 and AC-2: the re-booking (AC-2 here); AC-1: case 8 (AC-1 here);
   AC-4 and AC-5: the finding's rule (AC-4 here).
 - [140-console-reserves-scalable-parts](../140-console-reserves-scalable-parts/spec.md)
-  AC-4: the earlier reservation is re-booked rather than replaced after the
+  AC-3: a part missing while the earlier reservation covers it is not
+  reserved with `reserveSpend` (AC-2 here); AC-4: the earlier reservation is re-booked rather than replaced after the
   parts are reserved (AC-2 here).
 - [324-reflection-sees-the-deployed-console](../324-reflection-sees-the-deployed-console/spec.md)
-  AC-1: a `null` source refuses the deploy (AC-3 here).
+  AC-1: a `null` source refuses the deploy (AC-3 here); AC-6: the README
+  no longer says a deploy with uncommitted changes records none, it says the
+  deploy is refused (AC-5 here).
 
 ## 5. Interfaces and files
 
@@ -299,7 +305,8 @@ keep their paths and classification.
 - AC-1, in `tools/scheduler/test/console-auto-deploy.test.ts`. The
   decision: `earlier: true` with no part open is a deploy; `earlier: true`
   with an open part `down` is `scaled down`; `earlier: false` with a part
-  missing is `not deployed`; `earlier: true` with AWS off is still `aws off`.
+  missing is `not deployed`, as is a ledger whose only console reservation is
+  an earlier one smaller than the missing parts' figures (0.8 USD against 2 USD); `earlier: true` with AWS off is still `aws off`.
   A tick on a ledger holding only the earlier reservation starts one deploy
   and writes no waiting line.
 - AC-2, in `tools/scheduler/test/aws.test.ts`, on the real ledger.

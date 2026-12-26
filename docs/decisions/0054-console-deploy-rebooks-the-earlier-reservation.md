@@ -51,7 +51,8 @@ ledger function, `rebookSpend`, does this. It refuses when the reservation is
 not open or when the new figures sum to more than it.
 
 The service's automatic deploy treats an open earlier reservation as the
-console being reserved. It runs on such a ledger, and the deploy re-books it
+console being reserved only when it covers the figures of the parts with no
+open reservation (the re-booking condition). It runs on such a ledger, and the deploy re-books it
 the first time.
 
 ## Reasons

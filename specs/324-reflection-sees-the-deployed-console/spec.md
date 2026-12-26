@@ -115,7 +115,7 @@ the scheduler runs the check while it builds this input.
     console configured (`console` is `null`), no client id, or a failed check;
   - to point at an open issue on the same gap with `existing_issue` rather than
     file another.
-- AC-6. **The README says so.** The console section of `tools/README.md` says
+- AC-6. Amended by [510-console-deploy-runs-and-records](../510-console-deploy-runs-and-records/spec.md) AC-5: the sentence that a deploy with uncommitted changes under console/ records none is replaced by the refusal. **The README says so.** The console section of `tools/README.md` says
   that `console deploy` records the deployed commit in `console/deploy.json` in
   the state directory, that a deploy with uncommitted changes under console/
   records none, and that the charter reflection's input reads the record and
