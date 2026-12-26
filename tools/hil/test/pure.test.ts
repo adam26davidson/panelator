@@ -11,6 +11,7 @@ import { closeBefore, closeNetConfig, countPath, openBack, openNew, readCount, r
 import { findPort } from "../src/port.ts";
 import { fitSummary, completeCheck, summaryOf, CheckError, type CheckApi } from "../src/check.ts";
 import { loadConfig } from "../src/config.ts";
+import { hostNote } from "../src/host-note.ts";
 import { consoleMarker, CUT_LINE, cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -560,5 +561,20 @@ describe("cutLog keeps a panic's text (spec 438 AC-5)", () => {
       expect(count(out, B)).toBe(1);
       expect(out.split(CUT_LINE).length).toBe(3);
     });
+  });
+});
+
+describe("the host note (spec 494)", () => {
+  it("says that nothing was printed", () => {
+    expect(hostNote("flash", 300, "")).toBe("host step slow: docker flash did not finish within 300 s and was stopped; its container printed nothing");
+  });
+  it("counts whitespace as nothing", () => {
+    expect(hostNote("reader", 120, " \n\t ")).toBe("host step slow: docker reader did not finish within 120 s and was stopped; its container printed nothing");
+  });
+  it("says that output had been printed", () => {
+    expect(hostNote("nvs-image", 60, "Creating network\n")).toBe("host step slow: docker nvs-image did not finish within 60 s and was stopped; its container had printed output");
+  });
+  it("rounds a limit that is not whole up", () => {
+    expect(hostNote("postgres", 59.2, "")).toContain("within 60 s and");
   });
 });

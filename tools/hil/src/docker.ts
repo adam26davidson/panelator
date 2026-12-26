@@ -5,6 +5,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { holdBoot } from "./boot-hold.ts";
+import { hostNote, type HostStep } from "./host-note.ts";
 import { readFlasherArgs, type FlasherArgs } from "./flasher-args.ts";
 import { storagePartition } from "./partition-table.ts";
 import type { BoardConfig } from "./config.ts";
@@ -52,7 +53,7 @@ export function dockerNvs(image: string, exec: Exec = dockerExec, user = `${proc
       // and the same call succeeds a moment later; a CSV the generator rejects fails both times.
       let r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
       if (r.code !== 0) r = await exec(nvsArgs(image, dir, csv, bin, size, user), 60_000);
-      return { ok: r.code === 0, output: r.output };
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "nvs-image", 60) };
     },
   };
 }
@@ -95,7 +96,13 @@ export function readerArgs(image: string, device: string, name: string, options:
   ];
 }
 
-export type Exec = (args: string[], timeoutMs: number) => Promise<{ code: number | null; output: string }>;
+/** `stopped` is set when the harness killed the command at its limit (spec 494). */
+export type Exec = (args: string[], timeoutMs: number) => Promise<{ code: number | null; output: string; stopped?: boolean }>;
+
+/** The host note of a command the harness stopped, as a spreadable member; nothing for a command that ended on its own. */
+function noteOf(r: { output: string; stopped?: boolean }, step: HostStep, limitSeconds: number): { note?: string } {
+  return r.stopped ? { note: hostNote(step, limitSeconds, r.output) } : {};
+}
 
 export const dockerExec: Exec = (args, timeoutMs) =>
   new Promise((done) => {
@@ -103,10 +110,14 @@ export const dockerExec: Exec = (args, timeoutMs) =>
     let output = "";
     child.stdout.on("data", (d: Buffer) => (output += d.toString()));
     child.stderr.on("data", (d: Buffer) => (output += d.toString()));
-    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    let stopped = false;
+    const timer = setTimeout(() => {
+      stopped = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
     child.on("close", (code) => {
       clearTimeout(timer);
-      done({ code, output });
+      done(stopped ? { code, output, stopped } : { code, output });
     });
     child.on("error", (e) => {
       clearTimeout(timer);
@@ -124,11 +135,11 @@ export function dockerFlasher(image: string, timeouts: FlasherTimeouts, exec: Ex
   return {
     async chipQuery(port) {
       const r = await exec(chipQueryArgs(image, resolveDevice(port)), timeouts.download_mode * 1000);
-      return { ok: r.code === 0, output: r.output } satisfies ToolResult;
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "chip-query", timeouts.download_mode) } satisfies ToolResult;
     },
     async writeImage(port, extra) {
       const r = await exec(writeImageArgs(image, resolveDevice(port), extra), timeouts.flash * 1000);
-      return { ok: r.code === 0, output: r.output } satisfies ToolResult;
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "write-image", timeouts.flash) } satisfies ToolResult;
     },
     async flash(port, dir, extra) {
       const device = resolveDevice(port);
@@ -136,10 +147,10 @@ export function dockerFlasher(image: string, timeouts: FlasherTimeouts, exec: Ex
       const erase = eraseStorageArgs(image, device, dir, flasherArgs);
       if (erase.length > 0) {
         const e = await exec(erase, timeouts.flash * 1000);
-        if (e.code !== 0) return { ok: false, output: e.output } satisfies ToolResult;
+        if (e.code !== 0) return { ok: false, output: e.output, ...noteOf(e, "erase-storage", timeouts.flash) } satisfies ToolResult;
       }
       const r = await exec(flashArgs(image, device, dir, flasherArgs, extra), timeouts.flash * 1000);
-      return { ok: r.code === 0, output: r.output } satisfies ToolResult;
+      return { ok: r.code === 0, output: r.output, ...noteOf(r, "flash", timeouts.flash) } satisfies ToolResult;
     },
   };
 }

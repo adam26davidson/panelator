@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chipQueryArgs, dockerFlasher, dockerHardware, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
+import { chipQueryArgs, dockerFlasher, dockerHardware, dockerNvs, eraseStorageArgs, flashArgs, imageName, readerArgs, type Exec } from "../src/docker.ts";
 import { makeBuild } from "./fakes.ts";
 import { storagePartition } from "../src/partition-table.ts";
 import { readFlasherArgs } from "../src/flasher-args.ts";
@@ -142,5 +142,39 @@ describe("the flasher's timeouts come from board.json (spec 259)", () => {
     const { ms, exec } = recorder();
     await dockerHardware({}, timeouts, exec).flasher.chipQuery("/dev/null");
     expect(ms).toEqual([7000]);
+  });
+});
+
+describe("a command the harness stopped carries the host note (spec 494 AC-6)", () => {
+  const timeouts = { download_mode: 7, flash: 11 };
+  const note = (step: string, n: number, what: string): string => `host step slow: docker ${step} did not finish within ${n} s and was stopped; its container ${what}`;
+  const stopped = (output = ""): Exec => async () => ({ code: null, output, stopped: true });
+  const failed: Exec = async () => ({ code: 2, output: "boom" });
+  it("notes a chip query", async () => {
+    expect(await dockerFlasher(IMAGE, timeouts, stopped(), (p) => p).chipQuery("/dev/x")).toEqual({ ok: false, output: "", note: note("chip-query", 7, "printed nothing") });
+  });
+  it("notes a write image", async () => {
+    expect(await dockerFlasher(IMAGE, timeouts, stopped("x"), (p) => p).writeImage("/dev/x", { offset: 0, file: "/tmp/x.bin" })).toEqual({ ok: false, output: "x", note: note("write-image", 11, "had printed output") });
+  });
+  it("notes a stopped erase and a stopped flash", async () => {
+    const dir = makeBuild();
+    writeFileSync(join(dir, "partition_table/partition-table.bin"), tableWithStorage());
+    expect((await dockerFlasher(IMAGE, timeouts, stopped(), (p) => p).flash("/dev/x", dir)).note).toBe(note("erase-storage", 11, "printed nothing"));
+    let n = 0;
+    const second: Exec = async () => (++n === 1 ? { code: 0, output: "" } : { code: null, output: "", stopped: true });
+    expect((await dockerFlasher(IMAGE, timeouts, second, (p) => p).flash("/dev/x", dir)).note).toBe(note("flash", 11, "printed nothing"));
+  });
+  it("gives no note for a command that failed on its own", async () => {
+    const f = dockerFlasher(IMAGE, timeouts, failed, (p) => p);
+    expect(await f.chipQuery("/dev/x")).toEqual({ ok: false, output: "boom" });
+    expect(await f.flash("/dev/x", makeBuild())).toEqual({ ok: false, output: "boom" });
+    expect(await f.writeImage("/dev/x", { offset: 0, file: "/tmp/x.bin" })).toEqual({ ok: false, output: "boom" });
+  });
+  it("notes the generator by its last call only", async () => {
+    expect(await dockerNvs(IMAGE, stopped(), "1:1").generate("/d", "a", "b", 16)).toEqual({ ok: false, output: "", note: note("nvs-image", 60, "printed nothing") });
+    let n = 0;
+    const firstStopped: Exec = async () => (++n === 1 ? { code: null, output: "", stopped: true } : { code: 1, output: "bad csv" });
+    expect(await dockerNvs(IMAGE, firstStopped, "1:1").generate("/d", "a", "b", 16)).toEqual({ ok: false, output: "bad csv" });
+    expect(await dockerNvs(IMAGE, failed, "1:1").generate("/d", "a", "b", 16)).toEqual({ ok: false, output: "boom" });
   });
 });
