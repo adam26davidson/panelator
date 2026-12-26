@@ -637,3 +637,39 @@ describe("startup gaps exclude measured host time (spec 351 AC-6)", () => {
     expect((await run({ paused: null, last_seen_at: null, downtime: [] })).added).toEqual([]);
   });
 });
+
+describe("HostMonitor.onPaused (spec 503 AC-2)", () => {
+  const monitor = (write: (r: Record<string, unknown>) => void, probe: () => Promise<string | null> = async () => "ENOSPC") =>
+    new HostMonitor({ paths: statePaths(root), now: () => new Date("2026-12-19T22:00:00Z"), write, notifier: { notify: async () => {} } as never, emitEvent: async () => {}, probe });
+  it("calls each listener once with the cause, after the host-paused line, on a pause from onTransient and from pauseFor", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const m = monitor((r) => lines.push(r));
+    const seen: string[] = [];
+    m.onPaused((c) => seen.push(`a:${c}:${lines.at(-1)!.kind}`));
+    m.onPaused((c) => seen.push(`b:${c}`));
+    expect(await m.onTransient("write", "ENOSPC: no space")).toBe(true);
+    expect(seen).toEqual(["a:ENOSPC:host-paused", "b:ENOSPC"]);
+    // a pause already in place begins nothing
+    expect(await m.onTransient("write", "again")).toBe(true);
+    await m.pauseFor("ENOSPC", "again");
+    expect(seen).toHaveLength(2);
+    rmSync(statePaths(root).host);
+    const m2 = monitor((r) => lines.push(r));
+    const seen2: string[] = [];
+    m2.onPaused((c) => seen2.push(c));
+    await m2.pauseFor("ENOSPC", "state volume under the write floor");
+    expect(seen2).toEqual(["ENOSPC"]);
+  });
+  it("logs a listener that throws, runs the others and still records the pause", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const m = monitor((r) => lines.push(r));
+    const seen: string[] = [];
+    m.onPaused(() => { throw new Error("boom"); });
+    m.onPaused((c) => seen.push(c));
+    await m.pauseFor("ENOSPC", "x");
+    expect(lines.map((r) => r.kind)).toEqual(["host-paused", "error"]);
+    expect(lines[1]).toMatchObject({ error: "host pause listener: boom" });
+    expect(seen).toEqual(["ENOSPC"]);
+    expect((await readHostState(statePaths(root))).paused).toMatchObject({ cause: "ENOSPC" });
+  });
+});

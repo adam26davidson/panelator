@@ -21,6 +21,9 @@ export { SWEEP_FREE_BYTES, SWEEP_FREE_INODES };
 export const STALE_MS = 2 * 3600_000;
 export const URGENT_STALE_MS = 15 * 60_000;
 export const SWEEP_INTERVAL_MS = 3600_000;
+
+/** Spec 503 AC-1: the space watch reads the checked volumes this often, and a sweep step that started more recently suppresses it. */
+export const SPACE_WATCH_MS = 60_000;
 export const HOLDER_WALK_MAX = 500_000;
 /** Spec 323 AC-1: the walk also stops this long after it began, so a slow disk does not hold up an alarm. */
 export const HOLDER_WALK_MS = 45_000;
@@ -456,7 +459,7 @@ export async function writeDiskSweep(paths: StatePaths, report: DiskSweep): Prom
   await rename(tmp, paths.diskSweep);
 }
 
-const underSweepFloor = (f: FreeSpace): boolean => f.bytes < SWEEP_FREE_BYTES || (f.inodes !== null && f.inodes < SWEEP_FREE_INODES);
+export const underSweepFloor = (f: FreeSpace): boolean => f.bytes < SWEEP_FREE_BYTES || (f.inodes !== null && f.inodes < SWEEP_FREE_INODES);
 export const underLaunchFloor = (f: FreeSpace): boolean => f.bytes < MIN_FREE_BYTES || (f.inodes !== null && f.inodes < MIN_FREE_INODES);
 
 export interface SweepResult {

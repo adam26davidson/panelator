@@ -486,6 +486,7 @@ export async function chainWorld(opts: {
       const t = await scheduler.tick();
       for (let i = 0; i < 600 && scheduler.active > 0; i++) await new Promise((r) => setTimeout(r, 50));
       if (scheduler.active > 0) throw new Error("chain still running after 30s");
+      await scheduler.sweepIdle();
       return t;
     },
     /** A maintainer comment on the issue, a minute after now so it follows the question by id and by time. */
