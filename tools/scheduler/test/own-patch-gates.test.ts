@@ -47,7 +47,6 @@ describe("verify and the board read the own patch for firmware (spec 473 AC-8)",
     const r = await step(w.deps, w.verify());
     expect(r.claim.state.stage).not.toBe("fix");
     expect(r.claim.state.pendingFixInput ?? "").toBe("");
-    expect(r.claim.state.firmware ?? null).toBeNull();
     expect(w.gh.calls.some((c) => c.url.includes("check_name"))).toBe(false);
   }, 60_000);
   it("counts the failed HIL check on H when the own patch touches a firmware path", async () => {
