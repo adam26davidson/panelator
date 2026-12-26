@@ -3676,7 +3676,6 @@ async function logQuestion(deps: DriverDeps, before: ChainState, after: ChainSta
   }
 }
 
-/** `chain.transition` on every change of stage, and `pr.opened` when the PR appears or changes (spec 012 AC-2). */
 /** Spec 517 AC-1: a postponement into `waiting` names its cause, its reason and, for a build-space deferral, its figures. */
 function postponeCause(after: ChainState, cause?: ChainEvent): Record<string, unknown> {
   if (after.stage !== "waiting" || cause?.type !== "stage_failed" || cause.postpone !== true) return {};
@@ -3684,6 +3683,7 @@ function postponeCause(after: ChainState, cause?: ChainEvent): Record<string, un
   return { cause: cause.quota === true ? "quota" : space ? "space" : "other", reason: cause.reason.slice(0, 500), ...(space && cause.space ? { space: cause.space } : {}) };
 }
 
+/** `chain.transition` on every change of stage, and `pr.opened` when the PR appears or changes (spec 012 AC-2). */
 export async function recordTransition(deps: DriverDeps, issue: number, before: ChainState, after: ChainState, event: string, cause?: ChainEvent): Promise<void> {
   if (before.stage !== after.stage) {
     // Spec 229 AC-1: a failed checks event names the failed checks and the failed step.

@@ -5,7 +5,6 @@ import type {
   SpecResult, DesignResult, BoardRun,
 } from "../types.ts";
 
-/** Spec 406 AC-5: the result of a board run's check: its conclusion, the workflow run's id and URL (null when none reported). */
 /** Spec 517 AC-2: the figures of a build-space deferral. */
 export interface SpaceFigures {
   free_bytes: number;
@@ -16,6 +15,7 @@ export interface SpaceFigures {
   reserve: "build" | "light";
 }
 
+/** Spec 406 AC-5: the result of a board run's check: its conclusion, the workflow run's id and URL (null when none reported). */
 export interface BoardFacts { conclusion: string | null; run_id: number | null; url: string | null }
 /** Spec 406 AC-4, AC-5: one requested run; `conclusion` is null until it has ended. `dispatched_at` is the last dispatch. */
 export interface BoardEntry extends BoardFacts { run: BoardRun; check: string; dispatches: number; dispatched_at: string | null }
