@@ -1251,7 +1251,6 @@ async function fetchIssue(deps: DriverDeps, issue: number): Promise<{ title: str
   return { title: String(data.title ?? ""), body: String(data.body ?? "") };
 }
 
-/** Spec 065 AC-2: a handled result frees its ADR number, unless the branch holds an ADR of its own that a PR does not carry yet. */
 /** Spec 482 AC-6: a run of a stacked claim that the scheduler ended because its stack was found broken; the undo follows. */
 class StackBrokenInRun extends Error {
   reason: StackUndoReason;
@@ -1260,6 +1259,7 @@ class StackBrokenInRun extends Error {
 /** The step's result when a run in flight was ended and the stack undone: the claim has been replaced in place. */
 const STACK_UNDONE = Symbol("stack-undone");
 
+/** Spec 065 AC-2: a handled result frees its ADR number, unless the branch holds an ADR of its own that a PR does not carry yet. */
 async function runAgentStage(deps: DriverDeps, claim: Claim, stage: AgentStageName): Promise<ChainEvent | null | typeof STACK_UNDONE> {
   let event: ChainEvent | null;
   try {
