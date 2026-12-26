@@ -196,7 +196,7 @@ records as chain stages.
   reason, and the rest of the result is still applied. A refused level-2
   request is also appended to the findings queue, so the filer can turn it
   into an issue for a reviewed PR.
-- AC-9. **Every action is logged.** `actions/log.jsonl` in the state
+- AC-9. Amended by [501-sweep-applies-when-action-log-cannot-be-written](../501-sweep-applies-when-action-log-cannot-be-written/spec.md) AC-2: a sweep_volume whose line cannot be written for lack of space applies without it, and the line is written once the volume takes writes (AC-3). **Every action is logged.** `actions/log.jsonl` in the state
   directory gets one line per request: `id` (random), `at`, `agent` (the
   agent's name, or `maintainer` for the commands of AC-6, AC-10 and AC-17),
   `run_id`, `kind`, `args`, `why`, `status` (`applied`, `refused`, `failed`,
