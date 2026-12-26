@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
-import type { Claim } from "../src/state/claims.ts";
+import { step } from "../src/chain/driver.ts";
+import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { readLedger } from "../src/state/ledger.ts";
 import {
   at, commitIn, deletingRoutes, head, plan, setup, strayBranch,
@@ -94,6 +95,24 @@ async function expectPrepared(w: Awaited<ReturnType<typeof preparedWorld>>, disk
 }
 
 describe("spec 477: the prepared stage uses the current claim state", () => {
-  it.todo("keeps the advanced hold and dropped work on disk when checking the successful result throws (AC-1, AC-2)");
+  it("keeps the advanced hold and dropped work on disk when checking the successful result throws (AC-1, AC-2)", async () => {
+    const resultError = "prepared-state result PR lookup refused";
+    const result = (sha: string) => ({ pr_number: RESULT_PR, head_sha: sha, tasks_done: ["T1"], findings: [] });
+    const w = await preparedWorld((sha) => ({ implement: [result(sha)] }), [{
+      method: "GET", path: /^\/repos\/o\/r\/pulls\/12$/,
+      reply: () => ({ status: 422, body: { message: resultError } }),
+    }]);
+    await writeClaim(w.paths, w.claim);
+    await expect(step(w.deps, w.claim)).rejects.toThrow(resultError);
+    // Reload immediately: no second step or service-loop write may repair the checkpoint.
+    const disk = (await readClaim(w.paths, 7))!;
+    expect(disk.stageRun).toMatchObject({
+      stage: "implement", attempt: 2, run_id: w.launches[0].run.runId,
+      result: result(w.a),
+    });
+    expect(w.adapter.ran).toHaveLength(1);
+    expect(w.gh.calls.filter((call) => call.method === "GET" && call.url === `/repos/o/r/pulls/${RESULT_PR}`)).toHaveLength(1);
+    await expectPrepared(w, disk);
+  }, 60_000);
   it.todo("persists the cut session beside the prepared state through the waiting transition (AC-1, AC-3)");
 });
