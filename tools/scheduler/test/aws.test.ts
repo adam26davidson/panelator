@@ -13,7 +13,7 @@ import { awsTick, pull } from "../src/aws/cost.ts";
 import { forecastUsd } from "../src/aws/book.ts";
 import { commandContext, newAwsState } from "../src/aws/context.ts";
 import { checkIdentity } from "../src/aws/identity.ts";
-import { describeScale, releaseSpend, reserveSpend } from "../src/aws/ledger.ts";
+import { describeScale, releaseSpend, replaceSpend, reserveSpend } from "../src/aws/ledger.ts";
 import { writeLedger } from "../src/aws/book.ts";
 import { readCost, readLedger, readNotices } from "../src/aws/book.ts";
 import { StateFileError } from "../src/state/json-file.ts";
@@ -1019,5 +1019,76 @@ describe("the pull's breakdown by service (spec 396)", () => {
     w.setPages([[["A", 10], ["B", 2.5]]]);
     const out = await awsCheck(w.ctx, { HOME: tmpdir() });
     expect(out.lines).toContain("month-to-date cost: 12.50 USD");
+  });
+});
+
+describe("replaceSpend (spec 509 AC-5)", () => {
+  const part = (what: string, usd: number, scale?: unknown) => ({ ...ask(what, usd, "console deploy"), ...(scale ? { scale } : {}) }) as any;
+  const parts = () => [part("the console api for the console", 0.7, lambda(0.7, 0.1)), part("the console table for the console", 1), part("the console cdn for the console", 0.3)];
+  const open = async (w: Awaited<ReturnType<typeof awsWorld>>, usd = 2) => {
+    const r = await reserveSpend(w.ctx, ask("the console as one reservation", usd));
+    if (!r.ok) throw new Error("not reserved");
+    return r.id;
+  };
+  it("replaces over a forecast above the cap, in order, with events and the refreshed total", async () => {
+    const w = await awsWorld({ cap: 5 });
+    const id = await open(w);
+    w.setCost(4.22);
+    await awsTick(w.ctx);
+    expect(await reserveSpend(w.ctx, ask("one more small thing for the console", 0.5))).toMatchObject({ ok: false });
+    const funds = w.events("maintainer.contact").length;
+    const r = await replaceSpend(w.ctx, id, parts());
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.ids).toHaveLength(3);
+    const ledger = await readLedger(w.ctx.paths);
+    expect(ledger.reservations.map((x) => [x.what, x.released_at === null])).toEqual([
+      ["the console as one reservation", false],
+      ["the console api for the console", true],
+      ["the console table for the console", true],
+      ["the console cdn for the console", true],
+    ]);
+    expect(ledger.reservations.slice(1).map((x) => x.id)).toEqual(r.ids);
+    expect(ledger.reservations[1].scale).toMatchObject({ state: "up" });
+    expect(ledger.reservations[2].scale).toBeUndefined();
+    expect(validate("aws-ledger", JSON.parse(readFileSync(w.ctx.paths.awsLedger, "utf8"))).ok).toBe(true);
+    expect(w.events("aws.reserve").map((e) => e.payload.outcome).slice(-4)).toEqual(["reserved", "reserved", "reserved", "released"]);
+    expect(w.events("aws.reserve").at(-1)?.payload).toMatchObject({ id, outcome: "released", expected_monthly_usd: 2 });
+    expect(w.events("maintainer.contact")).toHaveLength(funds);
+    expect(JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"))).toMatchObject({ reserved_usd: 2 });
+  });
+  it("accepts a lower sum", async () => {
+    const w = await awsWorld();
+    const id = await open(w, 5);
+    expect(await replaceSpend(w.ctx, id, parts())).toMatchObject({ ok: true });
+  });
+  it.each([
+    ["the sum over the replaced figure", (id: string) => [id, [...parts(), part("one more for the console", 0.1)]]],
+    ["an unknown id", () => ["nope", parts()]],
+    ["an invalid request", (id: string) => [id, [part("short", 1)]]],
+    ["an invalid descriptor", (id: string) => [id, [part("the console api for the console", 2, lambda(3, 1))]]],
+  ] as const)("refuses %s, leaving the ledger and events alone", async (_n, args) => {
+    const w = await awsWorld();
+    const id = await open(w);
+    const before = readFileSync(w.ctx.paths.awsLedger, "utf8");
+    const events = w.events("aws.reserve").length;
+    const [i, reqs] = (args as any)(id);
+    expect(await replaceSpend(w.ctx, i, reqs)).toMatchObject({ ok: false });
+    expect(readFileSync(w.ctx.paths.awsLedger, "utf8")).toBe(before);
+    expect(w.events("aws.reserve")).toHaveLength(events);
+    expect(w.notes).toEqual([]);
+  });
+  it("refuses a released reservation, AWS off and a cap of 0", async () => {
+    const w = await awsWorld();
+    const id = await open(w);
+    await releaseSpend(w.ctx, id);
+    const before = readFileSync(w.ctx.paths.awsLedger, "utf8");
+    expect(await replaceSpend(w.ctx, id, parts())).toMatchObject({ ok: false, reason: expect.stringContaining("not open") });
+    expect(readFileSync(w.ctx.paths.awsLedger, "utf8")).toBe(before);
+    const off = await awsWorld({ config: null });
+    expect(await replaceSpend(off.ctx, "x", parts())).toMatchObject({ ok: false, reason: expect.stringContaining("aws is off") });
+    const zero = await awsWorld({ cap: 0 });
+    expect(await replaceSpend(zero.ctx, "x", parts())).toMatchObject({ ok: false, reason: expect.stringContaining("cap") });
+    expect(zero.notes).toEqual([]);
+    expect(() => readFileSync(zero.ctx.paths.awsLedger)).toThrow();
   });
 });

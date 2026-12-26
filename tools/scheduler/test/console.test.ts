@@ -9,6 +9,8 @@ import { loadConfig } from "../src/config.ts";
 import { ANSWERED_QUESTIONS_KEPT, buildConsoleState, fitSnapshot, SNAPSHOT_MAX_BYTES } from "../src/console/state.ts";
 import { ParameterStore } from "../src/parameters/store.ts";
 import { validate } from "../src/schema/validate.ts";
+import { awsTick } from "../src/aws/cost.ts";
+import { reserveSpend } from "../src/aws/ledger.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { writeBlocked as writeBlockedRecord } from "../src/state/blocked.ts";
 import { initialChainState as blockedChainState } from "../src/chain/machine.ts";
@@ -575,7 +577,7 @@ import { consoleSource, readDeployRecord } from "../src/console/source.ts";
 import { git } from "./helpers/repo-pair.ts";
 
 // The real ledger, except where a spec 322 case asks a call to throw.
-const ledgerFault = vi.hoisted(() => ({ reserve: null as string | null, release: null as ((id: string) => boolean) | null, released: [] as string[] }));
+const ledgerFault = vi.hoisted(() => ({ reserve: null as string | null, release: null as ((id: string) => boolean) | null, released: [] as string[], replace: null as "refuse" | "throw" | null, replaced: 0 }));
 vi.mock("../src/aws/ledger.ts", async (original) => {
   const real = await original<typeof import("../src/aws/ledger.ts")>();
   return {
@@ -583,6 +585,12 @@ vi.mock("../src/aws/ledger.ts", async (original) => {
     reserveSpend: async (...[ctx, req]: Parameters<typeof real.reserveSpend>) => {
       if (req.what === ledgerFault.reserve) throw new Error("the ledger cannot be written");
       return real.reserveSpend(ctx, req);
+    },
+    replaceSpend: async (...[ctx, id, reqs]: Parameters<typeof real.replaceSpend>) => {
+      ledgerFault.replaced++;
+      if (ledgerFault.replace === "throw") throw new Error("the ledger cannot be replaced");
+      if (ledgerFault.replace === "refuse") return { ok: false as const, reason: "no way" };
+      return real.replaceSpend(ctx, id, reqs);
     },
     releaseSpend: async (...[ctx, id]: Parameters<typeof real.releaseSpend>) => {
       ledgerFault.released.push(id);
@@ -634,9 +642,9 @@ describe("console deploy (spec 051 AC-7)", () => {
     expect(calls.map((c) => c.slice(0, 2).join(" "))).toEqual(expect.arrayContaining(["lambda update-function-code", "s3 sync", "cloudfront create-invalidation"]));
     const rs = ledger(w);
     expect(rs.map((r) => [r.what, r.expected_monthly_usd, r.scale?.kind, r.scale?.state, r.scale?.id])).toEqual([
-      [CONSOLE_PARTS[0].what, 0.8, "lambda-concurrency", "up", CONSOLE_FUNCTION_NAME],
-      [CONSOLE_PARTS[1].what, 0.8, "dynamodb-throughput", "up", CONSOLE_TABLE_NAME],
-      [CONSOLE_PARTS[2].what, 0.4, "cloudfront-distribution", "up", "DIST1"],
+      [CONSOLE_PARTS[0].what, 0.7, "lambda-concurrency", "up", CONSOLE_FUNCTION_NAME],
+      [CONSOLE_PARTS[1].what, 1.0, "dynamodb-throughput", "up", CONSOLE_TABLE_NAME],
+      [CONSOLE_PARTS[2].what, 0.3, "cloudfront-distribution", "up", "DIST1"],
     ]);
     await deployConsole(o);
     expect(ledger(w)).toHaveLength(3);
@@ -709,9 +717,9 @@ describe("console deploy (spec 051 AC-7)", () => {
     expect(ledger(w).every((r) => r.released_at !== null)).toBe(true);
   });
 
-  const earlier = (w: Awaited<ReturnType<typeof awsWorld>>) => {
+  const earlier = (w: Awaited<ReturnType<typeof awsWorld>>, usd = 2) => {
     const base = { why: "the console is the maintainer's interface", by: "console deploy", at: "2026-11-01T00:00:00Z", released_at: null };
-    return writeFile(w.ctx.paths.awsLedger, JSON.stringify({ reservations: [{ id: "EARLY", what: EARLIER_CONSOLE_WHAT, expected_monthly_usd: 2, ...base }] }));
+    return writeFile(w.ctx.paths.awsLedger, JSON.stringify({ reservations: [{ id: "EARLY", what: EARLIER_CONSOLE_WHAT, expected_monthly_usd: usd, ...base }] }));
   };
   const open = (w: Awaited<ReturnType<typeof awsWorld>>) => ledger(w).filter((r) => r.released_at === null).map((r) => r.what);
 
@@ -756,9 +764,49 @@ describe("console deploy (spec 051 AC-7)", () => {
     expect(open(w)).toEqual(CONSOLE_PARTS.map((p) => p.what));
     const tight = await awsWorld({ cap: 2 });
     stack(tight);
-    await earlier(tight);
+    await earlier(tight, 1.9);
     await expect(deployConsole(opts(tight))).rejects.toThrow(/beside the earlier.*console destroy then console deploy/s);
     expect(open(tight)).toEqual([EARLIER_CONSOLE_WHAT]);
+  });
+
+  it("replaces an earlier reservation of 2 by the parts while the forecast is over the cap (spec 509 AC-6)", async () => {
+    const w = await awsWorld({ cap: 5 });
+    stack(w);
+    await earlier(w);
+    w.setCost(4.22);
+    await awsTick(w.ctx);
+    expect(await reserveSpend(w.ctx, { what: "one more small thing for the console", expected_monthly_usd: 0.5, why: "a test of the gate", by: "test" })).toMatchObject({ ok: false });
+    await deployConsole(opts(w));
+    expect(open(w)).toEqual(CONSOLE_PARTS.map((p) => p.what));
+    const rows = ledger(w);
+    expect(rows.find((r) => r.what === EARLIER_CONSOLE_WHAT)?.released_at).not.toBeNull();
+    expect(rows.filter((r) => r.released_at === null).map((r) => r.scale?.kind)).toEqual(["lambda-concurrency", "dynamodb-throughput", "cloudfront-distribution"]);
+    expect(rows.find((r) => r.what === CONSOLE_PARTS[1].what)?.scale?.id).toBe(CONSOLE_TABLE_NAME);
+  });
+
+  it.each(["refuse", "throw"] as const)("launches nothing and keeps the earlier reservation open when replaceSpend %ss (spec 509 AC-6)", async (mode) => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await earlier(w);
+    ledgerFault.replace = mode;
+    try {
+      await expect(deployConsole(opts(w))).rejects.toThrow(/reservation refused: (no way|the ledger cannot be replaced)/);
+    } finally {
+      ledgerFault.replace = null;
+    }
+    expect(open(w)).toEqual([EARLIER_CONSOLE_WHAT]);
+    expect(w.calls().some((c) => c[0] === "cloudformation" && c[1] === "deploy")).toBe(false);
+  });
+
+  it("reserves nothing and keeps the earlier reservation when a step before the release fails (spec 509 AC-6)", async () => {
+    const w = await awsWorld({ cap: 100 });
+    stack(w);
+    await earlier(w);
+    ledgerFault.replaced = 0;
+    await expect(deployConsole({ ...opts(w), source: async () => { throw new Error("no source"); } })).rejects.toThrow(/no source/);
+    expect(open(w)).toEqual([EARLIER_CONSOLE_WHAT]);
+    expect(ledger(w)).toHaveLength(1);
+    expect(ledgerFault.replaced).toBe(0);
   });
 
   it("keeps the parts open and the earlier reservation released when cloudformation deploy fails", async () => {

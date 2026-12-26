@@ -328,7 +328,9 @@ permission set (added to its inline policy) so the pipeline can deploy, check an
   (`console-deploy` under the worktrees directory: `pnpm install --frozen-lockfile`, then the two build scripts, each
   with a 10-minute limit) and runs the same deploy as `console deploy`. It waits, with a reason in the service log
   (`kind: console-deploy`, `status: waiting`), when `console.auto_deploy` is `false`, AWS is off, a part of the console
-  is not reserved (the service never launches the stack: the first `console deploy` is by hand), a part is scaled down,
+  is not reserved (the service never launches the stack: the first `console deploy` is by hand; the exception is a ledger
+  that holds only the earlier single console reservation, which the deploy then replaces by the three parts with no new
+  spend and so without the forecast gate, spec 509), a part is scaled down,
   or a restart is pending or the service is stopping; after a failed attempt it waits 30 minutes, and it makes at most
   3 attempts for one console tree. It then runs the console check (once more after 60 seconds when it fails) and puts
   the earlier recorded console back when both fail. A deploy that fails 3 times, is rolled back or fails its check is a
