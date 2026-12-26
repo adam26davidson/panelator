@@ -149,10 +149,7 @@ const test = (name: string, starts: string, body: (board: Board, relay: BoardRel
 const pass = (message?: string): TestOutcome => (message ? { status: "pass", message } : { status: "pass" });
 
 export const timeSet: HilTest = test("time-set", "reset-button", async (board, relay) => {
-  const { timeouts_s, expected } = board.config;
-  const want = expected.time;
-  const { screens } = expected;
-  const base = hostBase(board);
+  const { timeouts_s } = board.config;
   check(board.writeNetwork !== undefined, "the run cannot write the network configuration");
   const banner = board.lines().map((l, i) => (/panelator boot /.test(l) ? i : -1)).filter((i) => i >= 0).pop() ?? -1;
   check(banner >= 0, "no boot banner");
@@ -160,6 +157,26 @@ export const timeSet: HilTest = test("time-set", "reset-button", async (board, r
   await expectRead(board, TZ_PATTERN, parseTz, (t) => t.source === "boot" && t.state === "none", wipedFrom, timeouts_s.reset, "tz source=boot state=none line after the wipe");
   const mark = board.lines().length;
   await board.writeNetwork!();
+  // The boot after the write is read, and holds nothing time-set sends, before the stub starts (spec 500).
+  const written = await expectLine(board, /panelator boot /, mark, timeouts_s.reset, "boot banner after the network write");
+  const bootTz = await expectRead(board, TZ_PATTERN, parseTz, (t) => t.source === "boot", written, timeouts_s.reset, "tz source=boot line in the boot after the network write");
+  const bootScreen = await expectRead(board, SCREEN_PATTERN, parseScreen, (s) => s.source === "boot", written, timeouts_s.reset, "screen source=boot line in the boot after the network write");
+  check(bootTz.value.state === "none", `the boot after the network write already holds a stored rule before time-set's stub started: ${board.lines()[bootTz.at]}`);
+  check(bootScreen.value.state === "none", `the boot after the network write already holds a stored screen before time-set's stub started: ${board.lines()[bootScreen.at]}`);
+  try {
+    return await afterStart(board, relay, written);
+  } catch (e) {
+    const again = board.lines().findIndex((l, i) => i > written && /panelator boot /.test(l));
+    if (e instanceof Failed && again >= 0) throw new Failed(`${e.message}\nthe board booted again after time-set's stub started: ${board.lines()[again]}`);
+    throw e;
+  }
+});
+
+async function afterStart(board: Board, relay: BoardRelay, mark: number): Promise<TestOutcome> {
+  const { timeouts_s, expected } = board.config;
+  const want = expected.time;
+  const { screens } = expected;
+  const base = hostBase(board);
   const stub = await restart(board, relay, { pushScreen: screenFile(board, relay), time: true, timeZone: want.zone, timeRule: want.rule });
   const wait = timeouts_s.reconnect + timeouts_s.screen_apply;
   await expectRead(board, SCREEN_PATTERN, parseScreen, (s) => s.source === "push" && s.state === "applied", mark, wait, "screen source=push state=applied line");
@@ -185,7 +202,7 @@ export const timeSet: HilTest = test("time-set", "reset-button", async (board, r
   const rise = calls[2]! - calls[0]!;
   check(Math.abs(rise - screens.hz * seconds) <= screens.calls_slack, `${screens.module}'s calls rose by ${rise} in ${seconds} s, at ${screens.hz} Hz`);
   return pass(board.lines()[tz.at]);
-});
+}
 
 export const timeRuleTest: HilTest = test("time-rule", "time-set", async (board, relay) => {
   const { timeouts_s } = board.config;

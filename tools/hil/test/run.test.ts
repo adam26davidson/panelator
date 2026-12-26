@@ -92,9 +92,10 @@ describe("a flashing run (AC-12)", () => {
 
   it("retains reset-button's actual write-back readiness across the three time tests", async () => {
     const lines = bootLines(SHA);
-    const wipedTz = lines.findLastIndex((l) => l.startsWith("panelator tz source=boot state=none"));
-    const ready = lines.findIndex((l, i) => i > wipedTz && l.startsWith("panelator net config=ok"));
-    expect(ready).toBeGreaterThan(wipedTz);
+    const button = lines.findIndex((l) => l.startsWith("panelator reset source=button"));
+    expect(button).toBeGreaterThanOrEqual(0);
+    const ready = lines.findIndex((l, i) => i > button && l.startsWith("panelator net config=ok"));
+    expect(ready).toBeGreaterThan(button);
     lines.splice(ready, 1);
     const r = rig([lines]);
     const res = await runHil(input(), r.deps);

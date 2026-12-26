@@ -74,7 +74,7 @@ is not a reduction of the real-conflict budget.
   the cached coverage is insufficient, then the existing required review
   sequence runs, rather than manufacturing a security approval.
 
-- AC-2. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-3: a draft refusal is repaired immediately instead of entering rebase recovery. **The rebase outcome, not the action's name, decides the route.**
+- AC-2. Amended by [504-resume-merges-main-into-merge-holding-branch](../504-resume-merges-main-into-merge-holding-branch/spec.md) AC-1: for a branch holding a merge of main that lacks origin/main's head, the operation merges origin/main in, so the head moves and takes the moving path. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-3: a draft refusal is repaired immediately instead of entering rebase recovery. **The rebase outcome, not the action's name, decides the route.**
   Given a not_mergeable result, when recovery runs the existing rebase/push
   operation, then the machine receives its actual outcome, including the
   head before and after and the origin/main SHA used. Given a clean rebase

@@ -380,7 +380,7 @@ New or changed by the implementation, all under spec 030 section 5's rule
   in `e2e.test.ts`.
 - `tools/README.md`: `contacts list|remove`, `cred exec`, the scope check.
 
-`tools/scheduler/`, `agents/` and `schemas/scheduler/` are sensitive paths;
+`tools/scheduler/` and `agents/` are sensitive paths;
 the security review runs on the implementation PR (spec 006 AC-9). Nothing
 here changes the sensitive-path list, the security criteria, what routes a
 sensitive diff to the security review, design section 3, the lock rule or
