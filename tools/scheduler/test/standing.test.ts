@@ -506,3 +506,73 @@ describe('a standing agent the window plan defers (spec 306)',()=>{
   expect((await t.state()).postponed_until).toBeUndefined();
  },30000);
 });
+describe('506 a changed default and a gained schedule reach an existing agent',()=>{
+ const T=new Date('2026-12-01T00:00:00.000Z');
+ const mk=(sched?:string):Record<string,any>=>({x:{name:'x',trigger:{...(sched?{schedule:sched}:{}),events:[]}}});
+ const defs=(reg:Record<string,any>)=>loadParameterDefinitions('agents/parameters.yaml',{slots:1},reg);
+ const setup=async(sched?:string)=>{
+  const paths=statePaths(await mkdtemp(join(tmpdir(),'s506-')));await ensureStateDirs(paths);
+  const reg=mk(sched);await initializeAgents(paths,reg,new ParameterStore(paths,defs(reg)),T);return {paths,reg};
+ };
+ const run=(paths:any,reg:any,now:Date,onU?:any)=>initializeAgents(paths,reg,new ParameterStore(paths,defs(reg)),now,onU);
+ const lastRun={at:'2026-11-30T23:00:00.000Z',run_id:'r',outcome:'ok'};
+ it('AC-3: a shortened schedule moves next_run, a lengthened one does not',async()=>{
+  const {paths,reg}=await setup('1d');
+  await updateAgentState(paths,'x',s=>({...s,last_run:lastRun,next_run:'2026-12-01T23:00:00.000Z'}));
+  await run(paths,mk('12h'),new Date('2026-12-02'));
+  expect((await new ParameterStore(paths,defs(mk('12h'))).read('schedule.x')).value).toBe('12h');
+  expect((await readAgentState(paths,'x'))?.next_run).toBe('2026-12-01T11:00:00.000Z');
+  const p2=(await setup('1d')).paths;
+  await updateAgentState(p2,'x',s=>({...s,last_run:lastRun,next_run:'2026-12-01T23:00:00.000Z'}));
+  await run(p2,mk('2d'),new Date('2026-12-02'));
+  expect((await readAgentState(p2,'x'))?.next_run).toBe('2026-12-01T23:00:00.000Z');
+  void reg;
+ });
+ it('AC-3: a value the maintainer set stays, and so does next_run',async()=>{
+  const {paths}=await setup('1d');
+  await new ParameterStore(paths,defs(mk('1d'))).setParameter('schedule.x','2d','maintainer');
+  await updateAgentState(paths,'x',s=>({...s,last_run:lastRun,next_run:'2026-12-01T23:00:00.000Z'}));
+  await run(paths,mk('12h'),new Date('2026-12-02'));
+  expect((await new ParameterStore(paths,defs(mk('12h'))).read('schedule.x')).value).toBe('2d');
+  expect((await readAgentState(paths,'x'))?.next_run).toBe('2026-12-01T23:00:00.000Z');
+ });
+ it('AC-3: an unreadable state is left as it is and handed to the handler',async()=>{
+  const {paths}=await setup('1d');
+  const f=join(paths.agents,'x.json');await writeFile(f,Buffer.alloc(16));
+  const seen:string[]=[];
+  await run(paths,mk('12h'),new Date('2026-12-02'),(a:string)=>seen.push(a));
+  expect((await new ParameterStore(paths,defs(mk('12h'))).read('schedule.x')).value).toBe('12h');
+  expect(seen).toContain('x');expect(await readFile(f)).toEqual(Buffer.alloc(16));
+ });
+ it('AC-4: an agent that gains a schedule is due one interval after T',async()=>{
+  const {paths}=await setup();
+  expect((await readAgentState(paths,'x'))?.next_run).toBeNull();
+  await updateAgentState(paths,'x',s=>({...s,last_run:lastRun,paused:true,paused_by:'maintainer',removed_at:'2026-11-01T00:00:00.000Z'}));
+  const t=new Date('2026-12-05T00:00:00.000Z');
+  await run(paths,mk('1d'),t);
+  const s=await readAgentState(paths,'x');
+  expect(s).toMatchObject({next_run:'2026-12-06T00:00:00.000Z',last_run:lastRun,paused:true,paused_by:'maintainer'});
+  expect(s?.removed_at).toBeUndefined();
+  // an agent whose next_run is set keeps it; one with no schedule keeps null
+  await run(paths,mk('1d'),new Date('2026-12-07'));
+  expect((await readAgentState(paths,'x'))?.next_run).toBe('2026-12-06T00:00:00.000Z');
+  const q=(await setup()).paths;await run(q,mk(),new Date('2026-12-07'));
+  expect((await readAgentState(q,'x'))?.next_run).toBeNull();
+ });
+ it('AC-4: a regained schedule with a changed interval counts from T, not last_run',async()=>{
+  const {paths}=await setup('1d');
+  await updateAgentState(paths,'x',s=>({...s,next_run:null,last_run:{at:'2026-11-01T00:00:00.000Z',run_id:'r',outcome:'ok'}}));
+  const t=new Date('2026-12-05T00:00:00.000Z');
+  await run(paths,mk('12h'),t);
+  expect((await new ParameterStore(paths,defs(mk('12h'))).read('schedule.x')).value).toBe('12h');
+  expect((await readAgentState(paths,'x'))?.next_run).toBe('2026-12-05T12:00:00.000Z');
+ });
+ it('AC-5: a second initializeAgents changes no state file and adds no history line',async()=>{
+  const {paths}=await setup('1d');
+  await updateAgentState(paths,'x',s=>({...s,last_run:lastRun,next_run:'2026-12-01T23:00:00.000Z'}));
+  await run(paths,mk('12h'),new Date('2026-12-02'));
+  const st=await readFile(join(paths.agents,'x.json'),'utf8'),h=await readFile(paths.parametersHistory,'utf8');
+  await run(paths,mk('12h'),new Date('2026-12-03'));
+  expect(await readFile(join(paths.agents,'x.json'),'utf8')).toBe(st);expect(await readFile(paths.parametersHistory,'utf8')).toBe(h);
+ });
+});

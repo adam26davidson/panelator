@@ -294,7 +294,7 @@ shape of a file changed here changes with it and is listed.
   (AC-8), `config.test.ts`, `schema.test.ts`, `stages.test.ts`,
   `profiles.test.ts`, `state.test.ts` (the new paths), `workspace-config.test.ts`
   (the two build approvals of AC-6), the recorded runs of section 6 in
-  `e2e.test.ts` with `helpers/e2e-routes.ts`, `helpers/repo-pair.ts` and a
+  `e2e-9.test.ts` with `helpers/e2e-routes.ts`, `helpers/repo-pair.ts` and a
   UI fixture spec under `fixtures/specs/`.
 
 No file outside `tools/`, `agents/`, `schemas/scheduler/`, `specs/README.md`,

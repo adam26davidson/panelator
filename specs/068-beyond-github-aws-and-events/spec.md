@@ -762,7 +762,7 @@ and AC-9; spec 030 section 2, fourth bullet; spec 064 AC-5)
   or token has expired or a login is needed; one for the permission set when
   a call is denied (`AccessDenied`) for an action of this list. The printed
   time of `aws sso-expiry` is never by itself the reason to ask (AC-2).
-- AC-10. **Live cases end to end.** Recorded worlds (`e2e.test.ts`,
+- AC-10. **Live cases end to end.** Recorded worlds (`e2e-aws.test.ts`, `e2e-9.test.ts`,
   `helpers/e2e-routes.ts`; the fake `aws`, Telegram, `systemd-creds` and the
   fixture home) drive and assert, *(agent's call, 2026-11-22)* each world
   with the notifier chain of `bin/scheduler.ts` and the configuration's
@@ -959,7 +959,7 @@ producer and the notifier, as AC-2 says. Spec 050 AC-3 is not marked: no kind is
   the request's send and answer events); `reflection.test.ts` (AC-3);
   `infra-health-input.test.ts` (AC-8); `standing.test.ts` (the notification's
   steps, the heads-up once per `expires_at` and the day-two login case of AC-2); `actions.test.ts` (`aws_scale` in `KINDS`); `stages.test.ts` (the
-  prompt pins); `e2e.test.ts` and `helpers/e2e-routes.ts` (AC-10).
+  prompt pins); `e2e-aws.test.ts`, `e2e-9.test.ts` and `helpers/e2e-routes.ts` (AC-10).
   `notify.test.ts` is on `main` and is checked, not rewritten (AC-4).
   `test/helpers/fake-aws` gains the AC-7 calls; a fixture home under
   `test/fixtures/aws-home/` holds `.aws/config` and two cache files, one renewable (`sso_session`, a

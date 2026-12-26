@@ -615,7 +615,7 @@ this spec. "Telegram on" is spec 007's. *Store directory*: the
   replies, AC-9, AC-10), `question-check.test.ts` and `driver.test.ts`
   (AC-6 to AC-8), `actions.test.ts` (`renew_credential`, AC-14), the
   registry test over the two new agents, and the recorded runs of section 6
-  in `e2e.test.ts`; the fake `systemd-creds` under `test/helpers/`.
+  in `e2e-9.test.ts` and `e2e-sweep.test.ts`; the fake `systemd-creds` under `test/helpers/`.
 - `tools/README.md`: the `cred` and `contacts` commands, the `credentials`
   block, the catalogue (documentation of the tool, in its own package).
 

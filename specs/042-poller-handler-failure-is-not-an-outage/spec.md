@@ -173,7 +173,7 @@ twice, is what this spec relies on and leaves alone.
   followed by a batch whose handler throws: the recovered line precedes the
   handler line, and the existing outage test is unchanged) and the AC-1
   rule that the remaining updates of a failed batch are not handled before
-  the redelivery. `tools/scheduler/test/loop.test.ts` or `e2e.test.ts`: AC-4
+  the redelivery. `tools/scheduler/test/loop.test.ts`: AC-4
   through `Scheduler.handleTelegramUpdate` with the mocked GitHub rejecting
   once.
 - `specs/007-telegram-channel/spec.md`: the mark of section 4.

@@ -377,7 +377,7 @@ New or changed by the implementation, all under spec 030 section 5's rule
   `contacts.test.ts` (AC-5's approval, AC-8 to AC-11), `notify.test.ts`
   (AC-6, AC-7), `driver.test.ts` and `telegram.test.ts` (AC-4, AC-5), the
   registry test, `test/helpers/fakecmd`, and the recorded runs of section 6
-  in `e2e.test.ts`.
+  in `e2e-9.test.ts`.
 - `tools/README.md`: `contacts list|remove`, `cred exec`, the scope check.
 
 `tools/scheduler/` and `agents/` are sensitive paths;

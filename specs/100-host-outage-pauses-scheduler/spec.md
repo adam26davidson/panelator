@@ -369,7 +369,7 @@ of a stamp is now minus the stamp minus the downtime between them.
 - Tests: `tools/scheduler/test/host.test.ts` (new, AC-1, AC-6's log
   functions), `loop.test.ts` (AC-2 to AC-6, AC-8), `standing.test.ts` (AC-2,
   AC-8), `gates.test.ts` (AC-6), `chain.test.ts` (AC-7), `driver.test.ts`
-  (AC-7's `downtime_ms`), `schema.test.ts` (the new schema), `e2e.test.ts`
+  (AC-7's `downtime_ms`), `schema.test.ts` (the new schema), `e2e-10.test.ts`
   (AC-9, AC-10).
 - Marks of section 4 on `specs/015-chain-keeps-its-work/spec.md`,
   `specs/045-standing-agent-waits-out-network-outage/spec.md`,

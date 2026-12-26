@@ -387,7 +387,7 @@ excerpt as fix input are kept.
 - Tests: `chain.test.ts` (AC-2, AC-3, AC-6, AC-8, AC-9 and the bounds
   assertion), `driver.test.ts` (AC-1's read and its failure, `rebase_push`,
   `block`), `loop.test.ts` (AC-7's two conditions, the recheck interval,
-  the slot order), `e2e.test.ts` (AC-10).
+  the slot order), `e2e-7.test.ts` (AC-10).
 - `specs/001-scheduler-core/spec.md` AC-14 and
   `specs/006-no-human-stops/spec.md` AC-5 and AC-6: the marks of section 4.
 - `docs/delivery-system-design.md`: this spec under `## Children`.

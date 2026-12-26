@@ -82,11 +82,11 @@ export async function writeAgentState(paths:StatePaths,name:string,state:AgentSt
  * Spec 337: a change of an agent's schedule from `oldDuration` to `newDuration` moves `next_run` to the earlier of
  * itself and the new candidate. A missing or unreadable state is left alone (AC-6).
  */
-export async function applyScheduleChange(paths:StatePaths,name:string,oldDuration:string,newDuration:string,now:Date):Promise<void> {
+export async function applyScheduleChange(paths:StatePaths,name:string,oldDuration:string,newDuration:string,now:Date,skipNull=false):Promise<void> {
  if(!/^[a-z][a-z0-9-]*$/.test(name))throw new Error('invalid agent name');
  await withStateLock(join(paths.agents,`${name}.json`),async()=>{
   const state=await scanState(paths,name,()=>{});
-  if(!state)return;
+  if(!state||(skipNull&&state.next_run===null))return;
   const length=parseDuration(newDuration);
   let candidate:number;
   if(state.last_run)candidate=Date.parse(state.last_run.at)+length;
@@ -118,11 +118,23 @@ export async function listAgentStates(paths:StatePaths,onUnreadable?:OnUnreadabl
  return out;
 }
 export async function initializeAgents(paths:StatePaths,registry:Record<string,StandingDefinition>,parameters:ParameterStore,now:Date,onUnreadable?:OnUnreadable):Promise<void> {
- await parameters.initialize();
+ const followed=await parameters.initialize();
+ for(const f of followed) {
+  const m=/^schedule\.(.+)$/.exec(f.name);
+  if(m&&Object.hasOwn(registry,m[1]!)&&typeof f.old==='string'&&typeof f.new==='string')await applyScheduleChange(paths,m[1]!,f.old,f.new,now,true);
+ }
  for(const def of Object.values(registry)) {
   const prev=await scanState(paths,def.name,onUnreadable);
   if(prev===undefined)continue;
-  if(prev) {if(prev.removed_at){delete prev.removed_at;await writeAgentState(paths,def.name,prev);} continue;}
+  if(prev) {
+   const gain=def.trigger.schedule&&prev.next_run===null?new Date(now.getTime()+parseDuration(String((await parameters.read(`schedule.${def.name}`)).value))).toISOString():null;
+   if(prev.removed_at||gain)await updateAgentState(paths,def.name,s=>{
+    const n={...s};delete n.removed_at;
+    if(gain&&n.next_run===null)n.next_run=gain;
+    return n;
+   });
+   continue;
+  }
   const next=def.trigger.schedule?new Date(now.getTime()+parseDuration(String((await parameters.read(`schedule.${def.name}`)).value))).toISOString():null;
   await writeAgentState(paths,def.name,{last_run:null,next_run:next,pending_events:[],paused:false,paused_by:null,failures:0});
  }
