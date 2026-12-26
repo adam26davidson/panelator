@@ -1858,7 +1858,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           mainRetest: null, unchangedWithoutVerdict: false, mainUpdate: null, mainUpdateScope: null,
           stack: { pr: pr.number, before: event.before, head: event.after, base: event.base, base_pr: event.base_pr, base_issue: event.base_issue,
             main_sha: event.main_sha, since: event.at, patch_unchanged: event.patch_unchanged, judged_paths: null },
-          stackKept: { pr: pr.number, head: event.before, approvals: state.approvals, mainUpdate: state.mainUpdate ?? null,
+          stackKept: { pr: pr.number, head: event.before, approvals: state.approvals ?? null, mainUpdate: state.mainUpdate ?? null,
             review_record: event.review_record, security_review_record: event.security_review_record },
           mergeHold: { pr: pr.number, head: event.after, since: event.at },
         }, actions: [{ type: "verify" }] };

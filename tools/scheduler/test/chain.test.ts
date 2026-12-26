@@ -3738,7 +3738,7 @@ describe("spec 486 AC-3: the stacked event", () => {
     expect(() => transition(merge(), { ...ev, before: "f".repeat(40) })).toThrow(/invalid event/);
   });
   it("the merge of P is no undo in the spec and design tracks (spec 482 AC-4 excludes it)", () => {
-    for (const track of ["spec", "design", "implementation"] as const) {
+    for (const track of ["spec", "design", "issue"] as const) {
       const stacked = { ...transition(merge({ track }), ev).state, stage: "merge" as const };
       const r = transition(stacked, { type: "merge_result", status: "merged", specGate: { ok: true } });
       expect(r.state.stack).toBeNull();
