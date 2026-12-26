@@ -8,7 +8,7 @@ import { writeClaim } from "../src/state/claims.ts";
 import type { Stack } from "../src/chain/types.ts";
 import { approve, at, head, inputOf, plan, setup, spec } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
-import { stackedRepo } from "./helpers/stacked-repo.ts";
+import { holdStack, stackedRepo } from "./helpers/stacked-repo.ts";
 
 const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md");
 
@@ -20,6 +20,7 @@ async function world(holder: Record<string, string>, own: Record<string, string>
     s = stackedRepo(wt, holder, own);
     git(wt, "push", "-q", "-u", "origin", `HEAD:refs/heads/${branch}`);
   }, base);
+  await holdStack(w, s);
   const stack: Stack = { ...s.stack, head: w.sha };
   const claim = (stage: "verify" | "review", patch: object = {}) => at(w.claim, { stage, plan: plan as never, pr: { number: 9, head_sha: w.sha }, stack, ...patch });
   return { ...w, s, stack, claim };
@@ -36,10 +37,12 @@ describe("verify judges the own patch of a stacked head (spec 473 AC-4, AC-5)", 
   it("returns the scope failure for an own file outside the plan and leaves null", async () => {
     const w = await world({ "a.txt": "holder\n" }, { "own/outside.txt": "o\n" });
     const r = await step(w.deps, w.claim("verify"));
-    expect(r.claim.state).toMatchObject({ stage: "fix", scopeViolations: 1 });
-    expect(r.claim.state.pendingFixInput).toContain("own/outside.txt");
-    expect(r.claim.state.pendingFixInput).not.toContain("holder");
-    expect(r.claim.state.stack?.judged_paths).toBeNull();
+    // Spec 482 AC-4: a scope failure takes a stacked claim off the path, so the stack is undone and the failure only noted.
+    expect(r.claim.state).toMatchObject({ stage: "verify", scopeViolations: 0, stack: null });
+    const history = r.claim.state.history.join("\n");
+    expect(history).toContain("own/outside.txt");
+    expect(history).not.toContain("holder");
+    expect(r.claim.state.pendingFixInput ?? null).toBeNull();
   }, 60_000);
   it("is not judged for scope on a claim that is not stacked", async () => {
     const w = await world({ "other/holder.txt": "h\n" }, { "a.txt": "own\n" });
@@ -66,7 +69,9 @@ describe("the spec track reads the earlier text of the parent at B (spec 473 AC-
   }, 60_000);
   it("fails when the own patch edits the parent elsewhere", async () => {
     const st = await run({ [PARENT]: doc("# Delivery (own)", "") });
-    expect(st.pendingFixInput ?? "").toContain(`${PARENT}: changes outside its Children section`);
+    // Spec 482 AC-4: the scope failure undoes the stack; the history names it.
+    expect(st.history.join("\n")).toContain(`${PARENT}: changes outside its Children section`);
+    expect(st.stack).toBeNull();
   }, 60_000);
 });
 
