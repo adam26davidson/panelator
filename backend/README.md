@@ -98,9 +98,9 @@ published, default `127.0.0.1:8080`), `PANELATOR_ALLOWED_ORIGINS`, `PANELATOR_LO
 `PANELATOR_TLS_CERT` with `PANELATOR_TLS_KEY`. Login (spec 231): `PANELATOR_PUBLIC_URL`,
 `PANELATOR_WEB_URL`, `PANELATOR_SMTP_URL` with `PANELATOR_MAIL_FROM`, and the client id and secret
 variables of Google and GitHub, all empty by default. With no SMTP URL the sign-in link is written to
-the backend's log: read it with `docker compose -f backend/compose.yaml logs backend`. Boards belong
-to no account yet, so every account sees every board: keep the backend on a loopback address or a
-network you trust (see `crates/server/README.md`).
+the backend's log: read it with `docker compose -f backend/compose.yaml logs backend`. Accounts own
+boards, and anyone who can reach the address can create an account and claim any board whose code
+they can see: keep the backend on a loopback address or a network you trust (see `crates/server/README.md`).
 
 **Uploaded images and gifs (spec 349).** The backend keeps the files of an upload and the frames it
 transcodes for a panel in storage you choose: a directory (`PANELATOR_ASSET_DIR`, by default the named

@@ -5,6 +5,16 @@ import type {
   SpecResult, DesignResult, BoardRun,
 } from "../types.ts";
 
+/** Spec 517 AC-2: the figures of a build-space deferral. */
+export interface SpaceFigures {
+  free_bytes: number;
+  need_bytes: number;
+  reserved_bytes: number;
+  floor_bytes: number;
+  running: number[];
+  reserve: "build" | "light";
+}
+
 /** Spec 406 AC-5: the result of a board run's check: its conclusion, the workflow run's id and URL (null when none reported). */
 export interface BoardFacts { conclusion: string | null; run_id: number | null; url: string | null }
 /** Spec 406 AC-4, AC-5: one requested run; `conclusion` is null until it has ended. `dispatched_at` is the last dispatch. */
@@ -303,7 +313,7 @@ export type ChainEvent =
   | { type: "stage_ok"; stage: "question-check"; result: QuestionCheckResult }
   /** Spec 393 AC-4: `model` is the model that ran the check, named in the closing comment. */
   | { type: "stage_ok"; stage: "no-change-check"; result: NoChangeCheckResult; model?: string }
-  | { type: "stage_failed"; stage: AgentStageName; reason: string; postpone?: boolean; /** Spec 053: implement only: the commits the stopped run left on its branch. */ head?: string; /** Spec 013 AC-5: when the quota that postponed it resets. */ until?: string; /** Spec 169 AC-5: the run was killed at its wall-clock budget. */ timeout?: true; /** Spec 260 AC-10: the stage waits for a usage limit or the window's end. */ quota?: true; /** Spec 386 AC-3: the postponement is a launch decision's wait that carries window-plan figures; the machine does not read it. */ plan?: true }
+  | { type: "stage_failed"; stage: AgentStageName; reason: string; postpone?: boolean; /** Spec 053: implement only: the commits the stopped run left on its branch. */ head?: string; /** Spec 013 AC-5: when the quota that postponed it resets. */ until?: string; /** Spec 169 AC-5: the run was killed at its wall-clock budget. */ timeout?: true; /** Spec 260 AC-10: the stage waits for a usage limit or the window's end. */ quota?: true; /** Spec 386 AC-3: the postponement is a launch decision's wait that carries window-plan figures; the machine does not read it. */ plan?: true; /** Spec 517 AC-2: a build-space deferral's figures; the machine does not read it. */ space?: SpaceFigures }
   /** `at`: when the checks were read; `pending`: the required checks still pending or missing. */
   | { type: "checks"; status: "green" | "failed" | "pending"; log?: string; /** Spec 453 AC-2: the leading lines of the log's excerpt that say what failed; set only for a failed HIL check. */ lead?: string; sensitive: boolean; at: string; pending?: string[];
       /** Spec 060 AC-1: on a spec or design PR, main's head and the required checks failed on it; `failedId` is the failed check run's id. */

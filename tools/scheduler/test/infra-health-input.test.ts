@@ -359,6 +359,7 @@ it("tells the agent to judge a full volume by bytes and by held (spec 323 AC-7)"
   for (const said of [
     "bytes when `free_bytes` is, inodes when `free_inodes` is",
     "Read `usage.change` first: growth elsewhere on the volume points outside the state directory (Docker's images and layers, another program, a deleted file still held open), and growth in the state directory points at `largest` and `files`.",
+    "Then read `usage.outside` and `usage.change.outside`: a consumer that grew names the source outside the state directory (for `deleted-open`, its `processes` name the programs that hold the files), and growth in `usage.change.unattributed_bytes` lies outside that list; report such growth as not attributed rather than guess its source.",
     "Only a worktree whose `held` is `none` is a chain that did not clean up.",
     "One that is `claim`, `paused` or `blocked` is kept on purpose and one that is `running` is in use: never call these leftovers or propose removing them by hand.",
     "The `disk-sweep-holders` and `disk-sweep-alarm` lines of `service_log` are the timeline of a spell that is over.",
@@ -379,10 +380,24 @@ const measured = (pad: number) => {
   };
 };
 
+/** Spec 519 AC-6: six readings with 100-byte paths, three processes, four parts and a change for each consumer. */
+const withOutside = (usage: ReturnType<typeof measured>["usage"]) => {
+  const path = (c: string) => `/${c}`.padEnd(100, "p");
+  const names = ["deleted-open", "docker", "temp", "hil-runner", "cache", "repository"] as const;
+  const outside = names.map((name) => ({
+    name, path: path(name), bytes: 12_345_678_901,
+    ...(name === "deleted-open" ? { files: 3, processes: [1, 2, 3].map((pid) => ({ pid, command: "command-name", bytes: 12_345_678_901 })) } : {}),
+    ...(name === "docker" ? { parts: ["Images", "Containers", "Local Volumes", "Build Cache"].map((type) => ({ type, bytes: 12_345_678_901 })) } : {}),
+  }));
+  return { ...usage, outside, unattributed_bytes: 12_345_678_901, change: { ...usage.change, outside: Object.fromEntries(names.map((n) => [n, -12_345_678_901])), unattributed_bytes: -12_345_678_901 } };
+};
+
 it("takes a report with the breakdown, and keeps a full-size measurement line whole (spec 323 AC-7)", async () => {
   const paths = statePaths(mkdtempSync(join(tmpdir(), "infra-sweep-lines-")));
   await ensureStateDirs(paths);
-  const { usage, holders, largest, files } = measured(200);
+  const base = measured(200);
+  const { holders, largest, files } = base;
+  const usage = withOutside(base.usage);
   await writeDiskSweep(paths, { last_at: NOW.toISOString(), volumes: [{ path: "/t", free_bytes: 1, free_inodes: 2, removed: 0, freed_inodes: 0, low_since: NOW.toISOString(), usage, holders, largest, files }] });
   const at = new Date(NOW.getTime() - 3600_000).toISOString();
   const head = { at, path: "/t", free_bytes: 1, free_inodes: 2 };
@@ -395,6 +410,7 @@ it("takes a report with the breakdown, and keeps a full-size measurement line wh
   writeFileSync(paths.serviceLog, [...whole, over].map((r) => JSON.stringify(r) + "\n").join(""));
   const input = await buildInfraHealthInput({ paths, pollIntervalS: 45, freeSpace: async () => ({ bytes: 5, inodes: null }) }, [], null, NOW);
   expect(Buffer.byteLength(JSON.stringify(whole[1]))).toBeGreaterThan(2048);
+  expect(Buffer.byteLength(JSON.stringify(whole[1]))).toBeLessThanOrEqual(8192);
   expect(input.service_log.slice(0, 2)).toEqual(whole);
   const json = JSON.stringify(over);
   expect(Buffer.byteLength(json)).toBeGreaterThan(8192);

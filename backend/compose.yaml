@@ -14,8 +14,9 @@
 # PANELATOR_ASSET_S3_BUCKET with PANELATOR_ASSET_S3_REGION and optionally PANELATOR_ASSET_S3_ENDPOINT.
 # The S3 credentials AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN are passed through too, each
 # empty by default; a host with an instance role needs none of them.
-# Boards belong to no account yet: every account sees every board, and anyone who can reach the
-# address can create an account and connect as any board; do not publish it where others can.
+# Accounts own boards: a board is claimed into an account by its code (spec 232). Anyone who can reach
+# the address can create an account and claim any board whose code they can see; do not publish it
+# where others can.
 name: panelator
 
 services:
