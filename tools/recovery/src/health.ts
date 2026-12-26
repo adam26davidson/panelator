@@ -12,6 +12,7 @@ const MAX_REASONS = 8;
 const FUTURE_SLACK_S = 300;
 
 export type Activation = "never-enabled" | "test" | "enabled";
+export const ACTIVATIONS: readonly Activation[] = ["never-enabled", "test", "enabled"];
 export type AreaState = "disabled" | "test" | "unknown" | "never-run" | "stale" | "partial" | "unhealthy" | "current" | "verified";
 export type Area = "evidence" | "heartbeat" | "backup" | "restore" | "capacity";
 
@@ -72,8 +73,9 @@ export interface HealthEvent {
   conditions: Condition[];
 }
 
-const DUE_STATES: readonly DueState[] = ["on-creation", "never-run", "overdue", "due", "current"];
-const STATES: readonly AreaState[] = ["disabled", "test", "unknown", "never-run", "stale", "partial", "unhealthy", "current", "verified"];
+export const DUE_STATES: readonly DueState[] = ["on-creation", "never-run", "overdue", "due", "current"];
+export const AREA_STATES: readonly AreaState[] = ["disabled", "test", "unknown", "never-run", "stale", "partial", "unhealthy", "current", "verified"];
+const STATES = AREA_STATES;
 const PRECEDENCE: readonly AreaState[] = ["unhealthy", "unknown", "never-run", "partial", "stale", "test", "disabled"];
 const PRIORITY_KEY = /^[a-z][a-z0-9-]{0,31}$/;
 const TIME_FORM = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;

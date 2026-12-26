@@ -124,6 +124,8 @@ export interface ConsoleState {
   blocked?: Blocked[];
   /** The hardware evidence of spec 446 (schemas/scheduler/hardware-console-evidence.json); read defensively by pages/hardware, never trusted. */
   hardware?: { read: unknown; evidence: unknown };
+  /** The recovery console document of spec 476 (schemas/scheduler/recovery-console.json); read defensively by pages/recovery, never trusted. */
+  recovery?: { read: unknown; document: unknown };
   /** What the scheduler cut to keep the snapshot under its byte bound (spec 219 AC-2); not rendered. */
   trimmed?: { questions: number; actions: number; changes: number; metrics: boolean };
 }

@@ -1,10 +1,13 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { step } from "../src/chain/driver.ts";
 import { writeClaim, type Claim, type ReviewRecord } from "../src/state/claims.ts";
 import { openIndex } from "../src/events/index.ts";
 import { at, commitIn, ghRoutes, inputOf, plan, setup, rateLimited, spec, type Scripted } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
+import { stackedRepo } from "./helpers/stacked-repo.ts";
+import { initialChainState } from "../src/chain/machine.ts";
+import type { Stack } from "../src/chain/types.ts";
 
 // Spec 228: the review record kept on the claim, handed to the next normal review and checked.
 const E = (criterion: string, judged: "met" | "not_met" | "not_applicable" = "met", evidence: string[] = ["a.txt:1"], carried = false) => ({ criterion, judged, evidence, carried });
@@ -317,5 +320,119 @@ describe("scoped security review after main update (spec 403)", () => {
     const second = await w.run({ ...first.claim, state: { ...first.claim.state, stage: "review", securityPass: true } });
     expect(second.claim.security_review_record).toBeUndefined();
     expect(second.claim.review_record).toEqual(c.review_record);
+  }, 60_000);
+});
+
+
+describe("reviews after a stacked update (spec 479)", () => {
+  const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec }, "specs/010-thing/spec.md");
+  /** The stacked repository of spec 473 AC-14, with main moved on; `stack` and the passes' records are written by hand. */
+  async function stackedWorld(results: Record<string, unknown[]>, prs: Record<number, { title?: string; titleFails?: boolean; headRef?: string }> = { 8: { title: "Holder title" } }, over: Partial<Stack> = {}) {
+    let s!: ReturnType<typeof stackedRepo>;
+    const w = await setup(() => results as never, (sha) => ghRoutes(sha, { prs }), (_pair, wt) => {
+      s = stackedRepo(wt, { "other/h.txt": "h\n" }, { "agents/note.md": "own\n" }, {}, { "other/m.txt": "m\n" });
+      git(wt, "push", "-q", "-u", "origin", "HEAD:refs/heads/issue-7");
+    }, files);
+    const logs: Record<string, unknown>[] = [];
+    w.deps.log = (r) => { logs.push(r); };
+    const stack: Stack = { ...s.stack, head: w.sha, ...over };
+    const rec = (over2: Partial<ReviewRecord> = {}): ReviewRecord => ({ pr: 9, head_sha: s.before, profile: "backend", run_id: "7-review-earlier", verdict: "approve", findings_on_pr: [], criteria: [E("AC-1")], ...over2 });
+    const normal = rec();
+    const security = rec({ profile: "security", criteria: [E("AC-9")] });
+    const claim = (patch: object = {}) => {
+      const c = at(w.claim, { stage: "review", plan: plan as never, pr: { number: 9, head_sha: w.sha }, stack, ...patch }, { review_record: normal });
+      c.security_review_record = security;
+      return c;
+    };
+    const run = async (c: Claim) => { await writeClaim(w.paths, c); return step(w.deps, c); };
+    const stackedLogs = () => logs.filter((l) => l.kind === "stacked-update-review");
+    return { ...w, s, stack, logs, claim, run, stackedLogs, rec };
+  }
+  const carried = (c: string) => res([E(c, "met", ["a.txt:1"], true)]);
+
+  it("gives both passes the stacked text, scoped, from their own records, and logs one line per pass", async () => {
+    const w = await stackedWorld({ review: [carried("AC-1"), carried("AC-9")] });
+    const first = await w.run(w.claim());
+    const normal = inputOf(w.paths, "7-review-");
+    expect(normal.main_update).toContain("This is a stacked update");
+    expect(normal.main_update).toContain(w.stack.before);
+    expect(normal.main_update).toContain("#8 Holder title");
+    expect(normal.main_update).toContain("main moved on");
+    expect(normal.main_update).toContain("A\tother/m.txt");
+    expect(normal.main_update).toContain("A\tother/h.txt");
+    const mt = normal.main_update!;
+    const at_ = [w.stack.before, w.stack.base, w.sha, w.stack.main_sha, "unchanged", "main moved on", "#8 Holder title", "A\tother/h.txt", "Mode: scoped"].map((x) => mt.indexOf(x));
+    expect(at_.every((i) => i >= 0)).toBe(true);
+    expect([...at_].sort((x, y) => x - y)).toEqual(at_);
+    expect(normal.main_update!.split("\n").at(-1)).toBe("Mode: scoped");
+    expect(normal.re_review).toContain('"criterion":"AC-1"');
+    expect(first.claim.state.securityPass).toBe(true);
+    const second = await step(w.deps, first.claim);
+    expect(w.adapter.ran).toHaveLength(2);
+    expect(second.claim.security_review_record?.head_sha).toBe(w.sha);
+    expect(second.claim.security_review_record?.criteria[0]?.criterion).toBe("AC-9");
+    expect(w.stackedLogs()).toEqual([false, true].map((security) => ({
+      kind: "stacked-update-review", issue: 7, pr: 9, security, mode: "scoped", reason: null,
+      approved_head: w.stack.before, head: w.sha, base: w.stack.base, base_pr: 8, main_sha: w.stack.main_sha })));
+    expect(w.logs.filter((l) => l.kind === "main-update-review")).toHaveLength(0);
+  }, 60_000);
+
+  it("takes the stacked text over a mainUpdate naming the same head, and the old text when the record names another head", async () => {
+    const mu = (w: { reviewed?: string }, sha: string) => ({ pr: 9, approved_head: sha, head: sha, base: sha, main_sha: sha, patch_unchanged: true, security: true, ...w });
+    const w = await stackedWorld({ review: [res([E("AC-1")])] });
+    await w.run(w.claim({ mainUpdate: mu({}, w.sha) }));
+    expect(inputOf(w.paths, "7-review-").main_update).toContain("This is a stacked update");
+    expect(w.logs.filter((l) => l.kind === "main-update-review")).toHaveLength(0);
+    const o = await stackedWorld({ review: [res([E("AC-1")])] });
+    await o.run(o.claim({ mainUpdate: mu({}, o.sha), stack: { ...o.stack, head: "f".repeat(40) } }));
+    expect(inputOf(o.paths, "7-review-").main_update).toContain("scheduler's own merge of main");
+    expect(o.stackedLogs()).toHaveLength(0);
+    expect(o.logs.filter((l) => l.kind === "main-update-review")).toHaveLength(1);
+  }, 60_000);
+
+  it("gives a conversation turn on a stacked claim no stacked text and logs no stacked line", async () => {
+    const w = await stackedWorld({ review: [res([E("AC-1")])] });
+    const c = w.claim();
+    c.state = { ...c.state, conversation: { asking: "plan", retried: false, next: c.state, actions: [] } };
+    await w.run(c).catch(() => undefined);
+    expect(w.adapter.ran).toHaveLength(1);
+    for (const d of readdirSync(w.paths.runs).filter((x) => x.startsWith("7-review-"))) expect(inputOf(w.paths, d).main_update).toBeUndefined();
+    expect(w.stackedLogs()).toHaveLength(0);
+  }, 60_000);
+
+  it("names the train nearest first, the unread rest, and a title that could not be read", async () => {
+    const w = await stackedWorld({ review: [res([E("AC-1")])] }, { 8: { title: "Holder\ntitle" }, 5: { titleFails: true } });
+    const ahead = { ...initialChainState(3), pr: { number: 8, head_sha: w.stack.base }, stack: { ...w.stack, pr: 8, head: w.stack.base, base_pr: 5, base_issue: 4, base: "9".repeat(40) } };
+    await writeClaim(w.paths, { ...w.claim(), issue: 3, state: ahead });
+    await w.run(w.claim());
+    const t = inputOf(w.paths, "7-review-").main_update!;
+    expect(t).toContain("#8 Holder title\n#5 (title not read)\nThe pull requests ahead of #5 could not be read.");
+    expect(w.stackedLogs()[0]?.mode).toBe("scoped");
+  }, 60_000);
+
+  it("names only the holder's pull request when its claim is missing", async () => {
+    const w = await stackedWorld({ review: [res([E("AC-1")])] });
+    await w.run(w.claim());
+    expect(inputOf(w.paths, "7-review-").main_update).toContain("#8 Holder title\nThe pull requests ahead of #8 could not be read.");
+  }, 60_000);
+
+  it.each([false, true])("fails a scoped security result that leaves out a recorded criterion (kept=%s)", async (kept) => {
+    const w = await stackedWorld({ review: [carried("AC-1"), res([])] });
+    const first = await w.run(w.claim());
+    if (kept) first.claim.stageRun = { stage: "review", attempt: 1, run_id: "kept-security", start: w.sha, security: true, sensitive: true, result: res([]) };
+    const second = await w.run(first.claim);
+    expect(second.claim.security_review_record).toBeUndefined();
+    expect(second.claim.state.history.join("\n")).toContain("review: re-review leaves out AC-9");
+    if (kept) expect(w.adapter.ran).toHaveLength(1);
+  }, 60_000);
+
+  it("gives the security pass no record in full mode and logs the reason", async () => {
+    const w = await stackedWorld({ review: [res([E("AC-1")]), res([E("AC-9")])] }, undefined, { patch_unchanged: false });
+    const first = await w.run(w.claim());
+    await step(w.deps, first.claim);
+    const sec = inputOf(w.paths, "7-review-");
+    expect(sec.main_update!.split("\n").at(-1)).toBe("Mode: full (patch changed)");
+    expect(sec).not.toHaveProperty("re_review");
+    expect(w.stackedLogs()).toContainEqual(expect.objectContaining({ security: true, mode: "full", reason: "patch changed" }));
   }, 60_000);
 });

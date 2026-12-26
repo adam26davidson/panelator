@@ -18,7 +18,7 @@ function Shell({ screen, narrow, children }: { screen: ScreenName; narrow?: bool
   // Leaving a screen clears the refusals it showed.
   useEffect(() => clearResolved, [path]);
   return (
-    <div className="c-root">
+    <div className={screen === "recovery" ? "c-root rc-shell" : "c-root"}>
       <Rail login={login} />
       <main className="c-main">
         <div className={`c-inner${narrow ? " c-narrow" : ""}`}>
