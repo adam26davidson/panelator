@@ -675,6 +675,28 @@ describe("sweepVolumes", () => {
     } finally { sw.restore(); }
   });
 
+  // Spec 501 AC-1: a full state volume does not stop the urgent sweep.
+  it("removes the stale test root on both volumes while every state write fails (spec 501 AC-1)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = join(w.tmp, `${PREFIX}full`);
+    put(root); age(root, 20);
+    space = { [w.tmp]: { bytes: 1000, inodes: 1_000_000 }, [w.paths.root]: { bytes: 1000, inodes: 1_000_000 } };
+    const sw = installEnospc(w.paths.root);
+    let rejection = "";
+    try {
+      await w.step().catch((e: unknown) => { rejection = String(e); });
+      expect(existsSync(root)).toBe(false);
+      expect(existsSync(w.paths.actionsLog)).toBe(false);
+      expect(w.logs.filter((l) => l.kind === "disk-sweep-urgent")).toHaveLength(2);
+      const removal = w.logs.filter((l) => l.kind === "disk-sweep" && l.path === w.tmp);
+      expect(removal).toHaveLength(1);
+      expect(JSON.stringify(removal[0].removed)).toContain(`${PREFIX}full`);
+      expect(rejection).not.toContain("sweep_volume");
+    } finally { sw.restore(); }
+  });
+
   it("a notification that rejects with a space failure is sent again by the next sweep and not by the third (spec 114 AC-4)", async () => {
     let space: Space = {};
     const w = await tickWorld(() => space);
