@@ -89,7 +89,7 @@ directory, written under the state lock.
 
 **Parsing**
 
-- AC-1. Given `You've hit your session limit · resets 8:10am
+- AC-1. Amended by [490-one-backoff-step-per-limit-observation](../490-one-backoff-step-per-limit-observation/spec.md) AC-1: a further just-reset hit escalates only when its run started at or after the reset of the limit standing under its key. Given `You've hit your session limit · resets 8:10am
   (Europe/Berlin)` at 2026-10-29T02:58Z, then the limit is key `claude`,
   scope `session`, reset 2026-10-29T07:10Z (the next 8:10 in that zone
   after now, with the zone's offset on that date), source `stated`. Live
@@ -113,7 +113,7 @@ directory, written under the state lock.
   gives `claude:fable`. A limit that names no known family (`fable`, `opus`,
   `sonnet`, `haiku`) and is neither session nor weekly, such as `extra usage
   limit`, is key `<harness>:<model>`, scope `unknown`, as in AC-3.
-- AC-3. Amended by [383-claude-usage-probe-while-limited](../383-claude-usage-probe-while-limited/spec.md) AC-4: a probe run that succeeds also lifts the limits covering its model and clears their backoff counts, and one that is refused with a report gives a `claude` session or weekly limit the reported reset as a stated reset without raising a count. Amended by [381-openai-usage-read-through-codex](../381-openai-usage-read-through-codex/spec.md) AC-8: a usable full-window Codex read gives ChatGPT's subscription limit a stated reset without incrementing backoff; otherwise the existing backoff applies. Given a 429 whose reason is not recognised, an unknown time zone, or
+- AC-3. Amended by [490-one-backoff-step-per-limit-observation](../490-one-backoff-step-per-limit-observation/spec.md) AC-1: a hit by a run that started before the reset of the limit standing under its key is the same observation as that limit and neither moves the reset nor raises the count. Amended by [383-claude-usage-probe-while-limited](../383-claude-usage-probe-while-limited/spec.md) AC-4: a probe run that succeeds also lifts the limits covering its model and clears their backoff counts, and one that is refused with a report gives a `claude` session or weekly limit the reported reset as a stated reset without raising a count. Amended by [381-openai-usage-read-through-codex](../381-openai-usage-read-through-codex/spec.md) AC-8: a usable full-window Codex read gives ChatGPT's subscription limit a stated reset without incrementing backoff; otherwise the existing backoff applies. Given a 429 whose reason is not recognised, an unknown time zone, or
   an unparseable time, then the limit is key `<harness>:<model>` (or the
   recognised key) with source `backoff`: the reset is now plus 15 minutes
   for the first consecutive hit of that key, doubling for each further hit,
@@ -134,7 +134,7 @@ directory, written under the state lock.
   it (the wait is scheduled, not stalled). *(Amended by spec 023 section 4:
   this holds for any claim in stage `waiting`, whether `postponedUntil` has
   passed or not.)*
-- AC-6. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-9: the wait is also recorded as one `quota.deferred` event. Given a chain stage is about to start and its model is blocked (and
+- AC-6. Amended by [490-one-backoff-step-per-limit-observation](../490-one-backoff-step-per-limit-observation/spec.md) AC-5: a model is also blocked, for at most two minutes, while another launch's trial of a lapsed backoff limit that covers it settles. Amended by [260-quota-cut-runs-resume-and-are-recorded](../260-quota-cut-runs-resume-and-are-recorded/spec.md) AC-9: the wait is also recorded as one `quota.deferred` event. Given a chain stage is about to start and its model is blocked (and
   AC-9 offers no other model), then no run is started, no run directory or
   usage record is created, the chain is postponed to the reset as in AC-5,
   and a `quota-wait` line is logged with issue, stage, model, key and
