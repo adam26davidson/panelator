@@ -362,6 +362,12 @@ async function flashing(
     try {
       const writeNetwork = async (): Promise<void> => {
         if (!network?.makeImage) throw new Error(network?.relay.problem ?? "the run has no network configuration to write");
+        // The write resets the board when the flasher finishes and the reader's reopening
+        // resets it again, and the harness reads nothing of the boot between. That boot can
+        // join WiFi and reach a stub still running, which does what its options say: erase
+        // the configuration, or push a screen the board then stores (hil run 50215242356).
+        // So every write ends every stub first; a test starts the stub it needs after it.
+        await network.relay.stopAll();
         const image = await network.makeImage();
         await current.close();
         try {
