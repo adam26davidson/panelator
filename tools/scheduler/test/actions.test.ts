@@ -1,4 +1,4 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {stringify} from 'yaml';
 import {mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -12,7 +12,7 @@ import type {StandingDefinition} from '../src/types.ts';
 import {readJsonLines} from '../src/filer/input.ts';
 import {readdirSync,readFileSync,existsSync,writeFileSync} from 'node:fs';
 import {buildAuditInput} from '../src/standing/audit-input.ts';
-import {applyAction,KINDS,registryActionsCheck,loadActionLevels,type ActionContext} from '../src/actions/index.ts';
+import {applyAction,flushHeldActions,KINDS,registryActionsCheck,loadActionLevels,type ActionContext} from '../src/actions/index.ts';
 it('logs allowed actions, refuses locks and permissions, undoes and recovers pending',async()=>{
  const paths=statePaths(await mkdtemp(join(tmpdir(),'actions-'))); await ensureStateDirs(paths);
  const log=new ActionLog(paths.actionsLog,paths); const parameters=new ParameterStore(paths,loadParameterDefinitions('agents/parameters.yaml',{slots:1},{}));
@@ -296,5 +296,87 @@ describe('rerun_workflow limits (spec 366 AC-1, AC-2)',()=>{
  it('refuses a null run_id without calling GitHub',async()=>{
   const {st,request}=await setup();
   const r=await request(null);expect(r.status).toBe('refused');expect(r.reason).toBe('run_id must be positive integer');expect(st.calls).toBe(0);
+ });
+});
+
+describe('a full state volume (spec 501)',()=>{
+ const enospc=()=>Object.assign(new Error('ENOSPC: no space left on device, write'),{code:'ENOSPC'});
+ const sweepReq=(path:string)=>({agent:'scheduler',run_id:'tick',kind:'sweep_volume',args:{path,age:'urgent'},why:'volume is under the sweep floors'});
+ async function world() {
+  const paths=statePaths(await mkdtemp(join(tmpdir(),'actions-')));await ensureStateDirs(paths);
+  const log=new ActionLog(paths.actionsLog,paths),parameters=new ParameterStore(paths,loadParameterDefinitions('agents/parameters.yaml',{slots:1},{}));
+  const ctx={paths,parameters,log,levels:{sweep_volume:1,set_parameter:1},now:()=>new Date('2026-12-26T10:00:00Z'),repoDir:paths.root,gh:{rerunWorkflowRun:async()=>{},cancelWorkflowRun:async()=>{}}} as ActionContext;
+  const apply=vi.spyOn(KINDS.sweep_volume,'apply').mockResolvedValue({undo:null});
+  const held:{id:string;action:string;status:string;error:string}[]=[];
+  const err=vi.spyOn(process.stderr,'write').mockImplementation(((c:unknown)=>{for(const l of String(c).split('\n')){const i=l.indexOf('{');if(i>=0&&l.includes('"action-row-held"'))held.push(JSON.parse(l.slice(i)));}return true;}) as typeof process.stderr.write);
+  const rows=()=>existsSync(paths.actionsLog)?readFileSync(paths.actionsLog,'utf8').trim().split('\n').map(l=>JSON.parse(l)):[];
+  const fileHeld=()=>existsSync(paths.serviceLog)?readFileSync(paths.serviceLog,'utf8').split('\n').filter(l=>l.includes('"action-row-held"')).map(l=>JSON.parse(l)):[];
+  const done=()=>{apply.mockRestore();err.mockRestore();};
+  return {paths,log,parameters,ctx,apply,held,fileHeld,rows,done};
+ }
+ it('holds a refused sweep without running its handler, then writes it before the next action (AC-2, AC-3)',async()=>{
+  const {installEnospc}=await import('./helpers/enospc-fs.mjs');
+  const w=await world();const sw=installEnospc(w.paths.root);
+  try {
+   const row=await applyAction(w.ctx,sweepReq('/not/a/volume'),['sweep_volume']);
+   expect(row).toMatchObject({status:'refused',reason:'path is not a checked volume',undo:null,agent:'scheduler',run_id:'tick',kind:'sweep_volume',at:'2026-12-26T10:00:00.000Z'});
+   expect(w.apply).not.toHaveBeenCalled();
+   expect(w.held).toEqual([{at:expect.any(String),kind:'action-row-held',id:row.id,action:'sweep_volume',status:'refused',error:expect.stringContaining('ENOSPC')}]);
+   expect(w.rows()).toEqual([]);
+   // still full: the flush keeps the parts and says nothing
+   await flushHeldActions(new ActionLog(w.paths.actionsLog,w.paths));
+   expect(w.held).toHaveLength(1);expect(w.rows()).toEqual([]);
+   sw.on=false;
+   const next=await applyAction({...w.ctx,log:new ActionLog(w.paths.actionsLog,w.paths)},{...sweepReq(w.paths.root)},['sweep_volume']);
+   expect(w.rows().map(r=>r.id)).toEqual([row.id,next.id]);
+   expect(w.rows()[0].status).toBe('refused');
+   await flushHeldActions(w.log);
+   expect(w.rows().filter(r=>r.id===row.id)).toHaveLength(1);
+  } finally {sw.restore();w.done();}
+ });
+ it('runs an applied sweep once, holds one line, and settles a held row written once (AC-1, AC-2)',async()=>{
+  const {installEnospc}=await import('./helpers/enospc-fs.mjs');
+  const w=await world();const sw=installEnospc(w.paths.root);
+  try {
+   const row=await applyAction(w.ctx,sweepReq(w.paths.root),['sweep_volume']);
+   expect(row.status).toBe('applied');expect(w.apply).toHaveBeenCalledTimes(1);expect(w.held).toHaveLength(1);expect(w.held[0].id).toBe(row.id);
+   sw.on=false;await flushHeldActions(w.log);
+   expect(w.rows()).toEqual([expect.objectContaining({id:row.id,status:'applied',undo:null})]);
+  } finally {sw.restore();w.done();}
+ });
+ it('holds only the settlement when the pending row was written (AC-2)',async()=>{
+  const w=await world();
+  const rewrite=vi.spyOn(w.log,'rewriteRow').mockRejectedValueOnce(enospc());
+  try {
+   const row=await applyAction(w.ctx,sweepReq(w.paths.root),['sweep_volume']);
+   expect(row.status).toBe('applied');expect(w.rows()).toEqual([expect.objectContaining({id:row.id,status:'pending'})]);
+   expect(w.fileHeld()).toHaveLength(1);
+   await flushHeldActions(w.log);
+   expect(w.rows()).toEqual([expect.objectContaining({id:row.id,status:'applied'})]);
+   await flushHeldActions(w.log);expect(w.rows()).toHaveLength(1);
+  } finally {rewrite.mockRestore();w.done();}
+ });
+ it('holds a failing event and logs a non-space flush failure once (AC-2, AC-3)',async()=>{
+  const w=await world();
+  const ev=vi.spyOn(w.log,'recordEvent').mockRejectedValueOnce(enospc()).mockRejectedValueOnce(enospc()).mockRejectedValue(new Error('boom'));
+  try {
+   const row=await applyAction(w.ctx,sweepReq(w.paths.root),['sweep_volume']);
+   expect(row.status).toBe('applied');expect(w.rows()).toHaveLength(1);expect(w.fileHeld()).toHaveLength(1);
+   await flushHeldActions(w.log);await flushHeldActions(w.log);
+   const errors=readFileSync(w.paths.serviceLog,'utf8').split('\n').filter(l=>l.includes('"kind":"error"'));
+   expect(errors).toHaveLength(1);expect(errors[0]).toContain(`action log: held row ${row.id}: boom`);
+   ev.mockRestore();await flushHeldActions(w.log);
+   expect(w.rows()).toHaveLength(1);
+  } finally {ev.mockRestore();w.done();}
+ });
+ it('still stops every other kind at its pending row (AC-4)',async()=>{
+  const {installEnospc}=await import('./helpers/enospc-fs.mjs');
+  const w=await world();const sw=installEnospc(w.paths.root);
+  try {
+   const before=(await w.parameters.read('system_work_share')).value;
+   await expect(applyAction(w.ctx,{agent:'t',run_id:'r',kind:'set_parameter',args:{name:'system_work_share',value:0.5},why:'Adjust the balance of system work'},['set_parameter'])).rejects.toMatchObject({code:'ENOSPC'});
+   expect((await w.parameters.read('system_work_share')).value).toBe(before);
+   expect(w.held).toEqual([]);
+  } finally {sw.restore();w.done();}
  });
 });
