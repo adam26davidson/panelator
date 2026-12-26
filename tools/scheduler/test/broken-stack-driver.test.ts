@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { step, undoStackExclusive, stackBrokenReason } from "../src/chain/driver.ts";
@@ -140,6 +140,23 @@ describe("the undo (spec 482 AC-3, AC-5, AC-9)", () => {
     expect(w.origin()).not.toBe(w.s.before);
     expect(t.claim.state.pr!.head_sha).toBe(w.origin());
     expect(t.claim.state.stackedOnce ?? null).toBeNull();
+  }, 60_000);
+  it.each(["same", "differs"] as const)("spec 486 AC-8: the landed tree of a merged stacked head is compared: %s", async (landed) => {
+    const merge = { v: "" };
+    const w = await world({ own: { merged: true, merge_commit_sha: () => merge.v } });
+    merge.v = landed === "same" ? w.sha : w.s.B;
+    const c = w.claim("merge");
+    await writeClaim(w.paths, c);
+    await step(w.deps, c).catch(() => undefined);
+    expect(stackLines(w)).toEqual([expect.objectContaining({ result: "merged", landed, head: w.sha, before: w.s.before })]);
+    expect(stackEvents(w)).toEqual([expect.objectContaining({ ended_by: "merged" })]);
+    const queue = existsSync(w.paths.findingsQueue) ? readFileSync(w.paths.findingsQueue, "utf8").trim().split("\n").filter(Boolean) : [];
+    if (landed === "same") expect(queue).toEqual([]);
+    else {
+      expect(queue).toHaveLength(1);
+      expect(queue[0]).toContain(merge.v);
+      expect(queue[0]).toContain(w.sha);
+    }
   }, 60_000);
   it("a merged pull request is recorded before the stack is checked: the branch is not rewritten", async () => {
     const w = await world({ own: { merged: true } });

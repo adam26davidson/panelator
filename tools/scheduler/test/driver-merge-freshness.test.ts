@@ -331,3 +331,60 @@ describe("spec 439 the update takes the hold", () => {
     expect(eventsOf(w, "merge.hold").map((e) => e.ended_by).sort()).toEqual(["bound", "left", "merged"]);
   }, 60_000);
 });
+
+describe("spec 486: the merge step stacks a waiting chain (AC-2, AC-3, AC-4, AC-5)", () => {
+  const second = async (files: Record<string, string>) => {
+    const w = await world();
+    const wt = await ensureWorktree(w.pair.repo, w.pair.worktrees, 8);
+    const head = commitIn(wt.path, files);
+    git(wt.path, "push", "-qu", "origin", "issue-8");
+    const b: Claim = { ...w.claim, issue: 8, worktree: wt.path, state: { ...initialChainState(8), stage: "merge", plan: plan as never, pr: { number: 10, head_sha: head }, approvals: { pr: 10, head_sha: head, normal: true, security: false } } };
+    await writeClaim(w.deps.paths, w.claim); await writeClaim(w.deps.paths, b);
+    w.moveMain();
+    const holder = await step(w.deps, w.claim);
+    return { w, b, head, holder };
+  };
+  const stackLines = (w: Awaited<ReturnType<typeof world>>) => w.logs.filter((l) => l.kind === "merge-stack" && l.issue === 8);
+  const branch8 = (w: Awaited<ReturnType<typeof world>>) => git(w.pair.origin, "rev-parse", "issue-8").trim();
+
+  it("AC-2: a patch that touches the holder's lines is not stacked: the branch and claim are unchanged, one line, and no second attempt", async () => {
+    const { w, b, head } = await second({ "a.txt": "second PR on the same file\n" });
+    const r1 = await step(w.deps, b);
+    expect(r1.status).toBe("waiting");
+    expect(branch8(w)).toBe(head);
+    expect(git(b.worktree, "rev-parse", "HEAD").trim()).toBe(head);
+    expect(r1.claim.state).toEqual({ ...b.state, mergeQueued: { pr: 10, at: expect.any(String) } });
+    expect(stackLines(w)).toEqual([expect.objectContaining({ result: "not-stacked", reason: "conflict", head, base_pr: 9 })]);
+    await step(w.deps, r1.claim);
+    expect(stackLines(w)).toHaveLength(1);
+    expect(w.puts).toEqual([]);
+  }, 120_000);
+
+  it("AC-3: a refused push undoes the stack in the same step: the claim is at merge on `before` with its approvals and stackedOnce", async () => {
+    const { w, b, head } = await second({ "other.txt": "second PR\n" });
+    const hook = join(w.pair.origin, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho 'reject update' >&2\nexit 1\n"); chmodSync(hook, 0o755);
+    const r = await step(w.deps, b);
+    expect(r.claim.state).toMatchObject({ stage: "merge", pr: { number: 10, head_sha: head }, stack: null, stackedOnce: { pr: 10, head }, approvals: { pr: 10, head_sha: head } });
+    expect(branch8(w)).toBe(head);
+    expect(w.logs).toContainEqual(expect.objectContaining({ kind: "merge-stack", issue: 8, result: "undone", reason: "left" }));
+  }, 120_000);
+
+  it("AC-3, AC-4, AC-5: a claim written as stacked whose head was never pushed is restored by its next step; a stacked claim behind its holder only waits", async () => {
+    const { w, b, head, holder } = await second({ "other.txt": "second PR\n" });
+    const stacked = await step(w.deps, b);
+    expect(stacked.claim.state.stack).toBeTruthy();
+    // The stacked claim at merge, behind the holder: a wait with its line and no freshness line of its own.
+    const at = { ...stacked.claim, state: { ...stacked.claim.state, stage: "merge" as const, approvals: { pr: 10, head_sha: stacked.claim.state.pr!.head_sha, normal: true, security: false } } };
+    const lines = w.logs.length;
+    const waited = await step(w.deps, at);
+    expect(waited.status).toBe("waiting");
+    expect(w.logs.slice(lines).filter((l) => l.kind === "merge-freshness" && l.issue === 8)).toEqual([]);
+    expect(w.puts).toEqual([]);
+    // The push never happened (a stop between the write and the push): the branch is on `before`.
+    git(b.worktree, "push", "-q", "-f", "origin", `${head}:refs/heads/issue-8`);
+    const restored = await step(w.deps, waited.claim);
+    expect(restored.claim.state).toMatchObject({ stage: "merge", stack: null, pr: { head_sha: head }, approvals: { pr: 10, head_sha: head } });
+    expect(holder.claim.state.stage).toBe("verify");
+  }, 120_000);
+});
