@@ -163,7 +163,7 @@ of their own, and a test added later gets the same protection.
     test used may go with it.
   - (e) AC-3's test of the process rig.
 
-- AC-6. **The README.** Given `tools/README.md` describes the write under
+- AC-6. Amended by [500-hil-time-set-reads-boot-before-stub](../500-hil-time-set-reads-boot-before-stub/spec.md) AC-5: the paragraph on `time-set` gains the read of the boot after the write and no longer stays as it is. **The README.** Given `tools/README.md` describes the write under
   "The mid-run network write", when this spec is built, then that paragraph
   says that the write first ends every relay stub, and why: the write
   resets the board twice, the harness does not read the boot between the

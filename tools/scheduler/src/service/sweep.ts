@@ -1,8 +1,8 @@
 import { existsSync, type Stats } from "node:fs";
-import { lstat, readdir, rename, writeFile } from "node:fs/promises";
+import { lstat, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { ActionLog } from "../actions/log.ts";
-import { applyAction, loadActionLevels, type ActionContext } from "../actions/index.ts";
+import { applyAction, flushHeldActions, loadActionLevels, type ActionContext } from "../actions/index.ts";
 import type { GitHubClient } from "../github/client.ts";
 import type { Notifier } from "../notify/types.ts";
 import type { ParameterStore } from "../parameters/store.ts";
@@ -323,8 +323,9 @@ const newTally = (name: string, st: Stats): Tally => ({ name, inodes: 0, bytes: 
 const cutMark = (t: Tally): { cut?: true } => (t.done ? {} : { cut: true });
 
 /**
- * Spec 323 AC-1 to AC-4: one walk of the volume's checked directory, giving every number of the measurement. No symlink
- * is followed, no directory on another file system is entered, a hard-linked file counts its bytes once, and the walk
+ * Spec 323 AC-1 to AC-4: one walk of the volume's checked directory, giving every number of the measurement. The checked
+ * path itself is resolved, so a symlink there is followed to its directory and that directory's file system is the
+ * walk's (spec 498 AC-3). No symlink below it is followed, no directory on another file system than the resolved one is entered, a hard-linked file counts its bytes once, and the walk
  * stops after `max` entries or `HOLDER_WALK_MS`. It reads names and sizes, never a file's contents.
  */
 export async function measure(volume: string, free: FreeSpace, previous: Usage | undefined, deps: MeasureDeps, max = HOLDER_WALK_MAX): Promise<Measurement> {
@@ -334,7 +335,7 @@ export async function measure(volume: string, free: FreeSpace, previous: Usage |
   const start = clock();
   let left = max;
   const spent = (): boolean => left <= 0 || clock() - start >= HOLDER_WALK_MS;
-  const device = (await lstat(volume)).dev;
+  const device = (await stat(volume)).dev;
   const linked = new Set<string>();
   const holders: Tally[] = [];
   const parts: Tally[] = [];
@@ -547,11 +548,15 @@ async function runAlarm(ep: AlarmEpisode, d: SweepDeps): Promise<void> {
 /**
  * The tick step of spec 064 AC-1 and AC-2: measure each checked volume, remove the stale leftovers (urgently under the
  * sweep floors, hourly otherwise) as `sweep_volume` actions, and alarm once per episode when a volume stays under a
- * launch floor. A volume is measured hourly, when a low spell starts and when the alarm is raised (spec 323 AC-5). Throws after all volumes are done when a sweep failed.
+ * launch floor. After an hourly sweep that requested a removal the free space is read again for the report and the
+ * measurement, while the floors are judged on the first reading (spec 498 AC-1, AC-2). A volume is measured hourly, when a low spell starts and when the alarm is raised (spec 323 AC-5). Throws after all volumes are done when a sweep failed.
  */
 export async function sweepVolumes(d: SweepDeps): Promise<void> {
   const now = d.now();
   const read = d.freeSpace ?? statfsFreeSpace;
+  // Spec 501 AC-3: what a full state volume held of an earlier step's `sweep_volume` rows is written before this step reads a volume.
+  const actionLog = new ActionLog(d.paths.actionsLog, d.paths);
+  await flushHeldActions(actionLog);
   // Spec 328 AC-1: the report is the sweep's own, so an unreadable one is rebuilt as a missing one is; the alarm's
   // progress is in `memory`, not lost with it.
   const previous = await readDiskSweep(d.paths).catch((e: unknown) => {
@@ -561,7 +566,7 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
   });
   const due = !previous || now.getTime() - Date.parse(previous.last_at) >= SWEEP_INTERVAL_MS;
   const ctxBase: Omit<ActionContext, "onSweep"> = {
-    paths: d.paths, parameters: d.parameters as ParameterStore, log: new ActionLog(d.paths.actionsLog, d.paths),
+    paths: d.paths, parameters: d.parameters as ParameterStore, log: actionLog,
     levels: loadActionLevels(join(d.agentsDir, "actions.yaml")), gh: d.gh, now: d.now, repoDir: d.repoDir, serviceLog: d.log, activeIssues: d.activeIssues,
   };
   const request = async (path: string, age: SweepAge, why: string): Promise<{ result: SweepResult | null; error: string | null }> => {
@@ -584,6 +589,7 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
       if (prev) reports.push(prev);
       continue;
     }
+    let judged = free;
     let result: SweepResult | null = null;
     let swept = false;
     const state = path === d.paths.root;
@@ -601,20 +607,30 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
       swept = urgent = true;
       try {
         free = await read(path);
+        judged = free;
       } catch (e) {
         d.log({ kind: "host-space-unknown", path, error: e instanceof Error ? e.message : String(e) });
       }
     } else if (due) {
       swept = true;
+      let requested = false;
       try {
         const count = (await staleLeftovers(path, "stale", d)).length;
         if (count > 0) {
+          requested = true;
           const r = await request(path, "stale", `routine sweep: ${count} stale leftovers on ${path}, once every ${SWEEP_INTERVAL_MS / 60_000} minutes`);
           result = r.result;
           if (r.error) errors.push(r.error);
         }
       } catch (e) {
         errors.push(`${path}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (requested) {
+        try {
+          free = await read(path);
+        } catch (e) {
+          d.log({ kind: "host-space-unknown", path, error: e instanceof Error ? e.message : String(e) });
+        }
       }
     }
     const report: VolumeReport = {
@@ -627,11 +643,11 @@ export async function sweepVolumes(d: SweepDeps): Promise<void> {
     const known = memory.get(path) ?? {};
     memory.set(path, known);
     if (!report.episode && known.episode) report.episode = { since: known.episode.since, alarmed: true };
-    const over = underLaunchFloor(free) || blocked !== null;
+    const over = underLaunchFloor(judged) || blocked !== null;
     const raise = over && !report.episode?.alarmed;
     // What this process knows wins over a report it could not rewrite; a restarted process takes the report's.
     const recorded = known.low === undefined ? prev?.low_since ?? null : known.low;
-    known.low = underSweepFloor(free) ? recorded ?? now.toISOString() : null;
+    known.low = underSweepFloor(judged) ? recorded ?? now.toISOString() : null;
     if (known.low) report.low_since = known.low;
     if (known.low !== (prev?.low_since ?? null)) changed = true;
     const spellStarts = recorded === null && known.low !== null;

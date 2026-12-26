@@ -491,6 +491,70 @@ describe("sweepVolumes", () => {
   }
   const ample = (w: { tmp: string; paths: StatePaths }): Space => ({ [w.tmp]: { bytes: 20 * 2 ** 30, inodes: 1_000_000 }, [w.paths.root]: { bytes: 20 * 2 ** 30, inodes: 1_000_000 } });
 
+  // Spec 498 AC-1, AC-2: the hourly sweep reads the free space again after a removal; the floors stay on the first reading.
+  const staleRoot = (w: { tmp: string }) => {
+    const root = join(w.tmp, `${PREFIX}stale`);
+    big(join(root, "blob"), 4 * MIB);
+    return root;
+  };
+  const GIB = 2 ** 30;
+
+  it("hourly removal: the report and measurement hold the reading after it (spec 498 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = staleRoot(w);
+    put(join(w.tmp, "other"));
+    const F = allocated(root);
+    const at = (gone: boolean): Space => ({ ...ample(w), [w.tmp]: { bytes: 20 * GIB - (gone ? 0 : F), inodes: 1_000_000, used: 100 * GIB + (gone ? 0 : F) } });
+    // the world's reader answers by whether the root still exists
+    const spaceOf = () => at(!existsSync(root));
+    space = new Proxy({} as Space, { get: (_t, k: string) => spaceOf()[k], has: (_t, k: string) => k in spaceOf() });
+    await w.step();
+    const first = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(existsSync(root)).toBe(true);
+    age(root, 180);
+    w.advance(3600_000);
+    await w.step();
+    expect(existsSync(root)).toBe(false);
+    const second = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(second.free_bytes).toBe(20 * GIB);
+    expect(second.usage!.used_bytes).toBe(first.usage!.used_bytes! - F);
+    expect(second.usage!.elsewhere_bytes).toBe(first.usage!.elsewhere_bytes);
+    expect(second.usage!.change).toEqual(expect.objectContaining({ walked_bytes: -F, free_bytes: F, elsewhere_bytes: 0 }));
+  });
+
+  it("hourly removal: a failed later reading is logged and the first reading stands (spec 498 AC-1)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = staleRoot(w); age(root, 180);
+    const all = ample(w);
+    space = new Proxy({} as Space, { get: (_t, k: string) => (k === w.tmp && !existsSync(root) ? undefined : all[k]), has: () => true });
+    await w.step();
+    expect(w.logs.filter((l) => l.kind === "host-space-unknown")).toEqual([expect.objectContaining({ path: w.tmp, error: "no such volume" })]);
+    const rep = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(rep.free_bytes).toBe(20 * GIB);
+  });
+
+  it("hourly removal: the floors are judged on the first reading (spec 498 AC-2)", async () => {
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = staleRoot(w); age(root, 180);
+    const all = ample(w);
+    const low: FreeSpace = { bytes: GIB, inodes: 1_000_000 };
+    space = new Proxy({} as Space, { get: (_t, k: string) => (k === w.tmp && !existsSync(root) ? low : all[k]), has: () => true });
+    await w.step();
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep"]);
+    let rep = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(rep.free_bytes).toBe(GIB);
+    expect(rep.low_since).toBeUndefined();
+    expect(w.notes).toEqual([]); expect(w.events).toEqual([]);
+    w.advance(60_000);
+    await w.step();
+    expect(w.logs.map((l) => l.kind)).toEqual(["disk-sweep", "disk-sweep-urgent", "disk-sweep-holders"]);
+    rep = (await readDiskSweep(w.paths))!.volumes.find((v) => v.path === w.tmp)!;
+    expect(rep.low_since).toBeDefined();
+  });
+
   it("sweeps urgently once for a waiting build above the sweep floors, and not again without a new request (spec 362 AC-5)", async () => {
     let space: Space = {};
     const w = await tickWorld(() => space); space = ample(w);
@@ -609,6 +673,99 @@ describe("sweepVolumes", () => {
       expect(queue[0]).toMatchObject({ timestamp: new Date(NOW.getTime() + 60_000).toISOString(), finding: { what: "host volume low after sweep" } });
       expect(w.events.filter((e) => e.event === "infra_alarm")).toHaveLength(1);
     } finally { sw.restore(); }
+  });
+
+  // Spec 501 AC-1: a full state volume does not stop the urgent sweep.
+  it("removes the stale test root on both volumes while every state write fails (spec 501 AC-1)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const root = join(w.tmp, `${PREFIX}full`);
+    put(root); age(root, 20);
+    space = { [w.tmp]: { bytes: 1000, inodes: 1_000_000 }, [w.paths.root]: { bytes: 1000, inodes: 1_000_000 } };
+    const sw = installEnospc(w.paths.root);
+    let rejection = "";
+    try {
+      await w.step().catch((e: unknown) => { rejection = String(e); });
+      expect(existsSync(root)).toBe(false);
+      expect(existsSync(w.paths.actionsLog)).toBe(false);
+      expect(w.logs.filter((l) => l.kind === "disk-sweep-urgent")).toHaveLength(2);
+      const removal = w.logs.filter((l) => l.kind === "disk-sweep" && l.path === w.tmp);
+      expect(removal).toHaveLength(1);
+      expect(JSON.stringify(removal[0].removed)).toContain(`${PREFIX}full`);
+      expect(rejection).not.toContain("sweep_volume");
+    } finally { sw.restore(); }
+  });
+
+  /** Captures the ids of the rows held while the service log cannot be written: the line goes to stderr. */
+  const heldLines = () => {
+    const lines: { id: string; status: string; error: string }[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+      for (const l of String(chunk).split("\n")) { const i = l.indexOf("{"); if (i >= 0 && l.includes('"action-row-held"')) lines.push(JSON.parse(l.slice(i))); }
+      return true;
+    }) as typeof process.stderr.write);
+    return { lines, stop: () => spy.mockRestore() };
+  };
+  const readEvents = (paths: StatePaths) => fsp.readdir(paths.events).then(async (names) => (await Promise.all(names.filter((n) => /^\d{4}-\d{2}\.jsonl$/.test(n)).map((n) => readJsonLines<{ kind: string; payload: { id?: string } }>(join(paths.events, n))))).flat());
+
+  it("writes the held rows before the next step reads a volume, each id once in the log and the event store (spec 501 AC-3)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const both: Space = { [w.tmp]: { bytes: 1000, inodes: 1_000_000 }, [w.paths.root]: { bytes: 1000, inodes: 1_000_000 } };
+    let firstRead: string[] | null = null;
+    space = new Proxy({} as Space, { get: (_t, k: string) => { firstRead ??= existsSync(w.paths.actionsLog) ? readFileSync(w.paths.actionsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l).id) : []; return both[k]; }, has: (_t, k: string) => k in both });
+    const sw = installEnospc(w.paths.root);
+    const held = heldLines();
+    try {
+      await w.step().catch(() => {});
+      const ids = held.lines.map((l) => l.id);
+      expect(ids).toHaveLength(2);
+      expect(held.lines.every((l) => l.status === "applied")).toBe(true);
+      expect(existsSync(w.paths.actionsLog)).toBe(false);
+      sw.on = false;
+      firstRead = null;
+      for (let i = 0; i < 2; i++) {
+        w.advance(60_000);
+        await w.step();
+        if (i === 0) expect(firstRead).toEqual(ids);
+        const rows = (await readJsonLines<{ id: string; agent: string; status: string; args: { path: string; age: string } }>(w.paths.actionsLog));
+        expect(rows.slice(0, 2).map((r) => r.id)).toEqual(ids);
+        for (const id of ids) {
+          const mine = rows.filter((r) => r.id === id);
+          expect(mine).toHaveLength(1);
+          expect(mine[0]).toMatchObject({ agent: "scheduler", status: "applied", args: { age: "urgent" } });
+        }
+        expect(rows.slice(0, 2).map((r) => r.args.path).sort()).toEqual([w.tmp, w.paths.root].sort());
+        const events = await readEvents(w.paths);
+        for (const id of ids) expect(events.filter((e) => e.kind === "action" && e.payload.id === id)).toHaveLength(1);
+      }
+    } finally { held.stop(); sw.restore(); }
+  });
+
+  it("a worktree whose work cannot be saved stays, and its held row is written as failed (spec 501 AC-5)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const wt = w.worktree(5, false);
+    writeFileSync(join(wt, "dirty.txt"), "unsaved\n");
+    age(wt, 600);
+    space = { ...ample(w), [w.paths.root]: { bytes: 1000, inodes: 1_000_000 } };
+    const sw = installEnospc(w.paths.root);
+    const held = heldLines();
+    try {
+      await w.step().catch(() => {});
+      expect(existsSync(wt)).toBe(true);
+      expect(existsSync(join(wt, "dirty.txt"))).toBe(true);
+      expect(held.lines).toHaveLength(1);
+      expect(held.lines[0].status).toBe("failed");
+      sw.on = false;
+      w.advance(60_000);
+      await w.step().catch(() => {});
+      const row = (await readJsonLines<{ id: string; status: string; reason?: string }>(w.paths.actionsLog)).find((r) => r.id === held.lines[0].id);
+      expect(row?.status).toBe("failed");
+      expect(row?.reason).toMatch(/^could not remove/);
+    } finally { held.stop(); sw.restore(); }
   });
 
   it("a notification that rejects with a space failure is sent again by the next sweep and not by the third (spec 114 AC-4)", async () => {
