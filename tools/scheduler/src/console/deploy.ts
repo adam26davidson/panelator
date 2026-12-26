@@ -177,6 +177,10 @@ async function releaseReserved(o: DeployOptions, made: { id: string; what: strin
 export async function deployConsole(o: DeployOptions): Promise<{ url: string }> {
   const { ctx } = o;
   if (!ctx.cli) throw new Error("aws is off: no aws block in agents/scheduler.yaml");
+  // Spec 510 AC-1: read first, so a deploy that cannot be recorded is refused before anything is reserved or launched.
+  // Spec 324: read before the launch, so a checkout that moves during the build is reported as behind.
+  const source = await o.source();
+  if (!source) throw new Error("the deploy is refused: the checkout has uncommitted changes under console/, or no git commit, so the deployed commit cannot be recorded. Commit them and deploy again to record the deploy");
   if (o.clientId) await requireSecret(ctx);
   const start = (await readLedger(ctx.paths)).reservations.filter((r) => r.released_at === null);
   const down = CONSOLE_PARTS.filter((p) => start.some((r) => r.what === p.what && r.scale?.state === "down"));
@@ -195,7 +199,6 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
   let overrides: string[];
   let stack: Stack | null;
   let earlier: Reservation | null;
-  let source: ConsoleSource | null;
   try {
     for (const part of replacing ? [] : CONSOLE_PARTS) {
       if (start.some((r) => r.what === part.what)) continue;
@@ -215,8 +218,6 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
       stack = null;
     }
     earlier = await openOf(ctx, EARLIER_CONSOLE_WHAT);
-    // Spec 324: read before the launch, so a checkout that moves during the build is reported as behind.
-    source = await o.source();
   } catch (e) {
     // Spec 322: nothing was launched, so give back what this run reserved.
     await releaseReserved(o, mine);
@@ -250,10 +251,8 @@ export async function deployConsole(o: DeployOptions): Promise<{ url: string }> 
   await mkdir(dirname(o.credentialsPath), { recursive: true });
   await writeFile(o.credentialsPath, JSON.stringify({ api_key: key }), { mode: 0o600 });
   await chmod(o.credentialsPath, 0o600);
-  if (source) {
-    await mkdir(dirname(ctx.paths.consoleDeploy), { recursive: true });
-    await writeFile(ctx.paths.consoleDeploy, JSON.stringify({ commit: source.commit, console_tree: source.console_tree, deployed_at: ctx.now().toISOString() }));
-  } else o.print("the deployed commit is not recorded: the checkout has uncommitted changes under console/, or no git commit");
+  await mkdir(dirname(ctx.paths.consoleDeploy), { recursive: true });
+  await writeFile(ctx.paths.consoleDeploy, JSON.stringify({ commit: source.commit, console_tree: source.console_tree, deployed_at: ctx.now().toISOString() }));
   o.print(out.ConsoleUrl);
   return { url: out.ConsoleUrl };
 }
