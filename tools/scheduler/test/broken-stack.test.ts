@@ -3,7 +3,7 @@ import { stackKeptCounts, wasStackedOnHead } from "../src/chain/own-patch.ts";
 import { stackCheckLocal } from "../src/chain/merge-freshness.ts";
 import { validate } from "../src/schema/validate.ts";
 import { initialChainState, leavesStack, transition } from "../src/chain/machine.ts";
-import type { ChainState, Stack } from "../src/chain/types.ts";
+import type { ChainEvent, ChainState, Stack } from "../src/chain/types.ts";
 
 const H = "h".repeat(40), BEFORE = "b".repeat(40), B = "c".repeat(40);
 const stack: Stack = { pr: 9, base_pr: 8, base_issue: 3, before: BEFORE, head: H, base: B, main_sha: "m".repeat(40), since: "2026-12-26T00:00:00.000Z", patch_unchanged: true, judged_paths: null };
