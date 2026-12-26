@@ -28,5 +28,5 @@
   },
   "spike": { "window_s": 120 },
   "port_prefixes": ["usb-Espressif_", "usb-Silicon_Labs_CP21", "usb-1a86_"],
-  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30, "runtime": 15, "conformance": 120, "wifi": 45, "relay_connect": 45, "reconnect": 45, "liveness": 45, "screen_apply": 20, "auth": 20, "reset": 60, "link": 120, "frame_dump": 20, "portal": 45, "time": 10, "backend": 120, "claim": 20 }
+  "timeouts_s": { "banner": 30, "status": 10, "soak": 20, "lock": 900, "download_mode": 60, "flash": 300, "panel": 10, "frame_rate": 30, "runtime": 15, "conformance": 120, "wifi": 45, "relay_connect": 45, "reconnect": 45, "liveness": 45, "screen_apply": 20, "auth": 20, "reset": 60, "link": 120, "frame_dump": 20, "portal": 45, "time": 10, "backend": 120, "claim": 20, "reader_attach": 120 }
 }

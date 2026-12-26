@@ -368,6 +368,7 @@ describe("the link configuration (spec 276 AC-3)", () => {
     const c = loadConfig();
     expect(c.expected.link).toEqual({ retrans_share: 0.02, rtt_ms: 500, settle_s: 3 });
     expect(c.timeouts_s.link).toBe(120);
+    expect(c.timeouts_s.reader_attach).toBe(120);
   });
   it("holds the floors of the internal RAM (spec 444 AC-4)", () => {
     expect(loadConfig().expected.memory).toEqual({ station_min_internal: 8192, portal_min_internal: 8192 });
@@ -389,6 +390,8 @@ describe("the link configuration (spec 276 AC-3)", () => {
     ["expected.link.retrans_share", (c: any) => { delete c.expected.link; }],
     ["timeouts_s.link", (c: any) => { c.timeouts_s.link = -1; }],
     ["timeouts_s.link", (c: any) => { delete c.timeouts_s.link; }],
+    ["timeouts_s.reader_attach", (c: any) => { delete c.timeouts_s.reader_attach; }],
+    ["timeouts_s.reader_attach", (c: any) => { c.timeouts_s.reader_attach = 0; }],
   ])("refuses a bad %s", (field, edit) => {
     expect(withBoard(edit)).toThrow(field);
   });
