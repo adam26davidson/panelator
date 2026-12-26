@@ -505,7 +505,7 @@ records as chain stages.
   `parameters.test.ts` (store, locks, modes, ranges, schedule parameters),
   `filer.test.ts` (batches, cursor, every outcome, re-triage bounds,
   advisories), `shortlist.test.ts` (AC-14), the registry test over the real
-  `agents/standing/`, and the recorded chains of section 6 in `e2e.test.ts`.
+  `agents/standing/`, and the recorded chains of section 6 in `e2e-8.test.ts`.
 - `tools/README.md`: the three commands and the `agents/standing/` layout
   (documentation of the tool, in its own package).
 

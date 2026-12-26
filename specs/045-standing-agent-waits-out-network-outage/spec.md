@@ -295,7 +295,7 @@ left standing agents unmentioned; this spec applies its definitions to them.
   beside `RATE_LIMITED`.
 - Tests: `tools/scheduler/test/transient.test.ts` (AC-1's classification and
   the new message), `adapters-claude.test.ts` (AC-1's `null`),
-  `e2e.test.ts` (AC-2 to AC-7, beside "retries a failed standing run once
+  `e2e-8.test.ts` (AC-2 to AC-7, beside "retries a failed standing run once
   and then records one finding and notification").
 - `specs/008-agent-registry/spec.md` AC-3 and
   `specs/020-failure-finding-does-not-wake-its-agent/spec.md` AC-1: the

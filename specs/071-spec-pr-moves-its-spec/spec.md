@@ -263,7 +263,7 @@ The earlier text stays as the record.
 - Tests: `tools/scheduler/test/driver.test.ts` (AC-1 to AC-5 with the fake
   client), `spec.test.ts` (`withSpecPath`), `schema.test.ts` (the fix result
   with and without `spec_path`, a bad pattern refused), `stages.test.ts`
-  (the prompt wording), `e2e.test.ts` (AC-7).
+  (the prompt wording), `e2e-6.test.ts` (AC-7).
 - `specs/006-no-human-stops/spec.md` AC-21 and
   `specs/065-scheduler-reserves-spec-and-adr-numbers/spec.md` AC-1: the
   marks of section 4 (this spec PR).

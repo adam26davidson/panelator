@@ -156,7 +156,7 @@ changing that is a different decision from the one this issue records.
 
 "Given" states use the mocked GitHub API, the fake Telegram server and the
 recorded worlds of `tools/scheduler/test/helpers/e2e-routes.ts`, and the unit
-tests of `chain.test.ts`, `driver.test.ts`, `loop.test.ts` and `e2e.test.ts`.
+tests of `chain.test.ts`, `driver.test.ts`, `loop.test.ts` and `e2e-7.test.ts`.
 *The PR's scope*, *outside the scope*, *main's head* and *blocked* are as spec
 060 section 3 defines them. *The head unchanged* means the fix result's
 `head_sha` equals `state.pr.head_sha` before the run.
@@ -306,7 +306,7 @@ record, not a new one.
   "head unchanged with a finding", a `moveMain` that conflicts the parent
   design's `## Children`.
 - Tests: `loop.test.ts` (AC-1), `driver.test.ts` (AC-2's resolution and the
-  three log kinds), `chain.test.ts` (AC-3, AC-4, AC-5, AC-6), `e2e.test.ts`
+  three log kinds), `chain.test.ts` (AC-3, AC-4, AC-5, AC-6), `e2e-7.test.ts`
   (AC-7).
 - `specs/060-out-of-scope-check-failure-blocks-on-main/spec.md`: the three
   marks of section 4 (this PR).

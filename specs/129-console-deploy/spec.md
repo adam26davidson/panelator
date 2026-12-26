@@ -422,7 +422,7 @@ No file outside `console/infra/`, `tools/`, `agents/scheduler.yaml`,
   before reserving; `console check` passing, and failing on each of its five
   checks in turn, with the key in no output; the `console-sign-in` probe
   skipped without a client id, `ok` on the redirect and `failed` otherwise;
-  the recorded chains of `e2e.test.ts` unchanged.
+  the recorded chains of the `e2e-*.test.ts` files unchanged.
 - The console is deployed in the delivery account and `console check --url
   <url> --client-id <id>` passes, its output in the dev-log and the PR.
 - `agents/scheduler.yaml` carries the block and `config.test.ts` accepts it.
