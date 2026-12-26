@@ -234,7 +234,7 @@ the GitHub request `main` uses before this spec.
   existing test changes its expectation except to pass the chain state to
   a function that now takes it.
 
-- AC-14. **Tests set the record by hand.** The tests build a repository in
+- AC-14. Amended by [486-waiting-chain-stacks-on-holder](../486-waiting-chain-stacks-on-holder/spec.md) AC-3: the `stacked` transition of that criterion also writes a `stack` record. **Tests set the record by hand.** The tests build a repository in
   which `main` is M, a holder branch adds and changes files on M (its head
   is B), and a second branch has its own commit on M (`before`) and the
   merge commit H with parents `before` and B. They write `stack` into the
