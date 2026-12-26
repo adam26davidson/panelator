@@ -334,7 +334,7 @@ issue before now resumes its chain.
 - Before the change, a command of the implement stage, run once with the
   new tests in place and the sources as on `main`: the four resume tests of
   AC-2 fail (the issue is closed and nothing is claimed), and so do the
-  tests of AC-1 and AC-3 that assert `prMerged: true` and the abandonment
+  tests of AC-1 and AC-3 that assert `prMerged: true`, except the last AC-1 row (the failed `implement` stage with `prMerged: true` given as input), which passes before and after the change because it pins that no transition clears the flag, and the abandonment
   test of AC-3 (no fresh ledger is written); the `decide` closing test of
   AC-2 passes. The review reads that report as a claim. What it claims is
   also something the review judges by reading: `#capabilityAnswer` on `main`
