@@ -208,8 +208,16 @@ export class HostMonitor {
   #unreadable: string | null = null;
   #wrote = false;
 
+  /** Spec 503 AC-2: told the cause of each pause the monitor begins, after its `host-paused` line. */
+  #pausedListeners: ((cause: string) => void)[] = [];
+
   constructor(deps: HostMonitorDeps) {
     this.#d = deps;
+  }
+
+  /** Spec 503 AC-2: registers a listener for the pauses this monitor begins; one that throws is logged and the pause stands. */
+  onPaused(listener: (cause: string) => void): void {
+    this.#pausedListeners.push(listener);
   }
 
   async #state(): Promise<HostState> {
@@ -324,6 +332,13 @@ export class HostMonitor {
     this.#notice = null;
     await this.#save({ ...cur, paused: { since: now.toISOString(), cause, probes: 1, next_probe_at: new Date(now.getTime() + outageBackoffS(1) * 1000).toISOString(), notified: false } });
     this.#d.write({ kind: "host-paused", cause, error });
+    for (const listener of this.#pausedListeners) {
+      try {
+        listener(cause);
+      } catch (e) {
+        this.#d.write({ kind: "error", error: `host pause listener: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }
   }
 
   /** AC-4: re-probes a paused host when due. True when it resumed on this call. */

@@ -2044,8 +2044,8 @@ describe("chain: the design track (spec 029)", () => {
       expect(r.state.rescues).toBe(1);
       expect(r.state.heldWork).toEqual([both[0]]);
     });
-    it("the rescued design stage's second failure (the spec revision) leaves the issue-1 hold", () => {
-      const r = transition(at("design", { track: "design", rescues: 1, heldWork: both, attempt: 2 }), failed);
+    it("the rescued design run's one failure (the spec revision: a rescue run is not retried) leaves the issue-1 hold", () => {
+      const r = transition(at("design", { track: "design", rescues: 1, rescueRun: true, heldWork: both, attempt: 1 }), failed);
       expect(r.state).toMatchObject({ stage: "spec", specMode: "revise", specRevisions: 1 });
       expect(r.state.heldWork).toEqual([both[0]]);
     });

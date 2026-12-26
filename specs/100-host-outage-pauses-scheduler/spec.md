@@ -226,7 +226,7 @@ of a stamp is now minus the stamp minus the downtime between them.
   by its own rule; infra health treats it as spec 050 AC-3 says for a kind
   it does not act on). Nothing more is sent for the same pause, and nothing
   on resume.
-- AC-6. Amended by [351-github-outage-during-scheduler-start](../351-github-outage-during-scheduler-start/spec.md) AC-6: new startup-gap entries exclude measured host-pause time from restart and stopped attribution while preserving total downtime. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-1: the `resumed` detection also runs inside the tick, before each liveness judgement. Amended by [104-pending-restart-is-downtime](../104-pending-restart-is-downtime/spec.md) AC-2: the reasons gain `restart`, the interval a previous process spent with a self-restart pending. **The downtime log, and liveness counts running time only.**
+- AC-6. Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-1: the `resumed` detection also runs, through the host monitor, before each window that spec 505 names. Amended by [351-github-outage-during-scheduler-start](../351-github-outage-during-scheduler-start/spec.md) AC-6: new startup-gap entries exclude measured host-pause time from restart and stopped attribution while preserving total downtime. Amended by [336-liveness-counts-a-suspend-in-its-tick](../336-liveness-counts-a-suspend-in-its-tick/spec.md) AC-1: the `resumed` detection also runs inside the tick, before each liveness judgement. Amended by [104-pending-restart-is-downtime](../104-pending-restart-is-downtime/spec.md) AC-2: the reasons gain `restart`, the interval a previous process spent with a self-restart pending. **The downtime log, and liveness counts running time only.**
   `recordDowntime(paths, { from, to, reason })` appends to `host.json`'s
   `downtime` array (reasons `host`, `sleep`, `stopped`), dropping entries
   older than `DOWNTIME_KEEP_MS` (90 days). `downtimeBetween(log, from, to)`
@@ -247,7 +247,7 @@ of a stamp is now minus the stamp minus the downtime between them.
   case) is not released by the first tick after `resumed`; a claim idle
   through a pause of 30 h is not released on the resuming tick; the existing
   AC-15 test (no downtime) still releases.
-- AC-7. **Verify pending counts running time only.** The `checks` event gains
+- AC-7. Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-4: `now` is the judgement check's reading, so a suspend before it is in the downtime log first. **Verify pending counts running time only.** The `checks` event gains
   the optional `downtime_ms`; the driver sets it to `downtimeBetween(log,
   state.pendingSince, now)` when `pendingSince` is set, else 0;
   `verifyChecks` compares `Date.parse(event.at) - Date.parse(since) -
@@ -255,7 +255,7 @@ of a stamp is now minus the stamp minus the downtime between them.
   since 7 h ago with `downtime_ms` 6 h, then verify waits (`pendingSince`
   kept, `wait` action); given `downtime_ms` 0, then the re-run and fix of
   spec 006 AC-17 follow as today. Spec 097's `conflicts` path is unchanged.
-- AC-8. **An outage's age counts running time only.** In `#countTransient`
+- AC-8. Amended by [505-downtime-windows-check-the-clocks-first](../505-downtime-windows-check-the-clocks-first/spec.md) AC-6: an outage is aged as of the judgement check's reading, in the loop and in the standing runner. **An outage's age counts running time only.** In `#countTransient`
   and in the standing runner, the outage's age (for spec 015 AC-8's and spec
   045 AC-5's two-hour alarm and for spec 015 AC-13's and spec 045 AC-6's
   ceiling) is the active age of `outage.since`; `CEILING_MIN_FAILURES` and
