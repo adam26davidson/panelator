@@ -3,7 +3,15 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useConsole } from "../../app/ConsoleProvider.tsx";
 import { Icon } from "../../shared/ui/Icon.tsx";
 
-export type ScreenName = "home" | "questions" | "history" | "actions" | "agents" | "parameters" | "hardware" | "recovery";
+export type ScreenName =
+  | "home"
+  | "questions"
+  | "history"
+  | "actions"
+  | "agents"
+  | "parameters"
+  | "hardware"
+  | "recovery";
 
 export const SCREENS: { id: ScreenName; label: string; short: string; to: string }[] = [
   { id: "home", label: "Home", short: "Home", to: "/" },

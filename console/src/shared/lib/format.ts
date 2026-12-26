@@ -41,8 +41,10 @@ export function when(iso: string | null): string {
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** Whether the text is an instant of whole seconds or a calendar day that the page may format. */
-export const isInstant = (v: unknown): v is string => typeof v === "string" && INSTANT.test(v) && Number.isFinite(Date.parse(v));
-export const isDay = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && Number.isFinite(Date.parse(v));
+export const isInstant = (v: unknown): v is string =>
+  typeof v === "string" && INSTANT.test(v) && Number.isFinite(Date.parse(v));
+export const isDay = (v: unknown): v is string =>
+  typeof v === "string" && DAY.test(v) && Number.isFinite(Date.parse(v));
 
 /** A whole number with thousands separators; safe integers stay exact. */
 export const grouped = (n: number): string => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
@@ -70,4 +72,5 @@ export function bytes(n: number): string {
 }
 
 /** Whole cents as dollars and cents, exact for every safe integer. */
-export const money = (cents: number): string => `$${grouped(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`;
+export const money = (cents: number): string =>
+  `$${grouped(Math.floor(cents / 100))}.${String(cents % 100).padStart(2, "0")}`;

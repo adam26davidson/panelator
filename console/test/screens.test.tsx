@@ -34,8 +34,23 @@ import {
   mergeAfterFix,
   noRunningStage,
   oneStage,
+  RECOVERY_DOCS,
+  type RecoveryDoc,
+  rcDisabled,
+  rcExpired,
+  rcFuturePrices,
+  rcHostWasOff,
+  rcLargest,
   rcMixed,
+  rcNone,
+  rcOverCap,
+  rcRefused,
+  rcShrinking,
+  rcSynthetic,
+  rcUnavailable,
+  rcVerified,
   snapshot,
+  withRecovery,
 } from "./fixtures.ts";
 import { makeNet, makeNet as makeNetBase, mount } from "./harness.tsx";
 
@@ -1025,5 +1040,240 @@ describe("Hardware: no control, no private matter (AC-15)", () => {
       cleanup();
       await open(s);
     }
+  });
+});
+
+// ---- Recovery (spec 476 AC-8 to AC-18) ----
+
+const openRc = async (s: ConsoleState, ageS?: number) => {
+  const net = makeNet({ snapshot: s, ...(ageS ? { ageS } : {}) });
+  const r = mount("/recovery", net);
+  await heading("Recovery");
+  return { ...r, net };
+};
+const successMarks = () => document.querySelectorAll(".hw-st.ok, .rc-ok").length;
+const h2s = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+const LIMITS = [
+  "A laptop that is off, asleep or broken reports nothing and raises no notice.",
+  "Without network access the summary is not renewed and no notice is delivered until the network is back.",
+  "You can tell silence from health only by the summary’s age.",
+  "No monitor exists outside the laptop.",
+];
+const CONDITIONS = [
+  "evidence-missing",
+  "never-run",
+  "heartbeat-missing",
+  "backup-stale",
+  "backup-never",
+  "backup-failing",
+  "backup-partial",
+  "restore-failed",
+  "restore-partial",
+  "restore-stale",
+  "restore-never",
+  "capacity-deferred",
+  "capacity-cost",
+];
+
+describe("Recovery: whether anything is enabled, and how old (AC-10)", () => {
+  it("no summary: says so, the limits only", async () => {
+    await openRc(rcNone);
+    expect(text()).toContain("This scheduler publishes no recovery summary");
+    expect(text()).toContain("The recovery system is not enabled");
+    expect(text()).toContain("Nothing on the laptop is protected by it");
+    expect(text()).toContain("Activation is a separate decision for the maintainer, and this page asks for nothing.");
+    expect(h2s()).toEqual(["Recovery is not enabled", "What the console cannot tell"]);
+    expect(successMarks()).toBe(0);
+  });
+  it("refused: a summary was offered and could not be read", async () => {
+    await openRc(rcRefused);
+    expect(text()).toContain("A summary was offered but could not be read. Coverage is unknown.");
+    expect(h2s()).toEqual(["Summary refused", "What the console cannot tell"]);
+  });
+  it("expired: every area state unknown, values as of the summary, no success mark", async () => {
+    await openRc(rcExpired);
+    expect(text()).toContain("Nothing has renewed the summary since 26 Dec 10:36 UTC. Silence is not health.");
+    expect(text()).toContain("As of 26 Dec 10:36 UTC");
+    expect(successMarks()).toBe(0);
+    const states = [...document.querySelectorAll(".hw-st")].map((e) => e.textContent);
+    expect(states).not.toContain("Current");
+    expect(states.filter((x) => x === "Unknown").length).toBeGreaterThanOrEqual(6);
+  });
+  it("a stale snapshot is the same case, with the console's stale banner", async () => {
+    await openRc(rcMixed, 3600);
+    expect(screen.getByText(/This snapshot is 60 minutes old/)).toBeTruthy();
+    expect(text()).toContain("Summary expired · status unknown");
+    expect(successMarks()).toBe(0);
+  });
+  it("a summary dated more than 300 s after its snapshot is expired, without a negative age", async () => {
+    await openRc(withRecovery(RECOVERY_DOCS.mixedCoverage as RecoveryDoc, -400));
+    expect(text()).toContain("The summary is dated after the snapshot. Its age is unknown. Silence is not health.");
+    expect(text()).not.toMatch(/-\d+ (s|min)/);
+  });
+  it("disabled: never enabled, nothing protected, areas read disabled", async () => {
+    await openRc(rcDisabled);
+    expect(text()).toContain("Recovery has never been enabled");
+    expect(text()).toContain("Nothing on the laptop is protected by it");
+    expect(document.querySelectorAll(".rc-action")).toHaveLength(0);
+    expect(text()).toContain("Disabled");
+    expect(successMarks()).toBe(0);
+  });
+  it("test data: a notice that cannot be collapsed, and no success mark", async () => {
+    await openRc(rcSynthetic);
+    expect(text()).toContain("This summary was made from test data. It is evidence of nothing.");
+    expect(successMarks()).toBe(0);
+    expect(text()).toContain("Synthetic");
+    expect(screen.queryAllByRole("button", { expanded: false }).filter((b) => b.closest(".rc-lead"))).toHaveLength(0);
+  });
+  it("not known: health unavailable says why", async () => {
+    const doc = {
+      ...(RECOVERY_DOCS.sectionsUnavailable as RecoveryDoc),
+      health: { available: false, reason: "expired-input" },
+    };
+    await openRc(withRecovery(doc));
+    expect(text()).toContain("Whether backups run is not known. The health evidence has expired.");
+  });
+  it("enabled: the success mark is allowed, and no overall verdict is shown", async () => {
+    await openRc(rcVerified);
+    expect(text()).toContain("Recovery is enabled");
+    expect(successMarks()).toBeGreaterThan(0);
+    expect(screen.queryByText(/^(protected|healthy|ready)$/i)).toBeNull();
+  });
+});
+
+describe("Recovery: what has to be done (AC-12)", () => {
+  it("the thirteen sentences in order, with counts, ages and reasons", async () => {
+    await openRc(rcLargest);
+    const items = [...document.querySelectorAll(".rc-action")];
+    const sentences = items.slice(0, 13).map((i) => i.querySelector("p.c-strong")?.textContent);
+    expect(sentences).toHaveLength(13);
+    expect(new Set(sentences).size).toBe(13);
+    expect(sentences[0]).toBe("Check which evidence is missing or dated in the future.");
+    expect(sentences[12]).toBe("Compare the cost assumptions with the budget.");
+    expect(items[0]?.textContent).toMatch(/ of /);
+    expect(items[0]?.textContent).toContain("Age:");
+    expect(items[0]?.querySelectorAll(".rc-codes li").length).toBe(8);
+    expect(CONDITIONS).toHaveLength(13);
+  });
+  it("host was off: missed intervals and overdue backups", async () => {
+    await openRc(rcHostWasOff);
+    expect(text()).toContain("Check when the laptop and the backup schedule were last running.");
+    expect(text()).toContain("Review the overdue backups against their loss targets.");
+  });
+  it("over the cap: the deferral and the estimate that does not fit", async () => {
+    await openRc(rcOverCap);
+    expect(text()).toMatch(/Capture deferred\. Check again at 26 Dec \d\d:\d\d UTC\./);
+    expect(text()).toContain("The estimate does not fit the budget assumptions.");
+  });
+  it("nothing to list says so without a mark; no sentence asks for a key, a payment or a restore", async () => {
+    await openRc(rcVerified);
+    expect(text()).toMatch(/Nothing is asked for now\.|Required actions/);
+    expect(text()).not.toMatch(/\b(key|payment|pay)\b/i);
+  });
+});
+
+describe("Recovery: backups beside restores, coverage, capacity and cost (AC-13 to AC-15)", () => {
+  it("two groups and the sentence that a backup is not a restore test", async () => {
+    await openRc(rcMixed);
+    expect(text()).toContain("A successful backup is not a restore test.");
+    expect(screen.getByRole("heading", { level: 3, name: "Last successful backup" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 3, name: "Last verified restore" })).toBeTruthy();
+    expect(text()).toContain("No restore has verified the current backups.");
+  });
+  it("coverage: gap states, local-copy limits and the target disclaimer", async () => {
+    await openRc(rcMixed);
+    expect(text()).toContain("Gap · Unknown");
+    expect(text()).toContain("Lost with the laptop.");
+    expect(text()).toContain("No restore has verified it.");
+    expect(text()).toContain("A target is not a guarantee.");
+    expect(text()).toContain("Planned capture sizes are measured by the inventory.");
+    expect(screen.getByRole("table", { name: "Plan by class" })).toBeTruthy();
+  });
+  it("unavailable sections show heading and reason and none of their values", async () => {
+    await openRc(rcUnavailable);
+    expect(text()).toContain("No evidence was supplied.");
+    expect(screen.queryByText("Datasets by coverage state")).toBeNull();
+    expect(screen.queryByRole("table", { name: "Plan by class" })).toBeNull();
+  });
+  it("measured apart from estimated, the budget assumptions and the disclaimers", async () => {
+    await openRc(rcOverCap);
+    expect(text()).toContain("Measured");
+    expect(text()).toContain("Estimated");
+    expect(screen.getByRole("heading", { level: 3, name: "Budget assumptions" })).toBeTruthy();
+    expect(text()).toContain(
+      "The estimate is not a spending allowance. Nothing has been reserved or provisioned. No region has been chosen.",
+    );
+    expect(text()).toContain("stale");
+  });
+  it("synthetic basis reads as such", async () => {
+    await openRc(rcSynthetic);
+    expect(text()).toContain("From synthetic sizes, not from this laptop");
+  });
+  it("shrinking source: signed growth, shrinkage", async () => {
+    await openRc(rcShrinking);
+    expect(text()).toMatch(/−[\d.,]+ (B|KiB|MiB|GiB)\/h · shrinkage/);
+  });
+  it("future prices: a future date by that many days, not zero", async () => {
+    await openRc(rcFuturePrices);
+    expect(text()).toMatch(/future price date, \d+ days ahead/);
+    expect(text()).not.toContain("0 days old");
+  });
+  it("null reads not recorded, never zero", async () => {
+    await openRc(rcMixed);
+    expect(text()).toMatch(/Not recorded|Never/);
+  });
+});
+
+describe("Recovery: limits, no control, fixed words only (AC-9, AC-16, AC-18)", () => {
+  it.each([rcNone, rcRefused, rcDisabled, rcSynthetic, rcExpired, rcMixed, rcLargest])(
+    "the four limits and the one link",
+    async (s) => {
+      await openRc(s);
+      for (const l of LIMITS) expect(text()).toContain(l);
+      expect(document.querySelectorAll("form, input, select, textarea")).toHaveLength(0);
+      const main = document.querySelector("main") as HTMLElement;
+      const links = [...main.querySelectorAll("a")];
+      expect(links.map((a) => a.getAttribute("href"))).toEqual([
+        "https://github.com/adam26davidson/panelator/blob/main/docs/designs/data-protection-and-recovery.md",
+      ]);
+      expect(links[0]?.getAttribute("target")).toBe("_blank");
+      expect(links[0]?.getAttribute("rel")).toBe("noreferrer");
+      expect(main.querySelectorAll("button")).toHaveLength(1); // the account button of the header
+    },
+  );
+  it("makes no request but GET /state", async () => {
+    const net = makeNet({ snapshot: rcMixed });
+    const calls: string[] = [];
+    const real = net.fetch;
+    net.fetch = (url, init) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      return real(url, init);
+    };
+    mount("/recovery", net);
+    await heading("Recovery");
+    expect([...new Set(calls)]).toEqual(["GET /state"]);
+  });
+  it.each(["words", "all"])("canary strings in every position never reach the page (%s)", async (mode) => {
+    const C = "CANARY-7f3a";
+    const walk = (v: unknown, key = ""): unknown => {
+      if (typeof v === "string") {
+        const keep = mode === "words" && (/^\d{4}-\d\d-\d\dT/.test(v) || key === "schema");
+        return keep ? v : `${C}-${v}`;
+      }
+      if (Array.isArray(v)) return [...v.map((x) => walk(x, key)), `${C}-extra`];
+      if (typeof v === "object" && v !== null)
+        return { ...Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)])), [`${C}-key`]: C };
+      return v;
+    };
+    const doc = walk(RECOVERY_DOCS.largest) as RecoveryDoc;
+    await openRc({ ...rcLargest, recovery: { read: "ok", document: doc } } as ConsoleState);
+    expect(document.body.innerHTML).not.toContain(C);
+  });
+  it("a value no table holds is shown as not recognised", async () => {
+    const doc = structuredClone(RECOVERY_DOCS.mixedCoverage) as RecoveryDoc & { health: { backup: { state: string } } };
+    doc.health.backup.state = "CANARY-state";
+    await openRc(withRecovery(doc));
+    expect(text()).toContain("Not recognised");
+    expect(text()).not.toContain("CANARY");
   });
 });

@@ -1,5 +1,5 @@
-import recoveryDocuments from "./recovery-documents.json" with { type: "json" };
 import type { Blocked, ConsoleState, Metric } from "../src/shared/api/types.ts";
+import recoveryDocuments from "./recovery-documents.json" with { type: "json" };
 
 export const NOW = Date.parse("2026-11-22T10:45:00Z");
 
@@ -854,4 +854,4 @@ export const rcRefused: ConsoleState = { ...rcNone, recovery: { read: "refused",
 /** The mixed-coverage document under a snapshot made after its `fresh_until`. */
 export const rcExpired = withRecovery(RECOVERY_DOCS.mixedCoverage as RecoveryDoc, 4 * 3600);
 /** The same document under a snapshot the console will find stale (mount it with a large `ageS`). */
-export const rcOffline = rcMixed;
+export const rcOffline: ConsoleState = { ...rcMixed };

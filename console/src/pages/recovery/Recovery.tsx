@@ -6,10 +6,40 @@ import { Screen } from "../../app/layout/Shell.tsx";
 import { age, bytes, dayYear, grouped, money, span, when } from "../../shared/lib/format.ts";
 import { Icon } from "../../shared/ui/Icon.tsx";
 import { Skel } from "../../shared/ui/parts.tsx";
-import { type Counted, counted, dayOf, flag, list, num, type Rec, type Reading, readRecovery, rec, type Section, section, time, word } from "./read.ts";
 import {
-  BASIS, CLASS, CONDITION, COPY, COVERAGE, COVERAGE_ORDER, DECISION, DUE, type Entry, GAP_STATES, NOT_RECOGNISED, POLICY_EVIDENCE,
-  PRIORITY, PROTECTION, ROW, STATE, UNAVAILABLE,
+  type Counted,
+  counted,
+  dayOf,
+  flag,
+  list,
+  num,
+  type Reading,
+  type Rec,
+  readRecovery,
+  rec,
+  type Section,
+  section,
+  time,
+  word,
+} from "./read.ts";
+import {
+  BASIS,
+  CLASS,
+  CONDITION,
+  COPY,
+  COVERAGE,
+  COVERAGE_ORDER,
+  DECISION,
+  DUE,
+  type Entry,
+  GAP_STATES,
+  NOT_RECOGNISED,
+  POLICY_EVIDENCE,
+  PRIORITY,
+  PROTECTION,
+  ROW,
+  STATE,
+  UNAVAILABLE,
 } from "./words.ts";
 
 const DESIGN = "https://github.com/adam26davidson/panelator/blob/main/docs/designs/data-protection-and-recovery.md";
@@ -18,14 +48,16 @@ const ACTIVATION_SENTENCE = "Activation is a separate decision for the maintaine
 
 interface Ctx {
   r: Reading;
-  /** Seconds the summary is old at the console's clock; null when its age is unknown. */
-  now: number;
+  /** The snapshot's own clock (the scheduler's), against which ages are told. */
+  snapAt: number;
   /** The Enabled case of AC-10: the only case that may show a success mark. */
   ok: boolean;
 }
 
-const utc = (iso: string | null | undefined): string => (iso === undefined ? NR : iso === null ? "Never" : `${when(iso)} UTC`);
-const val = <T,>(v: T | null | undefined, f: (x: T) => string, none = "Not recorded"): string => (v === undefined ? NR : v === null ? none : f(v));
+const utc = (iso: string | null | undefined): string =>
+  iso === undefined ? NR : iso === null ? "Never" : `${when(iso)} UTC`;
+const val = <T,>(v: T | null | undefined, f: (x: T) => string, none = "Not recorded"): string =>
+  v === undefined ? NR : v === null ? none : f(v);
 const natText = (v: unknown): string => val(num(v), grouped);
 const spanText = (v: unknown): string => val(num(v), span);
 const ageAt = (ctx: Ctx, iso: string | null | undefined): string => {
@@ -117,7 +149,17 @@ function Metrics({ items, big }: { items: [string, string][]; big?: boolean }) {
   );
 }
 /** A matrix of counts: a real table, or a list of labelled groups when a count has more than nine digits. */
-function Matrix({ name, first, head, rows }: { name: string; first: string; head: string[]; rows: { key: string; label: string; cells: [number | null | undefined, string][] }[] }) {
+function Matrix({
+  name,
+  first,
+  head,
+  rows,
+}: {
+  name: string;
+  first: string;
+  head: string[];
+  rows: { key: string; label: string; cells: [number | null | undefined, string][] }[];
+}) {
   const long = rows.some((r) => r.cells.some(([, t]) => t.length > 9));
   if (long)
     return (
@@ -175,26 +217,53 @@ function Lead({ ctx }: { ctx: Ctx }) {
   const { r } = ctx;
   const stamp = utc(r.madeAt);
   const reason = r.health.kind === "missing" ? word(UNAVAILABLE, r.health.reason) : undefined;
-  const age0 = r.madeAt === null || r.ahead ? null : Math.max(0, ctx.now - Date.parse(r.madeAt)) / 1000;
+  const age0 = r.madeAt === null || r.ahead ? null : Math.max(0, ctx.snapAt - Date.parse(r.madeAt)) / 1000;
   const [tone, icon, title, copy]: [string, ReactNode, string, string] = (() => {
     switch (r.mode) {
       case "none":
-        return ["muted", Icon.slash(24), "Recovery is not enabled", "This scheduler publishes no recovery summary. The recovery system is not enabled. Nothing on the laptop is protected by it."];
+        return [
+          "muted",
+          Icon.slash(24),
+          "Recovery is not enabled",
+          "This scheduler publishes no recovery summary. The recovery system is not enabled. Nothing on the laptop is protected by it.",
+        ];
       case "refused":
-        return ["danger", Icon.x(24), "Summary refused", "A summary was offered but could not be read. Coverage is unknown."];
+        return [
+          "danger",
+          Icon.x(24),
+          "Summary refused",
+          "A summary was offered but could not be read. Coverage is unknown.",
+        ];
       case "expired":
         return [
-          "warn", Icon.history(24), "Summary expired · status unknown",
+          "warn",
+          Icon.history(24),
+          "Summary expired · status unknown",
           r.ahead
             ? "The summary is dated after the snapshot. Its age is unknown. Silence is not health."
             : `Nothing has renewed the summary since ${stamp}. Silence is not health. All values and evidence ages are as of ${stamp}.`,
         ];
       case "disabled":
-        return ["muted", Icon.slash(24), "Recovery has never been enabled", "The recovery system has never been enabled. Nothing on the laptop is protected by it."];
+        return [
+          "muted",
+          Icon.slash(24),
+          "Recovery has never been enabled",
+          "The recovery system has never been enabled. Nothing on the laptop is protected by it.",
+        ];
       case "test":
-        return ["test", Icon.flask(24), "Test data only", "This summary was made from test data. It is evidence of nothing. The actions below are examples only."];
+        return [
+          "test",
+          Icon.flask(24),
+          "Test data only",
+          "This summary was made from test data. It is evidence of nothing. The actions below are examples only.",
+        ];
       case "unknown":
-        return ["muted", Icon.question(24), "Backups: not known", `Whether backups run is not known. ${reason === undefined ? NR : UNAVAILABLE[reason]}`];
+        return [
+          "muted",
+          Icon.question(24),
+          "Backups: not known",
+          `Whether backups run is not known. ${reason === undefined ? NR : UNAVAILABLE[reason]}`,
+        ];
       default:
         return ["normal", Icon.history(24), "Recovery is enabled", ""];
     }
@@ -262,7 +331,10 @@ function Actions({ ctx }: { ctx: Ctx }) {
       items.push(
         <Item key={code} text={CONDITION[code] as string}>
           <p className="hw-lede">
-            {total === 0 ? `${val(count, grouped)} missed intervals · reported total 0` : `${val(count, grouped)} of ${val(total, grouped)}`} · Age: {spanText(x.age_s)}
+            {total === 0
+              ? `${val(count, grouped)} missed intervals · reported total 0`
+              : `${val(count, grouped)} of ${val(total, grouped)}`}{" "}
+            · Age: {spanText(x.age_s)}
           </p>
           <Codes title="Reasons" items={counted(x.reasons)} />
         </Item>,
@@ -283,14 +355,16 @@ function Actions({ ctx }: { ctx: Ctx }) {
   if (cov.kind === "ok") {
     if (cov.d.ready === false) items.push(<Item key="plan" text="Review the plan. It cannot cover all datasets." />);
     if (cov.d.evidence === "stale") items.push(<Item key="stale" text="Review the plan. Its evidence is stale." />);
-    if (cov.d.evidence === "future") items.push(<Item key="future" text="Review the plan. Its evidence is dated in the future." />);
+    if (cov.d.evidence === "future")
+      items.push(<Item key="future" text="Review the plan. Its evidence is dated in the future." />);
     const st = rec(cov.d.states);
     const n = (k: string): number => num(st[k]) ?? 0;
     if (n("unknown") > 0 || n("denied") > 0 || n("local-copy-only") > 0)
       items.push(
         <Item key="gaps" text="Review datasets with gaps or only a local copy.">
           <p className="hw-lede">
-            Unknown: {grouped(n("unknown"))} · Denied: {grouped(n("denied"))} · Local copy only: {grouped(n("local-copy-only"))}
+            Unknown: {grouped(n("unknown"))} · Denied: {grouped(n("denied"))} · Local copy only:{" "}
+            {grouped(n("local-copy-only"))}
           </p>
         </Item>,
       );
@@ -298,7 +372,9 @@ function Actions({ ctx }: { ctx: Ctx }) {
   const passive = r.mode === "disabled";
   return (
     <section className="c-card c-section" aria-label="Required actions">
-      <Heading title="Required actions">{r.mode === "expired" ? `As of ${utc(r.madeAt)}` : r.mode === "test" ? "Test data" : null}</Heading>
+      <Heading title="Required actions">
+        {r.mode === "expired" ? `As of ${utc(r.madeAt)}` : r.mode === "test" ? "Test data" : null}
+      </Heading>
       {passive ? <p>{ACTIVATION_SENTENCE}</p> : null}
       {!passive && r.mode === "unknown" && items.length === 0 ? <p>Health actions are unknown.</p> : null}
       {!passive && r.mode !== "unknown" && items.length === 0 ? <p>Nothing is asked for now.</p> : null}
@@ -328,7 +404,8 @@ function DrillGroup({ title, entry, ctx }: { title: string; entry: unknown; ctx:
       <div className="rc-line" key={String(p)}>
         <dt>{p === undefined ? NR : PRIORITY[p]} loss window</dt>
         <dd>
-          {val(num(x.window_s), span)} · target {spanText(x.rpo_s)} · {met === true ? "met" : met === false ? "missed" : "Not recorded"}
+          {val(num(x.window_s), span)} · target {spanText(x.rpo_s)} ·{" "}
+          {met === true ? "met" : met === false ? "missed" : "Not recorded"}
         </dd>
       </div>
     );
@@ -346,7 +423,8 @@ function DrillGroup({ title, entry, ctx }: { title: string; entry: unknown; ctx:
         <div className="rc-line">
           <dt>Elapsed</dt>
           <dd>
-            {spanText(e.total_s)} · target {spanText(e.rto_s)} · {met === true ? "met" : met === false ? "missed" : "Not recorded"}
+            {spanText(e.total_s)} · target {spanText(e.rto_s)} ·{" "}
+            {met === true ? "met" : met === false ? "missed" : "Not recorded"}
           </dd>
         </div>
         {lossRows}
@@ -368,8 +446,10 @@ function History({ ctx }: { ctx: Ctx }) {
   const hb = rec(hd.heartbeat);
   const rs = rec(hd.restore);
   const lastBackup = time(bk.last_success_at);
-  const real = [time(rec(rs.sample).last_real_at), time(rec(rs.full).last_real_at)].filter((t): t is string => typeof t === "string");
-  const newest = real.length === 0 ? null : real.reduce((a, b) => (a > b ? a : b));
+  const real = [time(rec(rs.sample).last_real_at), time(rec(rs.full).last_real_at)].filter(
+    (t): t is string => typeof t === "string",
+  );
+  const newest = [...real].sort().pop() ?? null;
   const unverified = newest === null || (typeof lastBackup === "string" && lastBackup > newest);
   const byPrio = rec(bk.by_priority);
   const stampLede = h.kind === "ok" ? `Health · ${utc(time(hd.at))}${ageAt(ctx, time(hd.at))}` : null;
@@ -411,7 +491,10 @@ function History({ ctx }: { ctx: Ctx }) {
                 const x = rec(rs[k]);
                 const dd = rec(rec(dr.kind === "ok" ? dr.d : {})[k]);
                 const lastReal = time(x.last_real_at);
-                const attempt = dd.evidence === "real" && (dd.outcome !== "verified" || dd.fallback === true) ? time(dd.at) : undefined;
+                const attempt =
+                  dd.evidence === "real" && (dd.outcome !== "verified" || dd.fallback === true)
+                    ? time(dd.at)
+                    : undefined;
                 return (
                   <div key={k} className="hw-tight rc-top">
                     <div className="hw-group-head">
@@ -422,7 +505,9 @@ function History({ ctx }: { ctx: Ctx }) {
                       {utc(lastReal)}
                       {ageAt(ctx, lastReal)}
                     </p>
-                    {typeof attempt === "string" ? <p className="hw-lede">Latest real attempt · {utc(attempt)}</p> : null}
+                    {typeof attempt === "string" ? (
+                      <p className="hw-lede">Latest real attempt · {utc(attempt)}</p>
+                    ) : null}
                   </div>
                 );
               })}
@@ -511,7 +596,8 @@ function Coverage({ ctx }: { ctx: Ctx }) {
           <div className="hw-group-head rc-top">
             <h3>Capture plan by class</h3>
             <span className="hw-lede">
-              Evidence: {evKey === undefined ? NR : POLICY_EVIDENCE[evKey]} · {d.ready === true ? "Plan complete" : d.ready === false ? "Plan incomplete" : NR}
+              Evidence: {evKey === undefined ? NR : POLICY_EVIDENCE[evKey]} ·{" "}
+              {d.ready === true ? "Plan complete" : d.ready === false ? "Plan incomplete" : NR}
             </span>
           </div>
           <p className="hw-lede">Planned capture sizes are measured by the inventory.</p>
@@ -522,7 +608,13 @@ function Coverage({ ctx }: { ctx: Ctx }) {
             rows={classes.map((c, i) => {
               const x = rec(c);
               const k = word(CLASS, x.class);
-              const cells: [number | null | undefined, string][] = ["datasets", "capture", "deny", "absent", "exclude"].map((f) => [num(x[f]), natText(x[f])]);
+              const cells: [number | null | undefined, string][] = [
+                "datasets",
+                "capture",
+                "deny",
+                "absent",
+                "exclude",
+              ].map((f) => [num(x[f]), natText(x[f])]);
               cells.push([num(x.bytes), val(num(x.bytes), bytes)]);
               return { key: `${k ?? "x"}${i}`, label: k === undefined ? NR : (CLASS[k] as string), cells };
             })}
@@ -540,7 +632,12 @@ function Coverage({ ctx }: { ctx: Ctx }) {
               const p = word(PRIORITY, x.priority);
               return (
                 <Group key={`${p ?? "x"}${i}`} title={p === undefined ? NR : (PRIORITY[p] as string)}>
-                  <Metrics items={[["Loss window", spanText(x.rpo_s)], ["Restore time", spanText(x.rto_s)]]} />
+                  <Metrics
+                    items={[
+                      ["Loss window", spanText(x.rpo_s)],
+                      ["Restore time", spanText(x.rto_s)],
+                    ]}
+                  />
                 </Group>
               );
             })}
@@ -608,10 +705,21 @@ function Cost({ ctx }: { ctx: Ctx }) {
   const d = s.d;
   const month = (m: unknown): [string, string][] => {
     const x = rec(m);
-    return [["Low", val(num(x.low_cents), money)], ["Expected", val(num(x.expected_cents), money)], ["High", val(num(x.high_cents), money)]];
+    return [
+      ["Low", val(num(x.low_cents), money)],
+      ["Expected", val(num(x.expected_cents), money)],
+      ["High", val(num(x.high_cents), money)],
+    ];
   };
   return (
-    <Group title="Monthly cost" state={<span className="hw-lede">{d.fits === true ? "Fits the assumed budget" : d.fits === false ? "Does not fit" : NR}</span>}>
+    <Group
+      title="Monthly cost"
+      state={
+        <span className="hw-lede">
+          {d.fits === true ? "Fits the assumed budget" : d.fits === false ? "Does not fit" : NR}
+        </span>
+      }
+    >
       <Basis estimated at={priceText(d)} />
       <div className="rc-metric">
         <p className="rc-value">{val(num(d.expected_monthly_cents), money)}</p>
@@ -695,18 +803,13 @@ function Limits() {
     <section className="c-card c-section rc-limits" aria-label="What the console cannot tell">
       <Heading title="What the console cannot tell" />
       <ul className="c-list">
+        <li>{Icon.pause(20)}A laptop that is off, asleep or broken reports nothing and raises no notice.</li>
         <li>
-          {Icon.pause(20)}A laptop that is off, asleep or broken reports nothing and raises no notice.
+          {Icon.cloudOff(20)}Without network access the summary is not renewed and no notice is delivered until the
+          network is back.
         </li>
-        <li>
-          {Icon.cloudOff(20)}Without network access the summary is not renewed and no notice is delivered until the network is back.
-        </li>
-        <li>
-          {Icon.history(20)}You can tell silence from health only by the summary’s age.
-        </li>
-        <li>
-          {Icon.slash(20)}No monitor exists outside the laptop.
-        </li>
+        <li>{Icon.history(20)}You can tell silence from health only by the summary’s age.</li>
+        <li>{Icon.slash(20)}No monitor exists outside the laptop.</li>
       </ul>
       <a className="c-link" href={DESIGN} target="_blank" rel="noreferrer">
         Data protection and recovery design {Icon.external(16)}
@@ -728,9 +831,9 @@ export function Recovery() {
         </div>
       }
     >
-      {(s, now) => {
+      {(s) => {
         const r = readRecovery(s.recovery, s.generated_at, view.fresh !== "fresh");
-        const ctx: Ctx = { r, now, ok: r.mode === "enabled" };
+        const ctx: Ctx = { r, snapAt: Date.parse(s.generated_at), ok: r.mode === "enabled" };
         const full = r.mode !== "none" && r.mode !== "refused";
         return (
           <>

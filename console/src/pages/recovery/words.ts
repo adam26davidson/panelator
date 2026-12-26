@@ -2,8 +2,8 @@
 // schemas/scheduler/recovery-console.json. A value that no table holds is shown as "Not recognised".
 import type { Icon } from "../../shared/ui/Icon.tsx";
 
-export type Tone = "ok" | "danger" | "warn" | "info" | "plain" | "quiet";
-export type MarkName = keyof typeof Icon;
+type Tone = "ok" | "danger" | "warn" | "info" | "plain" | "quiet";
+type MarkName = keyof typeof Icon;
 export interface Entry {
   label: string;
   tone: Tone;
@@ -31,29 +31,66 @@ export const STATE: Record<string, Entry> = {
 };
 
 const plain = (m: Record<string, string>): Record<string, string> => m;
-export const ACTIVATION = plain({ "never-enabled": "Never enabled", test: "Test data", enabled: "Enabled" });
-export const DUE = plain({ "on-creation": "On creation", "never-run": "Never run", overdue: "Overdue", due: "Due", current: "Current" });
+const ACTIVATION = plain({ "never-enabled": "Never enabled", test: "Test data", enabled: "Enabled" });
+export const DUE = plain({
+  "on-creation": "On creation",
+  "never-run": "Never run",
+  overdue: "Overdue",
+  due: "Due",
+  current: "Current",
+});
 export const ROW = plain({
-  "restore-verified": "Restore verified", "digest-verified": "Digest verified", "check-failed": "Check failed",
-  "not-in-set": "Not in set", "not-restored": "Not restored",
+  "restore-verified": "Restore verified",
+  "digest-verified": "Digest verified",
+  "check-failed": "Check failed",
+  "not-in-set": "Not in set",
+  "not-restored": "Not restored",
 });
 export const COVERAGE = plain({
-  unknown: "Unknown", "not-present": "Not present", denied: "Denied", excluded: "Excluded", rebuildable: "Rebuildable",
-  "local-copy-only": "Local copy only", "remotely-protected": "Remote copy", "restore-verified": "Restore verified",
+  unknown: "Unknown",
+  "not-present": "Not present",
+  denied: "Denied",
+  excluded: "Excluded",
+  rebuildable: "Rebuildable",
+  "local-copy-only": "Local copy only",
+  "remotely-protected": "Remote copy",
+  "restore-verified": "Restore verified",
 });
 /** The coverage states in the order the page shows them: the gap states first. */
-export const COVERAGE_ORDER = ["unknown", "denied", "not-present", "local-copy-only", "excluded", "rebuildable", "remotely-protected", "restore-verified"];
+export const COVERAGE_ORDER = [
+  "unknown",
+  "denied",
+  "not-present",
+  "local-copy-only",
+  "excluded",
+  "rebuildable",
+  "remotely-protected",
+  "restore-verified",
+];
 export const GAP_STATES = ["unknown", "denied", "not-present"];
-export const CLASS = plain({ critical: "Critical", standard: "Standard", other: "Other", unclassified: "Unclassified", excluded: "Excluded" });
+export const CLASS = plain({
+  critical: "Critical",
+  standard: "Standard",
+  other: "Other",
+  unclassified: "Unclassified",
+  excluded: "Excluded",
+});
 export const PRIORITY = plain({ critical: "Critical", standard: "Standard", other: "Other" });
 export const UNAVAILABLE = plain({
   "no-input": "No evidence was supplied.",
   "invalid-input": "The evidence could not be read.",
   "expired-input": "The health evidence has expired.",
 });
-export const PROTECTION = plain({ versioned: "Versioned", "locked-governance": "Governance lock", "locked-compliance": "Compliance lock" });
+export const PROTECTION = plain({
+  versioned: "Versioned",
+  "locked-governance": "Governance lock",
+  "locked-compliance": "Compliance lock",
+});
 export const COPY = plain({ none: "None", "same-region": "Same region", "other-region": "Other region" });
-export const BASIS = plain({ synthetic: "From synthetic sizes, not from this laptop", measured: "From measured sizes" });
+export const BASIS = plain({
+  synthetic: "From synthetic sizes, not from this laptop",
+  measured: "From measured sizes",
+});
 export const POLICY_EVIDENCE = plain({ fresh: "fresh", stale: "stale", future: "dated in the future" });
 export const DECISION = plain({ proceed: "Capture may proceed", defer: "Capture deferred" });
 
@@ -75,30 +112,132 @@ export const CONDITION = plain({
 });
 
 const HEALTH = [
-  "evidence-not-synthetic", "kind-invalid", "sample-invalid", "fallback-invalid", "work-invalid", "check-invalid",
-  "no-points", "catalog-mismatch", "policy-mismatch", "check-threw", "dataset-not-in-set", "dataset-unchecked",
-  "repository-unhealthy", "scratch-left", "sqlite-corrupt", "sqlite-relations", "schema-mismatch", "count-mismatch",
-  "tail-incomplete", "line-invalid", "order-broken", "no-refs", "export-incomplete", "export-export-invalid",
-  "export-file-missing", "export-digest-mismatch", "export-unlisted-file", "export-line-invalid",
-  "references-unreadable", "reference-missing", "key-unavailable", "wrong-key", "no-repository", "locked", "failed",
-  "no-exit", "incompatible-version", "bad-output", "target-not-empty", "unsafe-entry", "manifest-invalid",
-  "unsafe-path", "missing-file", "digest-mismatch", "extra-file", "target-invalid", "generation-mismatch",
-  "path-escape", "digest", "layout", "path-invalid", "path-overlap", "git-unavailable", "archive-invalid",
-  "bundle-missing", "bundle-digest-mismatch", "bundle-incomplete", "unbundle-failed", "fsck-failed", "ref-mismatch",
-  "runs", "captures", "drills", "headroom", "estimate", "no-schedule", "future", "path-link", "path-not-a-directory",
-  "path-missing", "path-denied", "path-unreadable", "estimate-incomplete", "scratch-bound-exceeded",
-  "reading-missing", "volume-low", "peak-exceeds-headroom", "pressure", "scratch-limit", "staging-write-failed",
-  "source-changed", "source-missing", "source-denied", "entry-limit", "depth-limit", "source-busy",
-  "snapshot-invalid", "cap-zero", "over-cap", "over-cap-within-horizon", "prices-stale", "basis-synthetic", "other",
+  "evidence-not-synthetic",
+  "kind-invalid",
+  "sample-invalid",
+  "fallback-invalid",
+  "work-invalid",
+  "check-invalid",
+  "no-points",
+  "catalog-mismatch",
+  "policy-mismatch",
+  "check-threw",
+  "dataset-not-in-set",
+  "dataset-unchecked",
+  "repository-unhealthy",
+  "scratch-left",
+  "sqlite-corrupt",
+  "sqlite-relations",
+  "schema-mismatch",
+  "count-mismatch",
+  "tail-incomplete",
+  "line-invalid",
+  "order-broken",
+  "no-refs",
+  "export-incomplete",
+  "export-export-invalid",
+  "export-file-missing",
+  "export-digest-mismatch",
+  "export-unlisted-file",
+  "export-line-invalid",
+  "references-unreadable",
+  "reference-missing",
+  "key-unavailable",
+  "wrong-key",
+  "no-repository",
+  "locked",
+  "failed",
+  "no-exit",
+  "incompatible-version",
+  "bad-output",
+  "target-not-empty",
+  "unsafe-entry",
+  "manifest-invalid",
+  "unsafe-path",
+  "missing-file",
+  "digest-mismatch",
+  "extra-file",
+  "target-invalid",
+  "generation-mismatch",
+  "path-escape",
+  "digest",
+  "layout",
+  "path-invalid",
+  "path-overlap",
+  "git-unavailable",
+  "archive-invalid",
+  "bundle-missing",
+  "bundle-digest-mismatch",
+  "bundle-incomplete",
+  "unbundle-failed",
+  "fsck-failed",
+  "ref-mismatch",
+  "runs",
+  "captures",
+  "drills",
+  "headroom",
+  "estimate",
+  "no-schedule",
+  "future",
+  "path-link",
+  "path-not-a-directory",
+  "path-missing",
+  "path-denied",
+  "path-unreadable",
+  "estimate-incomplete",
+  "scratch-bound-exceeded",
+  "reading-missing",
+  "volume-low",
+  "peak-exceeds-headroom",
+  "pressure",
+  "scratch-limit",
+  "staging-write-failed",
+  "source-changed",
+  "source-missing",
+  "source-denied",
+  "entry-limit",
+  "depth-limit",
+  "source-busy",
+  "snapshot-invalid",
+  "cap-zero",
+  "over-cap",
+  "over-cap-within-horizon",
+  "prices-stale",
+  "basis-synthetic",
+  "other",
 ];
 const GAPS = [
-  "root-missing", "root-denied", "root-not-a-directory", "root-link", "entry-limit", "depth-limit",
-  "directory-denied", "mount-not-crossed", "entry-unreadable", "link-not-followed", "unclassified-entries",
-  "root-not-named", "no-local-root", "local-copy-only", "unique-work-unmeasured", "policy-undecided", "other",
+  "root-missing",
+  "root-denied",
+  "root-not-a-directory",
+  "root-link",
+  "entry-limit",
+  "depth-limit",
+  "directory-denied",
+  "mount-not-crossed",
+  "entry-unreadable",
+  "link-not-followed",
+  "unclassified-entries",
+  "root-not-named",
+  "no-local-root",
+  "local-copy-only",
+  "unique-work-unmeasured",
+  "policy-undecided",
+  "other",
 ];
 const POLICY = [
-  "nonconforming", "stale-evidence", "evidence-from-future", "no-evidence", "state-unsupported", "state-denied",
-  "state-unknown", "conflicting-roots", "evidence-incomplete", "unknown-dataset", "unclassified-entries", "other",
+  "nonconforming",
+  "stale-evidence",
+  "evidence-from-future",
+  "no-evidence",
+  "state-unsupported",
+  "state-denied",
+  "state-unknown",
+  "conflicting-roots",
+  "evidence-incomplete",
+  "unknown-dataset",
+  "unclassified-entries",
+  "other",
 ];
 
 /** The reason and gap codes the page may show as their own text (AC-9); `other` stands for every code outside the list. */

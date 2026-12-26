@@ -13,7 +13,8 @@ export const num = (v: unknown): number | null | undefined =>
   v === null ? null : typeof v === "number" && Number.isSafeInteger(v) ? v : undefined;
 export const time = (v: unknown): string | null | undefined => (v === null ? null : isInstant(v) ? v : undefined);
 export const dayOf = (v: unknown): string | null | undefined => (v === null ? null : isDay(v) ? v : undefined);
-export const flag = (v: unknown): boolean | null | undefined => (v === null ? null : typeof v === "boolean" ? v : undefined);
+export const flag = (v: unknown): boolean | null | undefined =>
+  v === null ? null : typeof v === "boolean" ? v : undefined;
 /** A string that is a key of the table, else `undefined`. */
 export const word = (table: object, v: unknown): string | undefined =>
   typeof v === "string" && Object.hasOwn(table, v) ? v : undefined;
@@ -41,7 +42,7 @@ export function section(v: unknown): Section {
   return { kind: "bad" };
 }
 
-export type Case = "none" | "refused" | "expired" | "disabled" | "test" | "unknown" | "enabled";
+type Case = "none" | "refused" | "expired" | "disabled" | "test" | "unknown" | "enabled";
 export interface Reading {
   mode: Case;
   /** The document, or an empty record. */
@@ -57,7 +58,14 @@ export interface Reading {
 
 /** AC-10, in order of precedence: no summary, refused, expired, disabled, test data, not known, enabled. */
 export function readRecovery(recovery: unknown, snapshotAt: string, stale: boolean): Reading {
-  const empty: Reading = { mode: "none", doc: {}, madeAt: null, ahead: false, health: { kind: "bad" }, testData: false };
+  const empty: Reading = {
+    mode: "none",
+    doc: {},
+    madeAt: null,
+    ahead: false,
+    health: { kind: "bad" },
+    testData: false,
+  };
   if (recovery === undefined || recovery === null) return empty;
   const r = rec(recovery);
   const doc = rec(r.document);
