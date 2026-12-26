@@ -100,7 +100,7 @@ records as chain stages.
   `agents/actions.yaml`, then loading fails with a message naming the file
   and the key, and the service exits 78 as it does for a bad config. The
   same checks run as a vitest test over the repository's `agents/standing/`.
-- AC-2. **Adding a file adds an agent.** Given a merge on `main` that adds,
+- AC-2. Amended by [506-file-schedule-change-reaches-existing-agent](../506-file-schedule-change-reaches-existing-agent/spec.md) AC-4: an existing agent whose file gains a schedule is first due one interval after the tick that sees it. **Adding a file adds an agent.** Given a merge on `main` that adds,
   changes or removes a file under `agents/standing/`, then the service
   restarts after in-flight runs finish (as it does today for `agents/`) and
   the registry is reloaded; a new agent with a schedule is first due one
@@ -219,7 +219,7 @@ records as chain stages.
 
 **Parameter store** (design section 9, charter)
 
-- AC-11. **Parameters are defined in the repository and stored in state.**
+- AC-11. Amended by [506-file-schedule-change-reaches-existing-agent](../506-file-schedule-change-reaches-existing-agent/spec.md) AC-1: a stored `auto` entry whose `set_by` is `default` follows a changed definition default. **Parameters are defined in the repository and stored in state.**
   `agents/parameters.yaml` defines each parameter: `name`, `type` (`number`,
   `boolean`, `string` or `duration`), `default`, `min` and `max` for numbers
   and durations, `mode` (the initial mode, `auto` or `locked`), and a
@@ -253,7 +253,7 @@ records as chain stages.
   command line of AC-17 (and the console, spec E); no agent result, prompt
   or stage definition can name an actor. A test asserts each refusal and
   that no action kind in `agents/actions.yaml` can change a mode.
-- AC-13. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-1: setting the parameter's value also recomputes the agent's pending next_run, never to a later time. **Schedules are parameters.** Given a standing agent whose trigger
+- AC-13. Amended by [506-file-schedule-change-reaches-existing-agent](../506-file-schedule-change-reaches-existing-agent/spec.md) AC-3: an unlocked schedule nobody set follows a changed interval in the agent's file and moves `next_run` by the rule of spec 337. Amended by [337-schedule-change-moves-next-run](../337-schedule-change-moves-next-run/spec.md) AC-1: setting the parameter's value also recomputes the agent's pending next_run, never to a later time. **Schedules are parameters.** Given a standing agent whose trigger
   has `schedule`, then `schedule.<name>` is a `duration` parameter whose
   default is the definition's interval, min `1h`, max `30d`, initial mode
   `auto`, and the agent's `next_run` is computed from the parameter's
