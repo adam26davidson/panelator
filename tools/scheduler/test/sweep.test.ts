@@ -697,6 +697,77 @@ describe("sweepVolumes", () => {
     } finally { sw.restore(); }
   });
 
+  /** Captures the ids of the rows held while the service log cannot be written: the line goes to stderr. */
+  const heldLines = () => {
+    const lines: { id: string; status: string; error: string }[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+      for (const l of String(chunk).split("\n")) { const i = l.indexOf("{"); if (i >= 0 && l.includes('"action-row-held"')) lines.push(JSON.parse(l.slice(i))); }
+      return true;
+    }) as typeof process.stderr.write);
+    return { lines, stop: () => spy.mockRestore() };
+  };
+  const readEvents = (paths: StatePaths) => fsp.readdir(paths.events).then(async (names) => (await Promise.all(names.filter((n) => /^\d{4}-\d{2}\.jsonl$/.test(n)).map((n) => readJsonLines<{ kind: string; payload: { id?: string } }>(join(paths.events, n))))).flat());
+
+  it("writes the held rows before the next step reads a volume, each id once in the log and the event store (spec 501 AC-3)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const both: Space = { [w.tmp]: { bytes: 1000, inodes: 1_000_000 }, [w.paths.root]: { bytes: 1000, inodes: 1_000_000 } };
+    let firstRead: string[] | null = null;
+    space = new Proxy({} as Space, { get: (_t, k: string) => { firstRead ??= existsSync(w.paths.actionsLog) ? readFileSync(w.paths.actionsLog, "utf8").trim().split("\n").map((l) => JSON.parse(l).id) : []; return both[k]; }, has: (_t, k: string) => k in both });
+    const sw = installEnospc(w.paths.root);
+    const held = heldLines();
+    try {
+      await w.step().catch(() => {});
+      const ids = held.lines.map((l) => l.id);
+      expect(ids).toHaveLength(2);
+      expect(held.lines.every((l) => l.status === "applied")).toBe(true);
+      expect(existsSync(w.paths.actionsLog)).toBe(false);
+      sw.on = false;
+      firstRead = null;
+      for (let i = 0; i < 2; i++) {
+        w.advance(60_000);
+        await w.step();
+        if (i === 0) expect(firstRead).toEqual(ids);
+        const rows = (await readJsonLines<{ id: string; agent: string; status: string; args: { path: string; age: string } }>(w.paths.actionsLog));
+        expect(rows.slice(0, 2).map((r) => r.id)).toEqual(ids);
+        for (const id of ids) {
+          const mine = rows.filter((r) => r.id === id);
+          expect(mine).toHaveLength(1);
+          expect(mine[0]).toMatchObject({ agent: "scheduler", status: "applied", args: { age: "urgent" } });
+        }
+        expect(rows.slice(0, 2).map((r) => r.args.path).sort()).toEqual([w.tmp, w.paths.root].sort());
+        const events = await readEvents(w.paths);
+        for (const id of ids) expect(events.filter((e) => e.kind === "action" && e.payload.id === id)).toHaveLength(1);
+      }
+    } finally { held.stop(); sw.restore(); }
+  });
+
+  it("a worktree whose work cannot be saved stays, and its held row is written as failed (spec 501 AC-5)", async () => {
+    const { installEnospc } = await import("./helpers/enospc-fs.mjs");
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    const wt = w.worktree(5, false);
+    writeFileSync(join(wt, "dirty.txt"), "unsaved\n");
+    age(wt, 600);
+    space = { ...ample(w), [w.paths.root]: { bytes: 1000, inodes: 1_000_000 } };
+    const sw = installEnospc(w.paths.root);
+    const held = heldLines();
+    try {
+      await w.step().catch(() => {});
+      expect(existsSync(wt)).toBe(true);
+      expect(existsSync(join(wt, "dirty.txt"))).toBe(true);
+      expect(held.lines).toHaveLength(1);
+      expect(held.lines[0].status).toBe("failed");
+      sw.on = false;
+      w.advance(60_000);
+      await w.step().catch(() => {});
+      const row = (await readJsonLines<{ id: string; status: string; reason?: string }>(w.paths.actionsLog)).find((r) => r.id === held.lines[0].id);
+      expect(row?.status).toBe("failed");
+      expect(row?.reason).toMatch(/^could not remove/);
+    } finally { held.stop(); sw.restore(); }
+  });
+
   it("a notification that rejects with a space failure is sent again by the next sweep and not by the third (spec 114 AC-4)", async () => {
     let space: Space = {};
     const w = await tickWorld(() => space);
