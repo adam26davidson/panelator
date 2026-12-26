@@ -214,9 +214,10 @@ names.
 ## 4. Interfaces and files
 
 - `agents/stages/spec.md`: the insertion of AC-5 to AC-10, as one block
-  before the paragraph AC-5 names. The test of spec 049 AC-1 takes the first
-  sentence of a prompt that holds a backticked slash; in this prompt that
-  sentence comes before the insertion.
+  before the paragraph AC-5 names. No test places it otherwise: the tests of
+  spec 049 AC-1 and AC-4, which look for a sentence that holds a backticked
+  slash, read the plan's prompt (AC-1) and the plan's, implement's and fix's
+  prompts (AC-4), and never this one.
 - `tools/scheduler/src/stages/prompt.ts`: the stage input type gains the
   optional `cited_paths`, and the prompt renders it, `(none)` when absent
   (AC-3).
@@ -255,7 +256,10 @@ and a list of paths from its own issue; it weakens no gate, bound or label
 rule: the gates still read the spec from `main` and the list from its file,
 and never a stage's input. The issue's text is already in the prompt, so the
 cited paths add no text from outside that the run does not hold; the paths
-are looked up with `lstat` only, no file is opened, and a token that begins
+are looked up as follows: to find the directory of a cited spec number the names in the specs
+directory are listed; each cited path is looked up with `lstat`, and the real
+path of its parent directory is resolved so that a path reached through a
+symlink that leaves the worktree is left out; no file is opened, and a token that begins
 with a slash or holds a dot-dot segment is never looked up. The list of sensitive
 paths at agents/sensitive-paths.txt, the scope gate, the spec parser, the
 spec-result schema, the plan's prompt and AGENTS.md are not changed. This
