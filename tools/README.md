@@ -372,12 +372,16 @@ registry test and exits the service with 78. A definition with `replaces: <old>`
 
 ## Reflection agents and plan issues (spec 028)
 
-Three standing agents in `agents/standing/` mirror the delivery system: `delivery-reflection` (weekly, or after ten
-merges: `trigger.min_events: 10`) looks for bottlenecks, metric trends and design-tree gaps; `charter-reflection`
-(weekly) judges the system against each charter clause and reviews every maintainer contact, filing one item per
-recurring kind; `meta-reflection` (monthly) judges the metrics and the reflections themselves. `min_events` is an
-optional integer (at least 1, default 1) on a trigger that has `events`: the agent is due on events only once that
-many are pending (a due schedule, or the retry after a first failure, still runs it with what is pending).
+Three standing agents in `agents/standing/` mirror the delivery system: `delivery-reflection` (weekly, or after thirty
+merges, at most one such event run in 24 hours: `trigger.min_events: 30`, `trigger.min_interval: 24h`) looks for
+bottlenecks, metric trends and design-tree gaps; `charter-reflection` (weekly) judges the system against each charter
+clause and reviews every maintainer contact, filing one item per recurring kind; `meta-reflection` (monthly) judges the
+metrics and the reflections themselves. `min_events` is an optional integer (at least 1, default 1) on a trigger that
+has `events`: the agent is due on events only once that many are pending (a due schedule, or the retry after a first
+failure, still runs it with what is pending). `min_interval` is an optional duration (between `1h` and `30d`) on a
+trigger that has `events`: an agent that has run is due on events only once that long has passed since its last run
+ended, whatever started that run and however it ended (a due schedule, or the retry after a first failure, still runs
+it; spec 239).
 
 The scheduler builds each agent's input (`tools/scheduler/src/reflection/input.ts`, validated against
 `schemas/scheduler/reflection-input.json`) for the period from the agent's last successful run (28 days back on the
