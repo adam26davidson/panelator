@@ -3479,8 +3479,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           await archiveLedger(deps.paths, claim.issue, deps.now());
           // Spec 113 AC-1: the closed PRs' pointers are carried too, so the retried chain starts from their work.
           // Spec 284 AC-2: so is the work the stale-branch cleanup dropped.
-          if (claim.state.pendingAnswer || claim.state.closedWork.length || claim.state.droppedWork.length) {
-            await writeLedger(deps.paths, claim.issue, ledgerOf({ ...initialChainState(claim.issue), pendingAnswer: claim.state.pendingAnswer, closedWork: claim.state.closedWork, droppedWork: claim.state.droppedWork }));
+          // Spec 493 AC-3: so is prMerged, as the merged spec is still on main and still unbuilt when the issue is retried.
+          if (claim.state.pendingAnswer || claim.state.closedWork.length || claim.state.droppedWork.length || claim.state.prMerged) {
+            await writeLedger(deps.paths, claim.issue, ledgerOf({ ...initialChainState(claim.issue), pendingAnswer: claim.state.pendingAnswer, prMerged: claim.state.prMerged, closedWork: claim.state.closedWork, droppedWork: claim.state.droppedWork }));
           }
         }
         await removeWorktree(deps.repoDir, claim.worktree).catch((e) => deps.log({ kind: "error", issue: claim.issue, error: `worktree remove: ${(e as Error).message}` }));
