@@ -705,7 +705,7 @@ export const timeBoard = (sha: string, o: { setMs?: number; pastMs?: number; hos
   const hostMs = o.hostMs ?? HOST_MS;
   return {
     timeSet: [
-      "reboot", screenPlacement, appliedLine(), timeLine(setMs, "Asia/Kolkata", 1), tzLine("relay", "stored", "Asia/Kolkata", 19800),
+      "reboot", banner(sha), tzLine("boot", "none", "-", 0), screenNone, screenPlacement, appliedLine(), timeLine(setMs, "Asia/Kolkata", 1), tzLine("relay", "stored", "Asia/Kolkata", 19800),
       ...clockSample(sha, 10, 10, "set", now, 19800), ...clockSample(sha, 15, 15, "set", now, 19800), ...clockSample(sha, 20, 20, "set", now, 19800),
     ],
     timeRule: [
