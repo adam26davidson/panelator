@@ -1,0 +1,24 @@
+#!/bin/sh
+# cargo guard for pipeline stages (spec 511): refuses a target directory outside the worktree,
+# then runs the real cargo.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+self="$here/cargo"
+if [ -n "${PANELATOR_WORKTREE:-}" ]; then
+  status=0
+  "$here/cargo-guard.ts" "$@" || status=$?
+  if [ "$status" -ne 0 ]; then exit "$status"; fi
+fi
+new_path=""
+set -f
+old_ifs=$IFS
+IFS=:
+for entry in $PATH; do
+  if [ "${entry:-.}/cargo" -ef "$self" ]; then continue; fi
+  new_path="${new_path:+$new_path:}$entry"
+done
+IFS=$old_ifs
+set +f
+PATH=$new_path
+export PATH
+exec cargo "$@"
