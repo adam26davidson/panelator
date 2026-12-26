@@ -398,7 +398,7 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   regenerated and `web/src/shared/api/index.ts` re-exports the new types. The
   error codes gain `library_full` 409, `in_use` 409 and `busy` 503.
 
-- AC-21. **Compose and documents.** `backend/compose.yaml` keeps assets in a
+- AC-21. Amended by [515-compose-passes-s3-credentials](../515-compose-passes-s3-credentials/spec.md) AC-1: the backend also receives `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, each empty by default, and the README says so. **Compose and documents.** `backend/compose.yaml` keeps assets in a
   named volume, with `PANELATOR_ASSET_DIR` defaulting to its mount point and
   the three S3 variables passed through; the image has that directory, owned
   by its user. An empty `PANELATOR_ASSET_DIR` turns the directory off, so a
