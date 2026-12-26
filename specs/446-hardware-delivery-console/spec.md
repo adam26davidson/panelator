@@ -166,7 +166,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
 
 **The screen**
 
-- AC-7. **A seventh destination.** The console has the screen Hardware at
+- AC-7. Amended by [476-recovery-console](../476-recovery-console/spec.md) AC-8: the navigation has an eighth destination, Recovery, in the rail and in More's sheet, and the other screens named here are seven with Hardware. **A seventh destination.** The console has the screen Hardware at
   `/hardware`, reached from the navigation on every screen at every width,
   as the design of section 6 draws it. It needs the same session as the
   others, has the signed-out, loading, "no snapshot yet", unreachable and
@@ -467,6 +467,8 @@ Not changed: every design directory on main, the console's API and stack
 and the register.
 
 ## 6. UI design
+
+> Amended by [476-recovery-console](../476-recovery-console/spec.md) section 6: the navigation drawn here as `console-nav` gains an eighth destination, Recovery, designed in that spec's own design as `console-nav-eight` without editing this landed design.
 
 Screens: hardware, console-nav
 
