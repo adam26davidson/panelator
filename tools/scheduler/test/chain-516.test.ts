@@ -91,6 +91,8 @@ describe("spec 516 AC-4: the new head's checks decide", () => {
   it("green goes on to review without a fix", () => {
     const r = transition(redirected(), green);
     expect(fixRun(r)).toBe(false);
+    expect(r.state.stage).toBe("review");
+    expect(r.actions).toMatchObject([{ type: "run_stage", stage: "review" }]);
   });
   it("a failure runs the rescue fix with the new text and head", () => {
     const r = failTwice(redirected(), "new failure");

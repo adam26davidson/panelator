@@ -947,7 +947,9 @@ describe("spec 516 AC-5: claim state pendingFixHead", () => {
     const state = initialChainState(7);
     expect(validate("claim", claim({ ...state, pendingFixHead: "a".repeat(40) })).ok).toBe(true);
     expect(validate("claim", claim({ ...state, pendingFixHead: null })).ok).toBe(true);
-    expect(validate("claim", claim(state)).ok).toBe(true);
+    const { pendingFixHead: _omitted, ...legacy } = state;
+    expect("pendingFixHead" in legacy).toBe(false);
+    expect(validate("claim", claim(legacy)).ok).toBe(true);
     expect(validate("claim", claim({ ...state, pendingFixHead: 5 })).ok).toBe(false);
   });
 });
