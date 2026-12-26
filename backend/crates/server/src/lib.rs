@@ -2,8 +2,9 @@
 //! one listener, on the screen store; `panelator-backend health` asks a running one for its health.
 //!
 //! The API is behind a session (spec 231): a person signs in with an emailed link, Google or GitHub.
-//! Boards belong to no account until the board identity child: every signed-in account can read and
-//! change every screen, and anyone who can reach the address can connect as any board.
+//! A board is its key and is claimed into an account by a short code (spec 232): an account reads and
+//! changes only its own boards, and anyone who can reach the address can create an account and claim
+//! any board whose code they can see.
 
 pub mod accounts;
 pub mod api;
