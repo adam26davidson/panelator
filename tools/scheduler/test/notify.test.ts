@@ -625,17 +625,19 @@ describe("the recorder writes an event only for a delivering result (spec 475 AC
 });
 
 describe("the chain's contact events (spec 475 AC-2)", () => {
-  const build = async (tel: () => ReturnType<typeof fakeCh475> | null, ch?: unknown) => {
+  const build = async (tel: () => ReturnType<typeof fakeCh475> | null) => {
     const w = await world475();
     const logged: Record<string, unknown>[] = [];
     let t = Date.parse("2026-12-20T00:00:00Z");
-    const chain = chain475({ paths: w.paths, telegram: (ch ? () => ch : tel) as never, now: () => new Date((t += 1000)), log: (r) => logged.push(r), hours: 6, repeatHours: 24 });
+    const chain = chain475({ paths: w.paths, telegram: tel, now: () => new Date((t += 1000)), log: (r) => logged.push(r), hours: 6, repeatHours: 24 });
     return { ...w, chain, logged };
   };
   it("the question gates leave a log line and no event", async () => {
-    const c = await build(() => fakeCh475());
+    const ch = fakeCh475();
+    const c = await build(() => ch);
     expect(await c.chain.notify({ issue: 1, gate: "question", label: "needs-decision", text: "q" })).toEqual({ channel: "log" });
     expect(await c.chain.notify({ issue: 2, gate: "question-reminder", label: "needs-decision", text: "r" })).toEqual({ channel: "log" });
+    expect(ch.sent).toEqual([]);
     expect(c.events()).toHaveLength(0);
     expect(c.serviceLog().filter((l) => l.kind === "notify").map((l) => [l.gate, l.channel])).toEqual([["question", "log"], ["question-reminder", "log"]]);
   });
@@ -644,6 +646,7 @@ describe("the chain's contact events (spec 475 AC-2)", () => {
     await c.chain.notify({ issue: 1, gate: "abandoned", label: "a", text: "t" });
     await c.chain.notify({ issue: 2, gate: "abandoned", label: "b", text: "t", contact: FUNDS475 });
     expect(c.events().map((e) => [e.payload.channel, e.payload.kind])).toEqual([["telegram", "notification"], ["telegram", "funds"]]);
+    expect(c.events()[1].payload.request).toEqual(FUNDS475.request);
   });
   it("no channel or an outage: one queued event, none more after the flush", async () => {
     const holder = { ch: null as ReturnType<typeof fakeCh475> | null };
@@ -651,16 +654,20 @@ describe("the chain's contact events (spec 475 AC-2)", () => {
     expect(await c.chain.notify({ issue: 1, gate: "abandoned", label: "a", text: "t" })).toEqual({ channel: "queued" });
     const ch = fakeCh475(); ch.failNext = 1; holder.ch = ch;
     expect(await c.chain.notify({ issue: 2, gate: "abandoned", label: "b", text: "t", contact: FUNDS475 })).toEqual({ channel: "queued" });
-    expect(c.events().map((e) => e.payload.channel)).toEqual(["queued", "queued"]);
+    expect(c.events().map((e) => [e.payload.channel, e.payload.kind])).toEqual([["queued", "notification"], ["queued", "funds"]]);
+    expect(c.events()[1].payload.request).toEqual(FUNDS475.request);
     expect(await c.chain.flush!()).toBe(2);
+    expect(ch.sent).toHaveLength(2);
     expect(c.events()).toHaveLength(2);
   });
   it("a refused send leaves the refusal record, a log line and no event", async () => {
-    const refusing = { sendReply: async () => { throw new ApiErr475(400, "Bad Request: message is too long", true); } };
-    const c = await build(() => null, refusing);
-    expect(await c.chain.notify({ issue: 1, gate: "abandoned", label: "a", text: "t", contact: FUNDS475 })).toEqual({ channel: "log" });
-    expect(c.logged.some((r) => r.kind === "telegram-send-refused")).toBe(true);
-    expect(c.serviceLog().some((l) => l.kind === "notify" && l.channel === "log")).toBe(true);
+    const refusing = fakeCh475();
+    refusing.sendReply = async () => { throw new ApiErr475(400, "Bad Request: message is too long", true); };
+    const c = await build(() => refusing);
+    expect(await c.chain.notify({ issue: 1, gate: "abandoned", label: "a", text: "t" })).toEqual({ channel: "log" });
+    expect(await c.chain.notify({ issue: 2, gate: "abandoned", label: "b", text: "t", contact: FUNDS475 })).toEqual({ channel: "log" });
+    expect(c.logged.filter((r) => r.kind === "telegram-send-refused")).toHaveLength(2);
+    expect(c.serviceLog().filter((l) => l.kind === "notify").map((l) => l.channel)).toEqual(["log", "log"]);
     expect(c.events()).toHaveLength(0);
   });
 });
