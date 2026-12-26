@@ -505,9 +505,9 @@ describe("sweepVolumes", () => {
     const logs: Record<string, unknown>[] = [], notes: { gate: string; label: string; text: string }[] = [], events: { event: string; payload: Record<string, unknown> }[] = [];
     let now = NOW;
     const memory = newSweepMemory();
-    const hook: { notify?: (n: unknown) => Promise<void>; emit?: () => Promise<void>; buildSpace?: SweepDeps["buildSpace"] } = {};
+    const hook: { notify?: (n: unknown) => Promise<void>; emit?: () => Promise<void>; buildSpace?: SweepDeps["buildSpace"]; outside?: SweepDeps["outside"] } = {};
     const deps = (): SweepDeps => ({
-      memory, buildSpace: hook.buildSpace,
+      memory, buildSpace: hook.buildSpace, outside: hook.outside,
       paths: w.paths, repoDir: w.pair.repo, agentsDir: "agents", now: () => now, gh: { rerunWorkflowRun: async () => {}, cancelWorkflowRun: async () => {} },
       freeSpace: async (p) => { const s = space()[p]; if (!s) throw new Error("no such volume"); return s; },
       log: (r) => logs.push(r), notifier: { notify: async (n) => { await hook.notify?.(n); notes.push(n); } }, emitEvent: async (event, payload) => { await hook.emit?.(); events.push({ event, payload: payload as Record<string, unknown> }); },
@@ -903,6 +903,35 @@ describe("sweepVolumes", () => {
       expect(text).toContain("Used elsewhere on the volume: ");
       expect(text).toContain(`elsewhere on the volume +${Math.floor(rise / MiB)} MiB.`);
       expect(text).toContain(`Change since ${NOW.toISOString()}: free space -`);
+    }
+  });
+
+  it("names what uses the volume outside the state directory, and what changed, without a path (spec 519 AC-5)", async () => {
+    const MiB = 2 ** 20, GiB = 2 ** 30;
+    let space: Space = {};
+    const w = await tickWorld(() => space);
+    let cache = 100 * MiB, docker = 2 * GiB;
+    w.hook.outside = async () => [
+      { name: "deleted-open", skipped: "unavailable" }, { name: "docker", path: "/secret/docker/root", bytes: docker },
+      { name: "temp", path: "/secret/tmp", skipped: "other-volume" }, { name: "hil-runner", skipped: "missing" },
+      { name: "cache", path: "/secret/home/.cache", bytes: cache }, { name: "repository", path: "/secret/repo", skipped: "overlap" },
+    ];
+    const on = (bytes: number, used: number): Space => ({ [w.tmp]: { bytes: 20 * GiB, inodes: 1_000_000 }, [w.paths.root]: { bytes, inodes: 1_000_000, used } });
+    space = on(20 * GiB, 100 * GiB);
+    await w.step();
+    cache += 5000 * MiB;
+    space = on(100 * MiB, 106 * GiB);
+    w.advance(60_000);
+    await w.step();
+    const line = w.logs.find((l) => l.kind === "disk-sweep-alarm") as Record<string, any>;
+    expect(Object.keys(line)[5]).toBe("usage");
+    expect(line.usage.outside).toHaveLength(6);
+    expect((w.events[0].payload as Record<string, any>).usage.change.outside).toEqual({ docker: 0, cache: 5000 * MiB });
+    const evidence = JSON.parse(readFileSync(w.paths.findingsQueue, "utf8").trim()).finding.evidence as string;
+    for (const text of [w.notes[0].text, evidence]) {
+      expect(text).toMatch(/Used elsewhere on the volume: [^.]*\. Outside the state directory: `deleted-open` \(not available\); `docker` \(2048 MiB\); `temp` \(another file system\); `hil-runner` \(absent\); `cache` \(5100 MiB\); `repository` \(overlaps another entry\)\. Not attributed: \d+ MiB\./);
+      expect(text).toContain(`Change outside the state directory since ${NOW.toISOString()}: \`docker\` +0 MiB; \`cache\` +5000 MiB; not attributed `);
+      expect(text).not.toContain("/secret");
     }
   });
 

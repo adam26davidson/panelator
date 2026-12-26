@@ -114,7 +114,7 @@ const clip = (text: string): string => text.slice(0, HISTORY_ENTRY_MAX);
 export function initialChainState(issue: number, specProblem: string | null = null, ledger: LedgerSource | null = null, designProblem: string | null = null): ChainState {
   return {
     issue, stage: "claimed", attempt: 1, fixes: 0, scopeViolations: 0, planFailures: 0, implementFailures: 0,
-    sensitive: false, pr: null, plan: null, pendingFixInput: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
+    sensitive: false, pr: null, plan: null, pendingFixInput: null, pendingFixHead: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
     track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, waits: 0, prMerged: false, history: [],
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false, specChange: null,
@@ -287,6 +287,21 @@ export function prFixBound(s: ChainState): number {
   return fixBound({ ...s, rescueActive: rescueActive(s) });
 }
 
+const CHECK_FAILURE_PREFIX = "A required check failed:";
+
+/** Spec 516: the owed check-failure fix was read on a head the pull request no longer has. */
+function owedFixStale(s: ChainState): boolean {
+  return !!s.pendingFixInput?.startsWith(CHECK_FAILURE_PREFIX) && typeof s.pendingFixHead === "string" && s.pr !== null
+    && s.pr.head_sha !== s.pendingFixHead && !s.conflictPending && !s.conflictRound && s.boardEvidenceRun !== true;
+}
+
+/** Spec 516 AC-2, AC-3: verify the moved head instead of starting the owed fix. `s` holds the stale owed fix. */
+function verifyMovedHead(s: ChainState): Step {
+  const entry = `fix not started: the check failure it owes was read on ${s.pendingFixHead!.slice(0, 12)}, the pull request's head is now ${s.pr!.head_sha.slice(0, 12)}; verify reads the new head's checks`;
+  const moved = headMoved(s, s.pr!.head_sha);
+  return { ...moved, state: note({ ...moved.state, pendingFixInput: null, pendingFixHead: null, rescueRun: false }, entry) };
+}
+
 /** A fix round for review findings, a failed check, a scope violation or other work; the bound grows with the ladder (`fixBound`). */
 function toFix(state: ChainState, fixInput: string, patch: Partial<ChainState> = {}): Step {
   const merged = { ...state, ...patch };
@@ -326,17 +341,22 @@ function rescue(s: ChainState, track: ChainState["track"]): Partial<ChainState> 
 function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: string = reason): Step {
   const s = note({ ...state, heldWork: [] }, `${stuck}: ${reason}`);
   // Spec 113 AC-5: a rescue is one more attempt of the stuck stage, so a closed-PR hold on its branch stays its input.
+  const owedStale = stuck === "fix" && fixInput === state.pendingFixInput && owedFixStale(state);
+  const rerunOrVerify = (patch: Partial<ChainState>): Step => {
+    const step = rerun(s, stuck, fixInput, patch);
+    return owedStale ? verifyMovedHead({ ...step.state, stage: "fix", pr: state.pr, pendingFixInput: state.pendingFixInput, pendingFixHead: state.pendingFixHead }) : step;
+  };
   const keepClosed = (branch: string) => state.heldWork.filter((h) => h.branch === branch && h.pr !== undefined);
   if (s.track === "spec" || stuck === "spec") {
     // Spec 085 AC-1: the rescue starts the recording on spec-<n> again, so only that branch's hold goes; other branches' holds are kept.
     if (s.specRescues < MAX_SPEC_RESCUES) {
-      return rerun(s, stuck, fixInput, { ...rescue(s, "spec"), specRescues: s.specRescues + 1, track: "spec", heldWork: [...state.heldWork.filter((h) => h.branch !== `spec-${state.issue}`), ...keepClosed(`spec-${state.issue}`)] });
+      return rerunOrVerify({ ...rescue(s, "spec"), specRescues: s.specRescues + 1, track: "spec", heldWork: [...state.heldWork.filter((h) => h.branch !== `spec-${state.issue}`), ...keepClosed(`spec-${state.issue}`)] });
     }
     return abandon(s, stuck);
   }
   // Spec 029 AC-4: the design track gets one rescue, then the spec agent revises the UI design section, then the issue is abandoned.
   if (s.track === "design" || stuck === "design") {
-    if (s.rescues < MAX_RESCUES) return rerun(s, stuck, fixInput, { ...rescue(s, "design"), rescues: s.rescues + 1, track: "design",
+    if (s.rescues < MAX_RESCUES) return rerunOrVerify({ ...rescue(s, "design"), rescues: s.rescues + 1, track: "design",
       // Spec 155 AC-1: the rescue reruns the stuck stage on design-<n>, so only that branch's hold goes (a closed-PR hold stays); other holds are kept.
       heldWork: [...state.heldWork.filter((h) => h.branch !== `design-${state.issue}`), ...keepClosed(`design-${state.issue}`)] });
     const next = designToSpecRevise(s, reason, state.heldWork);
@@ -344,7 +364,7 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
   }
   // Spec 053 AC-2: the rescue of an implement run continues from the work the stopped run carried.
   const carried = stuck === "implement" ? state.heldWork.filter((h) => h.branch === `issue-${state.issue}` && h.carried !== undefined) : [];
-  if (s.rescues < MAX_RESCUES) return rerun(s, stuck, fixInput, { ...rescue(s, s.track), rescues: s.rescues + 1, heldWork: carried });
+  if (s.rescues < MAX_RESCUES) return rerunOrVerify({ ...rescue(s, s.track), rescues: s.rescues + 1, heldWork: carried });
   // The PR is closed: its fix input, conflict and rescue flag go with it, and so do a decide-mode input, an ADR requirement on its
   // run and the answer it was applying (T-minor 3); an answer not yet recorded on main stays in `pendingAnswer` (T4).
   const dropPr: Partial<ChainState> = {
@@ -1334,7 +1354,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       };
     }
     const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
-    const fixed = toFix(request ? { ...bounded, boardRequest: null } : bounded, `A required check failed:\n${log}${requestText}`);
+    const fixed = toFix({ ...(request ? { ...bounded, boardRequest: null } : bounded), pendingFixHead: bounded.pr?.head_sha ?? null }, `A required check failed:\n${log}${requestText}`);
     if (state.track !== "issue" || !fixed.actions.some((a) => a.type === "run_stage" && a.stage === "fix")) return fixed;
     // Spec 424 AC-5: this fix is charged to the failed check (a rescue that began now starts the count again in its own budget).
     const tests = hilFailed ? event.hilTests ?? [] : null;
@@ -1655,7 +1675,17 @@ function undoneStep(state:ChainState,event:Extract<ChainEvent,{type:'stack_undon
  return {state:keyed({...base,...reset,stage:"verify",attempt:1,approvals:null,mainUpdate:null}),actions:[{type:"verify"}]};
 }
 
+/** Spec 516 AC-1: `pendingFixHead` lives only as long as a check-failure `pendingFixInput`; any other input clears it. */
 function plainTransition(state:ChainState,event:ChainEvent,bounds:Bounds):Step {
+ const step=plainTransition0(state,event,bounds);
+ const input=step.state.pendingFixInput;
+ if(input&&input.startsWith(CHECK_FAILURE_PREFIX)){
+  return step.state.pendingFixHead===undefined?{...step,state:{...step.state,pendingFixHead:null}}:step;
+ }
+ return step.state.pendingFixHead===null?step:{...step,state:{...step.state,pendingFixHead:null}};
+}
+
+function plainTransition0(state:ChainState,event:ChainEvent,bounds:Bounds):Step {
  const step=routed(state,event,bounds);
  // Provenance is narrower than approval evidence: any fix, non-approval,
  // external movement, restoration, or change of track ends the scoped handoff.
@@ -1814,6 +1844,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         if (state.conversation) return { state: { ...state, stage: state.resumeStage, resumeStage: null }, actions: [{ type: "run_stage", stage: state.resumeStage, attempt: state.attempt, conversation: true }] };
         if (state.resumeStage === "spec") return toSpec(state, state.specMode ?? "write", { attempt: state.attempt });
         if (state.resumeStage === "design") return toDesign(state, { attempt: state.attempt });
+        if (state.resumeStage === "fix" && owedFixStale(state) && !heldOn(state, branchOf(state))) return verifyMovedHead({ ...state, stage: "fix" });
         const extra = state.resumeStage === "fix" && state.pendingFixInput ? { fixInput: state.pendingFixInput }
           : state.resumeStage === "review" ? reviewProfile(state) : {};
         return run(state, state.resumeStage, extra, { attempt: state.attempt });

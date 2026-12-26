@@ -121,6 +121,13 @@
             "null"
           ]
         },
+        "pendingFixHead": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Spec 516: the pull request's head the check failure in pendingFixInput was read on; null for any other input."
+        },
         "postponedUntil": {
           "type": [
             "string",
