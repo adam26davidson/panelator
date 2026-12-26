@@ -21,18 +21,19 @@
 #include "pc_form.h"
 #include "pc_net_lines.h"
 #include "pc_page.h"
+#include "pc_portal_channel.h"
 #include "sdkconfig.h"
 #include "setup_state.h"
 #include "tasks.h"
 
 #define JOIN_TIMEOUT_MS 20000U
-#define DONE_DELAY_MS 3000U
 #define DNS_PORT 53
 #define HTTP_PORT 80
 #define DNS_BUFFER 600U
 #define AP_ADDRESS 0xC0A80401U /* 192.168.4.1 */
 #define LOCATION "http://192.168.4.1/"
 #define MESSAGE_MAX 96U
+#define CONNECTED_MESSAGE "The board is connected. Look at the panel."
 
 static const char* const TAG = "panelator";
 
@@ -47,6 +48,9 @@ static const char* s_name_ptrs[PC_PAGE_MAX_NETWORKS];
 static size_t s_name_count;
 static job_t s_job;
 static atomic_bool s_busy;
+/* True from the moment the configuration is committed until the portal returns (spec 499 AC-2): every request for the
+ * page is then answered with the connected page. */
+static atomic_bool s_committed;
 static TaskHandle_t s_worker;
 static httpd_handle_t s_http;
 static atomic_bool s_dns_stop;
@@ -162,6 +166,12 @@ static esp_err_t send_page(httpd_req_t* req, const pc_page_t* page) {
   return err;
 }
 
+/* The page that says the board is connected: the submission's answer and every answer after the commit. */
+static esp_err_t send_connected(httpd_req_t* req) {
+  const pc_page_t page = page_for(NULL, CONNECTED_MESSAGE, true);
+  return send_page(req, &page);
+}
+
 static esp_err_t send_status(httpd_req_t* req, const char* status) {
   if (httpd_resp_set_status(req, status) != ESP_OK) {
     return ESP_FAIL;
@@ -177,6 +187,9 @@ static esp_err_t on_redirect(httpd_req_t* req) {
 }
 
 static esp_err_t on_page(httpd_req_t* req) {
+  if (atomic_load(&s_committed)) {
+    return send_connected(req);
+  }
   const pc_page_t page = page_for(NULL, NULL, false);
   return send_page(req, &page);
 }
@@ -209,6 +222,15 @@ static void release_job(void) {
   atomic_store(&s_busy, false);
 }
 
+/* A form POST once the configuration is committed (spec 499 AC-2): the body is read and dropped, nothing is joined,
+ * written or printed, and the answer is the connected page. */
+static esp_err_t answer_after_commit(httpd_req_t* req) {
+  char body[PC_FORM_BODY_MAX + 1U];
+  const bool read = read_body(req, body);
+  memset(body, 0, sizeof body); /* it may hold the password of a repeated submission */
+  return read ? send_connected(req) : ESP_FAIL;
+}
+
 static esp_err_t on_submit(httpd_req_t* req) {
   if (!is_form(req)) {
     return on_redirect(req);
@@ -216,8 +238,17 @@ static esp_err_t on_submit(httpd_req_t* req) {
   if (req->content_len > PC_FORM_BODY_MAX) {
     return send_status(req, "413 Content Too Large");
   }
+  if (atomic_load(&s_committed)) {
+    return answer_after_commit(req);
+  }
   if (atomic_exchange(&s_busy, true)) {
-    return send_status(req, "503 Service Unavailable");
+    /* The submission being joined may have been committed since the check above: that is no 503. */
+    return atomic_load(&s_committed) ? answer_after_commit(req) : send_status(req, "503 Service Unavailable");
+  }
+  if (atomic_load(&s_committed)) {
+    /* Committed and released between the check and the claim: the claim is given back unused. */
+    atomic_store(&s_busy, false);
+    return answer_after_commit(req);
   }
   char body[PC_FORM_BODY_MAX + 1U];
   if (!read_body(req, body)) {
@@ -369,11 +400,13 @@ static const char* join_message(pc_join_failure_t reason) {
   }
 }
 
-/* One submission: join, save, answer. True when the configuration is saved and the portal is done. */
-static bool serve_job(job_t* job) {
+/* One submission: join, save, answer. True when the configuration is saved and the portal is done, with *wait_ms the
+ * time the servers and the access point stay up after the answer was sent, from *sent_at (spec 499 AC-3). */
+static bool serve_job(job_t* job, uint32_t* wait_ms, TickType_t* sent_at) {
   pc_join_failure_t reason = PC_JOIN_OTHER;
   const char* message = NULL;
   bool done = false;
+  const uint8_t before = net_portal_ap_channel();
   if (!net_portal_join(job->form.ssid, job->form.pass, JOIN_TIMEOUT_MS, &reason)) {
     print(pc_format_portal_join_failed(s_line, sizeof s_line, reason));
     message = join_message(reason);
@@ -383,10 +416,17 @@ static bool serve_job(job_t* job) {
     message = "The board could not save the network. Try again.";
   } else {
     done = true;
-    message = "The board is connected. Look at the panel.";
+    /* From here every request for the page is answered with the connected page, before this answer is tried. */
+    atomic_store(&s_committed, true);
+    *wait_ms = pc_portal_wait_ms(before, net_portal_ap_channel());
   }
-  const pc_page_t page = page_for(done ? NULL : &job->form, message, done);
-  (void)send_page(job->req, &page);
+  *sent_at = xTaskGetTickCount();
+  if (done) {
+    (void)send_connected(job->req);
+  } else {
+    const pc_page_t page = page_for(&job->form, message, false);
+    (void)send_page(job->req, &page);
+  }
   (void)httpd_req_async_handler_complete(job->req);
   release_job();
   return done;
@@ -394,6 +434,7 @@ static bool serve_job(job_t* job) {
 
 bool portal_run(const char* ssid, const char* password) {
   s_worker = xTaskGetCurrentTaskHandle();
+  atomic_store(&s_committed, false);
   s_name_count = net_portal_scan(s_names, PC_PAGE_MAX_NETWORKS);
   for (size_t i = 0; i < s_name_count; i++) {
     s_name_ptrs[i] = s_names[i];
@@ -412,13 +453,20 @@ bool portal_run(const char* ssid, const char* password) {
   }
   setup_set_portal(true, ssid, password);
   print(pc_format_portal_up(s_line, sizeof s_line, ssid));
+  uint32_t wait_ms = PC_PORTAL_WAIT_MOVED_MS;
   for (;;) {
     (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    if (serve_job(&s_job)) {
+    TickType_t sent_at = 0;
+    if (serve_job(&s_job, &wait_ms, &sent_at)) {
+      /* The wait counts from the answer's sending, whether or not it was sent; the servers keep answering meanwhile. */
+      const TickType_t elapsed = xTaskGetTickCount() - sent_at;
+      const TickType_t wait = pdMS_TO_TICKS(wait_ms);
+      if (elapsed < wait) {
+        vTaskDelay(wait - elapsed);
+      }
       break;
     }
   }
-  vTaskDelay(pdMS_TO_TICKS(DONE_DELAY_MS));
   (void)httpd_stop(s_http);
   dns_stop();
   setup_set_portal(false, NULL, NULL);
