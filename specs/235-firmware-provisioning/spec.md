@@ -437,7 +437,7 @@ AC-11). *Networking starts* at the moment of spec 182 AC-9.
   listening. Without `--challenge` the stub is as specs 111 and 224 make
   it. Its tests cover each event, each close and each exit.
 
-- AC-19. **The harness.** (a) The serial reader can hold the BOOT button
+- AC-19. Amended by [484-hil-network-write-stops-stubs](../484-hil-network-write-stops-stubs/spec.md) AC-1: the write of (b) in the middle of a run ends every relay stub before it writes. **The harness.** (a) The serial reader can hold the BOOT button
   for a given time: DTR asserted and RTS released, which through the
   devkit's auto-program circuit holds GPIO 0 low with EN high (the state
   esptool's reset sequence uses to enter download mode, here kept after
