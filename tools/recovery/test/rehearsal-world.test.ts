@@ -127,7 +127,9 @@ onBackends("spec 483 AC-11 to AC-15", (make: () => RBackend) => {
 describe("spec 483 AC-16: the tests of this spec", () => {
   it("import no network module and call no fetch", () => {
     const here = new URL(".", import.meta.url).pathname;
-    for (const f of ["rehearsal-world.ts", "rehearsal-world.test.ts", "rehearsal-runner.test.ts"]) {
+    const files = readdirSync(here).filter((f) => /^(runbook|rehearsal)-.*\.ts$/.test(f));
+    expect(files.length).toBeGreaterThanOrEqual(10);
+    for (const f of files) {
       const t = readFileSync(join(here, f), "utf8");
       expect(/(?:from|import)\s+["']node:(net|tls|dgram|http|https|http2)["']/.test(t), f).toBe(false);
       expect(t.includes(["fet", "ch("].join("")), f).toBe(false);
