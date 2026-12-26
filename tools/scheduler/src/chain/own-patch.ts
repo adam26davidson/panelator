@@ -98,3 +98,17 @@ export async function trainAhead(s: Stack, readClaimOf: (issue: number) => Promi
     prs.push(at.base_pr);
   }
 }
+
+/** Spec 482 AC-1: `stackKept` counts only while the claim is stacked and it names the stack's pull request and `before`. */
+export function stackKeptCounts(state: Pick<ChainState, "pr" | "stack" | "stackKept"> | null | undefined): boolean {
+  const k = state?.stackKept;
+  const s = state?.stack;
+  return !!k && !!s && stackedBase(state) !== null && k.pr === s.pr && k.head === s.before;
+}
+
+/** Spec 482 AC-1, AC-8: the state was stacked on the head it binds. */
+export function wasStackedOnHead(state: Pick<ChainState, "pr" | "stackedOnce"> | null | undefined): boolean {
+  const o = state?.stackedOnce;
+  const pr = state?.pr;
+  return !!o && !!pr && o.pr === pr.number && o.head === pr.head_sha;
+}
