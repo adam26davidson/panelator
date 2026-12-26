@@ -17,9 +17,10 @@ export function isDocumentationPath(path: string): boolean {
 export async function committedPaths(cwd: string, from: string, to: string): Promise<string[]> {
   return (await git(cwd, "diff", "--no-renames", "--name-only", "-z", from, to, "--")).split("\0").filter(Boolean);
 }
-export async function docsOnlyCanSkip(cwd: string, base: string, head: string, main: string): Promise<boolean> {
+/** `ownBase`: spec 473 AC-11, the start of a stacked head's own patch, read in place of the merge base `base`. */
+export async function docsOnlyCanSkip(cwd: string, base: string, head: string, main: string, ownBase: string | null = null): Promise<boolean> {
   try {
-    const own = await committedPaths(cwd, base, head);
+    const own = await committedPaths(cwd, ownBase ?? base, head);
     const incoming = await committedPaths(cwd, base, main);
     return own.length > 0 && own.every(isDocumentationPath) &&
       incoming.every((path) => DOCS_UNREAD_PRODUCT_DIRS.some((dir) => path.startsWith(dir)));

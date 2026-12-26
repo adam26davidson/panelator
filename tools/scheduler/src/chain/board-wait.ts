@@ -3,7 +3,7 @@ import { parseHil } from "../firmware/hil.ts";
 import { workflowRunId } from "../standing/events.ts";
 import type { HilCheckRun } from "../github/types.ts";
 import type { Claim } from "../state/claims.ts";
-import { diffFilesAgainstBase } from "../runner/worktree.ts";
+import { ownChangedFiles } from "./own-patch.ts";
 import { isFirmwarePr } from "../firmware/paths.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -52,7 +52,7 @@ export async function boardEvent(deps: DriverDeps, claim: Claim, green: Green): 
     const names = request.runs.map(boardCheckName);
     let why: string | null = null;
     if (!fw) why = "the configuration has no firmware block";
-    else if (!isFirmwarePr(await diffFilesAgainstBase(claim.worktree), fw.paths)) why = "the pull request's diff touches no path of firmware.paths";
+    else if (!isFirmwarePr(await ownChangedFiles(claim.worktree, st), fw.paths)) why = "the pull request's diff touches no path of firmware.paths";
     else if ((st.boardWaits ?? 0) >= MAX_BOARD_WAITS) why = `the pull request has already had ${MAX_BOARD_WAITS} board waits`;
     if (why !== null) {
       return { ...base, action: "refused", comment: `The board runs requested for ${request.head} (${names.join(", ")}) are not dispatched: ${why}. The chain goes on without them.`, note: `board runs not dispatched: ${why}` };
