@@ -1,3 +1,5 @@
+import { gunzipSync, gzipSync } from "node:zlib";
+
 /** The one table of spec 051 AC-6: the latest snapshot, the change queue with outcomes, sessions and sign-in attempts. */
 export interface ChangeRow {
   id: number;
@@ -80,7 +82,7 @@ export interface Commands {
   Query: Ctor;
   Update: Ctor;
 }
-type Item = Record<string, { S?: string; N?: string }>;
+type Item = Record<string, { S?: string; N?: string; B?: Uint8Array }>;
 const s = (v: string) => ({ S: v });
 const n = (v: number) => ({ N: String(v) });
 
@@ -98,13 +100,18 @@ export class DynamoTable implements Table {
     return this.db.send(new this.cmd.Put({ TableName: this.name, Item: item }));
   }
   async putState(snapshot: unknown, at: number) {
-    await this.put({ pk: s("state"), sk: s("0"), body: s(JSON.stringify(snapshot)), at: n(at) });
+    // Stored gzip-compressed: on-demand writes bill by item size (spec 509 AC-1).
+    const gz = gzipSync(Buffer.from(JSON.stringify(snapshot), "utf8"));
+    await this.put({ pk: s("state"), sk: s("0"), gz: { B: gz }, at: n(at) });
   }
   async getState() {
     const r = (await this.db.send(
       new this.cmd.Get({ TableName: this.name, Key: { pk: s("state"), sk: s("0") }, ConsistentRead: true }),
     )) as { Item?: Item };
-    return r.Item ? { snapshot: JSON.parse(r.Item.body.S as string), at: Number(r.Item.at.N) } : null;
+    if (!r.Item) return null;
+    // An item of the earlier form holds a string `body` (spec 509 AC-2).
+    const text = r.Item.gz?.B ? gunzipSync(r.Item.gz.B).toString("utf8") : (r.Item.body.S as string);
+    return { snapshot: JSON.parse(text), at: Number(r.Item.at.N) };
   }
   async addChange(c: Omit<ChangeRow, "id">, now: number) {
     for (;;) {
