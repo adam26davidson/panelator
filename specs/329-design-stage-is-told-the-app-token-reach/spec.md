@@ -76,7 +76,7 @@ contact policy. No product or large technical decision is needed.
   a credential request but no first-contact request for an own-repository
   write; and a first-contact request for another owner's repository plus a
   credential request for a write. The shim itself refuses nothing.
-- AC-2. **The existing pins cover all six asking stages.** Given
+- AC-2. Amended by [489-no-shell-stages-route-other-repository-reads](../489-no-shell-stages-route-other-repository-reads/spec.md) AC-3: the second loop and its paragraph equality cover implement, fix, spec and design, the first loop asserts the `404` string for those four only, and plan and review have a test of their own paragraphs. **The existing pins cover all six asking stages.** Given
   `tools/scheduler/test/contacts.test.ts`, when the root test suite runs,
   then both loops in `stage prompts (spec 099 AC-14)` cover
   `["plan", "implement", "fix", "review", "spec", "design"]`, and their

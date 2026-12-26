@@ -118,7 +118,7 @@ run instead, so the fix stage still sees the failing command's output.
   pinned by the same commit SHAs). `node-rest` has
   `strategy: { fail-fast: false, matrix: { shard: [1, 2] } }`.
 
-- AC-2. Amended by [299-hil-and-hardware-check-typechecks-run-in-ci](../299-hil-and-hardware-check-typechecks-run-in-ci/spec.md) AC-1: in `node-e2e` two more steps follow the design-stage typecheck, `pnpm -F @panelator/hil typecheck` and `pnpm -F @panelator/hardware-check typecheck`, each with no key but `run` and each exactly once across all jobs, and those two are the job's last steps. **The two Node jobs.** Given the steps of `node-e2e` and of
+- AC-2. Amended by [488-schema-types-and-test-affected-typechecks-run-in-ci](../488-schema-types-and-test-affected-typechecks-run-in-ci/spec.md) AC-1: in `node-e2e` two more steps follow `pnpm -F @panelator/recovery typecheck` (spec 431 AC-1), `pnpm -F @panelator/schema-types typecheck` and `pnpm -F @panelator/test-affected typecheck`, each with no key but `run` and each exactly once across all jobs, and those two are the job's last steps. Amended by [299-hil-and-hardware-check-typechecks-run-in-ci](../299-hil-and-hardware-check-typechecks-run-in-ci/spec.md) AC-1: in `node-e2e` two more steps follow the design-stage typecheck, `pnpm -F @panelator/hil typecheck` and `pnpm -F @panelator/hardware-check typecheck`, each with no key but `run` and each exactly once across all jobs, and those two are the job's last steps. **The two Node jobs.** Given the steps of `node-e2e` and of
   `node-rest`, then each begins with these seven steps, in order: checkout;
   `pnpm/action-setup@v4` with no `with.version`; `actions/setup-node@v4`
   with `node-version: 26` and `cache: pnpm`; `pnpm install --frozen-lockfile`;
