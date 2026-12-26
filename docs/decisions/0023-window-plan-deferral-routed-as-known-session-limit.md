@@ -88,3 +88,5 @@ them a question their own change already answers.
   sentences describe `main` before PR #1232. Bringing ADR 0003 in line with
   that change is the maintainer's to do or to direct; this ADR does not
   touch it.
+  (Done on 2026-12-26: ADR 0003 carries the amendment of 2026-12-17, recorded
+  in [ADR 0044](0044-strong-stage-runs-on-its-openai-peer-under-a-claude-limit.md).)

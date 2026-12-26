@@ -8,6 +8,9 @@ weaker model but postponed")
 Decided by: the maintainer, directly to the coordinating session on
 2026-10-29; carried by
 [specs/013-quota-planning](../../specs/013-quota-planning/spec.md) AC-9
+Amended by: the maintainer's pull request #1232 of 2026-12-17, recorded in
+[ADR 0044](0044-strong-stage-runs-on-its-openai-peer-under-a-claude-limit.md)
+(the amendment of 2026-12-17 below)
 
 ## Context
 
@@ -37,6 +40,9 @@ The maintainer chose "allow the Opus fallback by default" on 2026-10-29.
   or as one retry, capped by `retry_cost_limit_usd`, when a run hits it.
 - A limit shared by all Claude models (session, weekly) never triggers this.
   The stage waits for the reset as before.
+  (No longer current: since 2026-12-17 such a limit moves a stage that names
+  an approved OpenAI peer to that peer; see the amendment of 2026-12-17
+  below.)
 - The fallback is the parameter `quota.model_limit_fallback`, default `true`,
   mode `auto`. The model is `quota.model_limit_fallback_model`, default
   `claude-opus-5-5`. Both are in `agents/parameters.yaml`, so the maintainer can
@@ -52,6 +58,7 @@ The maintainer chose "allow the Opus fallback by default" on 2026-10-29.
 - The no-weaker-vendor part of AC-25 stays: a strong-tier stage is still never
   moved to an OpenAI model because of a Claude limit (independent stages keep
   spec 006 AC-26).
+  (No longer current: see the amendment of 2026-12-17 below.)
 
 ## Amendment 2026-11-17 (maintainer decision): rescues fall back too
 
@@ -74,3 +81,29 @@ at once. While Fable is limited, the strongest model available is Opus.
 - The maintainer amended design section 4's rescue row to match: "one more
   attempt on the strongest available model (Fable, or Opus when Fable is
   limited, ADR 0003 amendment 2026-11-17)".
+
+## Amendment 2026-12-17 (maintainer's pull request #1232): a stage with an approved OpenAI peer runs on it under a Claude limit
+
+Decided by: the maintainer, by pull request #1232, written and merged by the
+maintainer on 2026-12-17. Recorded on 2026-12-26 in
+[ADR 0044](0044-strong-stage-runs-on-its-openai-peer-under-a-claude-limit.md),
+which quotes the pull request's description and says why the record was
+written without a question; carried by
+[specs/491-strong-stage-openai-peer-under-claude-limit](../../specs/491-strong-stage-openai-peer-under-claude-limit/spec.md).
+
+- A strong-tier Claude stage that is not independent may name
+  `openai/gpt-6.3-astra` or `openai/gpt-6.1-sol` as its `fallback`. When a
+  limit blocks its model, whatever the limit's scope, it runs on that peer
+  when the peer is not limited, instead of waiting for the reset.
+- A limit shared by all Claude models (session, weekly) therefore does move
+  such a stage, to its peer and never to another Claude model. This replaces
+  the second bullet of the decision above.
+- A strong-tier stage is therefore moved to an OpenAI model because of a
+  Claude limit, but only to the peer its definition names. This replaces the
+  second consequence above.
+- A stage whose peer is `openai/gpt-6.3-astra` takes it before the Claude
+  fallback model under a limit on its own model alone, and takes
+  `openai/gpt-6.1-sol` last.
+- A rescue and a standing agent keep the decision above and the amendment of
+  2026-11-17: no OpenAI peer.
+- Nothing else changes.
