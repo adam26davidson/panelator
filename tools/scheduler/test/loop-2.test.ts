@@ -159,6 +159,37 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     if (question.protected_change) expect(labelCalls(gh, 7)).toEqual(["+in-progress", "-needs-decision"]);
   }, 30_000);
 
+  const merged493: [string, Claim["state"]["specMode"]][] = [["answer"], ["revise"], ["write"], ["decide"]].map(([m]) => [`a spec-stage run in ${m} mode`, m as Claim["state"]["specMode"]]);
+  it.each(merged493)("resumes a capability issue on the answer to %s after a spec PR merged (spec 493 AC-2)", async (_name, specMode) => {
+    const { s, gh, paths, deps } = await setup(capabilityRoutes(), 1, firstStep);
+    const events: string[] = [];
+    deps.emitEvent = async (event) => { events.push(event); };
+    await writePaused(paths, capRecord(capQ, "spec", { track: "spec", pr: null, parkedPr: null, pendingAnswer: null, prMerged: true, specMode }));
+    const t = await s.tick();
+    await settled(s);
+    expect(t.claimed).toEqual([7]);
+    expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([]);
+    expect(gh.calls.filter((c) => c.method === "POST" && JSON.stringify(c.body).includes("<!-- panelator-capability-closed -->"))).toEqual([]);
+    expect(events).toContain("maintainer_reply");
+    expect(events).not.toContain("capability_answered");
+    const answeredLog = logLines(paths).filter((e) => e.event === "answered");
+    expect(answeredLog).toEqual([expect.objectContaining({ issue: 7, question: capQ })]);
+    expect(answeredLog[0].question.kind).toBe("capability");
+  }, 30_000);
+
+  it("still closes a capability issue in decide mode with the claim's own specProblem and no merge (spec 493 AC-2)", async () => {
+    const { s, gh, paths, deps } = await setup(capabilityRoutes(), 1, firstStep);
+    const events: string[] = [];
+    deps.emitEvent = async (event) => { events.push(event); };
+    await writePaused(paths, capRecord(capQ, "spec", { specMode: "decide", specProblem: "issue body has no `Spec: specs/NNN-slug/spec.md` line", pr: null, parkedPr: null, pendingAnswer: null }));
+    const t = await s.tick();
+    await settled(s);
+    expect(t.claimed).toEqual([]);
+    expect(gh.calls.filter((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")).toEqual([expect.objectContaining({ body: expect.objectContaining({ state: "closed" }) })]);
+    expect(gh.calls.filter((c) => c.method === "POST" && JSON.stringify(c.body).includes("<!-- panelator-capability-closed -->"))).toHaveLength(1);
+    expect(events).toContain("capability_answered");
+  }, 30_000);
+
   it("holds a marked answer on a capability issue while no slot is free (spec 303 AC-1)", async () => {
     let hold: () => void = () => {};
     const drive: Drive = async (_d, claim) => { await new Promise<void>((r) => { hold = r; }); return claim; };

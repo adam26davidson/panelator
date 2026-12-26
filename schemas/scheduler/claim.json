@@ -388,6 +388,9 @@
           "type": "integer",
           "minimum": 0
         },
+        "prMerged": {
+          "type": "boolean"
+        },
         "history": {
           "type": "array",
           "maxItems": 20,

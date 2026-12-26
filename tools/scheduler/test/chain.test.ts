@@ -823,6 +823,44 @@ describe("chain: spec stage and spec track (AC-4, AC-19, AC-21, AC-22)", () => {
     expect(branchOf(ui.state)).toBe("design-1");
     expect(JSON.stringify(ui.actions)).not.toContain("needs-design-stage");
   });
+  it("a spec or design merge sets prMerged whatever the post-merge gate says (spec 493 AC-1)", () => {
+    const merged = (specGate: object) => ({ type: "merge_result" as const, status: "merged" as const, specGate } as ChainEvent);
+    const pass = transition(at("merge", { track: "spec", pr: pr8 }), merged({ ok: true }));
+    expect(pass.state).toMatchObject({ stage: "plan", prMerged: true });
+    const specFail = transition(at("merge", { track: "spec", pr: pr8 }), merged({ ok: false, gate: "spec-present", reason: "spec lacks a Parent: line" }));
+    expect(specFail.state).toMatchObject({ stage: "spec", specMode: "write", pr: null, pendingAnswer: null, prMerged: true });
+    const ui = transition(at("merge", { track: "spec", pr: pr8 }), merged({ ok: false, gate: "ui-design", reason: "no design/" }));
+    expect(ui.state).toMatchObject({ stage: "design", prMerged: true });
+    const split = transition(at("merge", { track: "spec", pr: pr8 }), merged({ ok: false, gate: "spec-present", reason: "specs/011-split/spec.md not found on main", specDirReadme: true, designTouched: true, design: "docs/designs/split.md" }));
+    expect(split.state).toMatchObject({ stage: "done", prMerged: true });
+    const design = transition(at("merge", { track: "design", pr: pr9 }), merged({ ok: true }));
+    expect(design.state).toMatchObject({ prMerged: true });
+  });
+  it("an issue-track merge and a merge_result that is not merged leave prMerged as it was (spec 493 AC-1)", () => {
+    const done = transition(at("merge", { track: "issue", pr: pr3 }), { type: "merge_result", status: "merged", specGate: { ok: true } } as ChainEvent);
+    expect(done.state).toMatchObject({ stage: "done", prMerged: false });
+    const notMerged = transition(at("merge", { track: "spec", pr: pr8 }), { type: "merge_result", status: "conflict" } as unknown as ChainEvent);
+    expect(notMerged.state.prMerged).toBeFalsy();
+  });
+  it("a plan spec gap after a merged spec runs the spec stage in answer mode with prMerged (spec 493 AC-1)", () => {
+    const planned = transition(at("merge", { track: "spec", pr: pr8 }), { type: "merge_result", status: "merged", specGate: { ok: true } } as ChainEvent).state;
+    const r = transition(planned, { type: "stage_ok", stage: "plan", result: { verdict: "spec_gap", domain: "backend", tasks: [], questions: ["Q"] } });
+    expect(r.state).toMatchObject({ stage: "spec", specMode: "answer", pr: null, parkedPr: null, pendingAnswer: null, prMerged: true });
+  });
+  it("no transition clears prMerged: a failed implement stage still hands the spec back with it (spec 493 AC-1)", () => {
+    const r = transition(at("implement", { rescues: 1, replans: 1, implementFailures: 1, prMerged: true }), { type: "stage_failed", stage: "implement", reason: "x" });
+    expect(r.state).toMatchObject({ stage: "spec", specMode: "revise", pr: null, prMerged: true });
+  });
+  it("the ledger carries prMerged only once true and a seeded chain reads it back (spec 493 AC-3)", () => {
+    expect("prMerged" in ledgerOf(initialChainState(1))).toBe(false);
+    expect("prMerged" in ledgerOf({ ...initialChainState(1), prMerged: false })).toBe(false);
+    const l = ledgerOf({ ...initialChainState(1), prMerged: true });
+    expect(l.prMerged).toBe(true);
+    expect(initialChainState(1, null, l).prMerged).toBe(true);
+    expect(initialChainState(7).prMerged).toBe(false);
+    const { prMerged: _p, ...old } = initialChainState(7);
+    expect(normalizeChainState(old as ChainState).prMerged).toBe(false);
+  });
   it("a merged record PR restores the parked issue PR and runs a fix (AC-18)", () => {
     const s = at("merge", { track: "spec", pr: pr8, parkedPr: pr3, fixes: 1, answerQuestionId: 5, answerQuestionIds: [5], answerKind: "product", specProblem: null });
     const r = transition(s, { type: "merge_result", status: "merged", specGate: { ok: true } });

@@ -844,10 +844,6 @@ async function openAICandidateReachable(paths: StatePaths, req: LaunchRequest, p
   return candidate.kind === 'run' && candidate.harness === 'pi' && candidate.model.startsWith('openai/');
 }
 
-/**
- * Spec 370 AC-4 to AC-5: with the book, the claims and the candidate's own in-flight write under one lock acquisition,
- * a strong-Claude run with an estimate is held when `spent + other_in_flight + estimate + stopper_remaining > capacity`.
- */
 /** The ordinary limit route (a standard-tier stage's own fallback included), without the window plan. */
 function ordinaryRoute(book: Book, issue: number, params: QuotaParams, now: Date): Route {
   return (r) => {
@@ -882,6 +878,10 @@ function utilisationHold(book: Book, cu: ClaudeUsage, req: LaunchRequest, model:
   return null;
 }
 
+/**
+ * Spec 370 AC-4 to AC-5: with the book, the claims and the candidate's own in-flight write under one lock acquisition,
+ * a strong-Claude run with an estimate is held when `spent + other_in_flight + estimate + stopper_remaining > capacity`.
+ */
 async function reservationHold(paths: StatePaths, book: Book, req: LaunchRequest, model: string, params: QuotaParams, now: Date): Promise<HeadroomHold | UtilisationHold | null> {
   const ctx = req.priority;
   const w = book.window;

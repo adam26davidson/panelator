@@ -58,6 +58,8 @@ export type LedgerCounts = Pick<
   blocks?: number;
   /** Spec 390: written only once non-zero, like `blocks`. */
   waits?: number;
+  /** Spec 493: written only once true, like `designRevisions`. */
+  prMerged?: boolean;
   /** Spec 070: written only once non-zero. */
   board_bricks?: number;
   /** Spec 067: written only once non-zero, like `designRevisions`. */
@@ -94,6 +96,7 @@ export function ledgerOf(state: LedgerSource): LedgerCounts {
     ...(state.designRevisions ? { designRevisions: state.designRevisions } : {}),
     ...(blocks ? { blocks } : {}),
     ...(state.waits ? { waits: state.waits } : {}),
+    ...(state.prMerged ? { prMerged: true } : {}),
     ...(state.board_bricks ? { board_bricks: state.board_bricks } : {}),
     ...(state.incompleteRequests ? { incompleteRequests: state.incompleteRequests } : {}),
     ...(state.rescueOn ? { rescueOn: state.rescueOn } : {}),
@@ -112,7 +115,7 @@ export function initialChainState(issue: number, specProblem: string | null = nu
   return {
     issue, stage: "claimed", attempt: 1, fixes: 0, scopeViolations: 0, planFailures: 0, implementFailures: 0,
     sensitive: false, pr: null, plan: null, pendingFixInput: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
-    track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, waits: 0, history: [],
+    track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, waits: 0, prMerged: false, history: [],
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false, specChange: null,
     chainFailures: null, chainErrors: 0, heldWork: [], checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false, blocked: null, reserved: { spec: null, adr: null },
@@ -1177,7 +1180,6 @@ function refundFixes(s: ChainState, check: string, tests: string[] | null): Chai
   return note({ ...s, fixes: Math.max(0, s.fixes - cf.fixes), checkFixes: null }, `block: returned ${cf.fixes} fixes`);
 }
 
-/** Spec 424 AC-2, AC-3: the block of a counted HIL failure that main's latest run shares; the comment, the retest of main's run and the finding are its own. */
 /** Spec 440 AC-3: the finding for a HIL failure on an update head that is left uncounted. */
 function hilUncountedFinding(pr: number, head: string, name: string, tests: string[], run: number | undefined, mainSha: string, evidence: string): Action {
   return {
@@ -1190,6 +1192,7 @@ function hilUncountedFinding(pr: number, head: string, name: string, tests: stri
   };
 }
 
+/** Spec 424 AC-2, AC-3: the block of a counted HIL failure that main's latest run shares; the comment, the retest of main's run and the finding are its own. */
 function blockOnHil(failed: ChainState, name: string, mh: NonNullable<Extract<ChainEvent, { type: "checks" }>["mainHil"]>, common: string[]): Step {
   const tests = common.join(", ");
   const line = `check ${name} also fails ${tests} on origin/main's last run ${mh.run_id} (${mh.sha}); blocked until main's run passes them or main moves`;
@@ -1868,8 +1871,9 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           const gate = event.specGate ?? { ok: false as const, gate: "spec-present" as const, reason: "the post-merge spec gates did not run" };
           // Spec 113 AC-2: what merged supersedes the closed PRs' work on its branch.
           const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)), droppedWork: state.droppedWork.filter((d) => d.branch !== branchOf(state)) };
-          if (state.track === "spec") return specMerged(merged, gate);
-          if (state.track === "design") return designMerged(merged, gate, bounds);
+          // Spec 493 AC-1: the one place prMerged becomes true, so every branch of specMerged and designMerged carries it.
+          if (state.track === "spec") return specMerged({ ...merged, prMerged: true }, gate);
+          if (state.track === "design") return designMerged({ ...merged, prMerged: true }, gate, bounds);
           return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "ensure_closed" }, { type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };
         }
         return notMergeable(state, event);

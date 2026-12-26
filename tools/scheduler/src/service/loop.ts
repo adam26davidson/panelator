@@ -133,7 +133,6 @@ export const BLOCK_PENDING_RECHECK_S = 300;
 /** Spec 125 AC-2: a block on paths a fix named ends once it is this old in running time, whatever main did. */
 export const BLOCK_PATHS_MAX_S = 86400;
 
-/** I3: a token this close to expiry is refreshed at the start of a tick. */
 /** Spec 229 AC-2: what ends a block, in words; one function beside the test of the condition (`#blockHolds`). */
 export function blockEndsWhen(c: BlockCondition): string {
   switch (c.kind) {
@@ -146,6 +145,7 @@ export function blockEndsWhen(c: BlockCondition): string {
   }
 }
 
+/** I3: a token this close to expiry is refreshed at the start of a tick. */
 export const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 
 export interface TickInfo {
@@ -866,11 +866,14 @@ export class Scheduler {
    * produced anything: an unmarked capability question from the spec stage with no pull request and no answer not yet
    * merged. Any other answer resumes the chain. `state.specProblem` is not read: every capability issue has one from
    * its first claim.
+   * Spec 493 AC-2: the chain has produced nothing only while no spec or design pull request of the issue has merged
+   * (`state.prMerged`). `state.specMode` is not read either: a spec-present failure after a merge runs in `write`, and a
+   * returned question puts any run in `decide`.
    */
   #capabilityAnswer(rec: PausedRecord): boolean {
     const { pr, parkedPr, pendingAnswer } = rec.state;
     return this.#capabilityIssues.has(rec.issue) && rec.question.kind === "capability" && rec.question.protected_change !== true
-      && rec.asking_stage === "spec" && !pr && !parkedPr && !pendingAnswer;
+      && rec.asking_stage === "spec" && !pr && !parkedPr && !pendingAnswer && rec.state.prMerged !== true;
   }
 
   /**
