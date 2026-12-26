@@ -6,9 +6,12 @@ from its parent design needs no maintainer approval (delivery-system design
 section 11). It marks two units of [051-console](../051-console/spec.md):
 AC-2 (by AC-6) and section 7 (by section 6); and two units of
 [446-hardware-delivery-console](../446-hardware-delivery-console/spec.md):
-AC-7 (by AC-8) and section 6 (by section 6). Specs 051 (issue #101) and 446
-(issue #1199) are built, so the marks are plain and this spec's build carries
-out the amendments. Not a correction of a landed spec (spec 200): no landed
+AC-7 (by AC-8) and section 6 (by section 6); two units of
+[472-recovery-health-alerts](../472-recovery-health-alerts/spec.md), AC-16
+and AC-17 (by AC-21); and [465-recovery-restore-drills](../465-recovery-restore-drills/spec.md)
+AC-21 (by AC-21). Specs 051 (issue #101), 446 (issue #1199), 472 and 465
+are built, so the marks are plain and this spec's build carries out the
+amendments. Not a correction of a landed spec (spec 200): no landed
 criterion asks the console to show recovery state.
 Class: tooling. Domain: web-ui.
 Parent: docs/designs/data-protection-and-recovery.md
@@ -142,12 +145,16 @@ recovery package's sources.
     `reasons` counted, `source_bytes`, `peak_bytes`, `growth_bytes_per_hour`
     (or `null`), `incomplete`, and over the volumes the smallest `free_bytes`
     and the smallest `after_bytes` (each `null` when no volume has a reading).
+    A negative `growth_bytes_per_hour` is copied unchanged: it means the
+    source shrank between inventories, not invalid or unavailable evidence.
   - `cost`, from `estimate`: `basis` (`synthetic` or `measured`),
     `price_date`, `price_age_days`, `horizon_months`, `protection`, `copy`,
     `lock_days`, `repository_bytes`, `added_bytes_per_day`, `fits`,
     `months_within_cap`, `reasons` counted, and in whole cents
     `expected_monthly_cents`, `cap_cents`, `committed_cents` and, for the
     first and the last month, `low_cents`, `expected_cents` and `high_cents`.
+    A negative `price_age_days` is copied unchanged: it means the price date
+    is after the supplied clock, not invalid or unavailable evidence.
 - AC-3. **Closed words, counted, nothing private.** A priority is one of
   `CONSOLE_PRIORITIES` (`critical`, `standard`, `other`): counts under any
   other priority key of an input are added under `other`, and a row of all
@@ -168,7 +175,10 @@ recovery package's sources.
   `schemas/scheduler/recovery-console.json` describes the document: every
   object closed with `additionalProperties: false` and all its keys required,
   every string an enumeration, an instant of whole seconds or a calendar
-  day, every number an integer from 0 to 9007199254740991, every array
+  day, every number an integer from 0 to 9007199254740991 except
+  `capacity.growth_bytes_per_hour` and `cost.price_age_days`, which are signed
+  integers from -9007199254740991 to 9007199254740991 (growth may also be
+  `null` as AC-2 allows), every array
   bounded (conditions 13, counted lists 8, targets and loss rows 2, classes
   5). A test asserts that each enumeration of the schema equals its list in
   the recovery package's sources, in order (`HEALTH_CONDITIONS`, the nine
@@ -178,13 +188,16 @@ recovery package's sources.
   so that a change to a sibling's vocabulary fails until the schema and the
   screen's labels (AC-9) follow. Every document of AC-19 validates; a
   document with an extra key, an unlisted string, a ninth counted entry, a
-  negative or fractional number, or version 2 is refused.
+  negative number in any nonnegative field, a signed integer outside the
+  stated bounds, a fractional number in any numeric field, or version 2 is
+  refused. Negative integers in the two signed fields validate.
 - AC-5. **Pure, and called by nothing.** The new source file reads no clock,
   file, environment or network and starts nothing; it imports only from
   files of tools/recovery/src/ that are themselves free of those. No file of
   the repository outside tests imports it. The landed tests of the package
   that read every source file (spec 431 AC-8, spec 447 AC-7, spec 449 AC-3
-  and AC-21, spec 465 AC-16, spec 472) hold for it.
+  and AC-21, spec 465 AC-21, spec 472 AC-16) hold for it with only the
+  narrowly allowed imports and test amendments of AC-21 below.
 
 **The scheduler side**
 
@@ -333,7 +346,9 @@ recovery package's sources.
   committed as inputs given to the estimate, whether the estimate fits and
   for how many months. The group always carries the sentences that the
   estimate is not a spending allowance, that nothing has been reserved or
-  provisioned, and that no region has been chosen.
+  provisioned, and that no region has been chosen. Negative growth is shown
+  as shrinkage, retaining its signed value; a negative price age is shown as
+  a future price date by that many days, not as fresh or zero-day-old prices.
 - AC-16. **What the console cannot tell.** A section present in every case
   of AC-10 states, in fixed sentences taken from spec 472 section 5: a
   laptop that is off, asleep or broken reports nothing and raises no notice;
@@ -357,7 +372,10 @@ recovery package's sources.
   least five coverage states, `critical` current and `standard` overdue, a
   verified sample restore and no full one, a partial backup); over the cap
   (a `defer` decision, an estimate that does not fit with stale prices);
-  sections unavailable (health alone given); the largest document (every
+  sections unavailable (health alone given); shrinking source (two
+  inventories with the later source size smaller, yielding negative growth);
+  future prices (a price date after the supplied clock, yielding negative
+  price age); the largest document (every
   condition with eight reasons, every counted list full, the largest
   numbers); and verified (every area `current` or `verified`, real drills of
   both kinds, an estimate that fits). `console/test/fixtures.ts` holds one
@@ -370,6 +388,21 @@ recovery package's sources.
   and its schema, says that nothing calls the function and that the
   scheduler has no source for it, and says what the Recovery screen shows in
   each case of AC-10.
+- AC-21. **Narrow amendments of the inactive import guards.** Given the
+  source-reading guards of spec 472 AC-16 and AC-17 and spec 465 AC-21,
+  when this spec is built, `tools/recovery/src/console-summary.ts` may import
+  `health.ts` for `parseHealthEvent`, `readHealth` and the health constants,
+  and `drill-record.ts` for the summary's types and constants, including
+  `ROW_STATES`. It imports both. It may not import `health-notice.ts`,
+  `drill.ts`, `drill-checks.ts` or `drill-readiness.ts`. The existing
+  permissions of `health.ts` and the four drill files stay unchanged; no
+  other source file gains permission to import a health or drill file.
+  The two import guards in `tools/recovery/test/absence.test.ts` change to
+  hold exactly those permissions, checking each health file separately so
+  the new exception cannot admit `health-notice.ts`. All their other
+  assertions stay unchanged. These are plain amendments of built specs;
+  this spec's build implements them, and nothing calls the health model,
+  sends a notice or runs a drill as a result.
 
 ## 4. Design notes (agent's calls)
 
@@ -416,9 +449,10 @@ The implementation adds or changes these files:
 
 - `tools/recovery/src/console-summary.ts` (new: AC-1 to AC-3, AC-5) and
   `tools/recovery/test/console-summary.test.ts` (new: AC-1 to AC-5, AC-19).
-  A landed test under `tools/recovery/test/` that holds a list of the
-  package's source files gains the new file's name; no other landed test
-  there changes.
+  `tools/recovery/test/absence.test.ts` changes its two import guards as
+  AC-21 specifies. A landed test under `tools/recovery/test/` that holds a
+  list of the package's source files gains the new file's name; no other
+  landed test there changes.
 - `schemas/scheduler/recovery-console.json` (new, AC-4) and
   `schemas/scheduler/console-state.json` (the new key, AC-6).
 - `tools/scheduler/src/console/state.ts` (AC-6). Tests: additions to
@@ -446,7 +480,14 @@ Vitest configuration, the root package files and .github/ stay as they are.
 
 The tests were searched for spec 051's and spec 446's criteria, for the
 console-state schema, for the snapshot builder and for the navigation. The
-landed assertions this spec makes false are in three files:
+landed assertions this spec makes false are in four files:
+
+- `tools/recovery/test/absence.test.ts`: the spec 465 AC-21 drill import
+  guard permits `console-summary.ts` to import `drill-record.ts` only,
+  alongside the existing permissions of `health.ts`; the spec 472 AC-16
+  health import guard permits `console-summary.ts` to import `health.ts`
+  only. Both guards still refuse every other new health or drill import
+  (AC-21).
 
 - `console/test/screens.test.tsx`: the list of the screens under More
   (Agents, Parameters, Hardware) gains Recovery; the assertion that the
@@ -507,6 +548,8 @@ navigation as the record of those designs; the app follows this one.
 | HostWasOff | Heartbeat missing and backups stale after the host was off (AC-12, AC-14) |
 | MixedCoverage | Five coverage states, a verified sample restore and no full one, a partial backup (AC-11, AC-13, AC-14) |
 | OverCap | A deferred capture and an estimate that does not fit, stale prices (AC-12, AC-15) |
+| ShrinkingSource | Negative estimated growth shown as shrinkage, capacity available (AC-15, AC-19) |
+| FuturePrices | A future price date shown as such, cost available (AC-15, AC-19) |
 | SectionsUnavailable | Health alone, every other section unavailable (AC-11) |
 | Refused | A refused read (AC-10) |
 | Largest | The largest document (AC-17) |
@@ -569,12 +612,14 @@ More sheet behaves as spec 446's design gives it.
   the folding of priorities and codes, the bound of the largest document,
   the canary inputs, and that no input makes it throw.
 - AC-4: the enumeration test; the refusals the criterion names; every
-  fixture document valid.
+  fixture document valid, including negative growth and negative price age.
+  Tests cover both signed bounds, integers just outside them, fractions in
+  both signed fields, and a negative value in a nonnegative field.
 - AC-5: a source test that the new file imports no `node:` module and
   nothing outside tools/recovery/src/, and a test that reads the `.ts` files
   under tools/recovery/src/, tools/scheduler/src/, tools/scheduler/bin/ and
   console/src/ and finds no import of it. The landed source-reading tests of
-  the package pass.
+  the package pass with the two guard amendments of AC-21.
 - AC-6: snapshot tests with no member, a member returning `null`, valid
   text, over-long text, text that is not JSON, a value the schema refuses, a
   throwing and a rejecting member; the log line holds no canary; the fit
@@ -593,8 +638,15 @@ More sheet behaves as spec 446's design gives it.
 - AC-18: a screen test that the page has no form or input and that its links
   are the ones named; the canary tests.
 - AC-19: the recovery package's test builds each named document and holds
-  it valid; the console's fixture validity test.
+  it valid; the console's fixture validity test. The shrinking-source and
+  future-prices cases assert the signed values are copied unchanged, their
+  sections remain available, the scheduler accepts them with `read: ok`,
+  and the page shows shrinkage and a future price date rather than Refused,
+  unavailable, or a zero-clamped value.
 - AC-20: the review reads the document.
+- AC-21: the two landed import guards in the absence test pass with exactly
+  the permissions named; review checks that no other guard assertion was
+  relaxed.
 - The web-ui review reads the screen against the renders of section 6 at the
   three viewports, and checks from the changed-file list that no design
   directory on `main` changed.
