@@ -328,7 +328,7 @@ Tests that pin what changes. The searches for the changed messages (`no
 boot banner`, `download mode could not be entered`, `NVS partition generator
 failed`, `could not start Postgres`, `flashing the image under test failed`,
 `writing the network configuration failed`), for `timeouts_s`, for
-`reader.py`, `readerArgs` and `dockerSerial`, and for the fakes of `Serial`
+reader.py, `readerArgs` and `dockerSerial`, and for the fakes of `Serial`
 found hits only under tools/hil/test/. No existing assertion becomes false,
 because every message of `main` is unchanged when no command was stopped
 (AC-6.6) and the fake serial's `open` already resolves before the suite
