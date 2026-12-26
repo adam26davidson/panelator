@@ -197,7 +197,7 @@ describe("fitSnapshot (spec 219 AC-2)", () => {
   });
 });
 
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { KINDS, type ActionContext } from "../src/actions/index.ts";
 import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
 import { applyChange, cursor } from "../src/console/apply.ts";
