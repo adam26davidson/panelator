@@ -141,7 +141,7 @@ when the host or the build does. *(agent's call)*
   conversation turn, or dependencies without `buildSpace`, then `admit` is not
   called and the launch is as it is today.
 
-- AC-2. **What a stage may still write.** `needBytes(stage, held)` is
+- AC-2. Amended by [517-build-deferral-cause-and-light-reserve](../517-build-deferral-cause-and-light-reserve/spec.md) AC-3: an implement or fix stage whose plan names only light paths reserves `LIGHT_RESERVE_BYTES`. **What a stage may still write.** `needBytes(stage, held)` is
   `max(reserve - held, MIN_NEED_BYTES)`, where `reserve` is
   `BUILD_RESERVE_BYTES` for `implement` and `fix` and `LIGHT_RESERVE_BYTES` for
   `spec` and `design`, and `held` is the bytes the stage's worktree holds now:
@@ -153,7 +153,7 @@ when the host or the build does. *(agent's call)*
   unknown worktree gets no credit. The walk is a dependency of `buildSpace`
   that a test replaces.
 
-- AC-3. **What the running builds may still write.** `reserved` is the sum of
+- AC-3. Amended by [517-build-deferral-cause-and-light-reserve](../517-build-deferral-cause-and-light-reserve/spec.md) AC-4: each running build's need is taken with its own reserve class. **What the running builds may still write.** `reserved` is the sum of
   `needBytes` over every other issue that counts as building at the moment of
   the decision, each from its own stage and its own worktree's `held` read at
   that moment. An issue counts as building when either holds: this process
@@ -166,7 +166,7 @@ when the host or the build does. *(agent's call)*
   one deferred. The driver releases an admitted stage when the step that
   launched it ends, whether it returned a result, a failure or threw.
 
-- AC-4. **A stage that does not fit waits and loses nothing.** Given AC-1's
+- AC-4. Amended by [517-build-deferral-cause-and-light-reserve](../517-build-deferral-cause-and-light-reserve/spec.md) AC-2: the postponing event also carries `space` with the logged figures. **A stage that does not fit waits and loses nothing.** Given AC-1's
   inequality false, then the driver launches no run and creates no run
   directory, does not sync or rebase the worktree, leaves the claim without a
   `run_id`, logs `build-space-defer` with `issue`, `stage`, `free_bytes`,
