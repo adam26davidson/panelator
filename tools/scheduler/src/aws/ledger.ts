@@ -79,6 +79,49 @@ export async function releaseSpend(ctx: AwsContext, id: string): Promise<boolean
 }
 
 /**
+ * Spec 509 AC-5: one open reservation is replaced by others that together ask for no more, in one ledger write. The
+ * reserved total does not grow, so the forecast is not checked against the cap and no funds request is made. A refusal
+ * writes nothing and records nothing. Once the ledger is written, a failure of the events or the refresh does not undo
+ * or hide the replacement: the ledger is what the deploy relies on.
+ */
+export async function replaceSpend(ctx: AwsContext, id: string, reqs: ReserveRequest[]): Promise<{ ok: true; ids: string[] } | { ok: false; reason: string }> {
+  for (const req of reqs) {
+    const bad = invalid(req);
+    if (bad) return { ok: false, reason: bad };
+  }
+  if (reqs.length === 0) return { ok: false, reason: "nothing to replace the reservation with" };
+  const on = await ensureOn(ctx);
+  const cap = await readCap(ctx);
+  if (!on) return { ok: false, reason: `aws is off: ${ctx.state.reason}` };
+  if (cap === 0) return { ok: false, reason: "aws_cap_usd is 0: nothing is launched" };
+  const done = await withStateLock(ctx.paths.awsLedger, async () => {
+    const ledger = await readLedger(ctx.paths);
+    const old = ledger.reservations.find((x) => x.id === id && x.released_at === null);
+    if (!old) return { ok: false as const, reason: `reservation ${id} is not open in the ledger` };
+    const sum = round(reqs.reduce((a, r) => a + r.expected_monthly_usd, 0));
+    if (sum > round(old.expected_monthly_usd)) return { ok: false as const, reason: `the replacements ask for ${sum} USD a month, more than the ${round(old.expected_monthly_usd)} USD of reservation ${id}` };
+    const at = ctx.now().toISOString();
+    const made: Reservation[] = reqs.map((req) => {
+      const { scale, ...plain } = req;
+      return { id: randomUUID(), ...plain, ...(scale ? { scale: { ...scale, state: "up" as const } } : {}), at, released_at: null };
+    });
+    old.released_at = at;
+    await writeLedger(ctx.paths, { reservations: [...ledger.reservations, ...made] });
+    return { ok: true as const, made, old };
+  });
+  if (!done.ok) return done;
+  try {
+    for (const r of done.made) await record(ctx.paths, "aws.reserve", ctx.now(), { id: r.id, what: r.what, expected_monthly_usd: r.expected_monthly_usd, why: r.why, by: r.by, outcome: "reserved" });
+    const o = done.old;
+    await record(ctx.paths, "aws.reserve", ctx.now(), { id, what: o.what, expected_monthly_usd: o.expected_monthly_usd, why: o.why, by: o.by, outcome: "released" });
+    await afterChange(ctx, cap);
+  } catch {
+    // the ledger already holds the replacement; the next tick's refresh follows it
+  }
+  return { ok: true, ids: done.made.map((r) => r.id) };
+}
+
+/**
  * Spec 140 AC-5: a launcher attaches the descriptor to its open reservation after the launch (the resource's id exists only
  * then). It accepts what `reserveSpend` would have accepted, so the reservation's figure and the cap's check are unchanged.
  * No `aws` call, no event.
