@@ -111,3 +111,4 @@ dropped. Section 2, 4 and 6 text moved with the criteria it served.
 - `specs/027-metrics/spec.md`
 - `specs/028-reflection-agents/spec.md`
 - `specs/372-maintainer-contacts-per-week/spec.md` (issue #1494; an additional autonomy metric counts non-log maintainer contact events, with weekly label counts for charter reflection's contact-automation assessment)
+- `specs/475-log-only-notices-are-not-contacts/spec.md` (issue #1355; the notifier's recorder writes a `maintainer.contact` event only for a notice that was sent to the maintainer or queued for sending, so a question or a reminder, which the question path sends and records itself, is one contact and not two; charter reflection's `maintainer_contacts` groups leave out the log-only records already in the store; marks on spec 026 AC-2, spec 068 AC-4, spec 028 AC-5 and spec 372 AC-3 and AC-5)

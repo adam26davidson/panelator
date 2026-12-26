@@ -80,7 +80,7 @@ people, and do not certify delivery beyond what the recorder reports.
   report fills weekly buckets, then it retains spec 027's gap convention:
   `value: null, n: 0`, not a fabricated measured zero.
 
-- AC-3. **Charter reflection receives weekly label counts.** Given a charter
+- AC-3. Amended by [475-log-only-notices-are-not-contacts](../475-log-only-notices-are-not-contacts/spec.md) AC-4: the period-wide `maintainer_contacts` groups leave out the log records too, and only `events_summary` still counts them. **Charter reflection receives weekly label counts.** Given a charter
   reflection input, when it is built, then it additionally carries
   `maintainer_contacts_by_week`, an array in ascending bucket order. Its
   bounds and bucket labels are exactly those of that input's `metrics`
@@ -116,7 +116,7 @@ people, and do not certify delivery beyond what the recorder reports.
   its results. No special 2026-10-26 cutoff is added to the query: an earlier
   requested range may include earlier contacts.
 
-- AC-5. **The charter prompt uses the metric as evidence.** Given the charter
+- AC-5. Amended by [475-log-only-notices-are-not-contacts](../475-log-only-notices-are-not-contacts/spec.md) AC-5: the prompt says the period groups leave out the log records like the metric and the weekly view, and no longer explains a difference from raw period groups. **The charter prompt uses the metric as evidence.** Given the charter
   agent definition, when its prompt is rendered, then it asks the reflection
   to cite `maintainer_contacts_per_week` in the autonomy assessment and to
   use `maintainer_contacts_by_week` for weekly contact totals and label

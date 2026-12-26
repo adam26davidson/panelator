@@ -128,6 +128,8 @@ All three are small and reversible, so no ADR (design section 3, item 2).
 
 ## 2. Out of scope
 
+> Amended by [474-abandonment-drops-the-issues-branches](../474-abandonment-drops-the-issues-branches/spec.md) AC-1: an abandonment itself drops the issue's branches left on origin and closes their open PRs, so the PR of the third bullet no longer stays open until a next claim.
+
 - What the cleanup does to the branch, the patch and the PR: unchanged,
   including both PR comments and the `stale-branch-dropped` log record.
 - Restoring dropped work as a hold or replaying a patch. Spec 113's
@@ -163,7 +165,7 @@ possibly empty, `patch` the saved `stale-branch` patch's path or `null`,
 branch (`MAX_DROPPED_WORK`) and at most one per pair of branch and head.
 *The chain's branch* is `branchOf(state)`.
 
-- AC-1. **The cleanup records what it drops.** Given `dropStaleRemoteBranch`
+- AC-1. Amended by [474-abandonment-drops-the-issues-branches](../474-abandonment-drops-the-issues-branches/spec.md) AC-1: the cleanup also runs, for each of the issue's three branches, when the driver applies an abandonment's `done`, with the comment and the log field of AC-2 there. **The cleanup records what it drops.** Given `dropStaleRemoteBranch`
   is about to drop a branch (from the preparation with no hold, from the
   preparation with a kept hold as spec 268 AC-1 says, or after a
   `correction` verdict), when the patch it saved is not null or it found at
@@ -271,7 +273,7 @@ branch (`MAX_DROPPED_WORK`) and at most one per pair of branch and head.
   `schemas/scheduler/escalation-ledger.json` and `schemas/scheduler/claim.json`
   accept the field and reject an entry missing `branch` or `head`;
   `schemas/scheduler/stage-input.json` accepts `earlier_answers`.
-- AC-6. **End to end.** Recorded worlds drive and assert:
+- AC-6. Amended by [474-abandonment-drops-the-issues-branches](../474-abandonment-drops-the-issues-branches/spec.md) AC-6: in the first chain the abandonment itself closes the last PR and records the entry, and the retried claim's preparation drops nothing. **End to end.** Recorded worlds drive and assert:
   - *The drop in the retried claim.* A spec-track chain asks a capability
     question and is answered; the resumed spec run pushes `spec-<n>` and
     opens a PR, and its result fails, in each of the runs that follow up to
