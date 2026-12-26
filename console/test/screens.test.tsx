@@ -1182,7 +1182,6 @@ describe("Recovery: what has to be done (AC-12)", () => {
     await openRc(rcVerified);
     expect(text()).not.toMatch(/\b(key|payment|pay)\b/i);
   });
-
 });
 
 describe("Recovery: backups beside restores, coverage, capacity and cost (AC-13 to AC-15)", () => {
