@@ -140,7 +140,9 @@ Commands, on the laptop:
   `board bricked <reason>` marks it bricked by hand (for instance after unplugging it).
 - `panelator-scheduler firmware` prints the releases with their channel, HIL state, soak and criteria;
   `firmware promote <tag>` promotes a beta release whatever the criteria, a superseded build included; `firmware demote <tag> <reason>` sets
-  it back to beta, and the scheduler never promotes it again.
+  it back to beta, and the scheduler never promotes it again. The message of a promotion (Telegram, and the `notify` line with gate
+  `firmware` and label `promoted-<tag>` in the service log) is made by the running service at its next tick, also for `firmware promote`,
+  and waits in the outbox while the chat is down.
 
 **When the board alert arrives** (Telegram, and the `notify` line with gate `firmware` in the service log): for `absent`, connect the
 board's USB cable to the laptop. For `bricked`, follow the steps in the message (unplug and replug, enter

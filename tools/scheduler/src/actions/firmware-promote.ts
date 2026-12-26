@@ -8,7 +8,7 @@ export const firmwarePromoteKind:ActionKind={changesMode:false,
   return (await readReleases(c.paths)).some(r=>r.tag===a.tag&&r.channel==='beta')?null:`${a.tag} is not a recorded beta release`;
  },
  async apply(a,c){
-  await promoteByHand({paths:c.paths,gh:c.firmware!.gh,repoDir:c.repoDir!,now:c.now,log:c.serviceLog??(()=>{}),parameters:c.parameters,telegram:c.firmware!.telegram},String(a.tag));
+  await promoteByHand({paths:c.paths,gh:c.firmware!.gh,repoDir:c.repoDir!,now:c.now,log:c.serviceLog??(()=>{}),parameters:c.parameters},String(a.tag));
   return {undo:null};
  }
 };

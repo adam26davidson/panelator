@@ -42,6 +42,7 @@ describe("the firmware action kinds (spec 070 AC-12, AC-4)", () => {
     expect((await w.log.list()).map((r) => [r.kind, r.agent, r.args])).toEqual(commands.map(([k, a]) => [k, "maintainer", a]));
     expect(w.edits).toEqual([["firmware-v1", false], ["firmware-v1", true]]);
     expect((await readReleases(w.paths))[0]).toMatchObject({ channel: "beta", promoted_by: "maintainer" });
+    expect((await readReleases(w.paths))[0]).not.toHaveProperty("notice_owed");
     expect((await w.run("board_back", {})).reason).toContain("nothing changed");
   });
 

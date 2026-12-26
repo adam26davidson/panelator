@@ -1,5 +1,6 @@
 import { openIndex } from "../events/index.ts";
 import { record } from "../events/store.ts";
+import type { Notifier } from "../notify/types.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { withStateLock, type ParameterStore } from "../parameters/store.ts";
 import { parseDuration } from "../standing/registry.ts";
@@ -14,8 +15,10 @@ export interface PromoteDeps {
   now: () => Date;
   log: (rec: Record<string, unknown>) => void;
   parameters?: Pick<ParameterStore, "read">;
-  telegram?: { sendReply(text: string): Promise<number> } | null;
 }
+
+/** The promotion step's dependencies: the promotion's, and the Notifier that carries the owed messages (spec 480). */
+export interface PromotionStepDeps extends PromoteDeps { notifier: Notifier }
 
 export interface CriteriaInput {
   release: FirmwareRelease;
@@ -64,29 +67,61 @@ async function evaluate(d: PromoteDeps, release: FirmwareRelease, releases: Firm
 
 const locked = <T>(p: StatePaths, work: () => Promise<T>): Promise<T> => withStateLock(p.firmwareReleases, work);
 
-/** The release edit, then the records: nothing is written unless the edit succeeded. */
+/**
+ * The release edit, then the records: nothing is written unless the edit succeeded. The one write also leaves the mark
+ * `notice_owed`: the message is made by the service's promotion step through the Notifier, never here (spec 480 AC-2).
+ */
 async function promote(d: PromoteDeps, releases: FirmwareRelease[], r: FirmwareRelease, by: "scheduler" | "maintainer"): Promise<void> {
   await d.gh.setReleasePrerelease(r.tag, false);
   const at = d.now();
-  Object.assign(r, { channel: "stable", promoted_at: at.toISOString(), promoted_by: by });
+  Object.assign(r, { channel: "stable", promoted_at: at.toISOString(), promoted_by: by, notice_owed: true });
   for (const o of releases) {
     if (o !== r && o.channel === "beta" && o.promoted_by === null && o.sha !== r.sha && isAncestor(d.repoDir, o.sha, r.sha)) o.promoted_by = "superseded";
   }
   await writeReleases(d.paths, releases);
   await record(d.paths, "firmware.promoted", at, { tag: r.tag, sha: r.sha, by, criteria: r.criteria ?? {} });
-  const text = `Firmware ${r.tag} was promoted to stable by the ${by}. Nothing to do.`;
-  d.log({ kind: "firmware-promoted", tag: r.tag, text });
-  if (d.telegram) await d.telegram.sendReply(text).catch((e: Error) => d.log({ kind: "firmware-notice-failed", error: e.message }));
-  await record(d.paths, "maintainer.contact", at, { channel: d.telegram ? "telegram" : "log", kind: "notification", label: "firmware-promoted", text });
+  d.log({ kind: "firmware-promoted", tag: r.tag, by });
 }
 
 export interface FirmwareTick { stable: string | null; next: { tag: string; waiting_on: string[] } | null }
+
+const noticeText = (r: FirmwareRelease): string => `Firmware ${r.tag} was promoted to stable by the ${r.promoted_by}. Nothing to do.`;
+
+/**
+ * Spec 480 AC-1 to AC-3: one notification for each release that carries the mark, oldest promotion first. The mark goes
+ * when the Notifier took the message; a throw leaves it for the next tick; nothing here can reject the step.
+ */
+async function notifyOwed(d: PromotionStepDeps, releases: FirmwareRelease[]): Promise<void> {
+  let stale = false;
+  for (const r of releases) {
+    if (r.notice_owed && (r.channel !== "stable" || (r.promoted_by !== "scheduler" && r.promoted_by !== "maintainer"))) { delete r.notice_owed; stale = true; }
+  }
+  const failed = (r: FirmwareRelease, e: unknown) => d.log({ kind: "firmware-notice-failed", tag: r.tag, error: (e as Error).message });
+  if (stale) await writeReleases(d.paths, releases).catch((e) => d.log({ kind: "firmware-notice-failed", error: (e as Error).message }));
+  const owed = releases.filter((r) => r.notice_owed).sort((a, b) => Date.parse(a.promoted_at!) - Date.parse(b.promoted_at!));
+  for (const r of owed) {
+    let result: Awaited<ReturnType<Notifier["notify"]>>;
+    try {
+      result = await d.notifier.notify({ issue: 0, gate: "firmware", label: `promoted-${r.tag}`, text: noticeText(r) });
+    } catch (e) {
+      failed(r, e);
+      continue;
+    }
+    if (result && result.channel === "suppressed") d.log({ kind: "firmware-notice-suppressed", tag: r.tag });
+    delete r.notice_owed;
+    try {
+      await writeReleases(d.paths, releases);
+    } catch (e) {
+      failed(r, e);
+    }
+  }
+}
 
 /**
  * AC-10: supersedes the beta releases a stable release descends from (spec 296 AC-2), evaluates every beta release,
  * promotes at most one, only when `read` says this tick listed the releases (spec 296 AC-3), and says where the channels stand.
  */
-export function promotionStep(d: PromoteDeps, read = true): Promise<FirmwareTick> {
+export function promotionStep(d: PromotionStepDeps, read = true): Promise<FirmwareTick> {
   return locked(d.paths, async () => {
     const releases = await readReleases(d.paths);
     const stables = releases.filter((r) => r.channel === "stable");
@@ -114,6 +149,7 @@ export function promotionStep(d: PromoteDeps, read = true): Promise<FirmwareTick
         d.log({ kind: "firmware-promotion-failed", tag: ready.tag, error: (e as Error).message });
       }
     }
+    await notifyOwed(d, releases);
     const stable = releases.filter((r) => r.channel === "stable").sort((a, b) => Date.parse(b.promoted_at ?? b.published_at) - Date.parse(a.promoted_at ?? a.published_at))[0]?.tag ?? null;
     const next = candidates.find((r) => r.channel === "beta" && r.promoted_by === null);
     return { stable, next: next ? { tag: next.tag, waiting_on: Object.entries(next.criteria!).filter(([, ok]) => !ok).map(([name]) => name) } : null };
@@ -140,6 +176,7 @@ export function demoteByHand(d: Pick<PromoteDeps, "paths" | "gh" | "now">, tag: 
     await d.gh.setReleasePrerelease(tag, true);
     const at = d.now();
     Object.assign(r, { channel: "beta", demoted_at: at.toISOString() });
+    delete r.notice_owed;
     await writeReleases(d.paths, releases);
     await record(d.paths, "firmware.demoted", at, { tag, sha: r.sha, reason });
   });
