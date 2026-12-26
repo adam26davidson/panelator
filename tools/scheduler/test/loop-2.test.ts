@@ -483,8 +483,8 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     await s.tick();
     await deps.notifier.notify({ issue: 7, gate: "abandoned", label: "x", text: "t" });
     const events = readdirSync475(paths.events).filter((f) => f.endsWith(".jsonl")).flatMap((f) => readFileSync(join(paths.events, f), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))).filter((e) => e.kind === "maintainer.contact");
-    expect(events.filter((e) => e.payload.kind === "question")).toHaveLength(1);
-    expect(events.filter((e) => e.payload.kind === "reminder")).toHaveLength(1);
+    expect(events.filter((e) => e.payload.kind === "question").map((e) => e.payload.channel)).toEqual(["issue"]);
+    expect(events.filter((e) => e.payload.kind === "reminder").map((e) => e.payload.channel)).toEqual(["issue"]);
     expect(events.filter((e) => e.payload.label === "needs-decision")).toEqual([]);
     expect(events.filter((e) => e.payload.channel === "telegram" && e.payload.label === "x")).toHaveLength(1);
     const notifies = readFileSync(paths.serviceLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((l) => l.kind === "notify");

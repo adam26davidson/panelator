@@ -1349,11 +1349,18 @@ describe("the charter input's weekly contacts (spec 372 AC-3, AC-4, AC-6)", () =
     expect((input.maintainer_contacts_by_week as Week[]).find((w) => w.bucket === "2026-11-02")).toEqual({ bucket: "2026-11-02", count: 2, by_label: [{ label: "spec", count: 2 }] });
     expect(validate("reflection-input", input)).toEqual({ ok: true });
     // The store is untouched and a rebuilt index gives the same groups.
-    const snap = () => readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).sort().flatMap((f) => readFileSync(join(paths.events, f), "utf8").split("\n").filter((l) => l.includes("maintainer.contact")));
+    const snap = () => readdirSync(paths.events).filter((f) => f.endsWith(".jsonl")).sort().map((f) => ({ file: f, bytes: readFileSync(join(paths.events, f)) }));
     const before = snap();
-    for (const f of readdirSync(paths.root)) if (f.includes("index")) rmSync(join(paths.root, f), { recursive: true, force: true });
-    expect((await charter(paths)).maintainer_contacts).toEqual(input.maintainer_contacts);
+    rmSync(paths.eventsIndex);
+    const { openIndex } = await import("../src/events/index.ts");
+    const { groupContacts } = await import("../src/reflection/input.ts");
+    const db = openIndex(paths);
+    try {
+      expect(groupContacts(db, FROM.toISOString(), NOW.toISOString())).toEqual(input.maintainer_contacts);
+    } finally { db.close(); }
     expect(snap()).toEqual(before);
+    // Building the full input also records its own metrics.snapshot, but gives the same contact groups.
+    expect((await charter(paths)).maintainer_contacts).toEqual(input.maintainer_contacts);
   });
 
   it("two log records and one delivered record of one kind and label are one non-recurring contact (spec 475 AC-4)", async () => {
@@ -1361,8 +1368,16 @@ describe("the charter input's weekly contacts (spec 372 AC-3, AC-4, AC-6)", () =
     await contact(paths, "2026-11-04T00:00:00.000Z", { channel: "log", text: "a" });
     await contact(paths, "2026-11-04T01:00:00.000Z", { channel: "log", text: "b" });
     await contact(paths, "2026-11-04T02:00:00.000Z", { channel: "telegram", text: "c" });
-    const g = (await charter(paths)).maintainer_contacts as { kind: string; label: string; count: number; first: string; examples: string[]; recurring: boolean }[];
-    expect(g.find((x) => x.label === "ci")).toMatchObject({ count: 1, first: "2026-11-04T02:00:00.000Z", examples: ["c"], recurring: false });
+    // A legacy contact with no channel still counts, as in the weekly metric.
+    await recordBackfillEvent(paths, { kind: "maintainer.contact", at: "2026-11-04T03:00:00.000Z", payload: { kind: "question", label: "legacy", text: "no channel" } });
+    const input = await charter(paths);
+    expect(input.maintainer_contacts).toEqual([
+      { kind: "notification", label: "ci", count: 1, first: "2026-11-04T02:00:00.000Z", last: "2026-11-04T02:00:00.000Z", examples: ["c"], recurring: false },
+      { kind: "question", label: "legacy", count: 1, first: "2026-11-04T03:00:00.000Z", last: "2026-11-04T03:00:00.000Z", examples: ["no channel"], recurring: false },
+    ]);
+    expect((input.events_summary as { by_kind: Record<string, number> }).by_kind["maintainer.contact"]).toBe(4);
+    expect((input.maintainer_contacts_by_week as Week[]).find((w) => w.bucket === "2026-11-02")).toEqual({ bucket: "2026-11-02", count: 2, by_label: [{ label: "ci", count: 1 }, { label: "legacy", count: 1 }] });
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
   });
 
   it("includes contacts of the 2026-10-26 week for a reflection at 2026-12-22", async () => {

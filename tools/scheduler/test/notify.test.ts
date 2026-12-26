@@ -585,7 +585,7 @@ import { fakeChannel as fakeCh475 } from "./helpers/fake-channel.ts";
 import { TelegramApiError as ApiErr475 } from "../src/telegram/client.ts";
 import type { NotifyResult } from "../src/notify/types.ts";
 
-const FUNDS475 = { kind: "funds", request: { type: "funds", amount_usd: 1, purpose: "p", charter_goal: "g" } } as unknown as Notification["contact"];
+const FUNDS475: NonNullable<Notification["contact"]> = { kind: "funds", request: { type: "funds", amount_usd: 1, purpose: "p", charter_goal: "g" } };
 async function world475() {
   const paths = sp475(mkdtempSync(join(tmpdir(), "panelator-test-475-")));
   await ensure475(paths);
@@ -595,27 +595,31 @@ async function world475() {
 }
 
 describe("the recorder writes an event only for a delivering result (spec 475 AC-1)", () => {
-  const cases: [string, NotifyResult | undefined, boolean][] = [["telegram", { channel: "telegram" }, true], ["queued", { channel: "queued" }, true], ["log", { channel: "log" }, false], ["no result", undefined, false]];
+  const cases: [string, NotifyResult | void, boolean][] = [["telegram", { channel: "telegram" }, true], ["queued", { channel: "queued" }, true], ["log", { channel: "log" }, false], ["suppressed", { channel: "suppressed" }, false], ["no result", undefined, false]];
   for (const [name, result, recorded] of cases) {
-    it(`${name}: ${recorded ? "one event" : "no event"}, inner called once, result passed through`, async () => {
-      const w = await world475();
-      const inner = { notify: vi.fn(async () => result) } as unknown as Notifier;
-      const r = rec475(inner, w.paths, () => new Date("2026-12-20T00:00:00Z"));
-      const note: Notification = { issue: 3, gate: "abandoned", label: "x", text: "t", contact: FUNDS475 };
-      expect(await r.notify(note)).toEqual(result);
-      await r.flush!();
-      expect(inner.notify).toHaveBeenCalledTimes(1);
-      const ev = w.events();
-      if (recorded) {
-        expect(ev).toHaveLength(1);
-        expect(ev[0].payload).toMatchObject({ channel: result!.channel, kind: "funds", issue: 3, label: "x", text: "t", request: { type: "funds" } });
-      } else expect(ev).toHaveLength(0);
-    });
+    for (const contact of [undefined, FUNDS475]) {
+      it(`${name}, ${contact ? "funds" : "notification"}: ${recorded ? "one event" : "no event"}, inner called once, result passed through`, async () => {
+        const w = await world475();
+        const inner = { notify: vi.fn(async () => result) };
+        const r = rec475(inner, w.paths, () => new Date("2026-12-20T00:00:00Z"));
+        const note: Notification = { issue: 3, gate: "abandoned", label: "x", text: "t", ...(contact ? { contact } : {}) };
+        expect(await r.notify(note)).toBe(result);
+        expect(inner.notify).toHaveBeenCalledExactlyOnceWith(note, undefined);
+        const expected = recorded ? [{ channel: result!.channel, kind: contact?.kind ?? "notification", issue: 3, label: "x", text: "t", ...(contact ? { request: contact.request } : {}) }] : [];
+        expect(w.events().map((e) => e.payload)).toEqual(expected);
+        await r.flush!();
+        expect(w.events().map((e) => e.payload)).toEqual(expected);
+      });
+    }
   }
   it("a rejection is passed on and records nothing", async () => {
     const w = await world475();
-    const r = rec475({ notify: async () => { throw new Error("boom"); } }, w.paths);
-    await expect(r.notify({ issue: 1, gate: "g", label: "l", text: "t" })).rejects.toThrow("boom");
+    const error = new Error("boom");
+    const inner = { notify: vi.fn(async () => { throw error; }) };
+    const r = rec475(inner, w.paths);
+    await expect(r.notify({ issue: 1, gate: "g", label: "l", text: "t" })).rejects.toBe(error);
+    expect(inner.notify).toHaveBeenCalledTimes(1);
+    await r.flush!();
     expect(w.events()).toHaveLength(0);
   });
 });
