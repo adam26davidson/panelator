@@ -188,7 +188,7 @@ of a stamp is now minus the stamp minus the downtime between them.
   pauses the same way before any claim is read. Given the probe passes in
   each of these cases, then everything happens exactly as today (spec 015
   AC-5 to AC-8, spec 045 AC-2 to AC-5, spec 059 AC-3 and AC-4).
-- AC-3. **A paused tick waits.** Given `paused` set, then a tick does only:
+- AC-3. Amended by [503-space-watch-between-sweep-steps](../503-space-watch-between-sweep-steps/spec.md) AC-3: the paused tick's volume sweep is served by a sweep step that started since the tick began, and a sweep step may also run outside the tick. **A paused tick waits.** Given `paused` set, then a tick does only:
   the probe when now is at or after `next_probe_at` (AC-4); the volume sweep
   of spec 064 AC-1; the stop and restart handling; the usage prune; and its
   service-log line, which carries `host: { paused_since, cause, probes,
