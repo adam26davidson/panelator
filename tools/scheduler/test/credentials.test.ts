@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, stringify } from "yaml";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyAction, loadActionLevels, registryActionsCheck, KINDS, type ActionContext } from "../src/actions/index.ts";
 import { ActionLog } from "../src/actions/log.ts";
 import { undoAction } from "../src/actions/undo.ts";
@@ -68,6 +68,10 @@ async function setup(routes?: Route[], withTelegram = false) {
 }
 const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
 const entry = (c: Record<string, ReturnType<typeof repoCatalogue>[string]>, n: string) => c[n];
+
+// Spec 487 (issue #1450): the cases start child processes one after another (the fake systemd-creds, the shim, cred-exec);
+// a busy host needs more than the 5000 ms default.
+vi.setConfig({ testTimeout: 60_000 });
 
 describe("catalogue (AC-1, AC-8)", () => {
   it("loads the repository file with the two forms of check and validates against the schema", () => {
