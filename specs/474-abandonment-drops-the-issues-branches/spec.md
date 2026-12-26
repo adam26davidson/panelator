@@ -270,7 +270,13 @@ chain's branch* is `branchOf(claim.state)`. *An abandonment's `done`* is the
     The existing abandonment test with a bound and a parked PR ("abandons
     in order: both PRs closed from their own branches ...") passes with
     its list of GitHub writes unchanged and no `droppedWork` entry added
-    (AC-1).
+    (AC-1), once its routes are `deletingRoutes` (it keeps the pair from
+    its `prepare` callback and passes `(sha) => deletingRoutes(() => pair,
+    sha, {})`): the default routes answer the branch deletion without
+    removing the branch from the fake origin, so with them the cleanup
+    would still find `issue-7` and `spec-7` and drop them again. With
+    `deletingRoutes` the closing of each PR removes its branch, as on
+    GitHub, and the cleanup finds nothing.
 
 ## 4. Amendments to earlier specs
 
@@ -327,7 +333,10 @@ chain.test.ts, driver-1.test.ts, driver-2.test.ts, e2e-3.test.ts,
 e2e-6.test.ts, stages.test.ts, schema.test.ts and state.test.ts under
 tools/scheduler/test/. Of those, only the first chain in e2e-3.test.ts
 asserts what this spec makes false. The test of spec 006 AC-5 in
-driver-2.test.ts binds both PRs, so its writes stand (AC-6). No test
+driver-2.test.ts binds both PRs, so its writes stand (AC-6) once its
+routes are `deletingRoutes`, which it needs for the closed PRs' branches to
+leave the fake origin as they do on GitHub; its write list and its
+one-entry `droppedWork` assertion do not change. No test
 asserts the two existing PR comments' texts in a way this spec changes.
 
 The spec PR itself adds this file, marks specs 284 and 006 as section 4
