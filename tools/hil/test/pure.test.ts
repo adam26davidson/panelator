@@ -11,6 +11,7 @@ import { closeBefore, closeNetConfig, countPath, openBack, openNew, readCount, r
 import { findPort } from "../src/port.ts";
 import { fitSummary, completeCheck, summaryOf, CheckError, type CheckApi } from "../src/check.ts";
 import { loadConfig } from "../src/config.ts";
+import { hostNote } from "../src/host-note.ts";
 import { consoleMarker, CUT_LINE, cutLog, emptyBoard, fitResult, OUTPUT_LIMIT, schemaErrors, type HilResult } from "../src/result.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -367,6 +368,7 @@ describe("the link configuration (spec 276 AC-3)", () => {
     const c = loadConfig();
     expect(c.expected.link).toEqual({ retrans_share: 0.02, rtt_ms: 500, settle_s: 3 });
     expect(c.timeouts_s.link).toBe(120);
+    expect(c.timeouts_s.reader_attach).toBe(120);
   });
   it("holds the floors of the internal RAM (spec 444 AC-4)", () => {
     expect(loadConfig().expected.memory).toEqual({ station_min_internal: 8192, portal_min_internal: 8192 });
@@ -388,6 +390,8 @@ describe("the link configuration (spec 276 AC-3)", () => {
     ["expected.link.retrans_share", (c: any) => { delete c.expected.link; }],
     ["timeouts_s.link", (c: any) => { c.timeouts_s.link = -1; }],
     ["timeouts_s.link", (c: any) => { delete c.timeouts_s.link; }],
+    ["timeouts_s.reader_attach", (c: any) => { delete c.timeouts_s.reader_attach; }],
+    ["timeouts_s.reader_attach", (c: any) => { c.timeouts_s.reader_attach = 0; }],
   ])("refuses a bad %s", (field, edit) => {
     expect(withBoard(edit)).toThrow(field);
   });
@@ -560,5 +564,20 @@ describe("cutLog keeps a panic's text (spec 438 AC-5)", () => {
       expect(count(out, B)).toBe(1);
       expect(out.split(CUT_LINE).length).toBe(3);
     });
+  });
+});
+
+describe("the host note (spec 494)", () => {
+  it("says that nothing was printed", () => {
+    expect(hostNote("flash", 300, "")).toBe("host step slow: docker flash did not finish within 300 s and was stopped; its container printed nothing");
+  });
+  it("counts whitespace as nothing", () => {
+    expect(hostNote("reader", 120, " \n\t ")).toBe("host step slow: docker reader did not finish within 120 s and was stopped; its container printed nothing");
+  });
+  it("says that output had been printed", () => {
+    expect(hostNote("nvs-image", 60, "Creating network\n")).toBe("host step slow: docker nvs-image did not finish within 60 s and was stopped; its container had printed output");
+  });
+  it("rounds a limit that is not whole up", () => {
+    expect(hostNote("postgres", 59.2, "")).toContain("within 60 s and");
   });
 });
