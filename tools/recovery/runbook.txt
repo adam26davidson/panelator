@@ -1,0 +1,345 @@
+REPLACEMENT-LAPTOP RECOVERY RUNBOOK
+
+Nothing is enabled. This text records nothing and approves nothing.
+This text holds no secret. Keep a copy outside the laptop, the delivery AWS account and the archive,
+with each key holding.
+The rehearsal behind this text used synthetic data only. No restore on live data has been run.
+
+Versions: catalog 1, custody 1, policy 1, runbook 1.
+Restic 0.20.0; binary sha256:
+  c109579d3a1a4d26094bef5400ac5645fceb1043414c05f51b8fb48272001c72
+Critical priority targets: rpo_s 3600, rto_s 14400. These are targets, not guarantees.
+
+== PREREQUISITES ==
+
+- tool-git: [tool] Stock git, at any version that can clone from a bundle file.
+- tool-node: [tool] Node at the version the repository pins, only to read the archive's records.
+- tool-restic: [tool] Restic at the pinned version, its binary checked against the digest in the
+    head of this text.
+- document-offline-kit: [document] The offline kit: a copy of this text and of the pinned Restic
+    release asset, kept outside the laptop, with the digest that verifies the asset.
+    asset sha256: 0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
+- holding-backup-repository-key: [holding] A holding of the backup repository key, kept outside the
+    laptop and the delivery AWS account.
+- holding-account-access: [holding] A holding of the accounts' recovery material, by kind of
+    account.
+- holding-rig-network-settings: [holding] A holding of the rig's network settings as the maintainer
+    reported them.
+- access-accounts: [access] Access to the accounts the later stages need, recovered from the
+    holdings and not from the old laptop.
+
+== CHECKLIST OF KEY CUSTODY ==
+
+Recovery material is never placed in version control, agent inputs, CI, metrics, the console, logs or the archive it unlocks.
+Every holding is independent of the laptop and of the delivery AWS account.
+This checklist records no arrangement and approves none: recovery-key arrangements need the maintainer's explicit approval.
+Live access to a key goes through the scheduler's credential store and wrappers, requested as a credential request.
+Keep a printed copy with each holding: the checklist must be readable without the laptop.
+
+## backup-repository-key
+holds: The key that opens the backup repository, whose loss makes the whole archive unreadable.
+method: recover
+datasets: none
+needs: none
+copies: 2
+lost: With every copy lost the archive cannot be read and a new repository is started.
+
+### establish
+1. [ ] Generate the key on a machine that is not the delivery laptop and write it to a medium that is not connected to the delivery system.
+2. [ ] Place every holding outside the laptop, the delivery AWS account, version control and the archive the key unlocks, so that the number of independent holdings is at least the class's copies.
+3. [ ] Keep a printed copy of this checklist with each holding.
+
+### verify
+1. [ ] Verify a holding by opening the repository from that holding alone, without the host's store.
+2. [ ] Record only that the check passed and its date, never the key.
+
+### rotate
+1. [ ] Generate a new key away from the delivery laptop.
+2. [ ] Add the new key to the repository beside the old key, so that both open it.
+3. [ ] Verify that the new key opens the repository.
+4. [ ] Place the new key in every holding, beside the old key.
+5. [ ] Verify a holding by opening the repository from the new key in it alone, without the host's store.
+6. [ ] Make the new key the one the host's store supplies.
+7. [ ] Remove the old key from the repository, knowing that this does not re-encrypt what a copy of the repository taken earlier already exposes to it.
+8. [ ] Destroy every holding of the old key.
+
+### lost
+1. [ ] With every copy lost the archive cannot be read, so start a new repository, with no retry and no bypass.
+2. [ ] Establish the new repository's key by the establish procedure before anything is written to it.
+
+## account-access
+holds: The sign-in and recovery material of the accounts the delivery system depends on, by kind only (hosting, cloud, chat, model provider).
+method: recover
+datasets: account-recovery
+needs: none
+copies: 2
+lost: Losing every copy leaves an account that only its provider's own recovery process can reopen, with the delay and uncertainty that has.
+
+### establish
+1. [ ] For each kind of account, gather its recovery codes and second-factor recovery material where the provider offers them.
+2. [ ] Place every holding outside the laptop, the delivery AWS account, version control and the archive that the backup key unlocks.
+
+### verify
+1. [ ] Check from a holding alone that each kind of account has recovery material that the provider still lists as unused.
+
+### rotate
+1. [ ] Regenerate the recovery material at the provider and replace it in every holding.
+2. [ ] Destroy the holdings of the replaced material.
+
+### lost
+1. [ ] Start the provider's own account recovery for each kind of account, and establish new material afterwards.
+
+## rig-network-settings
+holds: The network settings of the test rig that its maintainer reports and no command can read back.
+method: recover
+datasets: hil-rig-network
+needs: none
+copies: 1
+lost: Losing the only copy means the settings are read from the rig again and the rig is unavailable meanwhile.
+
+### establish
+1. [ ] Write the settings down once, outside the laptop and the delivery AWS account.
+
+### verify
+1. [ ] Compare the written settings with the rig's own configuration.
+
+### rotate
+1. [ ] Write the new settings down and destroy the old record.
+
+### lost
+1. [ ] Read the settings from the rig itself and write them down again.
+
+## catalogued-credentials
+holds: The credentials of the scheduler's credential catalogue and the delivery service files, all issued again by a provider or a command.
+method: reissue
+datasets: credential-store, delivery-service-credentials, scheduler-app-key
+needs: account-access
+
+### reissue
+1. [ ] Issue each credential again by the setup steps of its entry in agents/credentials.yaml, where each entry's setup states where its secret is stored (panelator-scheduler cred set for most, aws ssm put-parameter for the client secret of console-github-oauth).
+2. [ ] Issue the console API key (console.json, in delivery-service-credentials), which no catalogue entry covers, again by panelator-scheduler console deploy, which writes it.
+
+## app-installation-token
+holds: The short-lived token minted from the App key.
+method: reissue
+datasets: scheduler-app-token
+needs: catalogued-credentials
+
+### reissue
+1. [ ] Start the scheduler, which mints a new token from the App key once that key is in place.
+
+## rig-ca
+holds: The certificate authority of the test rig.
+method: reissue
+datasets: hil-rig-ca
+needs: none
+
+### reissue
+1. [ ] Create a new authority with the rig's own tooling and install it on the rig.
+
+## aws-session
+holds: The cached cloud sign-in session of the host.
+method: reissue
+datasets: aws-sso-session
+needs: account-access
+
+### reissue
+1. [ ] Sign in again with the cloud provider's command line tool.
+
+== STAGES ==
+
+-- Stage 1 of 10: prepare-host - Prepare an empty replacement host --
+needs: tool-git, tool-node, tool-restic, document-offline-kit
+steps:
+  1. Use a host with no scheduler service, timer, hook or attached device, and nothing restored on
+     it.
+  2. Install the tools at their pinned versions and check each binary against its digest.
+  3. Create one empty directory for the whole recovery and keep every later target inside it.
+gate: Every tool prerequisite is present at its pin.
+rollback:
+  1. Remove the recovery directory and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 2 of 10: recover-access - Recover access from the holdings --
+needs: holding-backup-repository-key, holding-account-access, holding-rig-network-settings,
+  access-accounts
+steps:
+  1. Bring each holding of the recover classes from where it is kept, away from the old laptop.
+  2. Recover account access from the account holding, kind by kind.
+  3. Check that a holding of the repository key is present and readable, without writing it to disk.
+gate: A holding of the repository key is present. With none, stop and read the lost procedure of
+  that class in the checklist.
+rollback:
+  1. Remove any copy of a holding made on this host and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 3 of 10: open-repository - Open the repository offline --
+needs: tool-restic, holding-backup-repository-key
+steps:
+  1. Obtain a local copy of the repository. From the remote copy, once one exists, use the recovery
+     role and the as-of selection of the mirror plan.
+  2. Disconnect the network. Every later stage works on the local copy alone.
+  3. Open the repository with the key from its holding and run the integrity check.
+gate: The integrity check passes.
+rollback:
+  1. Remove the local copy of the repository made on this host and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 4 of 10: restore-set - Restore the latest recovery point --
+needs: tool-restic
+steps:
+  1. Restore the latest recovery point into an empty directory.
+  2. Check it as a full drill: manifests, digests, prerequisites and the loss window against the
+     policy.
+  3. When the point fails, restore the next older point and say so in the record.
+gate: The drill's outcome is verified or fallback.
+rollback:
+  1. Remove the directory the point was restored into and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 5 of 10: restore-source - Restore the source archive --
+needs: tool-git
+places: git-repository, github-hosting-metadata
+steps:
+  1. Restore the Git archive to a clean clone. The clone needs only stock git and the archive.
+  2. Verify the refs of the clone against the archive's record.
+  3. Read the hosting export for inspection only: it gives no authority over issue state, identities
+     or permission to act.
+gate: The archive's refs verify.
+rollback:
+  1. Remove the clone and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 6 of 10: layout-scheduler - Lay out the scheduler's state held --
+needs: none
+places: scheduler-events, scheduler-merges, scheduler-questions, scheduler-parameters,
+  scheduler-actions, scheduler-findings, scheduler-reflections, scheduler-firmware-ledger,
+  scheduler-spend, scheduler-work-state, scheduler-saved-patches, scheduler-notification-state,
+  scheduler-approvals
+steps:
+  1. Lay the scheduler's datasets out as a state directory in an empty target, and write the
+     recovery hold first.
+  2. Rebuild the event index from the restored events.
+  3. Start no scheduler and enable no timer: the state is only laid out.
+gate: The hold is present.
+rollback:
+  1. Remove the laid-out state directory and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 7 of 10: restore-evidence - Recover the hardware evidence as files --
+needs: none
+places: hardware-private-register, hil-last-good, host-tool-versions
+steps:
+  1. Recover the hardware register, its attachments, the last-good firmware and the configuration
+     files as plain files.
+  2. Check each referenced attachment by digest.
+  3. Start no service and flash no device.
+gate: Every referenced attachment is present by digest.
+rollback:
+  1. Remove the directory of recovered evidence and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 8 of 10: reissue-secrets - Issue the reissue classes again --
+needs: access-accounts
+steps:
+  1. Issue each reissue class again through its own procedure in the checklist. None is restored
+     from an archive.
+  2. List each class not yet issued again as pending in the record.
+  classes to issue again, in checklist order:
+    - catalogued-credentials: The credentials of the scheduler's credential catalogue and the
+      delivery service files, all issued again by a provider or a command.
+    - app-installation-token: The short-lived token minted from the App key.
+    - rig-ca: The certificate authority of the test rig.
+    - aws-session: The cached cloud sign-in session of the host.
+gate: None: a class not yet issued again is listed as pending.
+rollback:
+  1. Remove each credential issued on this host, revoked at its provider and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 9 of 10: reconcile - Reconcile the held state with external truth --
+needs: none
+steps:
+  1. Compare the held state with what the hosting service, the cloud and the notification channels
+     report now.
+  2. With GitHub unreachable every unknown outcome stays held and the release waits.
+  3. No purchase, notification, merge, job, credential change or flash is replayed from the
+     snapshot.
+  4. Write the report of what was settled and what stays held.
+gate: The operator has read the report.
+rollback:
+  1. Remove the report of this stage and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+-- Stage 10 of 10: release - Release the hold --
+Operator only: no tool and no test acts here.
+needs: none
+steps:
+  1. The operator alone removes the recovery hold. Nothing is replayed from the snapshot.
+gate: None.
+rollback:
+  1. Remove nothing, since the operator alone acts here and nothing else.
+  2. Leave the repository and every holding as they were, and touch nothing restored by an earlier
+     stage.
+  3. Try an older recovery point, or stop and keep the report if none is left.
+
+== WHAT YOU HAVE AFTER A RECOVERY, WITH NO RECOVERY POINT ==
+
+No capture is enabled, so no recovery point exists. Every dataset listed below as
+planned-not-in-point exists on the laptop alone until an activation the maintainer approves.
+
+class: rebuilt
+  Rebuilt from other data after the recovery: nothing is restored.
+  datasets: scheduler-events-index, scheduler-recovery-hold, git-working-tree,
+    delivery-service-definitions, recovery-offline-kit
+class: disposable
+  Disposable: lost on purpose, and nothing is needed back.
+  datasets: scheduler-run-records, scheduler-service-log, scheduler-worktrees,
+    scheduler-rig-observations, scheduler-hardware-console-evidence, hil-soak-count,
+    hil-cache-transient
+class: reissued
+  A secret issued again after the recovery, never restored.
+  datasets: scheduler-app-token, hil-rig-ca, scheduler-app-key, delivery-service-credentials,
+    aws-sso-session
+class: independent-recovery
+  Recovered from its own holding outside the archive, not by this restore.
+  datasets: hil-rig-network, credential-store, account-recovery
+
+UNPROTECTED: nothing in a recovery point holds these datasets.
+class: planned-not-in-point
+  Planned for capture but not in the recovery point: it exists on the laptop alone until activation.
+  datasets: scheduler-events, scheduler-merges, scheduler-questions, scheduler-parameters,
+    scheduler-actions, scheduler-findings, scheduler-reflections, scheduler-firmware-ledger,
+    scheduler-spend, scheduler-work-state, scheduler-saved-patches, scheduler-notification-state,
+    scheduler-approvals, hil-last-good, hardware-private-register, git-repository,
+    github-hosting-metadata, host-tool-versions
+class: out-of-scope
+  Outside this system's recovery: nothing here protects it.
+  datasets: delivery-console-cloud-data, agent-sessions
+
+== LIMITS ==
+
+- Nothing is enabled. This text records nothing and approves nothing.
+- This text holds no secret. Keep a copy outside the laptop, the delivery AWS account and the
+  archive, with each key holding.
+- The rehearsal behind this text used synthetic data only. No restore on live data has been run.
+- Only a separately approved rehearsal on live data is evidence for the recovery time target.
+- No holding of a key is recorded here, and an unknown holding is not a healthy one.
+- Only the operator releases the hold. Nothing is replayed from the snapshot.
