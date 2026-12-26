@@ -155,6 +155,8 @@ export interface ChainState {
   incompleteRequests: number;
   /** Spec 390 AC-2: waits on other issues this issue has started; kept in the ledger. */
   waits: number;
+  /** Spec 493 AC-1: a spec or design pull request of this issue has merged; set at that merge, never cleared, part of the escalation ledger. */
+  prMerged?: boolean;
   history: string[];
   /** The current run is a rescue (AC-1): a failure escalates at once; any stage_ok clears it. */
   rescueRun: boolean;
