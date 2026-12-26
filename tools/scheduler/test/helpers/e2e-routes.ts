@@ -28,6 +28,7 @@ import {ParameterStore} from '../../src/parameters/store.ts';
 import {loadParameterDefinitions} from '../../src/parameters/definitions.ts';
 import {registryActionsCheck} from '../../src/actions/index.ts';
 
+import {QUESTION_GATES} from '../../src/notify/telegram.ts';
 import {recordedNotifier} from '../../src/notify/recorded.ts';
 
 /** Every world's state paths, so a final test can union the event kinds the recorded runs produced (spec 026 AC-2). */
@@ -176,7 +177,7 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
     {method:'GET',path:/^\/repos\/o\/r\/commits\/[^/]+\/check-runs$/,reply:()=>({body:{total_count:1,check_runs:[{id:1,name:'test',status:'completed',conclusion:'success'}]}})},
   ];
   const mock=mockGitHub(routes),gh=new GitHubClient(new Octokit({auth:'x',throttle:{enabled:false},request:{fetch:mock.fetch}}),'o/r'),adapter=scripted(results),notifications:Notification[]=[],clears:ClearSelector[]=[],clearFails={v:false};
-  const deps:SchedulerDeps={openaiReader:async()=>({ok:false,reason:'spawn'}),cfg,paths,registry,parameters,gh,botLogin:BOT,notifier:recordedNotifier({notify:async n=>{notifications.push(n);},clear:async sel=>{if(clearFails.v)throw new Error('clear boom');clears.push(sel);}},paths),stages:loadStageDefinitions(join(agentsDir,'stages')),agentsDir,metrics:loadMetricDefinitions(join(agentsDir,'metrics')),repoDir:pair.repo,binDir:join(pair.root,'bin'),adapterFor:()=>adapter,systemdScope:false,now:()=>now,log:()=>{},freeSpace:(path)=>freeSpace(path),rigEvidence:fakeRigReader(),fetchOrigin:async()=>{},unitActive:async()=>false,stopUnit:async()=>{},serviceLog:new ServiceLog(paths.serviceLog),inhibitor:new SleepInhibitor({enabled:false}),fastForward:async()=>({moved:false,changedPaths:[]}),sleep:async()=>{},monotonic:()=>0,requestRestart:()=>{}};
+  const deps:SchedulerDeps={openaiReader:async()=>({ok:false,reason:'spawn'}),cfg,paths,registry,parameters,gh,botLogin:BOT,notifier:recordedNotifier({notify:async n=>{notifications.push(n);return {channel:QUESTION_GATES.includes(n.gate)?"log" as const:"telegram" as const};},clear:async sel=>{if(clearFails.v)throw new Error('clear boom');clears.push(sel);}},paths),stages:loadStageDefinitions(join(agentsDir,'stages')),agentsDir,metrics:loadMetricDefinitions(join(agentsDir,'metrics')),repoDir:pair.repo,binDir:join(pair.root,'bin'),adapterFor:()=>adapter,systemdScope:false,now:()=>now,log:()=>{},freeSpace:(path)=>freeSpace(path),rigEvidence:fakeRigReader(),fetchOrigin:async()=>{},unitActive:async()=>false,stopUnit:async()=>{},serviceLog:new ServiceLog(paths.serviceLog),inhibitor:new SleepInhibitor({enabled:false}),fastForward:async()=>({moved:false,changedPaths:[]}),sleep:async()=>{},monotonic:()=>0,requestRestart:()=>{}};
   let probeCause:string|null=null;deps.probeHost=async()=>probeCause;
   let harnessCause:string|null=null;const harnessProbes={count:0};deps.probeHarness=async()=>{harnessProbes.count++;return harnessCause;};
   const scheduler=new Scheduler(deps);
@@ -427,7 +428,7 @@ export async function chainWorld(opts: {
   const deps: SchedulerDeps = {
     openaiReader: async () => ({ ok: false, reason: 'spawn' }),
     cfg, paths, registry, parameters, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r"),
-    notifier: recordedNotifier({ notify: async (n) => { notifications.push(n); }, clear: async (sel) => { clears.push(sel); } }, paths),
+    notifier: recordedNotifier({ notify: async (n) => { notifications.push(n); return { channel: QUESTION_GATES.includes(n.gate) ? "log" as const : "telegram" as const }; }, clear: async (sel) => { clears.push(sel); } }, paths),
     stages: loadStageDefinitions(join(agentsDir, "stages")), agentsDir, repoDir: pair.repo, binDir: join(pair.root, "bin"),
     adapterFor: () => adapter, systemdScope: false, now: () => new Date(), log: (rec) => { logs.push(rec); },
     rigEvidence: fakeRigReader(),

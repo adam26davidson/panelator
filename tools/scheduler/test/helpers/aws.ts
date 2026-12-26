@@ -5,6 +5,7 @@ import { awsCli } from "../../src/aws/cli.ts";
 import { newAwsState, type AwsContext } from "../../src/aws/context.ts";
 import type { AwsConfig } from "../../src/config.ts";
 import type { Notification } from "../../src/notify/types.ts";
+import { QUESTION_GATES } from "../../src/notify/telegram.ts";
 import { recordedNotifier } from "../../src/notify/recorded.ts";
 import { ensureStateDirs, statePaths } from "../../src/state/paths.ts";
 
@@ -56,7 +57,7 @@ export async function awsWorld(opts: { start?: string; cap?: number; config?: Pa
     config, paths,
     cli: config ? awsCli(config, { command: fakeAwsCommand, env: { ...process.env, FAKE_AWS_DIR: fixtures } }) : undefined,
     parameters: { read: async () => ({ value: world.cap.value }) },
-    notifier: recordedNotifier({ notify: async (n) => { notes.push(n); } }, paths, clock),
+    notifier: recordedNotifier({ notify: async (n) => { notes.push(n); return { channel: QUESTION_GATES.includes(n.gate) ? "log" as const : "telegram" as const }; } }, paths, clock),
     notifyHours: 4, now: clock, log: (r) => logs.push(r),
     emitEvent: async (event, payload) => { if (event === "infra_alarm") alarms.push(payload); },
     state: newAwsState(),

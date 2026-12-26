@@ -41,6 +41,8 @@ export interface GateInput {
   judged?: number | null;
   /** Spec 424 AC-4: the issue track also re-runs a judged result whose output does not parse. */
   track?: "issue" | "spec" | "design";
+  /** Spec 473 AC-8: the start of a stacked head's own patch (B); the spec 293 test reads it where it reads the merge base. */
+  patchStart?: string | null;
 }
 
 function headHas(worktree: string, sha: string, path: string): boolean {
@@ -72,7 +74,7 @@ export async function boardGate(i: GateInput): Promise<FirmwareBlock | FirmwareB
     const block: FirmwareBlock = { block: "workflow", path, files: i.files.filter((f) => isFirmwarePr([f], i.cfg.paths)).slice(0, 10), main_sha: main };
     if (!headHas(i.worktree, main, path)) return block;
     // AC-3, AC-4: behind only when the PR's own commits did not remove the file (the merge base lacks it).
-    const base = mergeBase(i.worktree, main, sha);
+    const base = i.patchStart ?? mergeBase(i.worktree, main, sha);
     if (base === null || headHas(i.worktree, base, path)) return block;
     return { behind: "workflow", path, main_sha: main };
   }
