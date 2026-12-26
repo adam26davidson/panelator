@@ -252,7 +252,7 @@ field is set and cleared as AC-1 to AC-4 say.
   AC-7 table-driven test become the four variants of AC-4 with a per-entry
   oracle; the "held work (spec 011)" block gains AC-1 to AC-3 cases on two
   holds; the existing cases change only in the shape of their expectations.
-- `tools/scheduler/test/driver.test.ts`: AC-5 (two holds, chain on
+- `tools/scheduler/test/driver-1.test.ts`: AC-5 (two holds, chain on
   `spec-<n>`: `spec-<n>` kept, `issue-<n>` untouched, no
   `recovered-commits`; `held-work-lost` on `spec-<n>` leaves the `issue-<n>`
   entry) and AC-6 (`delete_branch` with the `issue-<n>` hold second in the

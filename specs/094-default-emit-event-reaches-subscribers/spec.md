@@ -45,7 +45,7 @@ issue's answer) reach a subscriber. Spec 048 AC-2 says the existing tests
 cover that delivery. They do not: every test that asserts one of these events
 injects its own `emitEvent` stub and asserts on the stub
 (`test/e2e-8.test.ts`, the spec 045 AC-5 test, and `test/e2e-3.test.ts`, the spec 059 AC-6 test;
-`test/loop.test.ts`, the capability close and `outageSetup` tests) or calls
+`test/loop-2.test.ts`, the capability close test, and `test/loop-3.test.ts` and `test/loop-4.test.ts`, the `outageSetup` tests) or calls
 `emit` directly (`test/standing.test.ts`, `test/standing-wakes.test.ts`). The
 one exception is the spec 064 AC-7 sweep test in `test/e2e-sweep.test.ts`,
 which reads infra health's `pending_events` for the sweep's `disk_full`
@@ -68,7 +68,7 @@ world's registry rather than changing a real agent's trigger: the recorded
 chains must keep running as on `main`, and a paused agent keeps its events
 without taking the slot (the same device chainWorld uses for the filer and
 infra health). `capability_answered` is emitted only on the capability-hold
-close path, whose test world (`test/loop.test.ts`) has no registry; this spec
+close path, whose test world (`test/loop-2.test.ts`) has no registry; this spec
 covers that name through AC-5's direct call rather than build a capability
 issue into a chain world, because the close path's own ordering test keeps
 its stub (it checks that the events follow the close), and the default does
@@ -81,9 +81,9 @@ not branch on the event name.
   re-tested here.
 - The call sites' payloads: unchanged. The payload assertions of AC-2 and
   AC-3 are the ones the replaced stubs made, moved to the subscriber's state.
-- The tests that keep their stubs: `test/loop.test.ts`'s capability close
+- The tests that keep their stubs: `test/loop-2.test.ts`'s capability close
   test (it asserts the events follow the close, which a state read cannot
-  show) and its `outageSetup` tests (their world has no registry);
+  show) and the `outageSetup` tests of `test/loop-3.test.ts` and `test/loop-4.test.ts` (their world has no registry);
   `test/e2e-8.test.ts`'s spec 020 two-parameter test (it must inject one);
   `test/sweep.test.ts` (a unit of `sweepVolumes`, which takes `emitEvent` as
   a parameter).
@@ -147,7 +147,7 @@ assigns nothing to `w.deps.emitEvent` at any point; the constructor has set it.
   changes nothing the chain does (`adapter.ran`, labels, comments, the
   questions log).
 - AC-5. **The default's contract.** Given a `Scheduler` constructed in
-  `test/loop.test.ts` from `setup(...)`'s deps with `deps.registry` the real
+  `test/loop-6.test.ts` from `setup(...)`'s deps with `deps.registry` the real
   registry (loaded as the spec 036 and spec 008 tests there load it),
   `deps.parameters` a `ParameterStore` over it and the agents initialised
   with `initializeAgents`, and `deps.emitEvent` undefined before
@@ -170,7 +170,7 @@ assigns nothing to `w.deps.emitEvent` at any point; the constructor has set it.
   `registry`, then after construction `deps.emitEvent` is `undefined`.
 - AC-6. **Nothing else changes.** Given the implementation PR's diff, then it
   changes only `tools/scheduler/test/e2e-2.test.ts`, `tools/scheduler/test/e2e-3.test.ts`, `tools/scheduler/test/e2e-8.test.ts` and
-  `tools/scheduler/test/loop.test.ts`; `tools/scheduler/src/` and
+  `tools/scheduler/test/loop-6.test.ts`; `tools/scheduler/src/` and
   `tools/scheduler/bin/` are as on `main`; the tests listed in section 2 keep
   their stubs; and `pnpm test` and `pnpm -F @panelator/scheduler typecheck`
   pass.
@@ -184,7 +184,7 @@ change. The implementation PR edits these files:
   citing `spec 094 AC-n` in its name or a comment. AC-2 and AC-3 drop their
   `emitted`/`events` stubs; AC-4 adds the `watcher` registration before the
   first tick (`writeAgentState` is already imported there).
-- `tools/scheduler/test/loop.test.ts`: a `describe` block
+- `tools/scheduler/test/loop-6.test.ts`: a `describe` block
   `the constructor's default emitEvent (spec 094 AC-5)` with the cases of
   AC-5, next to the spec 036 main-check-watcher block, which shows how that
   file loads the registry.

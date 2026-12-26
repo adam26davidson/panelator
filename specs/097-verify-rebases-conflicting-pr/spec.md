@@ -78,7 +78,7 @@ so such a PR is still bounded by AC-17.
 ## 3. Acceptance criteria
 
 Driver criteria are tested with the driver harness of
-`tools/scheduler/test/driver.test.ts` (`setup(...)` with a real origin, a
+`tools/scheduler/test/helpers/driver-harness.ts` (`setup(...)` with a real origin, a
 `spec-7` PR as `onSpec7` makes it, and mocked GitHub routes); machine criteria
 with `transition` in `tools/scheduler/test/chain.test.ts`.
 
@@ -119,7 +119,7 @@ with `transition` in `tools/scheduler/test/chain.test.ts`.
   AC-2 fix; a test that a pending event with `conflicts: false` past the bound
   takes AC-17's path; and the every-event-in-every-stage table includes a
   pending `checks` event with `conflicts: true`.
-  `tools/scheduler/test/driver.test.ts` has a `spec 097` describe block with:
+  `tools/scheduler/test/driver-2.test.ts` has a `spec 097` describe block with:
   a conflicting PR with no check run and a clean rebase (the push, the new
   head bound, `pendingSince` cleared, one PR read, the log record); one whose
   rebase conflicts (the `rebase_conflict` pending event naming the path, then
@@ -143,7 +143,7 @@ pending event). The PR edits:
   `pendingSince` (AC-2; before this spec it was already null at every point
   that raised it).
 - `tools/scheduler/test/chain.test.ts` and
-  `tools/scheduler/test/driver.test.ts`: the tests of AC-5.
+  `tools/scheduler/test/driver-2.test.ts`: the tests of AC-5.
 - This spec, the amendment marks on spec 006 AC-17 and spec 060 AC-8, and its
   line under `## Children` in `docs/delivery-system-design.md`.
 

@@ -72,7 +72,7 @@ Each of these is a residual gap, left as it is by this spec:
 ## 3. Acceptance criteria
 
 "Given" states use a temporary state directory and a mocked GitHub client, as
-in `tools/scheduler/test/loop.test.ts`.
+in the `tools/scheduler/test/loop-*.test.ts` files.
 
 - AC-1. **The tick after a reset starts the claim.** Given a claim in stage
   `waiting` on the spec track with an open PR, a reset 11 seconds past and
@@ -113,7 +113,7 @@ in `tools/scheduler/test/loop.test.ts`.
 
 - `tools/scheduler/src/service/loop.ts`: `#liveness` exempts stage `waiting`
   after the stale-label check, with no test of `postponedUntil`.
-- `tools/scheduler/test/loop.test.ts`: AC-1 to AC-6; the spec 009 AC-1 test
+- `tools/scheduler/test/loop-5.test.ts`: AC-1 to AC-6; the spec 009 AC-1 test
   moves its second tick past the liveness window.
 - `specs/013-quota-planning/spec.md` AC-5 and
   `specs/001-scheduler-core/spec.md` AC-15: a one-line amendment note each,

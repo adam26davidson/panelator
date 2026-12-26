@@ -128,7 +128,7 @@ the cost of one request per review run.
 - AC-8. **Tests.** Given `tools/scheduler/test/stages.test.ts`, then it
   asserts AC-1 (the four renderings: no `pr`, no `body`, empty body, a body)
   and AC-2, and that the rendered review prompt holds the body after the
-  `Pull request:` line. Given `tools/scheduler/test/driver.test.ts`, then a
+  `Pull request:` line. Given `tools/scheduler/test/driver-2.test.ts`, then a
   review step's run receives a prompt holding the body served by the mock
   GitHub for that pull request (AC-3), and a review step whose pull request
   read fails is postponed with no review run (AC-4). The existing tests that render `review.md` still pass
@@ -151,7 +151,7 @@ The implementation PR changes:
 - `agents/stages/review.md` (AC-5), `agents/stages/implement.md` (AC-6),
   `agents/stages/fix.md` (AC-7): prompt text only.
 - `tools/scheduler/test/stages.test.ts` and
-  `tools/scheduler/test/driver.test.ts` (AC-8); test helpers under
+  `tools/scheduler/test/driver-2.test.ts` (AC-8); test helpers under
   `tools/scheduler/test/helpers/` only if a fixture needs a body.
 
 New outbound calls: one `GET /repos/{owner}/{repo}/pulls/{pull_number}`

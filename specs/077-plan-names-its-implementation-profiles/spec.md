@@ -49,7 +49,7 @@ After this spec:
 
 Failing a plan whose domain has no profile, rather than running it under
 another profile, stays the intended behaviour (spec 006 plan, review focus 9;
-`driver.test.ts` "fails a plan whose domain names a profile that does not
+`driver-2.test.ts` "fails a plan whose domain names a profile that does not
 exist").
 
 ## 2. Out of scope
@@ -153,7 +153,7 @@ exist").
 - `tools/scheduler/test/stages.test.ts`: the test of AC-4, added inside the
   "committed stage prompts" describe block using its `read` helper.
 - `tools/scheduler/test/profiles.test.ts`: the test of AC-4.
-- `tools/scheduler/test/driver.test.ts`: the added assertion and the new test
+- `tools/scheduler/test/driver-2.test.ts`: the added assertion and the new test
   of AC-4, beside the existing I4 test, using its `setup` and `steps` helpers.
 
 The spec PR itself adds this file, marks spec 001 section 9 with
@@ -168,7 +168,7 @@ implementation PR (spec 006 AC-9). The paths the implementation touches under
 them are `agents/stages/plan.md`, `tools/scheduler/src/profiles/resolve.ts`,
 `tools/scheduler/src/chain/driver.ts`, `tools/scheduler/test/stages.test.ts`,
 `tools/scheduler/test/profiles.test.ts` and
-`tools/scheduler/test/driver.test.ts`, listed here so the scope gate accepts
+`tools/scheduler/test/driver-2.test.ts`, listed here so the scope gate accepts
 the diff. The change rewords one sentence of a stage prompt, narrows the
 plan's domain check (it refuses more domains, never fewer) and adds tests; it
 does not touch `pickProfile` or the security-review selection, the sensitive

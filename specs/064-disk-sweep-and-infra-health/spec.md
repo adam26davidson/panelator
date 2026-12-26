@@ -365,7 +365,7 @@ AC-2 here adds the producer, as that criterion's rule provides.
 - Tests: `tools/scheduler/test/sweep.test.ts` (new: AC-1's listing and
   interval, AC-2's floors, episode and holders, AC-4's fixture),
   `actions.test.ts` (AC-3's checks, the patch, `undo: null`),
-  `loop.test.ts` (the tick step and its error handling), the registry test
+  `loop-6.test.ts` (the tick step and its error handling), the registry test
   over the new agent and the input schema (AC-5), `e2e-sweep.test.ts` (AC-7).
 - `specs/030-beyond-github/spec.md` AC-15, AC-17 and section 6: the marks of
   section 4.

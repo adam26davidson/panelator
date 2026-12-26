@@ -304,7 +304,7 @@ of them); a reply to one is handled by spec 099 AC-7.
   tests are (AC-7 and the standing clears), with their harness
   `tools/scheduler/test/helpers/e2e-routes.ts` (its notifier stub records
   `clear` calls); `tools/scheduler/test/host.test.ts` (the host clear);
-  `tools/scheduler/test/loop.test.ts` (AC-4 and the per-tick flush, built on
+  `tools/scheduler/test/loop-3.test.ts` (AC-4 and the per-tick flush, built on
   spec 100's host test harness); `tools/scheduler/test/config.test.ts`
   (`notify_repeat_hours`); `tools/scheduler/test/state.test.ts` (the two new
   `StatePaths`). The directory entry also covers any other test or helper

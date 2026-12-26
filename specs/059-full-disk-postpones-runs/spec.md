@@ -320,8 +320,8 @@ and issue #49 keeps that scope.
   `adapters-claude.test.ts` with a fixture
   `tools/scheduler/test/fixtures/enospc-events.jsonl` cut from the live
   run (AC-2), `host-space.test.ts` (new, AC-3's floors, inode rule and
-  `statfs` failure), `driver.test.ts` (AC-3's ordering before
-  `syncWorktree`, AC-4's throw and rebase undo), `loop.test.ts` (AC-4's
+  `statfs` failure), `driver-2.test.ts` (AC-3's ordering before
+  `syncWorktree`, AC-4's throw and rebase undo), `loop-3.test.ts` (AC-4's
   alarm at once, AC-5), `e2e-3.test.ts`, `e2e-8.test.ts` and `e2e-10.test.ts` (AC-6).
 - `specs/015-chain-keeps-its-work/spec.md` AC-4 and AC-8,
   `specs/050-infra-alarm-kind-and-aws-cap-zero/spec.md` AC-1: the marks of

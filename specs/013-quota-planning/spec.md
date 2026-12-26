@@ -253,8 +253,8 @@ directory, written under the state lock.
   `specs/006-no-human-stops/spec.md` AC-26 and AC-27,
   `specs/008-agent-registry/spec.md` AC-3.
 - Tests: `test/quota.test.ts` (AC-1 to AC-3, AC-8, AC-9 decisions),
-  `test/driver.test.ts` (AC-4 to AC-6, AC-8 deferral, AC-9 chain and the
-  weekly limit), `test/loop.test.ts`
+  `test/driver-1.test.ts` (AC-4 to AC-6, AC-8 deferral, AC-9 chain and the
+  weekly limit), `test/loop-1.test.ts`
   (AC-5 liveness), `test/e2e-8.test.ts` (AC-7, including an agent already
   blocked when due and the filer not fed by its own findings, and AC-10
   through the real

@@ -53,7 +53,7 @@ appears.
 - `tools/scheduler/src/runner/worktree.ts`: `commitsPatch(worktree, base, head?)`.
 - `tools/scheduler/src/chain/driver.ts`: the worktree preparation (the `syncWorktree` helper) calls it before `resetToBase` and after a `syncToRemote` that dropped a head, saving through `savePatch` and logging as above.
 - `tools/scheduler/test/worktree.test.ts`: tests for AC-1.
-- `tools/scheduler/test/driver.test.ts`: tests for AC-2, AC-3 and AC-4 built on the file's existing repo-pair setup (the C1 "stray commit" test and the R1 "moved PR head" test are the models; the R1 test needs a diverged local commit added to cover AC-3).
+- `tools/scheduler/test/driver-2.test.ts`: tests for AC-2, AC-3 and AC-4 built on the file's existing repo-pair setup (the C1 "stray commit" test and the R1 "moved PR head" test are the models; the R1 test needs a diverged local commit added to cover AC-3).
 
 No other file is created or modified.
 

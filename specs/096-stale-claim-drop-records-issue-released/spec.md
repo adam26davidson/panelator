@@ -92,7 +92,7 @@ index open per drop costs nothing that matters. Queue wait (`validated_at` or
 
 ## 3. Acceptance criteria
 
-"Given" states use the loop test harness of `tools/scheduler/test/loop.test.ts`
+"Given" states use the loop test harness of `tools/scheduler/test/helpers/loop-harness.ts`
 (`setup(...)`, with its state directory and event store) as the existing
 stale-claim test does. "The store holds an open `issue.claimed` for an issue"
 means: among the events of that issue whose kind is `issue.claimed` or
@@ -126,7 +126,7 @@ holds no open claim.
   stale, then the drop is as today (`stale-claim` log record, saved patch,
   claim file removed, the issue in the tick's `released`) and no event is
   recorded for the issue.
-- AC-3. **The tests pin both.** Given `tools/scheduler/test/loop.test.ts`,
+- AC-3. **The tests pin both.** Given `tools/scheduler/test/loop-1.test.ts`,
   then the existing test `releases a stale claim whose issue lost in-progress
   on GitHub (review focus 2)` records `issue.claimed` with payload `{ slot: 1
   }` for issue 7 (through `record` of `tools/scheduler/src/events/store.ts`)
@@ -167,7 +167,7 @@ and no log kind changes. The implementation PR edits:
   AC-1 says; the comment above the shortlist's `writeClaim` gains the clause
   that such a drop records no release because no `issue.claimed` was
   recorded.
-- `tools/scheduler/test/loop.test.ts`: the amended test and the two new tests
+- `tools/scheduler/test/loop-1.test.ts`: the amended test and the two new tests
   of AC-3.
 
 The spec PR itself adds

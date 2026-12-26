@@ -141,7 +141,7 @@ stage. Every change is cheap to reverse; no ADR (design section 3, item 2).
 
 ## 3. Acceptance criteria
 
-"Given" states use the driver tests' fakes (`tools/scheduler/test/driver.test.ts`,
+"Given" states use the driver tests' fakes (`tools/scheduler/test/helpers/driver-harness.ts`,
 `setup` with scripted stage results and `appendQuestionLog`) and the recorded
 worlds of `tools/scheduler/test/helpers/e2e-routes.ts`. A *decision* is an
 `answered` entry of `questions/log.jsonl` whose logged question has kind
@@ -248,7 +248,7 @@ the check when a run does reach it.
 - `agents/stages/question-check.md`: the `{{reported_actions}}` input and
   the rules of AC-2.
 - `specs/006-no-human-stops/spec.md` AC-12: the mark of section 4 (AC-4).
-- Tests: `tools/scheduler/test/driver.test.ts` (AC-1),
+- Tests: `tools/scheduler/test/driver-1.test.ts` (AC-1),
   `tools/scheduler/test/stages.test.ts` (AC-2),
   `tools/scheduler/test/e2e-2.test.ts` with the scripted results it needs in
   `tools/scheduler/test/helpers/e2e-routes.ts` (AC-3).

@@ -292,7 +292,7 @@ exceptions.
   `checkoutBranch(worktree, branch, head)` with the held head serves AC-5
   and AC-6. *(agent's call: the plan may add a helper if `checkoutBranch`'s
   `-B` reset proves wrong for an existing branch at the same head.)*
-- `tools/scheduler/test/driver.test.ts`: AC-1, AC-2, AC-5, AC-6 and AC-8 on
+- `tools/scheduler/test/driver-1.test.ts`: AC-1, AC-2, AC-5, AC-6 and AC-8 on
   the file's repo-pair setup (the spec 005 tests and the stale-branch test
   are the models).
 - `tools/scheduler/test/chain.test.ts`: AC-7 in the table-driven test of

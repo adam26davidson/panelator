@@ -156,13 +156,13 @@ changing that is a different decision from the one this issue records.
 
 "Given" states use the mocked GitHub API, the fake Telegram server and the
 recorded worlds of `tools/scheduler/test/helpers/e2e-routes.ts`, and the unit
-tests of `chain.test.ts`, `driver.test.ts`, `loop.test.ts` and `e2e-7.test.ts`.
+tests of `chain.test.ts`, `driver-*.test.ts`, `loop-*.test.ts` and `e2e-7.test.ts`.
 *The PR's scope*, *outside the scope*, *main's head* and *blocked* are as spec
 060 section 3 defines them. *The head unchanged* means the fix result's
 `head_sha` equals `state.pr.head_sha` before the run.
 
 - AC-1. **The Telegram test waits on the state it asserts.** Given the
-  `loop.test.ts` case "a GitHub error while posting the answer is a handler
+  `loop-2.test.ts` case "a GitHub error while posting the answer is a handler
   failure, not a Telegram outage (spec 042 AC-4)", then its wait ends only
   when every state the assertions read is reached: the offset file names
   `next_update_id` 2, the mocked GitHub API has received two comment posts,
@@ -170,7 +170,7 @@ tests of `chain.test.ts`, `driver.test.ts`, `loop.test.ts` and `e2e-7.test.ts`.
   the wait's bound is at least 20 s (within the case's 30 s timeout), polled
   at 10 ms or finer; and when the bound is reached the case fails naming the
   state still missing, so a timeout reads as one and not as "expected [] to
-  have a length of 1". Given the other wait loops of `loop.test.ts` with the
+  have a length of 1". Given the other wait loops of the `loop-*.test.ts` files with the
   same shape (a `for` loop bounded by an iteration count whose body sleeps
   until a condition), then each gets a bound of at least 20 s where it was
   shorter; a loop already at or above that stays. Given the case is run
@@ -283,7 +283,7 @@ record, not a new one.
 
 > Amended by [192-pending-check-rerun-cancels-then-reruns](../192-pending-check-rerun-cancels-then-reruns/spec.md) AC-7: rerequestCheckRun is removed once rerunChecks no longer calls it.
 
-- `tools/scheduler/test/loop.test.ts`: the spec 042 AC-4 case's wait (AC-1)
+- `tools/scheduler/test/loop-2.test.ts`: the spec 042 AC-4 case's wait (AC-1)
   and the other short-bounded wait loops of the file.
 - `tools/scheduler/src/github/client.ts`: `rerunFailedJobs(runId): Promise<boolean>`
   (false on 404, 409, 422, as `rerequestCheckRun` is today; `request: {
@@ -305,7 +305,7 @@ record, not a new one.
   route, `details_url` on the mocked check runs, scripted fix results for
   "head unchanged with a finding", a `moveMain` that conflicts the parent
   design's `## Children`.
-- Tests: `loop.test.ts` (AC-1), `driver.test.ts` (AC-2's resolution and the
+- Tests: `loop-2.test.ts` (AC-1), `driver-2.test.ts` (AC-2's resolution and the
   three log kinds), `chain.test.ts` (AC-3, AC-4, AC-5, AC-6), `e2e-7.test.ts`
   (AC-7).
 - `specs/060-out-of-scope-check-failure-blocks-on-main/spec.md`: the three
@@ -325,9 +325,9 @@ reviews must approve, or that a sensitive path must be listed in the spec.
 - `pnpm test` from the repository root passes, including the design-tree
   check for this spec's `Parent:` line and the Children entry.
 - AC-1: the spec 042 AC-4 case run twenty times in a row passes twenty times;
-  its wait loop reads the four states named; `grep -n 'i<400' tools/scheduler/test/loop.test.ts`
+  its wait loop reads the four states named; `grep -n 'i<400' tools/scheduler/test/loop-2.test.ts`
   finds no wait loop of the old bound.
-- AC-2: `driver.test.ts` shows the `rerun-failed-jobs` call with the run id
+- AC-2: `driver-2.test.ts` shows the `rerun-failed-jobs` call with the run id
   taken from `details_url`, and the refused and error logs; the e2e mock
   asserts `check-runs/{id}/rerequest` is never called by the chain.
 - AC-3 to AC-6: `chain.test.ts` drives the sequences named and asserts

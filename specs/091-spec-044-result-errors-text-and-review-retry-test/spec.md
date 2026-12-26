@@ -37,7 +37,7 @@ Spec 044's text and its tests say the same thing as its code.
 2. **The AC-2 test's second step.** Spec 044 AC-2 ends: "Given the second
    attempt returns a valid verdict, then the chain continues as spec 006
    says for that verdict". The test in
-   `tools/scheduler/test/driver.test.ts` ("fails a plain review run
+   `tools/scheduler/test/driver-2.test.ts` ("fails a plain review run
    returning the conversation shape as a run, not a chain failure (spec 044
    AC-2)") scripts `approve` as the second review result, steps once more,
    and asserts only that the history does not contain the exact line
@@ -62,7 +62,7 @@ and the stage is what AC-2's second Given is about.
   correct as written and are not marked.
 - `tools/scheduler/test/run.test.ts`: its AC-1 assertions already match the
   amended text and are not edited.
-- The AC-3 tests in `driver.test.ts` (implement and spec): unchanged.
+- The AC-3 tests in `driver-1.test.ts` and `driver-2.test.ts` (implement and spec): unchanged.
 - The merge step after the approval, and the security-review path of a
   sensitive diff: covered by their own tests and not exercised here.
 
@@ -105,7 +105,7 @@ spec 044 does.
 
 - `specs/044-conversation-turn-outside-a-conversation-is-an-invalid-result/spec.md`:
   the AC-1 mark of AC-1 above, and nothing else.
-- `tools/scheduler/test/driver.test.ts`: the spec 044 AC-2 test's second
+- `tools/scheduler/test/driver-2.test.ts`: the spec 044 AC-2 test's second
   step asserts AC-2 above (the adapter's `ran` list has two `review:`
   entries, `r2.claim.state.history.some((h) => h.startsWith("review attempt
   2 failed"))` is false, `r2.claim.state` matches `{ stage: "merge",
