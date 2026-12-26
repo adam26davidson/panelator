@@ -110,20 +110,20 @@ describe("the gh shim is unchanged (spec 099 AC-10)", () => {
 });
 
 describe("stage prompts (spec 099 AC-14)", () => {
-  it("spec 329: each of the six says the token reaches one repository and what a 404 means", () => {
+  it("spec 329, spec 489: each of the six says the token reaches one repository, and the four with a shell what a 404 means", () => {
     for (const f of ["plan", "implement", "fix", "review", "spec", "design"]) {
       const text = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
       const norm = text.replace(/\s+/g, " ");
       expect(norm, f).toContain("`adam26davidson/panelator` only");
-      expect(norm, f).toContain("`404` or `403`");
+      if (["implement", "fix", "spec", "design"].includes(f)) expect(norm, f).toContain("`404` or `403`");
       expect(norm, f).toContain("`first_contact` request");
     }
     expect(readFileSync(join(agentsDir, "standing", "credential-check.md"), "utf8")).toContain("renew_credential");
   });
 
-  it("spec 261, spec 329: the six tell an own repository from an outside party's", () => {
+  it("spec 261, spec 329, spec 489: the four with a shell tell an own repository from an outside party's", () => {
     const paragraphs: string[] = [];
-    for (const f of ["plan", "implement", "fix", "review", "spec", "design"]) {
+    for (const f of ["implement", "fix", "spec", "design"]) {
       const raw = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
       const norm = raw.replace(/\s+/g, " ");
       for (const s of [
@@ -154,5 +154,57 @@ describe("stage prompts (spec 099 AC-14)", () => {
       "the maintainer's own account `adam26davidson` asks neither for a credential nor for a first contact",
     );
     expect(qc).toContain("lacking one is not `incomplete`");
+  });
+
+  it("spec 489: plan and review, which have no shell, carry their own paragraph", () => {
+    const heading = "**Reach of the App's token.**";
+    const paras: Record<string, string> = {};
+    for (const f of ["plan", "review"]) {
+      const raw = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
+      expect(raw.split(heading), f).toHaveLength(2);
+      const start = raw.indexOf(heading);
+      const end = raw.indexOf("\n\n", start);
+      const p = raw.slice(start, end).replace(/\s+/g, " ");
+      paras[f] = p;
+      expect(raw.slice(end).trimStart().startsWith("**Mentions.**"), f).toBe(true);
+      for (const s of [
+        "`adam26davidson/panelator` only",
+        "you have no shell",
+        "you can read no other repository and no other branch of this one",
+        "the branch `ref/<repository>` of `adam26davidson/panelator`",
+        "under the maintainer's own account `adam26davidson`",
+        "raise no capability question to read another repository, whoever owns it",
+        "raise no `first_contact` request for it",
+        "Any other repository belongs to an outside party",
+      ]) {
+        expect(p, `${f}: ${s}`).toContain(s);
+      }
+      for (const s of ["git fetch", "git show", "FETCH_HEAD", "gh api", "`404` or `403`"]) {
+        expect(p, `${f}: ${s}`).not.toContain(s);
+      }
+    }
+    for (const s of [
+      "return `spec_gap` with a question that names the repository",
+      "the implement stage reads them or asks for them itself",
+    ]) {
+      expect(paras.plan, s).toContain(s);
+    }
+    for (const s of [
+      "say so in a `declined_to_judge` entry",
+      "set `spec_change` to that criterion",
+      "No change to the pull request can settle that",
+    ]) {
+      expect(paras.review, s).toContain(s);
+    }
+    const a = "whoever owns it.";
+    const b = "For anything other than reading";
+    const head = (p: string) => p.slice(0, p.indexOf(a) + a.length);
+    const tail = (p: string) => p.slice(p.indexOf(b));
+    expect(paras.plan).toContain(a);
+    expect(paras.review).toContain(a);
+    expect(paras.plan).toContain(b);
+    expect(paras.review).toContain(b);
+    expect(head(paras.review)).toBe(head(paras.plan));
+    expect(tail(paras.review)).toBe(tail(paras.plan));
   });
 });
