@@ -913,6 +913,39 @@ describe("driver: quota (spec 013)", () => {
       expect(w.adapter.ran).toHaveLength(3);
       expect(r.claim.state).toMatchObject({ stage: "waiting", fallbackWrongKind: true, postponedUntil: reset });
       expect(w.logs.filter((l) => l.kind === "quota-wait").at(-1)).toMatchObject({ stage: "implement", model: "claude-sonnet-5-5", reason: "fallback returned a conversation turn before; waiting for the primary" });
+      // Spec 492 AC-1: that wait is one quota.deferred event on the primary's limit.
+      const deferred = quotaDeferred(w.paths);
+      expect(deferred).toHaveLength(1);
+      expect(deferred[0]!.issue).toBe(7);
+      expect(deferred[0]!.payload).toEqual({ key: "claude", scope: "session", resets_at: reset, stage: "implement", model: "claude-sonnet-5-5", cause: "limit" });
+      expect(deferred[0]!.payload.resets_at).toBe(r.claim.state.postponedUntil);
+    }, 60_000);
+
+    it("spec 492: a model limit moves a plan stage with the wrong-kind flag to a wait that is a quota.deferred event, and without the flag to its fallback", async () => {
+      const book = JSON.stringify({ limits: { "claude:fable": { key: "claude:fable", scope: "model", resets_at: "2026-10-29T12:00:00.000Z", source: "stated", reason: FABLE, hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" } } });
+      const w = await world({}, "2026-10-29T03:00:00Z");
+      writeFileSync(w.paths.quota, book);
+      const c = at(w.claim, { stage: "plan", fallbackWrongKind: true });
+      await writeClaim(w.paths, c);
+      const r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual([]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", postponedUntil: "2026-10-29T12:00:00.000Z", fallbackWrongKind: true });
+      const deferred = quotaDeferred(w.paths);
+      expect(deferred).toHaveLength(1);
+      expect(deferred[0]!.issue).toBe(7);
+      expect(deferred[0]!.payload).toEqual({ key: "claude:fable", scope: "model", resets_at: "2026-10-29T12:00:00.000Z", stage: "plan", model: "claude-fable-5-2", cause: "limit" });
+      const events = readdirSync(w.paths.events).flatMap((f) => readFileSync(join(w.paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string; payload: Record<string, unknown> }));
+      expect(events.find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload).toMatchObject({ quota: true });
+
+      const f = await world({ "openai/gpt-6.3-astra": [plan], "claude-opus-5-5": [plan] }, "2026-10-29T03:00:00Z");
+      writeFileSync(f.paths.quota, book);
+      const c2 = at(f.claim, { stage: "plan" });
+      await writeClaim(f.paths, c2);
+      await step(f.deps, c2);
+      expect(f.adapter.ran).toHaveLength(1);
+      expect(f.adapter.ran[0]).not.toBe("plan:claude-fable-5-2");
+      expect(f.logs.filter((l) => l.kind === "quota-fallback")).toHaveLength(1);
+      expect(quotaDeferred(f.paths)).toEqual([]);
     }, 60_000);
 
     it("a fallback run that wrote the conversation shape but failed for another reason still fails the stage", async () => {

@@ -256,6 +256,8 @@ describe("reflection input (spec 028 AC-5)", () => {
     await record(paths, "merge.main_update", "2026-11-04T02:30:00.000Z", update, { issue: 7 });
     const hold = { pr: 9, head: "b".repeat(40), since: "2026-11-04T02:00:00.000Z", ended_by: "merged" };
     await record(paths, "merge.hold", "2026-11-04T02:40:00.000Z", hold, { issue: 7 });
+    const stack = { pr: 9, before: "a".repeat(40), head: "b".repeat(40), base: "c".repeat(40), base_pr: 8, since: "2026-11-04T02:00:00.000Z", ended_by: "merged" };
+    await record(paths, "merge.stack", "2026-11-04T02:41:00.000Z", stack, { issue: 7 });
     await record(paths, "merge.refused", "2026-11-04T02:00:00.000Z", second, { issue: 7 });
     await record(paths, "merge.refused", "2026-11-04T01:00:00.000Z", refusal, { issue: 7 });
     await recordBackfillEvent(paths, { kind: "review.result", at: "2026-11-04T01:00:00.000Z", issue: 7, payload: { verdict: "approve", findings: 0, security: false } });
@@ -270,6 +272,8 @@ describe("reflection input (spec 028 AC-5)", () => {
     expect(none.main_updates).toEqual([]);
     expect(t.merge_holds).toEqual([{ at: "2026-11-04T02:40:00.000Z", ...hold }]);
     expect(none.merge_holds).toEqual([]);
+    expect(t.merge_stacks).toEqual([{ at: "2026-11-04T02:41:00.000Z", ...stack }]);
+    expect(none.merge_stacks).toEqual([]);
     expect(t.reviews.map((r) => [r.pr, r.head_sha])).toEqual([[null, null], [9, "h"]]);
     expect(t.total_cost_usd).toBe(0);
     expect(none.merge_refusals).toEqual([]);
