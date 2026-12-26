@@ -56,6 +56,14 @@ This section applies to every session with a shell. Between 2026-12-15 and 2026-
 - Do not change what is built to get past it: no profile, optimization level, LTO setting or toolchain changed for that reason, and never a Cargo or rustup configuration file outside the worktree (`CARGO_HOME`, `~/.cargo/config.toml`), because it changes every other build on the host.
 - An override by environment variable for a single command is allowed for a local check. The result names it, and it is not evidence of what CI builds. `RUST_MIN_STACK` did not help.
 
+## Stopping processes
+
+This section applies to every session with a shell. All stages and manual sessions run on one host as one user. On 2026-12-17 two runs of issue 1220 used `pkill -f vitest` to end their own hung test run; the record is issue #1338.
+
+- Never stop a process by a match on a name or a command line (`pkill`, `killall`, `pgrep` piped to `kill`), also not with the worktree's path as the pattern. The match reaches the processes of other worktrees and the shell that carries the pattern.
+- Stop a process by the pid, or the process group, that the session started, or through the harness's handle of a background command.
+- Inside a pipeline stage, `node tools/scheduler/src/runner/own-processes.ts list` shows, and `node tools/scheduler/src/runner/own-processes.ts stop [<text>]` stops, the processes of the stage's own systemd scope, except the shell and the harness above it. Outside a stage that command refuses, so a manual session stops by pid.
+
 ## Manual work beside the scheduler
 
 This section applies to an interactive agent session and to the maintainer's own work, while the scheduler runs.

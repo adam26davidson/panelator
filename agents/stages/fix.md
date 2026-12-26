@@ -119,6 +119,23 @@ process you started (`run_in_background`, `&`, `nohup`) before you write
 your result, and never end your turn to wait for one: the run ends five
 minutes after your last turn, whatever is still running.
 
+**Stopping processes.** Every stage runs on this host as the same user,
+so a signal sent by a program's name reaches the runs of other
+worktrees. Never stop a process by a match on a name or a command line:
+no `pkill`, `killall` or `pgrep` piped to `kill`, also not with your
+worktree's path as the pattern, because the match takes in the shell that
+carries the pattern (`pkill -f vitest` has ended a run's own shell and
+can end another issue's test run). Stop a background command through the
+harness's own handle for it, or by the pid you recorded when you started
+it (`$!`). For what a hung or ended command left behind, run
+`node tools/scheduler/src/runner/own-processes.ts list` to see every
+process of this run other than your own shell and the harness above it,
+and `node tools/scheduler/src/runner/own-processes.ts stop <text>` to
+stop those whose command line contains `<text>` (`stop` alone stops all
+of them). It signals only processes in this run's own systemd scope.
+When the file is not in your worktree (a branch older than it), stop by
+pid only.
+
 **The whole run and the command limit.** In the mode `full`,
 `pnpm test:affected` takes 15 to 30 minutes on the pipeline host, and
 longer while it waits in the queue behind another worktree's whole run.
