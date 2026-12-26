@@ -241,7 +241,7 @@ const POLICY = [
 ];
 
 /** The reason and gap codes the page may show as their own text (AC-9); `other` stands for every code outside the list. */
-export const CODES: ReadonlySet<string> = new Set([...HEALTH, ...GAPS, ...POLICY]);
+const CODES: ReadonlySet<string> = new Set([...HEALTH, ...GAPS, ...POLICY]);
 /** Each counted list shows only the codes of its own enumeration (AC-9). */
 export const HEALTH_CODES: ReadonlySet<string> = new Set(HEALTH);
 export const GAP_CODES: ReadonlySet<string> = new Set(GAPS);
