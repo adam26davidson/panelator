@@ -236,7 +236,7 @@ kinds, fields and placeholders are as given.
   leaves `security_review_record` as it is. `schemas/scheduler/claim.json`
   accepts the field and a claim without it.
 
-- **AC-7. Both reviews after an update get the context, and a mode.** Given
+- **AC-7. Amended by [479-review-after-stacked-update](../479-review-after-stacked-update/spec.md) AC-1 and AC-4: on a stacked claim the input's `main_update` holds the context of a stacked update, and the mode's reasons are read on what the base brought in. Both reviews after an update get the context, and a mode.** Given
   a review run that is not a conversation turn, on a claim whose `mainUpdate`
   names the bound pull request and head, when the driver builds its input,
   then the input's `main_update` holds, in this order: that the pull request
@@ -266,7 +266,7 @@ kinds, fields and placeholders are as given.
   mode, reason, approved_head, head, main_sha }`, with `reason` null for
   `scoped`.
 
-- **AC-8. In scoped mode each pass starts from its own earlier record; in
+- **AC-8. Amended by [479-review-after-stacked-update](../479-review-after-stacked-update/spec.md) AC-6: a scoped review after a stacked update starts from the pass's own record in the same way. In scoped mode each pass starts from its own earlier record; in
   full mode the review is as today.** Given AC-7's mode is `scoped`, then the
   input's `re_review` is built from the pass's own record as spec 228 AC-4
   and spec 288 AC-3 build it, on the security pass from
@@ -278,7 +278,7 @@ kinds, fields and placeholders are as given.
   head movement and on a first review the security pass is never handed a
   record.
 
-- **AC-9. The prompt scopes the review, and the driver checks a scoped
+- **AC-9. Amended by [479-review-after-stacked-update](../479-review-after-stacked-update/spec.md) AC-7 and AC-8: the paragraph also says what a stacked update is, and the checks apply to a scoped review after a stacked update. The prompt scopes the review, and the driver checks a scoped
   security review as it checks a normal re-review.** Given
   `agents/stages/review.md`, when it is rendered, then beside the
   `{{main_update}}` placeholder it says that when the text is present: this
