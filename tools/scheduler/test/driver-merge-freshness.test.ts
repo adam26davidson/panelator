@@ -213,9 +213,8 @@ describe("spec 439 the update takes the hold", () => {
     git(wt.path, "push", "-qu", "origin", "issue-9");
     return { ...w.claim, issue: 9, worktree: wt.path, state: { ...initialChainState(9), stage: "merge", plan: plan as never, pr: { number: 11, head_sha: head }, approvals: { pr: 11, head_sha: head, normal: true, security: false } } };
   };
-  const stackedSynthetic = (issue: number, baseIssue: number, base: { pr: number; head: string }, ageMin: number, extra: Record<string, unknown> = {}): Claim => {
+  const stackedSynthetic = (issue: number, baseIssue: number, base: { pr: number; head: string }, since: string, extra: Record<string, unknown> = {}): Claim => {
     const head = String(issue).padStart(40, "d");
-    const since = minutesAgo(ageMin);
     return synthetic(issue, { stage: "verify", pr: { number: 100 + issue, head_sha: head }, mergeHold: { pr: 100 + issue, head, since },
       stack: { pr: 100 + issue, before: "a".repeat(40), head, base: base.head, base_pr: base.pr, base_issue: baseIssue, main_sha: "b".repeat(40), since, patch_unchanged: true, judged_paths: null }, ...extra });
   };
@@ -228,9 +227,16 @@ describe("spec 439 the update takes the hold", () => {
     await writeClaim(w.deps.paths, holder.claim);
     return { w, a, b, holder: holder.claim, head: holder.claim.state.pr!.head_sha };
   };
-  const waits = async (w: Awaited<ReturnType<typeof world>>, c: Claim) => {
+  // A time after the holder's own hold, so the holder stays the holder (mergeHolder takes the earliest `since`).
+  const laterThan = (holder: Claim, seconds: number) => new Date(Date.parse(holder.state.mergeHold!.since) + seconds * 1000).toISOString();
+  // `fetches`: the conditions that need a fetch (main past B, the branch ahead) are read after it; the others wait before it.
+  const waits = async (w: Awaited<ReturnType<typeof world>>, c: Claim, fetches = false) => {
     const branchBefore = git(w.pair.origin, "rev-parse", "issue-8").trim();
+    const traceBefore = w.trace.length;
+    const logsBefore = w.logs.length;
     const r = await step(w.deps, c);
+    if (!fetches) expect(w.trace.length).toBe(traceBefore);
+    expect(w.logs.slice(logsBefore)).toContainEqual(expect.objectContaining({ kind: "merge-order", issue: 8, result: "hold-wait" }));
     expect(r.status).toBe("waiting");
     expect(git(w.pair.origin, "rev-parse", "issue-8").trim()).toBe(branchBefore);
     expect(w.puts).toEqual([]);
@@ -239,17 +245,16 @@ describe("spec 439 the update takes the hold", () => {
   };
 
   it("spec 486 AC-1: a stacked claim on disk outside the train makes the waiting chain wait", async () => {
-    const { w, b, head } = await behindHolder();
-    await writeClaim(w.deps.paths, stackedSynthetic(5, 99, { pr: 199, head: "c".repeat(40) }, 3));
-    expect(head).toBeTruthy();
+    const { w, b, holder } = await behindHolder();
+    await writeClaim(w.deps.paths, stackedSynthetic(5, 99, { pr: 199, head: "c".repeat(40) }, laterThan(holder, 30)));
     await waits(w, b);
   }, 120_000);
 
   it("spec 486 AC-1: three stacked claims in the train make a fourth chain wait", async () => {
-    const { w, b, head } = await behindHolder();
-    const s1 = stackedSynthetic(3, 7, { pr: 9, head }, 4);
-    const s2 = stackedSynthetic(4, 3, { pr: s1.state.pr!.number, head: s1.state.pr!.head_sha }, 3);
-    const s3 = stackedSynthetic(5, 4, { pr: s2.state.pr!.number, head: s2.state.pr!.head_sha }, 2);
+    const { w, b, head, holder } = await behindHolder();
+    const s1 = stackedSynthetic(3, 7, { pr: 9, head }, laterThan(holder, 10));
+    const s2 = stackedSynthetic(4, 3, { pr: s1.state.pr!.number, head: s1.state.pr!.head_sha }, laterThan(holder, 20));
+    const s3 = stackedSynthetic(5, 4, { pr: s2.state.pr!.number, head: s2.state.pr!.head_sha }, laterThan(holder, 30));
     for (const c of [s1, s2, s3]) await writeClaim(w.deps.paths, c);
     await waits(w, b);
   }, 120_000);
@@ -257,14 +262,14 @@ describe("spec 439 the update takes the hold", () => {
   it("spec 486 AC-1: a main moved past the head ahead makes the waiting chain wait", async () => {
     const { w, b } = await behindHolder();
     w.moveMain({ "backend/moved-by-hand.rs": "hand\n" });
-    await waits(w, b);
+    await waits(w, b, true);
   }, 120_000);
 
   it("spec 486 AC-1: a branch ahead whose head on origin is not the one the claim records makes the waiting chain wait", async () => {
     const { w, a, b } = await behindHolder();
     commitIn(a.worktree, { "late.txt": "pushed after the claim\n" });
     git(a.worktree, "push", "-q", "origin", "issue-7");
-    await waits(w, b);
+    await waits(w, b, true);
   }, 120_000);
 
   it("spec 486 AC-4: while a stacked claim holds, a third chain takes no update and sends no merge request", async () => {
