@@ -108,9 +108,12 @@ volume `asset-data`, which the container's user can write) or an S3 bucket (`PAN
 with `PANELATOR_ASSET_S3_REGION`, and `PANELATOR_ASSET_S3_ENDPOINT` for a compatible service; set
 `PANELATOR_ASSET_DIR` empty to use a bucket). Naming both, a bucket without a region, or a directory
 that cannot be written is a start failure (exit 2). With neither, the backend starts, logs a warning,
-and the asset routes answer `unavailable` (503). S3 credentials are read from AWS's standard
-environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) or the instance's role, never
-from an option, and are never logged. The files and the database go together: back the volume (or
+and the asset routes answer `unavailable` (503). The S3 store reads its credentials from AWS's
+standard environment variables `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`
+(the last for temporary keys), never from an option, and never logs them. `backend/compose.yaml`
+passes them to the backend from the environment of `docker compose`, each empty by default. With no
+keys set the backend uses the instance's role; a bucket on another S3 server named with
+`PANELATOR_ASSET_S3_ENDPOINT` has no role and needs them. The files and the database go together: back the volume (or
 the bucket) up when you back up Postgres, because a restored database that names files the storage
 no longer holds has frames it cannot send.
 
