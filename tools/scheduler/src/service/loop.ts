@@ -866,11 +866,14 @@ export class Scheduler {
    * produced anything: an unmarked capability question from the spec stage with no pull request and no answer not yet
    * merged. Any other answer resumes the chain. `state.specProblem` is not read: every capability issue has one from
    * its first claim.
+   * Spec 493 AC-2: the chain has produced nothing only while no spec or design pull request of the issue has merged
+   * (`state.prMerged`). `state.specMode` is not read either: a spec-present failure after a merge runs in `write`, and a
+   * returned question puts any run in `decide`.
    */
   #capabilityAnswer(rec: PausedRecord): boolean {
     const { pr, parkedPr, pendingAnswer } = rec.state;
     return this.#capabilityIssues.has(rec.issue) && rec.question.kind === "capability" && rec.question.protected_change !== true
-      && rec.asking_stage === "spec" && !pr && !parkedPr && !pendingAnswer;
+      && rec.asking_stage === "spec" && !pr && !parkedPr && !pendingAnswer && rec.state.prMerged !== true;
   }
 
   /**

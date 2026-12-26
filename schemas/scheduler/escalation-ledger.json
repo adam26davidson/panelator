@@ -38,6 +38,10 @@
       "minimum": 0,
       "description": "Spec 390: waits on other issues for this issue."
     },
+    "prMerged": {
+      "type": "boolean",
+      "description": "Spec 493: a spec or design pull request of this issue has merged; written only once true."
+    },
     "blocks": {
       "type": "integer",
       "minimum": 0,
