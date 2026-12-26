@@ -149,10 +149,14 @@ the state root fail with `ENOSPC`, the lock files of `withStateLock` included.
   logged as `{ kind: "error", error: "action log: held row <id>: <message>" }`,
   and the action or step goes on.
 
-  In the AC-1 world, once the helper is turned off, the next step leaves the
-  action log with one `sweep_volume` row per volume and `age: "urgent"`, each
-  `applied` with `agent: "scheduler"`. Another step adds no copy of them. The
-  event store holds one `action` event for each.
+  In the AC-1 world, once the helper is turned off, the next step writes the
+  two held `sweep_volume` rows (one per volume, `age: "urgent"`), each
+  `applied` with `agent: "scheduler"`. Each held row's `id` appears exactly once
+  in the action log, and the event store holds one `action` event for it. Both
+  volumes still report 1000 bytes free, so each step also writes its own new
+  urgent `sweep_volume` rows after the flush; the assertion counts rows by the
+  held ids, never the rows' total, and a further step adds no second copy of a
+  held id.
 - AC-4. **Every other kind still stops at its pending row.** Given every state
   write fails, when `applyAction` handles a `set_parameter` request that would
   be applied on a volume with room, then it rejects with the space failure as
