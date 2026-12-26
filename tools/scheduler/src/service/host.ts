@@ -208,6 +208,20 @@ export class HostMonitor {
   #unreadable: string | null = null;
   #wrote = false;
 
+  /** Spec 505 AC-1: the loop's judgement check, registered while `run()` runs. */
+  #wakeCheck: (() => Promise<number>) | null = null;
+
+  /** Spec 505 AC-1: the loop registers its judgement check (null when its loop ends). */
+  useWakeCheck(check: (() => Promise<number>) | null): void {
+    this.#wakeCheck = check;
+  }
+
+  /** Spec 505 AC-1: runs the judgement check and returns its wall reading; null when no loop runs. */
+  async wakeCheck(): Promise<number | null> {
+    const check = this.#wakeCheck;
+    return check ? check() : null;
+  }
+
   /** Spec 503 AC-2: told the cause of each pause the monitor begins, after its `host-paused` line. */
   #pausedListeners: ((cause: string) => void)[] = [];
 
