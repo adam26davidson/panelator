@@ -1,4 +1,5 @@
 import {appendFile, readFile, rename, writeFile, open, unlink, stat} from 'node:fs/promises';
+import {isDeepStrictEqual} from 'node:util';
 import type {StatePaths} from '../state/paths.ts';
 import {validate} from '../schema/validate.ts';
 import {record} from '../events/store.ts';
@@ -76,11 +77,27 @@ export class ParameterStore {
   await appendFile(this.paths.parametersHistory,JSON.stringify(entry)+'\n');
   await record(this.paths,'parameter.changed',next.at,entry);
  }
- async initialize():Promise<void> {
-  await withStateLock(this.paths.parameters,async()=>{
+ /** Spec 506: adds a missing parameter, and moves a stored default nobody set (set_by default, mode auto) to its definition's new default. */
+ async initialize():Promise<{name:string;old:unknown;new:unknown}[]> {
+  return withStateLock(this.paths.parameters,async()=>{
    const all=await this.stored();let changed=false;
-   for(const d of Object.values(this.definitions))if(!Object.hasOwn(all,d.name)){all[d.name]={value:d.default,mode:d.mode,set_by:'default',at:new Date().toISOString()};changed=true;}
+   const followed:{name:string;old:unknown;new:unknown;at:string}[]=[];
+   for(const d of Object.values(this.definitions)) {
+    const saved=Object.hasOwn(all,d.name)?all[d.name]:undefined;
+    if(!saved){all[d.name]={value:d.default,mode:d.mode,set_by:'default',at:new Date().toISOString()};changed=true;}
+    else if(saved.set_by==='default'&&saved.mode==='auto'&&!isDeepStrictEqual(saved.value,d.default)) {
+     const at=new Date().toISOString();
+     followed.push({name:d.name,old:saved.value,new:d.default,at});
+     all[d.name]={...saved,value:d.default,at};changed=true;
+    }
+   }
    if(changed){await this.write(all);}
+   for(const f of followed) {
+    const entry={name:f.name,old:f.old,new:f.new,field:'value',actor:'default',at:f.at};
+    await appendFile(this.paths.parametersHistory,JSON.stringify(entry)+'\n');
+    await record(this.paths,'parameter.changed',f.at,entry);
+   }
+   return followed.map(({name,old,new:n})=>({name,old,new:n}));
   });
  }
  async prune(name:string):Promise<void> {await withStateLock(this.paths.parameters,async()=>{const all=await this.stored(); delete all[name]; await this.write(all);});}
