@@ -6,6 +6,7 @@ import { Icon } from "../../shared/ui/Icon.tsx";
 import { LineChart } from "../../shared/ui/LineChart.tsx";
 import { Skel } from "../../shared/ui/parts.tsx";
 import { BlockedPRs } from "./BlockedPRs.tsx";
+import { WaitingForIssues } from "./WaitingForIssues.tsx";
 
 /** Spec 369: both rows are subgrids of one grid whose tracks are at least as wide as their label. Spec 221 AC-4, AC-5: the stage named is the running one, never a failed one; with none running, the claim's `stage`. */
 function StageProgress({ stages, stage }: { stages: Claim["stages"]; stage: string }) {
@@ -296,6 +297,7 @@ export function Home() {
             </div>
             <UpNext items={s.up_next} />
             {s.blocked?.length ? <BlockedPRs entries={s.blocked} repo={s.repo} now={now} /> : null}
+            {s.waiting?.length ? <WaitingForIssues entries={s.waiting} repo={s.repo} now={now} /> : null}
             <section className="c-section full" aria-label="Stats">
               <div className="c-tiles">
                 {TILES.map((t) => (
