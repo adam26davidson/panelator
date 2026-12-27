@@ -267,7 +267,7 @@ the member `image` of the placement's config. *`ImageAsset`* and
   test of the crate checks, for each placement above and each captured
   tick, what AC-1 reads and the frame AC-2 gives.
 
-- AC-10. **Golden frames in three hosts.** `sdk/conformance/golden/` holds
+- AC-10. Amended by [536-hil-unit-tests-independent-of-boot-length](../536-hil-unit-tests-independent-of-boot-length/spec.md) AC-3: the settled-link test counts its `D` (15 000) and its bounds from the link's first sample, so its `D` no longer follows the fake boot's frame lines. **Golden frames in three hosts.** `sdk/conformance/golden/` holds
   the frames of the two scenes in the suite's form, written with
   `PANELATOR_BLESS=1` as the suite's `README.md` says. Given the built
   modules, then:

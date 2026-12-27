@@ -291,7 +291,7 @@ revision, not the later commit that transcribes its results.
 
 **Conformance on the board**
 
-- AC-10. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10, applying once 384 is built: `SCENES` and `tools/hil/board.json` then hold ten scenes (the eight, then `image-default` and `image-minimum`), so the counts here (eleven, 62 ticks, `scenes=11 frames=62`) are those of the scenes found plus the three, and the `conformance` timeout is the one 384 leaves. **The scenes found plus three.** Spec 384 is now built: the applicable
+- AC-10. Amended by [536-hil-unit-tests-independent-of-boot-length](../536-hil-unit-tests-independent-of-boot-length/spec.md) AC-3, applying once 536 is built: frame lines then take no fake time, the settled-link test counts from the first sample and the sampling test reads the Wi-Fi-up line first, so this build moves neither the test's `D` nor the sampling window. Amended by [384-builtin-image-widget](../384-builtin-image-widget/spec.md) AC-10, applying once 384 is built: `SCENES` and `tools/hil/board.json` then hold ten scenes (the eight, then `image-default` and `image-minimum`), so the counts here (eleven, 62 ticks, `scenes=11 frames=62`) are those of the scenes found plus the three, and the `conformance` timeout is the one 384 leaves. **The scenes found plus three.** Spec 384 is now built: the applicable
   totals are thirteen scenes and 72 captured ticks, not the earlier eleven
   and 62. `SCENES` of `firmware/scripts/gen_tables.py` and
   `expected.runtime.scenes` of `tools/hil/board.json` retain the ten scenes
