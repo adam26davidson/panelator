@@ -97,7 +97,12 @@ typedef bool (*wh_screen_create_fn)(void* context, const uint8_t* message, size_
 wh_screen_outcome_t wh_screen_fall_back(const wh_screen_message_t* pushed, const wh_screen_message_t* kept, wh_screen_record_t* record,
                                         wh_screen_create_fn create, void* context);
 
-/* Writes the record after a fallback: untouched after the kept screen ran again, else *after. */
+/* Sets the flag after a save of the message with this SHA-256: the save's result when the record names that screen
+ * running, else false (spec 548 AC-1). */
+void wh_screen_set_stored(wh_screen_record_t* record, const uint8_t sha256[WH_SCREEN_SHA_BYTES], bool stored);
+
+/* Writes the record after a fallback: untouched after the kept screen ran again, and after the pushed one ran when
+ * *shared already names it running; else *after. */
 void wh_screen_commit(wh_screen_record_t* shared, const wh_screen_record_t* after, wh_screen_outcome_t outcome);
 
 #ifdef __cplusplus

@@ -445,7 +445,7 @@ static void on_config_push(size_t length) {
     pc_screen_line_t line = {.boot = false, .state = PC_SCREEN_UNCHANGED, .sha256 = hex, .stored = -1};
     if (!stored) {
       stored = save_screen(s_rx, length);
-      pn_screen_set_stored(stored);
+      pn_screen_set_stored(sha, stored);
       line.stored = stored ? 1 : 0;
     }
     print_screen_line(&line);
@@ -481,7 +481,7 @@ static void report_applied(void) {
   bool stored = false;
   if (mine) {
     stored = save_screen(s_pending, s_pending_len);
-    pn_screen_set_stored(stored);
+    pn_screen_set_stored(s_pending_sha, stored);
     pc_sha256_hex(s_pending, s_pending_len, hex);
   } else {
     static const char k_digits[] = "0123456789abcdef";

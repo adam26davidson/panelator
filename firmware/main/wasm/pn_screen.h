@@ -22,7 +22,8 @@ const char* pn_screen_kind(void);
 wh_screen_running_t pn_screen_running(bool* stored);
 /* Copies the message into the mailbox, replacing one still waiting; false when there is no memory. */
 bool pn_screen_post(const uint8_t* message, size_t length);
-void pn_screen_set_stored(bool stored);
+/* Records the result of saving the message with this SHA-256; the flag is set only if that screen is the running one. */
+void pn_screen_set_stored(const uint8_t sha256[WH_SCREEN_SHA_BYTES], bool stored);
 
 typedef struct {
   uint8_t sha256[WH_SCREEN_SHA_BYTES];
