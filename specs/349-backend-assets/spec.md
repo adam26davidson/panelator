@@ -285,7 +285,7 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   `unavailable`. Frames that are still applied are never made anew for a
   request.
 
-- AC-13. **The work is bounded.** Every decode and transcode goes through one
+- AC-13. Amended by [522-assets-read-the-original-inside-the-turn](../522-assets-read-the-original-inside-the-turn/spec.md) AC-1: a frames request and an apply read the original only once they hold their turn, and that read is limited to 10 seconds (AC-2 there). **The work is bounded.** Every decode and transcode goes through one
   entry of the workers crate, off the threads that serve requests. At most
   two run at once, and at most one for an account. Others wait their turn; a
   request that has waited 30 seconds is answered `busy` 503 and changes
@@ -564,7 +564,7 @@ The tests that assert 415 and 413 on the JSON routes stay true and stay.
   line, which also fails on `main` and on other pull requests (issue #1466),
   and once a runner that had no disk space left (issue #1385). Nothing in
   the spec causes them, and nothing in it changes for them.
-- **AC-13 bounds decoding, not the memory of requests that wait.** A waiting
+- **AC-13 bounds decoding, not the memory of requests that wait.** Amended by [522-assets-read-the-original-inside-the-turn](../522-assets-read-the-original-inside-the-turn/spec.md) AC-1: a frames request and an apply now read the stored file only once they have their turn. A waiting
   upload holds its body, at most 10485760 bytes for at most 30 seconds. A
   frames request or an apply that reads the stored file only once it has its
   turn is better and is not required here.
