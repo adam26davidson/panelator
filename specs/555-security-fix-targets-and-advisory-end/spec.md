@@ -125,11 +125,30 @@ client, a mocked notifier and a mocked deployment reader, as in
   else whose body names the issue with `Closes`, `Fixes` or `Resolves`, the
   latest by `merged_at` when several qualify; `pullRequest(n)` gains the field
   `merged_at` (GitHub's, or `null`) for this. Given a fixing pull request,
-  then the row becomes `merged` with `pr` and `merged_at` from it. Given none
-  (the issue was abandoned, closed as overtaken, or closed after a spec pull
-  request alone), or the issue no longer exists, then the row becomes `new`,
-  without `issue`, with the reason `the public issue #<n> was closed without
-  a merged fix`, and the disclosure check judges it again (spec 552 AC-3).
+  then the row becomes `merged` with `pr` and `merged_at` from it. Given none,
+  three cases apply in this order. (a) *A split.* The issue was closed after a
+  merged `spec-<n>` pull request that added a design under `docs/designs/`
+  (spec 031 AC-9): the fix goes on in the children filed from that design,
+  that is, the issues whose body carries the marker
+  `<!-- panelator-child:<that design's path>:` (spec 031). While any of them is
+  open, the row stays `public` and nothing changes; once all are closed, the
+  fixing pull request is the latest by `merged_at` of their fixing pull
+  requests (found as above, for each child), and the row becomes `merged`
+  with it, or else falls to case (c). The disclosure check files no second
+  issue meanwhile, because the row is not `new`. (b) *Already fixed.* The
+  issue was closed by the no-change path (spec 393: its closing comment begins
+  `### Closed by the scheduler: this issue needs no change`). Given the
+  comment's `**Merged pull requests:**` line names merged pull requests of
+  the repository, then the latest by `merged_at` is followed as the fixing
+  pull request and the row becomes `merged`; given it names none, then the
+  row becomes `ended` with `end` `outside`. Neither returns to `new`, so no
+  second public issue is filed for a flaw that `main` already fixes. (c) *Any
+  other* (the issue was abandoned or closed as overtaken), or the issue no
+  longer exists: the row becomes `new`, without `issue`, with the reason `the
+  public issue #<n> was closed without a merged fix`, and the disclosure check
+  judges it again (spec 552 AC-3); but when the ledger already holds two such
+  returns of the id (lines in state `new` with that reason), the row becomes
+  `ended` with `end` `outside` instead, so a repeated return is bounded.
   A spec pull request (head branch `spec-<n>`) is never the fixing pull
   request. Given the read fails, then the row is left as it is and logged as
   `advisory-follow-failed` with the id and the status, no message.
@@ -137,8 +156,9 @@ client, a mocked notifier and a mocked deployment reader, as in
   `{ critical: 24, high: 72, medium: 168, low: 336 }` *(the design's author's
   call, which the answer asked the spec to propose; kept)*. An advisory's
   *verdict time* V is the `at` of its first ledger line in state `public`,
-  `waiting`, `private` or `landing`; an advisory with none (never judged, or
-  judged `duplicate`) has no clock. The *private chain's start* P is the `at`
+  `waiting`, `private` or `landing`; an advisory with none (never judged) has no clock, and nor has one
+  whose current row is `duplicate` or `ended`, however its earlier lines read,
+  since nothing is left to merge for it (spec 552 AC-11). The *private chain's start* P is the `at`
   of the first ledger line of any id in state `private`, or none while no
   such line exists *(agent's call: the first advisory the private chain takes
   is when that chain exists in fact, so the rule needs no setting that the
@@ -189,7 +209,9 @@ client, a mocked notifier and a mocked deployment reader, as in
   after the state's suffix and before the `(changed)` and `(no longer a draft
   on GitHub)` markers. Given a `public` row late by 2 days and unchanged since
   the last notice, then the next notice lists it with that marker; given the
-  same row once `merged`, then it is listed once, as changed, without it.
+  same row once `merged`, then it has no clock, so it carries no marker: the
+  first notice after it lists it as changed, and, as `merged` waits (AC-12),
+  every notice after that lists it unchanged, until it is `ended`.
 - AC-6. **What is deployed.** A merged fix is *deployed* when each deployment
   it reaches has taken its merge commit (`merge_commit_sha` of its fixing pull
   request, spec 486 AC-8). The deployments, in a table of
