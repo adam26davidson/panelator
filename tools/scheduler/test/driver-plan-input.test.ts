@@ -10,11 +10,13 @@ import { agentsDir } from "../src/config.ts";
 import { readSensitiveGlobs } from "../src/profiles/resolve.ts";
 import { validate } from "../src/schema/validate.ts";
 import { readClaim, writeClaim } from "../src/state/claims.ts";
-import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, setup, spec, steps, rateLimited } from "./helpers/driver-harness.ts";
+import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, scriptedAdapter, settled, setup, spec, steps, rateLimited } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { FAKE_RIG_TEXT, fakeRigReader } from "./helpers/rig.ts";
 import { RIG_NOT_SUPPLIED, RIG_RESUME_LEAD, RIG_UNAVAILABLE } from "../src/stages/rig-evidence.ts";
-import { readFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { renderCutResumePrompt, renderReplyPrompt } from "../src/stages/prompt.ts";
+import { transition } from "../src/chain/machine.ts";
 
 // Spec 305 AC-1, AC-2, AC-4: only the plan run is handed section 4's paths and the sensitive globs.
 const GLOBS = readSensitiveGlobs(agentsDir).map((g) => `- \`${g}\``).join("\n");
@@ -361,4 +363,99 @@ describe("driver: the rig evidence paragraph (spec 426)", () => {
     expect(b.prompt).toContain(FAKE_RIG_TEXT);
     expect(RIG_RESUME_LEAD).toMatch(/replaces any earlier rig evidence/);
   }, 120_000);
+});
+
+// Spec 426 AC-11: the continuation prompt of a resumed session, through the driver and the real runner.
+describe("driver: the rig paragraph of a resumed session (spec 426 AC-11)", () => {
+  const SESSION = (worktree: string) => ({ harness: "fake" as const, model: "m", session_id: "asking-session", worktree });
+  const OLD = "Rig evidence (panelator-hardware-evidence version 1), generated_at 2026-12-20T12:00:00.000Z: old.";
+  const NEW = "Rig evidence (panelator-hardware-evidence version 1), generated_at 2026-12-27T12:00:00.000Z: new.";
+  const moveMain = (pair: { origin: string }, files: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), "mover-"));
+    git(dir, "clone", "-q", pair.origin, "c");
+    const c = join(dir, "c");
+    for (const [p, body] of Object.entries(files)) { mkdirSync(join(c, p, ".."), { recursive: true }); writeFileSync(join(c, p), body); }
+    git(c, "add", "-A"); git(c, "commit", "-q", "-m", "main moved"); git(c, "push", "-q", "origin", "HEAD:main");
+  };
+  type Kind = "reply" | "conversation" | "cut";
+  async function resumed(kind: Kind, o: { body: string; answer: string; reader?: (n: number) => Promise<string>; tree?: boolean }) {
+    const w = await setup(() => ({}), (sha) => ghRoutes(sha, { issueBody: o.body }));
+    const adapter = scriptedAdapter({ plan: [kind === "conversation" ? settled : plan] });
+    const resumes: unknown[] = [];
+    w.deps.adapterFor = () => ({ ...adapter, buildCommand: (run) => { resumes.push(run.resume); return adapter.buildCommand(run); } });
+    const reads: number[] = [];
+    w.deps.rigEvidence = o.reader ? async (n) => { reads.push(n); return o.reader!(n); } : async (n) => { reads.push(n); return NEW; };
+    const heldWork = [{ branch: "issue-7", head: w.sha }];
+    let state: ChainState;
+    if (kind === "conversation") {
+      const paused = { ...w.claim.state, stage: "paused" as const, question: { ...Q, kind: "product" as const }, askingStage: "plan" as const, heldWork, resumeSession: SESSION(w.claim.worktree) };
+      state = transition(paused, { type: "answered", answer: o.answer, questionId: 1 }).state;
+      expect(state.conversation).toBeTruthy();
+    } else {
+      state = { ...w.claim.state, stage: "plan", answer: kind === "cut" ? null : `Question #1: ${o.answer}`, heldWork,
+        resumeSession: { ...SESSION(w.claim.worktree), ...(kind === "cut" ? { cut_run_id: "old-cut" } : {}) } };
+    }
+    const c = { ...w.claim, state };
+    await writeClaim(w.paths, c);
+    if (o.tree) moveMain(w.pair, { "moved.txt": "m\n" });
+    await step(w.deps, c);
+    const dir = readdirSync(w.paths.runs).filter((d) => d.startsWith("7-plan-")).sort().at(-1)!;
+    const prompt = readFileSync(join(w.paths.runs, dir, "prompt.md"), "utf8");
+    const input = inputOf(w.paths, "7-plan-");
+    return { w, prompt, input, reads, resumes };
+  }
+  const count = (s: string, sub: string) => s.split(sub).length - 1;
+  const TREE = /fast-forwarded the worktree's branch/;
+
+  it.each(["reply", "conversation"] as const)("a %s continuation made relevant by the reply alone holds the new paragraph before Continue", async (kind) => {
+    // Neutral issue; for the reply and the conversation the maintainer's reply holds the rig word.
+    const r = await resumed(kind, { body: "Add a small feature to the dashboard.", answer: "the panel is attached", tree: kind !== "conversation" });
+    expect(r.resumes).toEqual([expect.objectContaining({ sessionId: "asking-session" })]);
+    expect(r.reads).toEqual([7]);
+    expect(r.input.rig_evidence).toBe(NEW);
+    expect(count(r.prompt, RIG_RESUME_LEAD)).toBe(1);
+    expect(r.prompt).not.toContain(OLD);
+    const lead = r.prompt.indexOf(`${RIG_RESUME_LEAD} ${NEW}`);
+    expect(lead).toBeGreaterThan(r.prompt.indexOf("the panel is attached"));
+    if (kind === "reply") expect(lead).toBeGreaterThan(r.prompt.search(TREE));
+    expect(r.prompt.slice(lead + `${RIG_RESUME_LEAD} ${NEW}`.length)).toMatch(/^\n\nContinue plan in work mode\./);
+  }, 60_000);
+
+  it("a usage-limit resume of a relevant run reads again and replaces the earlier paragraph", async () => {
+    const r = await resumed("cut", { body: "Plan the HIL rig work.", answer: "", tree: true });
+    expect(r.resumes).toEqual([expect.objectContaining({ sessionId: "asking-session", cut: true })]);
+    expect(r.reads).toEqual([7]);
+    expect(r.input.rig_evidence).toBe(NEW);
+    expect(count(r.prompt, RIG_RESUME_LEAD)).toBe(1);
+    expect(r.prompt).not.toContain(OLD);
+    expect(r.prompt.indexOf(`${RIG_RESUME_LEAD} ${NEW}`)).toBeGreaterThan(r.prompt.search(TREE));
+    expect(r.prompt).toMatch(/\n\nContinue plan in work mode\./);
+  }, 60_000);
+
+  it("two resumes of one relevant session each read anew", async () => {
+    let n = 0;
+    const reader = async () => (++n === 1 ? OLD : NEW);
+    const first = await resumed("reply", { body: "Plan the HIL rig work.", answer: "go", reader });
+    const second = await resumed("reply", { body: "Plan the HIL rig work.", answer: "go", reader });
+    expect(first.prompt).toContain(`${RIG_RESUME_LEAD} ${OLD}`);
+    expect(first.prompt).not.toContain(NEW);
+    expect(second.prompt).toContain(`${RIG_RESUME_LEAD} ${NEW}`);
+    expect(second.prompt).not.toContain(OLD);
+  }, 120_000);
+
+  it.each(["reply", "conversation", "cut"] as const)("an unrelated %s continuation starts no reader and is the continuation as before, to the byte", async (kind) => {
+    const r = await resumed(kind, { body: "Add a small feature to the dashboard.", answer: "go ahead", tree: kind === "reply" });
+    expect(r.reads).toEqual([]);
+    expect(r.input).not.toHaveProperty("rig_evidence");
+    expect(r.prompt).not.toContain(RIG_RESUME_LEAD);
+    const common = {
+      stage: "plan" as const, mode: (r.input.mode ?? "work") as never, result_path: /Write the result to (\S+?\.json)/.exec(r.prompt)![1],
+      resume_tree: r.input.resume_tree, pr_diff_path: r.input.pr_diff_path, patch_base: r.input.patch_base, review_tree: r.input.review_tree,
+      spec_number: r.input.spec_number, adr_number: r.input.adr_number,
+    };
+    const expected = kind === "cut"
+      ? renderCutResumePrompt(common)
+      : renderReplyPrompt({ ...common, answer: "Question #1: go ahead", conversation: kind === "conversation" });
+    expect(r.prompt).toBe(expected);
+  }, 60_000);
 });
