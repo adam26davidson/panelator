@@ -203,7 +203,7 @@ describe("AC-4 observations", () => {
 });
 
 describe("AC-5 nothing is inherited and nothing is assumed", () => {
-  it("a replacement inherits nothing", () => {
+  it("a replacement inherits nothing (spec 563 AC-1, AC-2: null observed_on, no order issue)", () => {
     const r = emptyRegister();
     r.packages.push(pkg());
     r.attempts.push(attempt("a"), attempt("b", "pkg-a", "a"));
@@ -223,6 +223,16 @@ describe("AC-5 nothing is inherited and nothing is assumed", () => {
     expect(p.units.received).toBeNull();
     expect(sum(r).order).toMatchObject({ status: "available", current: { age_days: null, freshness: "unknown" } });
     expect(sum(r).issues.filter((i) => i.section === "order")).toEqual([]);
+  });
+  it("spec 563 AC-2: a current attempt whose only entries are not kept has observed_on null and counts no field-missing", () => {
+    const r = emptyRegister();
+    r.packages.push(pkg());
+    r.attempts.push(attempt("a"));
+    r.observations.push(obs("a", "payment", "paid", "2026-12-05"), obs("a", "fabrication", "completed", "2026-13-45"));
+    expect(proj(r).order.current).toMatchObject({ observed_on: null });
+    const s = sum(r);
+    expect(s.order).toMatchObject({ status: "available", current: { age_days: null, freshness: "unknown" } });
+    expect(s.issues.filter((i) => i.section === "order" && i.code === "field-missing")).toEqual([]);
   });
   it("a disposition change leaves the job states and receipts as observed", () => {
     for (const d of ["on-hold", "under-investigation", "cancelled"]) {
@@ -493,6 +503,27 @@ describe("AC-17 no access beyond the two directories", () => {
       const t = text(f);
       expect(t.match(/process\.(argv|stdout|stderr|exitCode)/g)?.length).toBeGreaterThan(0);
       expect(t.slice(0, t.indexOf("if (import.meta.main)"))).not.toMatch(/process\./);
+    }
+  });
+  it("spec 563 AC-3: the projection module names no process", () => {
+    expect(text("order-register.ts")).not.toMatch(/\bprocess\b/);
+  });
+  it("spec 563 AC-3: each command module names process only after its entry guard, and only its argv, streams and exit code", () => {
+    for (const f of ["register-summary.ts", "register-drill.ts"]) {
+      const t = text(f);
+      const guard = t.indexOf("if (import.meta.main)");
+      expect(guard, f).toBeGreaterThan(-1);
+      const hits = [...t.matchAll(/\bprocess\b/g)];
+      expect(hits.length, f).toBeGreaterThan(0);
+      for (const m of hits) {
+        expect(m.index!, `${f} @${m.index}`).toBeGreaterThan(guard);
+        expect(t.slice(m.index! + 7, m.index! + 20), `${f} @${m.index}`).toMatch(/^\.(argv|stdout|stderr|exitCode)\b/);
+      }
+    }
+  });
+  it("spec 563 AC-3: no process is started, Sync forms included", () => {
+    for (const f of ["order-register.ts", "register-summary.ts", "register-drill.ts"]) {
+      expect(text(f), f).not.toMatch(/(?<![.\w])(exec|execFile|spawn|fork)(Sync)?\s*\(|child_process/);
     }
   });
 });
