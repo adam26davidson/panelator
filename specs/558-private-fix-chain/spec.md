@@ -13,8 +13,8 @@ first), and
 AC-8 (through AC-2 here: the ledger rows this spec writes) and AC-11 (through
 AC-13 here: the daily notice's entries), each marked in this spec's PR, and
 [550-private-security-repository-lane](../550-private-security-repository-lane/spec.md)
-AC-9 (through AC-15 here: the recovery from `actions-off` while a fix holds
-the lane), marked in the PR that answered the plan stage's questions. Specs
+AC-4 and AC-9 (through AC-15 here: the token file kept, and the recovery from
+`actions-off`, while a fix holds the lane), marked in the PR that answered the plan stage's questions. Specs
 016, 370, 439, 550 and 552 are built (issues #17, #965, #1774, #1683 and
 #1682 are closed); the marks are plain and this spec's build carries out the
 amendments.
@@ -509,7 +509,14 @@ The parts:
     when one is listed, returns the state to `ready` and deletes a token file
     that only the recovery wrote. A run of a pull request is never cancelled.
     Once Actions are on, the chain's next push to one of its pull requests
-    starts such a run;
+    starts such a run. That push needs the lane's token file, which spec 550
+    AC-4 deletes in every state but `ready`; so this criterion also amends
+    spec 550 AC-4: while the lane is `actions-off` and a ledger row in state
+    `private` or `landing` holds it, the token file of the lane is kept (the
+    scheduler mints it as for `ready`, and it reaches the private repository
+    alone), and it is deleted as spec 550 AC-4 says once no row holds the
+    lane. The deferred recovery thus never leaves a held fix without the
+    credential of its pushes;
   - once the fix ends here (AC-14: given up or no change), no row holds the
     lane and the recovery runs as spec 550 AC-9 says, which drops nothing the
     fix still needs: an abandoned fix's merged spec is dropped by the intake
@@ -524,7 +531,9 @@ The parts:
   `pushed.sha` push nothing and log `private-lane-recover-deferred`; the same
   with a private `main` equal to `pushed.sha` pushes once, as spec 550 AC-9
   does; a `pull_request` run of `ci.yml` created after the listing ended
-  returns the state to `ready`, and one created within it does not.
+  returns the state to `ready`, and one created within it does not; the lane's
+  token file exists in `actions-off` while a row is `private` and is deleted
+  when no row holds the lane.
 
 ## 4. Interfaces and files
 
@@ -575,8 +584,12 @@ tools/scheduler/ and agents/):
 - `tools/scheduler/src/filer/apply.ts` and `tools/scheduler/src/events/backfill.ts`:
   the private triage row and its event in the lane's store, and the public
   backfill that skips private lines (AC-11).
-- `tools/scheduler/src/lanes/private.ts`: the deferred recovery and the
-  `pull_request` run that returns the lane to `ready` (AC-15).
+- `tools/scheduler/src/lanes/private.ts`: the deferred recovery, the
+  `pull_request` run that returns the lane to `ready` and the token file kept
+  while a held fix's recovery is deferred (AC-15).
+- `tools/scheduler/src/filer/input.ts` and `tools/scheduler/src/state/paused.ts`:
+  the `lane?: "private"` field of `TriageEntry` and of `PausedRecord`
+  (AC-11, AC-12).
 - `tools/scheduler/test/`: the tests of AC-1 to AC-15 and their helpers. Tests
   that hold an assertion this spec makes false:
   `tools/scheduler/test/advisory-notice.test.ts`, whose case "groups by
