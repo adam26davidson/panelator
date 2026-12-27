@@ -118,7 +118,7 @@ kept units of the current attempt; `other_attempts` counts the kept units of
 every other attempt, and nothing else of them is read. A planned or ordered
 quantity is never read, and no unit exists without its own entry.
 
-AC-3. **Counts against the receipt.** Given the version 5 summary, then
+AC-3. Amended by [570-unit-acceptance-readings](../570-unit-acceptance-readings/spec.md) AC-2: with the `units` section unavailable while the section is available with a current attempt, `units` stays unavailable and neither conflict of this criterion is listed. **Counts against the receipt.** Given the version 5 summary, then
 `acceptance-units-exceed-counts` is listed when `registered` exceeds
 `units.received` or `units.fabricated`, or `assembled` (of the section)
 exceeds `units.assembled`, a `null` side listing nothing; and
@@ -209,7 +209,7 @@ other six checks are established passes:
 No state of `UNIT_CHECK_STATES` but `passed` counts toward a passing unit, a
 `supports` value or a readiness gate.
 
-AC-8. **Assignment.** The place of a kept unit is the `to` of its latest
+AC-8. Amended by [570-unit-acceptance-readings](../570-unit-acceptance-readings/spec.md) AC-2: with the `units` section unavailable, `units` is what version 4 gives, unavailable and not filled with `assigned.rig`, and `units-installed-exceed-received` is not listed. **Assignment.** The place of a kept unit is the `to` of its latest
 kept `assignment` entry, and `unassigned` with none. No result, rework,
 receipt, acceptance or peripheral of a result changes a place. `assigned`
 gives the number of kept units of the current attempt at each of `rig`,
@@ -318,7 +318,7 @@ input's `issues` join the summary's under the section `acceptance`, as spec
 version 4, in the order of `CONFLICTS_V5`. `summarizeV5` reads no clock,
 writes nothing and never throws but for the `now` of spec 425 AC-2.
 
-AC-12. **Readiness gates.** `readiness` has exactly the nine keys of
+AC-12. Amended by [570-unit-acceptance-readings](../570-unit-acceptance-readings/spec.md) AC-3: the sections each gate reads are those of that criterion's table, so `units_identified` reads `acceptance` and `units`, and `unit_records_consistent` reads `acceptance`, `units`, `reported_wiring` and `prototype`. **Readiness gates.** `readiness` has exactly the nine keys of
 `READINESS_GATES`, each `met` or `open`, and `open_gates` is the number that
 are `open`. A gate is `met` only as follows, and `open` whenever a section it
 reads is unavailable or `current` is `null`:
@@ -350,7 +350,7 @@ repairing. The four earlier readers refuse version 5 as
 `unsupported-version`. `readSummaryV5(summarizeV5(x))` is `ok` for every
 fixture of these tests, also after a JSON round trip.
 
-AC-14. **Sensitive input and the bound.** Given fictional registers that
+AC-14. Amended by [570-unit-acceptance-readings](../570-unit-acceptance-readings/spec.md) AC-1: the projection carries no day but `current.observed_on`, and the section and the report carry none. **Sensitive input and the bound.** Given fictional registers that
 place the canaries of spec 427 AC-14 as every unit `id`, as the value of
 every key read, as values of keys not read (`serial`, `note`, `measured`,
 `run`, `photo`), as key names at every level, as members of `peripherals`
