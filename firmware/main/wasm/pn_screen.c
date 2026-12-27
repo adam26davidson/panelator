@@ -98,7 +98,7 @@ static void set_running(const uint8_t sha[WH_SCREEN_SHA_BYTES], bool running, bo
   if (sha != NULL) {
     memcpy(s_record.screen.sha256, sha, WH_SCREEN_SHA_BYTES);
   }
-  s_record.stored = stored;
+  wh_screen_set_stored(&s_record, sha256, stored);
   portEXIT_CRITICAL(&s_lock);
 }
 
@@ -260,9 +260,9 @@ bool pn_screen_post(const uint8_t* message, size_t length) {
   return true;
 }
 
-void pn_screen_set_stored(bool stored) {
+void pn_screen_set_stored(const uint8_t sha256[WH_SCREEN_SHA_BYTES], bool stored) {
   portENTER_CRITICAL(&s_lock);
-  s_record.stored = stored;
+  wh_screen_set_stored(&s_record, sha256, stored);
   portEXIT_CRITICAL(&s_lock);
 }
 
