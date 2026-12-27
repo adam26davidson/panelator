@@ -334,7 +334,8 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     expect(runsOf(w, "fix")[2].model).toBe(w.cfg.rescue_model);
     expect(runsOf(w, "fix")[0].input.fix_input).not.toContain("The previous fix run returned the head unchanged");
     expect(runsOf(w, "fix")[1].input.fix_input).toMatch(/^The previous fix run returned the head unchanged and no `out_of_scope` verdict\./);
-    expect(w.rerunFailedJobs).toEqual([500]);
+    // Spec 566 AC-2: the first verdict-less fix returned the failed head unchanged, so that head's check was re-run once more.
+    expect(w.rerunFailedJobs).toEqual([500, 500]);
     const rec = blockedRecord(w)!;
     expect(rec.state).toMatchObject({ stage: "blocked", fixes: 0, specRescues: 0, blocked: { blocks: 1 } });
     expect(rec.state.history.filter((h) => h.endsWith("re-run requested once"))).toHaveLength(1);
@@ -417,6 +418,9 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
     await w.tick();
     // Spec 424 AC-4: the first failure of the head is re-run and waited for; the second starts the fixes.
     expect(w.rerunFailedJobs).toHaveLength(1);
+    await w.tick();
+    // Spec 566 AC-2: the ignored out_of_scope fix returned the failed head unchanged, so the check is re-run once more before the next fix.
+    expect(w.rerunFailedJobs).toHaveLength(2);
     await w.tick();
 
     expect(w.adapter.ran).toEqual(["plan", "implement", "fix", "fix", "review"]);

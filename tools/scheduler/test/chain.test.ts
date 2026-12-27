@@ -2241,8 +2241,10 @@ describe("spec 060: a failed check outside the PR's scope waits for main", () =>
     expect(second.actions[0]).toMatchObject({ type: "run_stage", stage: "fix", fixInput: `A required check failed:\n${failedLog}` });
     const pushed = transition(second.state, fixOk("c".repeat(40)));
     expect(pushed.state.checkRerun).toBeNull();
-    // Spec 101 AC-3: a fix that changes nothing keeps the once-per-head record, so the next failure goes straight to a fix.
+    // Spec 101 AC-3 as amended by spec 566 AC-2: a fix that changes nothing keeps the once-per-head record and asks for one
+    // more re-run before it is judged; the next failure after that goes straight to a fix.
     const unchanged = transition(second.state, fixOk(pr8.head_sha));
+    expect(unchanged.actions).toEqual([{ type: "rerun_check", id: 41 }, { type: "wait", seconds: 60 }]);
     expect(unchanged.state.checkRerun).toBe(pr8.head_sha);
     const again = transition(unchanged.state, failedEvent({ main: { sha, failed: [] } }));
     expect(again.state.stage).toBe("fix");
