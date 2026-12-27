@@ -3852,3 +3852,55 @@ describe("spec 439 merge hold in the machine", () => {
     expect(s.mergeQueued).toEqual(q);
   });
 });
+
+describe("spec 547: a block ends the merge-refusal episode", () => {
+  const sha = "9".repeat(40);
+  const head = pr8.head_sha;
+  const refusal = (phase: "recovering" | "waiting" | "retry" = "retry") => ({ phase, pr: 8, head_sha: head, main_sha: "m", mergeable_state: "clean", detail: "d", count: 1, since: AT, next_poll_at: null });
+  const approvals = { pr: 8, head_sha: head, normal: true, security: false };
+  const line = `block: the merge-refusal episode of PR #8 on head ${head} ends; a refusal after the block starts a new one`;
+  const failed = (over: Partial<Extract<ChainEvent, { type: "checks" }>> = {}): ChainEvent => ({ type: "checks", status: "failed", log: "test\nFAIL x.test.ts\nError: boom", sensitive: false, at: AT, failedId: 41, main: { sha, failed: ["test"] }, ...over } as ChainEvent);
+  const cases: Array<[string, (over: Partial<ChainState>) => { state: ChainState; actions: Action[] }]> = [
+    ["a spec-track main_green block", (o) => transition(at("verify", { track: "spec", pr: pr8, ...o }), failed())],
+    ["an issue-track main_green block", (o) => transition(at("verify", { track: "issue", pr: pr8, checkReruns: { head, checks: ["test"] }, ...o }), failed())],
+    ["a fix's out-of-scope verdict block", (o) => transition(at("fix", { track: "spec", pr: pr8, fixes: 1, rescueRun: false, pendingFixInput: "A required check failed:\ntest\nFAIL x", ...o }), { type: "stage_ok", stage: "fix", scope: { ok: true }, mainSha: sha, outOfScope: { ok: true }, result: { head_sha: head, addressed: [], out_of_scope: { cause: "c", paths: ["tools/scheduler/test/loop.test.ts"] } } } as ChainEvent)],
+    ["the firmware workflow block", (o) => transition(at("verify", { pr: pr8, ...o }), { type: "checks", status: "pending", sensitive: false, at: AT, firmware: { block: "workflow", path: ".github/workflows/hil.yml", files: ["firmware/x.c"], main_sha: sha } } as ChainEvent)],
+    ["the board block", (o) => transition(at("verify", { pr: pr8, ...o }), { type: "checks", status: "pending", sensitive: false, at: AT, firmware: { block: "board", status: "offline", bricked: false, main_sha: sha } } as ChainEvent)],
+    ["blockOnIssues", (o) => blockOnIssues(at("plan", { pr: pr8, ...o }), "plan", { issues: [5], main_sha: sha, reason: "r" })],
+  ];
+  it.each(cases)("AC-1: %s clears the refusal, keeps approvals and its actions, and notes once", (_n, make) => {
+    const base = make({ approvals });
+    const held = make({ approvals, refusal: refusal() });
+    expect(held.state.refusal).toBeNull();
+    expect(held.state.approvals).toEqual(approvals);
+    expect(held.state.stage).toBe("blocked");
+    expect(held.actions).toEqual(base.actions);
+    expect(held.state.history.filter((h) => h === line)).toHaveLength(1);
+    expect(held.state.history.at(-1)).toBe(line);
+    expect(base.state.history).not.toContain(line);
+    expect({ ...held.state, history: [], refusal: null }).toEqual({ ...base.state, history: [], refusal: null });
+  });
+
+  const blockedHolding = (on: unknown, over: Partial<ChainState> = {}) => at("blocked", { pr: pr8, approvals, refusal: refusal("waiting"), blocked: { on, since: null, check: null, main_sha: sha, blocks: 1 } as never, ...over });
+  it.each([[undefined], ["age"], ["stops_pipeline"]] as const)("AC-2: a legacy blocked claim resumes to verify without the episode (by %s)", (by) => {
+    const on = { kind: "main_green", check: "test", main_sha: sha };
+    const ev = { type: "unblocked", main_sha: sha, ...(by ? { by } : {}) } as ChainEvent;
+    const held = transition(blockedHolding(on), ev);
+    const none = transition(blockedHolding(on, { refusal: null }), ev);
+    expect(held.state).toMatchObject({ stage: "verify", refusal: null, approvals });
+    expect(held.state.history.indexOf(line)).toBeGreaterThanOrEqual(0);
+    expect(held.state.history.filter((h) => h !== line)).toEqual(none.state.history);
+    expect(held.state.history.length).toBe(none.state.history.length + 1);
+    expect(held.actions).toEqual(none.actions);
+  });
+  it("AC-2: a legacy blocked claim waiting on issues resumes to plan without the episode", () => {
+    const on = { kind: "issues", issues: [5], main_sha: sha };
+    const held = transition(blockedHolding(on), { type: "unblocked", main_sha: sha });
+    const none = transition(blockedHolding(on, { refusal: null }), { type: "unblocked", main_sha: sha });
+    expect(held.state.refusal).toBeNull();
+    expect(held.state.history).toContain(line);
+    expect(held.state.history.filter((h) => h !== line)).toEqual(none.state.history);
+    expect(held.actions).toEqual(none.actions);
+    expect(none.state.history).not.toContain(line);
+  });
+});
