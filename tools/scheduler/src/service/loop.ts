@@ -1460,7 +1460,7 @@ export class Scheduler {
 
       // Spec 549 AC-5, AC-8: the daily advisory notice, only when the dependency is supplied; the step never throws.
       if (d.advisoryNotice) {
-        await runAdvisoryNotice({ paths: d.paths, gh: d.gh, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec), hourUtc: d.advisoryNotice.hourUtc })
+        await runAdvisoryNotice({ paths: d.paths, gh: d.gh, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec), hourUtc: d.advisoryNotice.hourUtc, botLogin: d.botLogin })
           .catch((e) => d.serviceLog.write({ kind: "advisory-notice-failed", error: (e as Error).message }));
       }
 

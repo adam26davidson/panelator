@@ -6,7 +6,7 @@ import type {StatePaths} from '../state/paths.ts';
 import type {GitHubClient} from '../github/client.ts';
 import {ADVISORY_STATES,ADVISORY_SEVERITIES,backfillAdvisories,readAdvisoryHistory,type AdvisoryRow,type AdvisoryState} from './advisory-ledger.ts';
 import {advisoryClocks,lateByText,privateStart} from './fix-targets.ts';
-import {boundedRows} from './advisory-end.ts';
+import {boundedRows,type BoundedGh} from './advisory-end.ts';
 
 /** Spec 549 AC-5: the hour (UTC) from which the daily step runs; the hour the maintainer set for the hardware reminders. */
 export const ADVISORY_NOTICE_HOUR_UTC=9;
@@ -48,13 +48,13 @@ async function readNoticeState(paths:StatePaths):Promise<NoticeState|null> {
 
 export interface Listed {row:AdvisoryRow;changed:boolean;gone:boolean;late?:string;bounded?:boolean}
 /** Spec 555: what the listing reads besides the ledger's current rows. */
-export interface NoticeContext {lateBy:Map<string,string>;bounded:Record<string,number>;privateStarted:boolean}
+export interface NoticeContext {lateBy:Map<string,string>;bounded:Set<string>;privateStarted:boolean}
 /** AC-6: the rows whose state differs from the last notice's entry, or whose state waits on something. */
 export function listedRows(rows:AdvisoryRow[],last:NoticeState|null,drafts:Set<string>|null,ctx?:NoticeContext):Listed[] {
  const out:Listed[]=[];
  for(const row of rows) {
   const changed=last?.states[row.id]!==row.state;
-  const late=ctx?.lateBy.get(row.id),bounded=row.state==='public'&&ctx?.bounded[row.id]!==undefined&&ctx.bounded[row.id]===row.issue;
+  const late=ctx?.lateBy.get(row.id),bounded=row.state==='public'&&ctx?.bounded.has(row.id)===true;
   if(changed||entryOf(row.state).waits||late!==undefined||bounded)out.push({row,changed,gone:drafts!==null&&!drafts.has(row.id),...(late!==undefined?{late}:{}),...(bounded?{bounded}:{})});
  }
  return out;
@@ -95,7 +95,8 @@ export function renderNotice(listed:Listed[],last:NoticeState|null,max:number=ME
  return build(lo);
 }
 
-export interface AdvisoryNoticeDeps {paths:StatePaths;gh:Pick<GitHubClient,'listDraftSecurityAdvisories'>;notifier:Pick<Notifier,'notify'>;now:()=>Date;log?:(rec:Record<string,unknown>)=>void;hourUtc?:number}
+/** `botLogin` with a `gh` that can read issues lets the notice find the bounded rows of spec 555 AC-12; without it none is. */
+export interface AdvisoryNoticeDeps {paths:StatePaths;gh:Pick<GitHubClient,'listDraftSecurityAdvisories'>&Partial<BoundedGh>;botLogin?:string;notifier:Pick<Notifier,'notify'>;now:()=>Date;log?:(rec:Record<string,unknown>)=>void;hourUtc?:number}
 /**
  * AC-5 to AC-8: the daily step. Runs once the clock is at or after the hour on a UTC day it has not finished; backfills the
  * ledger, sends one notice for what is listed (none when nothing is) and writes the notice state only when it is done.
@@ -113,7 +114,7 @@ export async function advisoryNotice(d:AdvisoryNoticeDeps):Promise<void> {
   const rows=[...cur.values()];
   const lateBy=new Map<string,string>();
   for(const c of advisoryClocks(history,now).values())if(c.late)lateBy.set(c.id,lateByText(c.lateByMs));
-  const ctx:NoticeContext={lateBy,bounded:await boundedRows(d.paths),privateStarted:privateStart(history)!==null};
+  const ctx:NoticeContext={lateBy,bounded:d.botLogin!==undefined&&d.gh.issue?await boundedRows(history,d.gh as BoundedGh,d.botLogin,d.log):new Set<string>(),privateStarted:privateStart(history)!==null};
   const listed=listedRows(rows,last,drafts,ctx);
   if(listed.length===0){await writeJsonAtomic(d.paths.advisoryNotice,{day,sent_at:last?.sent_at??null,states:last?.states??{}} satisfies NoticeState);return;}
   const res=await d.notifier.notify({...NOTICE_IDENTITY,text:renderNotice(listed,last,undefined,ctx.privateStarted),record_text:`Security advisory notice: ${listed.length} advisories listed.`});

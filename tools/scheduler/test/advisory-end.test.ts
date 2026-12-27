@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
 import {readAdvisoryLedger,readAdvisoryHistory,type AdvisoryRow} from '../src/filer/advisory-ledger.ts';
-import {advisoryFollow,readFollowState,isDeployed,ADVISORY_FOLLOW_INTERVAL_MIN,type FollowDeps} from '../src/filer/advisory-end.ts';
+import {advisoryFollow,readFollowState,boundedRows,isDeployed,ADVISORY_FOLLOW_INTERVAL_MIN,type FollowDeps} from '../src/filer/advisory-end.ts';
 import {PUBLISH_CAPABILITY_MARKER,PUBLISH_CAPABILITY_TITLE} from '../src/filer/input.ts';
 import type {Notification} from '../src/notify/types.ts';
 
@@ -63,8 +63,16 @@ describe('spec 555 AC-2: a public fix that merges',()=>{
   const h=[row('A'),row('A',{state:'new',reason:'the public issue #10 was closed without a merged fix'}),row('A',{issue:11}),row('A',{state:'new',reason:'the public issue #11 was closed without a merged fix'}),row('A',{issue:12})];
   const y=await world(h,{issues:{12:{state:'closed',prs:[]}},prs:[]});
   await y.run();expect((await y.cur('A')).state).toBe('public');
-  expect((await readFollowState(y.paths))!.bounded).toEqual({A:12});
+  expect(Object.keys((await readFollowState(y.paths))!).sort()).toEqual(['followed_at','measured','publish','reported']);
   expect((await readAdvisoryHistory(y.paths)).length).toBe(5);
+  expect(await boundedRows(await readAdvisoryHistory(y.paths),y.gh as never,BOT)).toEqual(new Set(['A']));
+  // an open third issue, or a split that waits, is not bounded.
+  const z=await world(h,{issues:{12:{state:'open',prs:[]}},prs:[]});
+  expect(await boundedRows(await readAdvisoryHistory(z.paths),z.gh as never,BOT)).toEqual(new Set());
+  // a failed read leaves the row out and logs the status only.
+  z.gh.issue.mockRejectedValue(Object.assign(new Error('SECRET'),{status:502}));const log=vi.fn();
+  expect(await boundedRows(await readAdvisoryHistory(z.paths),z.gh as never,BOT,log)).toEqual(new Set());
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({id:'A',status:502}));expect(JSON.stringify(log.mock.calls)).not.toContain('SECRET');
  });
  it('a missing issue returns the row to new; a failed read leaves it and logs the status only',async()=>{
   const x=await world([row('A')],{issues:{}});await x.run();expect((await x.cur('A')).state).toBe('new');
@@ -172,6 +180,11 @@ describe('spec 555 AC-8, AC-9: the follow state and the interval',()=>{
   const x=await world([row('A',{state:'new'})]);expect(await readFollowState(x.paths)).toEqual({followed_at:null,reported:{},measured:{},publish:{}});
   await writeFile(x.paths.advisoryFollow,'{"followed_at":3}');await x.run();
   expect(x.log).toHaveBeenCalledWith({kind:'advisory-follow-state-unreadable'});expect(await readFile(x.paths.advisoryFollow,'utf8')).toBe('{"followed_at":3}');
+  // a fifth key is not the shape of AC-8.
+  const extra=JSON.stringify({followed_at:null,reported:{},measured:{},publish:{},bounded:{A:12}});
+  await writeFile(x.paths.advisoryFollow,extra);x.log.mockClear();
+  expect(await readFollowState(x.paths,x.log)).toBeNull();expect(x.log).toHaveBeenCalledWith({kind:'advisory-follow-state-unreadable'});
+  await x.run();expect(await readFile(x.paths.advisoryFollow,'utf8')).toBe(extra);
  });
  it('reads GitHub only with a public or merged row, and at most every 15 minutes',async()=>{
   const idle=await world([row('A',{state:'waiting',issue:undefined})]);await idle.run();expect(idle.gh.issue).not.toHaveBeenCalled();expect(idle.gh.listDraftSecurityAdvisories).not.toHaveBeenCalled();

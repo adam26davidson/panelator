@@ -20,8 +20,9 @@ export const MAX_RETURNS=2;
 type Log=((rec:Record<string,unknown>)=>void)|undefined;
 const statusOf=(e:unknown)=>{const s=(e as {status?:unknown})?.status;return typeof s==='number'?s:null;};
 
-/** Spec 555 AC-8: the follow state. `bounded` (id to the closed issue) lets the daily notice list a held row. */
-export interface FollowState {followed_at:string|null;reported:Record<string,string>;measured:Record<string,string>;publish:Record<string,{attempts:number;last_at:string}>;bounded?:Record<string,number>}
+/** Spec 555 AC-8: the follow state, advisory ids and times only. */
+export interface FollowState {followed_at:string|null;reported:Record<string,string>;measured:Record<string,string>;publish:Record<string,{attempts:number;last_at:string}>}
+const STATE_KEYS=['followed_at','reported','measured','publish'];
 const emptyState=():FollowState=>({followed_at:null,reported:{},measured:{},publish:{}});
 const isObj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const isTime=(v:unknown)=>typeof v==='string'&&!Number.isNaN(Date.parse(v));
@@ -33,9 +34,8 @@ export async function readFollowState(paths:StatePaths,log?:Log):Promise<FollowS
  catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return emptyState();log?.({kind:'advisory-follow-state-unreadable'});return null;}
  try {
   const v=JSON.parse(raw) as unknown;
-  if(isObj(v)&&(v.followed_at===null||isTime(v.followed_at))&&timeMap(v.reported)&&timeMap(v.measured)&&isObj(v.publish)
-   &&Object.values(v.publish).every(p=>isObj(p)&&Number.isInteger(p.attempts)&&(p.attempts as number)>=0&&isTime(p.last_at))
-   &&(v.bounded===undefined||(isObj(v.bounded)&&Object.values(v.bounded).every(n=>Number.isInteger(n)&&(n as number)>0))))return v as unknown as FollowState;
+  if(isObj(v)&&Object.keys(v).length===STATE_KEYS.length&&STATE_KEYS.every(k=>k in v)&&(v.followed_at===null||isTime(v.followed_at))&&timeMap(v.reported)&&timeMap(v.measured)&&isObj(v.publish)
+   &&Object.values(v.publish).every(p=>isObj(p)&&Number.isInteger(p.attempts)&&(p.attempts as number)>=0&&isTime(p.last_at)))return v as unknown as FollowState;
  }catch{/* unreadable below */}
  log?.({kind:'advisory-follow-state-unreadable'});
  return null;
@@ -53,10 +53,6 @@ export interface FollowDeps {
  consoleCommit:()=>Promise<string|null>;
 }
 
-/** The bounded rows the daily notice lists (AC-12), read from the follow state alone. */
-export async function boundedRows(paths:StatePaths):Promise<Record<string,number>> {
- return (await readFollowState(paths))?.bounded??{};
-}
 
 const GREEN_KEYWORD=(n:number)=>new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+(?:[\\w.-]+/[\\w.-]+)?#${n}\\b`,'i');
 const NO_CHANGE_HEAD='### Closed by the scheduler: this issue needs no change';
@@ -141,42 +137,62 @@ async function put(d:FollowDeps,cur:AdvisoryRow,patch:Partial<AdvisoryRow>,from:
  catch{d.log?.({kind:'advisory-ledger-unwritten',id:cur.id,state:row.state,after_issue:false});return false;}
 }
 
-/** AC-2: follows one `public` row. Returns the follow state's `bounded` entry change. */
-export async function followPublic(run:Run,row:AdvisoryRow,history:AdvisoryRow[],state:FollowState):Promise<boolean> {
+const returnsOf=(history:AdvisoryRow[],id:string)=>history.filter(h=>h.id===id&&h.state==='new'&&isReturnReason(h.reason)).length;
+
+/** AC-2: what the reads say of a `public` row's issue, without writing anything. */
+type Outcome={k:'wait'}|{k:'merged';fix:Fix}|{k:'close'}|{k:'return'}|{k:'bounded'};
+async function resolvePublic(run:Run,row:AdvisoryRow,history:AdvisoryRow[]):Promise<Outcome> {
+ const n=row.issue!;
+ const st=await run.issue(n);
+ if(st&&st.state==='open')return {k:'wait'};
+ let fix:Fix|null=st?await fixOf(run,n,st):null;
+ if(!fix&&st){
+  const s=await splitFix(run,n,st);
+  if(s==='wait')return {k:'wait'};
+  fix=s;
+ }
+ if(!fix&&st){
+  const nc=await noChange(run,n);
+  if(nc==='none')return {k:'close'};
+  fix=nc;
+ }
+ if(fix)return {k:'merged',fix};
+ // (c): returned to `new` at most MAX_RETURNS times.
+ return returnsOf(history,row.id)>=MAX_RETURNS?{k:'bounded'}:{k:'return'};
+}
+
+/** AC-2: follows one `public` row. */
+async function followPublic(run:Run,row:AdvisoryRow,history:AdvisoryRow[]):Promise<void> {
  const d=run.d,n=row.issue;
- if(n===undefined)return false;
+ if(n===undefined)return;
  run.followed.add(row.id);
- let st:IssueState|null;
- try{st=await run.issue(n);}
- catch(e){d.log?.({kind:'advisory-follow-failed',id:row.id,status:statusOf(e)});return false;}
- if(st&&st.state==='open'){if(state.bounded?.[row.id]!==undefined){delete state.bounded[row.id];return true;}return false;}
- try {
-  let fix:Fix|null=st?await fixOf(run,n,st):null;
-  if(!fix&&st){
-   const s=await splitFix(run,n,st);
-   if(s==='wait')return false;
-   fix=s;
-  }
-  if(!fix&&st){
-   const nc=await noChange(run,n);
-   if(nc==='none'){
-    try{await d.gh.closeDraftSecurityAdvisory(row.id);}
-    catch(e){d.log?.({kind:'advisory-end-failed',id:row.id,action:'close',status:statusOf(e)});return false;}
-    await put(d,row,{state:'ended',end:'closed'},['public']);
-    return false;
-   }
-   fix=nc;
-  }
-  if(fix){await put(d,row,{state:'merged',pr:fix.pr,merged_at:fix.merged_at},['public']);return false;}
-  // (c): returned to `new` at most MAX_RETURNS times.
-  const returns=history.filter(h=>h.id===row.id&&h.state==='new'&&isReturnReason(h.reason)).length;
-  if(returns>=MAX_RETURNS){
-   if(state.bounded?.[row.id]!==n){state.bounded={...(state.bounded??{}),[row.id]:n};return true;}
-   return false;
-  }
-  await put(d,row,{state:'new',reason:RETURN_REASON(n)},['public'],['issue','proposed_fix']);
-  return false;
- }catch(e){d.log?.({kind:'advisory-follow-failed',id:row.id,status:statusOf(e)});return false;}
+ let o:Outcome;
+ try{o=await resolvePublic(run,row,history);}
+ catch(e){d.log?.({kind:'advisory-follow-failed',id:row.id,status:statusOf(e)});return;}
+ if(o.k==='close'){
+  try{await d.gh.closeDraftSecurityAdvisory(row.id);}
+  catch(e){d.log?.({kind:'advisory-end-failed',id:row.id,action:'close',status:statusOf(e)});return;}
+  await put(d,row,{state:'ended',end:'closed'},['public']);
+ }else if(o.k==='merged')await put(d,row,{state:'merged',pr:o.fix.pr,merged_at:o.fix.merged_at},['public']);
+ else if(o.k==='return')await put(d,row,{state:'new',reason:RETURN_REASON(n)},['public'],['issue','proposed_fix']);
+}
+
+export type BoundedGh=Pick<GitHubClient,'issue'|'pullRequest'|'pullRequestAddedFiles'|'fileAtRef'|'listComments'|'listIssues'>;
+/**
+ * AC-2 (c), AC-12: the ids of the current `public` rows that are bounded: two returns already in the ledger and an issue
+ * that is closed (or gone) without a merged fix, a split that waits or a no-change close. Only rows with two returns are
+ * read, with GitHub reads alone; a failed read leaves the row out of the set, logged.
+ */
+export async function boundedRows(history:AdvisoryRow[],gh:BoundedGh,botLogin:string,log?:Log):Promise<Set<string>> {
+ const out=new Set<string>();
+ const rows=byId(history).filter(r=>r.state==='public'&&r.issue!==undefined&&returnsOf(history,r.id)>=MAX_RETURNS);
+ if(rows.length===0)return out;
+ const run=new Run({gh:gh as FollowGh,botLogin,log} as FollowDeps);
+ for(const r of rows){
+  try{if((await resolvePublic(run,r,history)).k==='bounded')out.add(r.id);}
+  catch(e){log?.({kind:'advisory-notice-failed',what:'bounded',id:r.id,status:statusOf(e)});}
+ }
+ return out;
 }
 
 const publishBody=(status:number|null,waiting:number)=>`Capability needed (delivery-system design section 3, item 3: credentials and access).
@@ -285,12 +301,10 @@ export async function advisoryFollow(d:FollowDeps):Promise<void> {
   const due=state.followed_at===null||now.getTime()-Date.parse(state.followed_at)>=ADVISORY_FOLLOW_INTERVAL_MIN*60_000;
   const refresh=async()=>{history=await readAdvisoryHistory(d.paths,d.log);rows=byId(history);};
   const followPublicRows=async(only?:Set<string>)=>{
-   let changed=false;
    for(const r of rows.filter(r=>r.state==='public'&&(!only||only.has(r.id))&&!run.followed.has(r.id))){
-    if(await followPublic(run,r,history,state))changed=true;
+    await followPublic(run,r,history);
     await refresh();
    }
-   if(changed)await saveState(d.paths,state);
   };
   if(due&&rows.some(r=>r.state==='public'||r.state==='merged')) {
    state.followed_at=now.toISOString();await saveState(d.paths,state);
