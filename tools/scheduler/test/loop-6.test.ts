@@ -120,6 +120,21 @@ describe('Scheduler.tick: main check watcher (spec 036)',()=>{
   await h.use(h.subscribed);await h.s.tick();
   expect(h.checkCalls()).toHaveLength(1);expect((await h.readAgentState(h.paths,'action-audit'))!.pending_events).toEqual([]);
  },30000);
+ it('an unparseable main-checks.json is read as no previous state, logged once and rewritten (spec 526 AC-4)',async()=>{
+  const h=await harness();await h.use(h.subscribed);writeFileSync(h.paths.mainChecks,'');
+  const t=await h.s.tick();
+  expect(t.errors.filter(e=>e.startsWith('main checks:'))).toEqual([]);
+  const recs=()=>serviceRecords(h.paths).filter(r=>r.kind==='state-file-unreadable'&&r.file===h.paths.mainChecks);
+  expect(recs()).toHaveLength(1);
+  expect(JSON.parse(readFileSync(h.paths.mainChecks,'utf8'))).toEqual({$sha:h.sha(),test:'failed'});
+  await h.s.tick();expect(recs()).toHaveLength(1);
+ },30000);
+ it('a main-checks.json that cannot be read is still recorded as a main checks error (spec 526 AC-5)',async()=>{
+  const h=await harness();await h.use(h.subscribed);mkdirSync(h.paths.mainChecks);h.allowErrors(/^main checks: /);
+  const t=await h.s.tick();
+  expect(t.errors.filter(e=>e.startsWith('main checks:'))).toHaveLength(1);
+  expect(serviceRecords(h.paths).filter(r=>r.kind==='state-file-unreadable'&&r.file===h.paths.mainChecks)).toEqual([]);
+ },30000);
  // Spec 220 AC-5: the watcher also reads the watched checks, which no PR requires.
  const yankedRoute=(runs:{id:number,name:string,conclusion:string}[]):Route=>({method:'GET',path:/^\/repos\/o\/r\/commits\/[0-9a-f]+\/check-runs$/,reply:()=>({body:{total_count:runs.length,check_runs:runs.map(r=>({details_url:`https://github.com/o/r/actions/runs/${r.id+1000}/job/${r.id}`,...r,status:'completed'}))}})});
  async function watchedHarness(runs:{id:number,name:string,conclusion:string}[]){

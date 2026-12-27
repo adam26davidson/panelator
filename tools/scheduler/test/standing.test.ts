@@ -153,6 +153,35 @@ it('persists main check transitions without repeating after restart',async()=>{
  await watchMainChecks(gh,paths,registry,'new-sha',['test'],now);
  expect((await readAgentState(paths,'findings-filer'))?.pending_events).toHaveLength(2);
 });
+it('contents that are not a JSON object are no previous state, logged once and rewritten (spec 526 AC-1, AC-2, AC-3)',async()=>{
+ const gh={checks:async()=>({runs:[{name:'test',id:9,status:'completed'}],failed:[{name:'test',id:9}]})} as unknown as GitHubClient;
+ for(const [contents,withLog] of [['',true],['  \n',true],['\u0000'.repeat(20),true],['{"$sha":',true],['null',true],['[]',true],['7',true],['"x"',true],['',false]] as [string,boolean][]) {
+  const {paths,registry,now}=await stateSetup();registry['findings-filer'].trigger.events!.push('ci_failure_main');
+  await writeFile(paths.mainChecks,contents);const logs:Record<string,unknown>[]=[];
+  const pending=async()=>(await readAgentState(paths,'findings-filer'))!.pending_events;
+  await watchMainChecks(gh,paths,registry,'sha',['test'],now,withLog?r=>{logs.push(r);}:undefined);
+  expect(await pending()).toHaveLength(1);
+  expect(JSON.parse(await readFile(paths.mainChecks,'utf8'))).toEqual({$sha:'sha',test:'failed'});
+  if(withLog){expect(logs).toHaveLength(1);expect(logs[0]).toMatchObject({kind:'state-file-unreadable',file:paths.mainChecks});expect(typeof logs[0].error).toBe('string');expect((logs[0].error as string).length).toBeGreaterThan(0);}
+  // Consume the event so emit's own deduplication cannot mask a repeat.
+  await updateAgentState(paths,'findings-filer',s=>({...s,pending_events:[]}));
+  await watchMainChecks(gh,paths,registry,'sha',['test'],now,r=>{logs.push(r);});
+  expect(await pending()).toHaveLength(0);expect(logs).toHaveLength(withLog?1:0);
+ }
+});
+it('a missing file or a JSON object logs nothing, and a directory rejects (spec 526 AC-3, AC-5)',async()=>{
+ const {paths,registry,now}=await stateSetup();registry['findings-filer'].trigger.events!.push('ci_failure_main');
+ const calls:unknown[]=[];const gh={checks:async()=>{calls.push(1);return {runs:[{name:'test',id:9,status:'completed'}],failed:[{name:'test',id:9}]};}} as unknown as GitHubClient;
+ const logs:Record<string,unknown>[]=[];const log=(r:Record<string,unknown>)=>{logs.push(r);};
+ await watchMainChecks(gh,paths,registry,'sha',['test'],now,log);
+ await writeFile(paths.mainChecks,JSON.stringify({$sha:'sha',test:'failed'}));
+ await watchMainChecks(gh,paths,registry,'sha',['test'],now,log);
+ expect(logs).toEqual([]);
+ const {rm,mkdir}=await import('node:fs/promises');await rm(paths.mainChecks);await mkdir(paths.mainChecks);
+ await updateAgentState(paths,'findings-filer',s=>({...s,pending_events:[]}));calls.length=0;
+ await expect(watchMainChecks(gh,paths,registry,'sha',['test'],now,log)).rejects.toMatchObject({code:'EISDIR'});
+ expect((await readAgentState(paths,'findings-filer'))!.pending_events).toEqual([]);expect(logs).toEqual([]);expect(calls).toEqual([]);
+});
 it('the watcher reads the required and the watched checks in one call (spec 220 AC-5)',async()=>{
  const {paths,registry,now}=await stateSetup();
  registry['findings-filer'].trigger.events!.push('ci_failure_main');

@@ -21,8 +21,16 @@ export function hasSubscriber(registry:Record<string,StandingDefinition>,event:s
 export function workflowRunId(url:string|null):number|null {
  const m=url?/\/actions\/runs\/(\d+)(?:\/|$)/.exec(url):null;return m?Number(m[1]):null;
 }
-export async function watchMainChecks(gh:GitHubClient,paths:StatePaths,registry:Record<string,StandingDefinition>,sha:string,required:string[],now=new Date()):Promise<void> {
- let previous:Record<string,string>={};try{previous=JSON.parse(await readFile(paths.mainChecks,'utf8'));}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+export async function watchMainChecks(gh:GitHubClient,paths:StatePaths,registry:Record<string,StandingDefinition>,sha:string,required:string[],now=new Date(),log?:(rec:Record<string,unknown>)=>void):Promise<void> {
+ let previous:Record<string,string>={};let text:string|null=null;
+ try{text=await readFile(paths.mainChecks,'utf8');}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+ if(text!==null) {
+  // Spec 526: contents that are not a JSON object are no previous state; the rewrite below repairs the file.
+  let reason:string|null=null;
+  try{const v:unknown=JSON.parse(text);if(typeof v==='object'&&v!==null&&!Array.isArray(v))previous=v as Record<string,string>;else reason=`not a JSON object (${v===null?'null':Array.isArray(v)?'array':typeof v})`;}
+  catch(e){reason=(e as Error).message||'not JSON';}
+  if(reason!==null)log?.({kind:'state-file-unreadable',file:paths.mainChecks,error:reason});
+ }
  const checks=await gh.checks(sha,required);
  await recordChecks(paths,now,{sha},checks);const next:Record<string,string>={$sha:sha};
  for(const r of checks.runs.filter(r=>!required.length||required.includes(r.name))) {
