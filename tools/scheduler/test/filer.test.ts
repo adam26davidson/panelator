@@ -897,3 +897,85 @@ describe('333: only an issue no triage row records is taken over',()=>{
   expect(rows.at(-1)).toMatchObject({ref:'issue:7',outcome:'rewrite',issue:41});
  });
 });
+
+// Spec 545: a retry that waits for open issues.
+describe('545: a retry may wait for issues',()=>{
+ const aband=(n:number,labels:string[]=['validated','class:product','abandoned'],comments:unknown[]=[])=>({ref:`issue:${n}`,issue:{number:n,title:'Old',body:'old',labels},comments,ledgers:[],retries:0}) as never;
+ const retry=(blocked_by?:number[],n=907):Decision=>({ref:`issue:${n}`,outcome:'retry',reason:'wait',...(blocked_by?{blocked_by}:{})});
+ const go=async(x:Awaited<ReturnType<typeof setup>>,a:unknown,dec:Decision,prior='')=>{
+  if(prior)await appendFile(x.paths.findingsTriage,prior);
+  await applyFilerResult(x.d,'run',{...x.input,records:[],abandoned:[a as never]},{summary:'s',decisions:[dec]});
+  return readJsonLines<TriageEntry>(x.paths.findingsTriage);
+ };
+ const live='Blocked until #1627, #1644 are done.\n\n<!-- panelator-blocked-by:1627,1644 -->';
+ it('AC-1: a defer with a top-level blocked_by is rejected with no GitHub call',async()=>{
+  const x=await setup();
+  await expect(applyFilerResult(x.d,'run',{...x.input,records:[],abandoned:[aband(907)]},{summary:'s',decisions:[{...retry([1]),outcome:'defer'}]})).rejects.toThrow('a retry alone may wait for issues: issue:907');
+  for(const f of [x.gh.comment,x.gh.addLabels,x.gh.removeLabel,x.gh.listIssues])expect(f).not.toHaveBeenCalled();
+ });
+ it('AC-2: blocks before it comments and drops abandoned, in that order',async()=>{
+  const x=await setup();x.gh.listIssues.mockResolvedValue([dep(1627,'open'),dep(1644,'open')]);
+  const order:string[]=[];
+  (x.gh.comment as any).mockImplementation(async(_n:number,b:string)=>{order.push(b.startsWith('Retry')?'retry-comment':'marker');return {id:1};});
+  x.gh.addLabels.mockImplementation(async()=>{order.push('addLabels');});(x.gh.removeLabel as any).mockImplementation(async(_n:number,l:string)=>{order.push(`remove:${l}`);});
+  const rows=await go(x,aband(907),retry([1644,1627]));
+  expect(order).toEqual(['marker','addLabels','retry-comment','remove:abandoned']);
+  expect(x.gh.listIssues).toHaveBeenCalledTimes(1);
+  expect(calls(x.gh.comment)[0]).toEqual([907,live]);expect(calls(x.gh.addLabels)[0]).toEqual([907,['blocked']]);
+  expect(calls(x.gh.comment)[1][1]).toContain('Retry: wait');
+  expect(rows[0]).toMatchObject({outcome:'retry',issue:907,blocked_by:[1627,1644]});
+ });
+ it('AC-2: a dropped number is noted, the own number is dropped, and all dropped retries as today',async()=>{
+  const x=await setup();x.gh.listIssues.mockResolvedValue([dep(1627,'closed'),dep(907,'open')]);
+  const rows=await go(x,aband(907),retry([1627,907]));
+  expect(rows[0].blocked_by).toBeUndefined();expect(rows[0].reason).toContain('(blocked_by #1627 is done)');expect(rows[0].reason).toContain('(blocked_by #907 is this issue)');
+  expect(x.gh.addLabels).not.toHaveBeenCalled();expect(calls(x.gh.comment)).toHaveLength(1);expect(calls(x.gh.removeLabel)).toEqual([[907,'abandoned']]);
+ });
+ it('AC-3: a live marker is reused; the label is added when missing',async()=>{
+  const x=await setup();x.gh.listIssues.mockResolvedValue([dep(1627,'open'),dep(1644,'open')]);
+  const rows=await go(x,aband(907,['abandoned'],[botComment(live)]),retry([1627,1644]));
+  expect(calls(x.gh.comment)).toHaveLength(1);expect(calls(x.gh.addLabels)).toEqual([[907,['blocked']]]);expect(rows[0].blocked_by).toEqual([1627,1644]);
+  const y=await setup();y.gh.listIssues.mockResolvedValue([dep(1627,'open'),dep(1644,'open')]);
+  await go(y,aband(907,['abandoned','blocked'],[botComment(live)]),retry([1627,1644]));
+  expect(calls(y.gh.comment)).toHaveLength(1);expect(y.gh.addLabels).not.toHaveBeenCalled();
+ });
+ it('AC-3: a live marker with nothing kept is retired',async()=>{
+  const x=await setup();
+  const rows=await go(x,aband(907,['abandoned','blocked'],[botComment(live)]),retry());
+  expect(calls(x.gh.comment)[0][1]).toBe('Unblocked: nothing is left to wait for (the retry waits for nothing).\n\n<!-- panelator-unblocked-by:1627,1644 -->');
+  expect(calls(x.gh.removeLabel)).toEqual([[907,'blocked'],[907,'abandoned']]);expect(rows[0].blocked_by).toBeUndefined();
+ });
+ it('AC-3: a live marker without the label and nothing kept posts the unblock and writes no label',async()=>{
+  const x=await setup();
+  const rows=await go(x,aband(907,['abandoned'],[botComment(live)]),retry());
+  expect(calls(x.gh.comment)[0][1]).toBe('Unblocked: nothing is left to wait for (the retry waits for nothing).\n\n<!-- panelator-unblocked-by:1627,1644 -->');
+  expect(calls(x.gh.removeLabel)).toEqual([[907,'abandoned']]);expect(x.gh.addLabels).not.toHaveBeenCalled();expect(rows[0].blocked_by).toBeUndefined();
+ });
+ it('AC-3: the retry limit gives a defer and writes nothing',async()=>{
+  const x=await setup();
+  const prior=row('issue:907',{outcome:'retry',at:'2026-09-01T00:00:00Z'})+row('issue:907',{outcome:'retry',at:'2026-09-10T00:00:00Z'});
+  const rows=await go(x,aband(907),retry([1627]),prior);
+  expect(rows.at(-1)).toMatchObject({outcome:'defer',reason:'retry limit of two exhausted'});
+  for(const f of [x.gh.comment,x.gh.addLabels,x.gh.removeLabel,x.gh.listIssues])expect(f).not.toHaveBeenCalled();
+ });
+ it('AC-3: a hand-set blocked stays on a plain retry and a retry with blocked_by',async()=>{
+  for(const dec of [retry(),retry([1627,1644])]) {
+   const x=await setup();x.gh.listIssues.mockResolvedValue([dep(1627,'open'),dep(1644,'open')]);
+   const rows=await go(x,aband(907,['abandoned','blocked']),dec);
+   expect(calls(x.gh.removeLabel)).toEqual([[907,'abandoned']]);expect(x.gh.addLabels).not.toHaveBeenCalled();
+   expect(calls(x.gh.comment)).toHaveLength(1);expect(calls(x.gh.comment)[0][1]).toContain('Retry: wait');
+   expect(rows[0].blocked_by).toBeUndefined();
+   if(dec.blocked_by)expect(rows[0].reason).toContain(' (blocked_by #1627, #1644 not applied: blocked is held by hand)');
+  }
+ });
+ it('AC-7: a waiting issue is not offered; a re-abandoned one is after seven days',async()=>{
+  const x=await setup();x.gh.listIssues.mockResolvedValue([dep(1627,'open')]);
+  await go(x,aband(907),retry([1627]));
+  x.gh.listOpenIssuesByLabel.mockResolvedValue([]);
+  expect((await buildFilerInput(x.d)).abandoned).toEqual([]);
+  x.gh.listOpenIssuesByLabel.mockResolvedValue([{...bot(907,['abandoned']),author:'bot'}] as never);
+  expect((await buildFilerInput(x.d)).abandoned).toEqual([]);
+  const later:FilerDeps={...x.d,now:()=>new Date('2026-11-10T00:00:00Z')};
+  expect((await buildFilerInput(later)).abandoned.map(a=>a.ref)).toEqual(['issue:907']);
+ });
+});

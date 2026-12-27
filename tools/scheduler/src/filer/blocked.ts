@@ -60,6 +60,17 @@ export function resolveSuperseded(n: number, map: ReadonlyMap<number, number>): 
   }
 }
 
+/** Spec 545 AC-4: the issues whose latest settled triage row is a retry that waits. */
+export function retryWaits(rows: ReadonlyArray<{ ref: string; outcome: string; failed?: boolean; blocked_by?: number[] }>): Set<number> {
+  const latest = new Map<number, boolean>();
+  for (const r of rows) {
+    const m = /^issue:(\d+)$/.exec(r.ref);
+    if (!m || r.failed === true) continue;
+    latest.set(Number(m[1]), r.outcome === "retry" && (r.blocked_by?.length ?? 0) > 0);
+  }
+  return new Set([...latest].filter(([, v]) => v).map(([n]) => n));
+}
+
 /** Closed and labelled `abandoned`: closed by the filer's own re-triage (or a person), never built (spec 218). */
 export const isUnbuilt = (i: IssueData) => i.state === "closed" && i.labels.includes("abandoned");
 
@@ -86,14 +97,17 @@ export async function liftFilerBlocks(d: {
   issues: IssueData[];
   botLogin: string;
   superseded?: ReadonlyMap<number, number>;
+  /** Spec 545 AC-4: issues a retry waits for; judged whatever their author or body. */
+  retried?: ReadonlySet<number>;
   log: (rec: Record<string, unknown>) => void;
 }): Promise<{ unblocked: number[]; errors: string[] }> {
   const out = { unblocked: [] as number[], errors: [] as string[] };
   const superseded = d.superseded ?? new Map<number, number>();
   for (const issue of d.issues) {
-    if (issue.author !== d.botLogin || issue.state !== "open" || !issue.labels.includes(BLOCKED_LABEL)) continue;
-    // A planned child's block is spec 031 AC-6's, not this pass's.
-    if (issue.body.includes("<!-- panelator-child:")) continue;
+    const retried = d.retried?.has(issue.number) ?? false;
+    if (issue.state !== "open" || !issue.labels.includes(BLOCKED_LABEL) || (!retried && issue.author !== d.botLogin)) continue;
+    // A planned child's block is spec 031 AC-6's, not this pass's, unless a retry put it there.
+    if (!retried && issue.body.includes("<!-- panelator-child:")) continue;
     try {
       const nums = latestBlockedBy(await d.gh.listComments(issue.number), d.botLogin);
       if (!nums) continue;

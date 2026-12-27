@@ -52,6 +52,17 @@ describe("filer-result blocked_by and blocked_until (spec 066 AC-1)", () => {
   });
 });
 
+describe("filer-result top-level blocked_by on a retry (spec 545 AC-1)", () => {
+  const v = (decision: unknown) => validate("filer-result", { summary: "s", decisions: [decision] }).ok;
+  const retry = { ref: "issue:907", outcome: "retry", reason: "r" };
+  it("accepts a retry with blocked_by and rejects the rest", () => {
+    expect(v({ ...retry, blocked_by: [1627, 1644] })).toBe(true);
+    expect(v({ ...retry, outcome: "defer", blocked_by: [1627] })).toBe(false);
+    expect(v({ ref: "1", outcome: "file", reason: "r", issue: { title: "t", body: "b", class: "class:bug" }, blocked_by: [1] })).toBe(false);
+    for (const blocked_by of [[], [5, 5], [0]]) expect(v({ ...retry, blocked_by })).toBe(false);
+  });
+});
+
 describe("plan waiting (spec 391)", () => {
   const waiting = { verdict: "waiting", waits_for: [5], reason: "needs #5" };
   const valid = (value: unknown) => validate("plan-result", value).ok;
