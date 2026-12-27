@@ -579,9 +579,12 @@ The tests that assert 415 and 413 on the JSON routes stay true and stay.
   lints, the licence check and the committed query data.
 - `backend/compose-smoke.sh` in the same check starts the stack with the
   asset volume (AC-21).
-- `pnpm test` checks the schemas, the fixtures and the generated TypeScript
-  (AC-20) and runs the firmware's generator test and host tests with the new
-  fixtures in the index (AC-4).
+- `pnpm test` checks the schemas, the fixtures and the generated
+  TypeScript (AC-20).
+- `firmware/scripts/check-host.sh` runs the firmware's generator test and
+  host tests with the new fixtures in the index (AC-4). CI runs it in the
+  `firmware-host` job, part of the required `test` check; `pnpm test`
+  runs none of these.
 - The review reads the types' documentation against AC-3's contract, the
   READMEs against AC-21, and the log calls of the new code against AC-6 and
   AC-18.
