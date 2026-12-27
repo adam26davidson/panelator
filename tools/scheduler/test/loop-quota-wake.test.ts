@@ -25,7 +25,15 @@ const usage = (over: Partial<UsageRecord>): UsageRecord => ({
 const OK = { outcome: "ok" as const, reason: null, apiErrorStatus: null, finalText: null };
 const cut = (reason: string) => ({ outcome: "failed" as const, reason, apiErrorStatus: 429, finalText: null });
 const claudeWeekly = (h: Harness, now = T0) => observeRun(h.paths, usage({ outcome: "failed" }), cut(WEEKLY), now);
-const openaiBackoff = (h: Harness, now = T0) => observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model: "openai/gpt-6.3-astra" }), cut("rate limited (429)"), now);
+const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+const noRead = async () => ({ ok: false as const, reason: "spawn" as const });
+/** The provider-wide fifteen-minute `pi:openai` backoff: Sol is blocked with Astra until it lapses. */
+const openaiBackoff = async (h: Harness, now = T0) => {
+  await observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model: "openai/gpt-6.3-astra" }), cut(CHATGPT), now, undefined, { reader: noRead });
+  const limit = (await readBook(h.paths)).limits["pi:openai"];
+  expect(limit).toMatchObject({ key: "pi:openai", source: "backoff" });
+  expect(new Date(limit!.resets_at).getTime()).toBe(now.getTime() + 15 * 60_000);
+};
 const openaiWeekly = async (h: Harness, now = T0) => {
   for (const model of ["openai/gpt-6.3-astra", "openai/gpt-6.1-sol"]) await observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model }), cut(WEEKLY), now);
 };
@@ -299,8 +307,6 @@ describe("the model a woken stage runs on (spec 386 AC-4, review stage, real dri
 
 describe("one launch tries a lapsed backoff first (spec 490 AC-7)", () => {
   const ASTRA = "openai/gpt-6.3-astra";
-  const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
-  const noRead = async () => ({ ok: false as const, reason: "spawn" as const });
   const settle = (from: Date) => new Date(from.getTime() + TRIAL_SETTLE_MS);
   /** The launch step of a stage that runs on an OpenAI model and has no other route; its run stays open until the test ends it. */
   async function world() {
