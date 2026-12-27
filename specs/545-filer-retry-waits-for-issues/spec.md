@@ -112,11 +112,13 @@ GitHub calls and two exemptions in the scan.
   `abandoned`), fewer than two earlier retry rows for `issue:907`, and a retry
   decision with `blocked_by: [1644, 1627]` whose issues are both open, then
   `applyDecisions` lists all issues once per batch (the listing of spec 066
-  AC-3, shared with `file` decisions) and, in this order: adds `blocked` to
-  907 (`gh.addLabels(907, ["blocked"])`); posts `blockedByComment([1627,
-  1644])`, `Blocked until #1627, #1644 are done.` ending with
-  `<!-- panelator-blocked-by:1627,1644 -->`; posts the retry comment of today
-  (`Retry: <reason>` and the finding marker); removes `abandoned`. The triage
+  AC-3, shared with `file` decisions) and, in this order: posts
+  `blockedByComment([1627, 1644])`, `Blocked until #1627, #1644 are done.`
+  ending with `<!-- panelator-blocked-by:1627,1644 -->`; adds `blocked` to 907
+  (`gh.addLabels(907, ["blocked"])`); posts the retry comment of today
+  (`Retry: <reason>` and the finding marker); removes `abandoned`. The marker
+  comes before the label, so a crash between the calls leaves a marker with no
+  label and never a label with no marker. The triage
   row has `outcome: "retry"`, `issue: 907` and `blocked_by: [1627, 1644]`. The
   numbers are kept by the same rules as for a `file` (spec 066 AC-3 as spec 218
   AC-2 amends it: a superseded number followed to its replacement, a done
@@ -139,17 +141,20 @@ GitHub calls and two exemptions in the scan.
   `unblockedComment(<marker's numbers>, [], "the retry waits for nothing")`
   and removes `blocked`. Given two earlier retry rows for the ref, then the row
   becomes the `defer` of today (`retry limit of two exhausted`) and no label
-  or comment is written. Given the record's labels hold `blocked` and its
-  comments hold no live marker (a crash after `addLabels` and before the
-  marker comment, or a plain retry of such a record), then the retry applies
-  the rule the `file` path applies to that state (spec 066 AC-5 as spec 135
-  AC-2 amends it, `tools/scheduler/src/filer/apply.ts`): when the retry keeps
-  numbers, `blocked` is not added again and the marker comment is posted;
-  when it keeps none, or carries no `blocked_by`, `blocked` is removed and no
-  marker is posted, in both cases before the retry comment and the removal of
-  `abandoned`, so no record is left with `blocked` and no live marker. A
-  `filer.test.ts` test asserts each of the four cases, the fourth in both
-  forms (numbers kept, none kept).
+  or comment is written. Given the record's comments hold a live marker
+  and its labels lack `blocked` (a crash after the marker comment and before
+  `addLabels`) and the retry keeps the same numbers, then `blocked` is added
+  and the marker is not posted again; when the retry keeps none, then
+  `unblockedComment` is posted as above and no label is written. Here a marker
+  is live only when `latestBlockedBy` is not null, and a `blocked_until`
+  marker never counts: the retry neither reads, posts nor lifts one. Given the
+  record's labels hold `blocked` and its comments hold no live marker, then
+  the record's `blocked` is hand-set (spec 066 AC-7): a retry, plain or with
+  `blocked_by`, never removes it; a retry with `blocked_by` on such a record posts
+  its marker and keeps `blocked` (the hand-set block now has a marker), and a
+  plain retry changes nothing but its comment and the removal of `abandoned`,
+  as today. A `filer.test.ts` test asserts each of these cases, including that
+  a hand-set `blocked` on a plain retry is left on the issue.
 
 **Lifting the wait**
 
