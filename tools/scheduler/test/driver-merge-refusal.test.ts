@@ -140,8 +140,8 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
     expect(t.world.puts).toEqual([head, after]);
   }, 120_000);
 
-  it.each([["moves the head: the new head has its own clock", true], ["leaves the head: the old clock still runs", false]] as const)(
-    "a rebase after a block, with the refusal past six hours, %s (AC-4, AC-5)", async (_name, moves) => {
+  it.each([["moves the head: the new head has its own clock", true], ["leaves the head: the block ended the episode", false]] as const)(
+    "a rebase after a block, with the refusal past six hours, %s (AC-4, AC-5, spec 547 AC-3)", async (_name, moves) => {
       const t = await chain();
       let c = await drive(t.deps, t.claim);
       const head = t.originHead();
@@ -161,13 +161,11 @@ describe("driver: a refused merge on an unchanged head (spec 352)", () => {
       expect(after !== head).toBe(moves);
       expect(c.state).toMatchObject(moves
         ? { stage: "verify", pr: { head_sha: after }, approvals: null, refusal: null }
-        : { stage: "verify", pr: { head_sha: head }, approvals: { head_sha: head }, refusal: { phase: "retry", head_sha: head } });
+        : { stage: "verify", pr: { head_sha: head }, approvals: { head_sha: head }, refusal: null });
       expect((await readClaim(t.paths, 7))!.state).toEqual(c.state);
       const r = await step(t.deps, c);
-      if (moves) {
-        expect(r.status).toBe("waiting");
-        expect(r.claim.state).toMatchObject({ stage: "verify", rescues: 0, refusal: null });
-      } else expect(r.claim.state).toMatchObject({ stage: "fix", rescues: 1, refusal: null });
+      expect(r.status).toBe("waiting");
+      expect(r.claim.state).toMatchObject({ stage: "verify", rescues: 0, refusal: null });
     }, 120_000);
 
   it("a conflicting main goes to the conflict fix", async () => {

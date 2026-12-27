@@ -230,7 +230,7 @@ this spec. "Telegram on" is spec 007's. *Store directory*: the
   `credential_hook` field, unused since spec 001, is replaced by
   `credentials: [<name>, ...]`; a standing agent definition gains the same
   optional key; a name not in the catalogue fails loading.
-- AC-3. Amended by [099-beyond-github-rest-on-the-credential-store](../099-beyond-github-rest-on-the-credential-store/spec.md) AC-2: the shim calls `tools/scheduler/bin/cred-exec.ts`, a separate entry point that loads no registry or state, and `wrapper.command` has no slash. **Wrappers are generated, and only they see the secret.** Given a
+- AC-3. Amended by [550-private-security-repository-lane](../550-private-security-repository-lane/spec.md) AC-4: the shim and `git-credential-panelator.ts` read the file `PANELATOR_TOKEN_FILE` names, and `token.json` only when it is unset; `token.json` is minted for one repository. Amended by [099-beyond-github-rest-on-the-credential-store](../099-beyond-github-rest-on-the-credential-store/spec.md) AC-2: the shim calls `tools/scheduler/bin/cred-exec.ts`, a separate entry point that loads no registry or state, and `wrapper.command` has no slash. **Wrappers are generated, and only they see the secret.** Given a
   stage or standing agent whose profile or definition lists credentials,
   then its `PATH` begins with a per-run directory holding one shim per
   listed credential with a `wrapper`: the shim calls the scheduler's
