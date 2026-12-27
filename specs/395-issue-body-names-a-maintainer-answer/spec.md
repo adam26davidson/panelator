@@ -57,7 +57,7 @@ read stays unverified, and a change that needs it is still a question.
   security review criteria are unchanged, criterion 7 of each included: adding,
   changing or removing a protected decision still needs a cited id that the
   cited-answers list marks verified, and the PR must carry that answer out.
-- **Answers given on Telegram.** Such an answer has no reply comment of the
+- **Answers given on Telegram.** Amended by [542-telegram-answer-named-by-another-issue](../542-telegram-answer-named-by-another-issue/spec.md) section 3: a named Telegram answer is verified while the scheduler's unedited, marked comment recording it stands on its issue. Such an answer has no reply comment of the
   maintainer's on this repository (the scheduler posts it as its own comment,
   spec 254 section 2), so it is not verified by this rule (AC-2). The findings
   of this spec's run report how many answers that leaves out.
@@ -93,7 +93,7 @@ The body is the one the scheduler read from GitHub for the stage run in hand
 (the `issue.body` of the stage input, the `issueBody` of the stage's result
 handling). Nothing a stage returns supplies it.
 
-**The reply stands.** A named entry's reply *stands* when all of these hold:
+**The reply stands.** Amended by [542-telegram-answer-named-by-another-issue](../542-telegram-answer-named-by-another-issue/spec.md) section 3: a Telegram entry with a `reply_comment_id` is decided by whether the App's unedited, marked record comment stands. A named entry's reply *stands* when all of these hold:
 
 - the entry has a `reply_comment_id` and its `channel` is not `telegram`
   (spec 254's `replyToRead` gives the comment);
@@ -116,7 +116,7 @@ entries* are the `answered` entries, in log order, that rules 1 and 2 do not
 verify and that the body names, and only the first ten of them are read. A
 later one is unverified.
 
-**Why this does not weaken the protection** (security criteria 5, 7 and 9):
+**Why this does not weaken the protection** Amended by [542-telegram-answer-named-by-another-issue](../542-telegram-answer-named-by-another-issue/spec.md) section 3: for a Telegram answer what must still be on the issue is the scheduler's unedited record of it, not a comment of the maintainer's. (security criteria 5, 7 and 9):
 
 - *The source of authority is the same, and one more is added to it.* An id
   is still verified only by an `answered` entry in the questions log, which
@@ -143,7 +143,7 @@ later one is unverified.
   `NOT verified`, and the asking stage is told so (AC-7), so the change is
   asked as a question, as today.
 
-**Options not taken.** Dropping the issue binding (any answered id verifies
+**Options not taken.** Amended by [542-telegram-answer-named-by-another-issue](../542-telegram-answer-named-by-another-issue/spec.md) section 3: for a Telegram answer, which has no reply of the maintainer's, the standing record is the scheduler's unedited comment, and the log alone still verifies no named answer. Dropping the issue binding (any answered id verifies
 for any issue) removes a restriction spec 006's build added deliberately and
 spec 145 kept. Verifying from the log alone when the body names the entry
 would not meet the issue's condition that the answer be the maintainer's own
@@ -174,7 +174,7 @@ names #970, and comment 111 was written by the maintainer and never edited.
   made by `<maintainer>`, then it is verified as well. The entry's kind, its
   `protected_change` flag and its `at` do not change the result.
 
-- AC-2. **Everything else stays unverified, and the line says why.** Given
+- AC-2. Amended by [542-telegram-answer-named-by-another-issue](../542-telegram-answer-named-by-another-issue/spec.md) AC-2: a Telegram entry with a `reply_comment_id` is read, and its reasons are those of that criterion. **Everything else stays unverified, and the line says why.** Given
   the example changed in one of these ways, then id 101 is not verified for
   #970, and the cited-answers line for it is
   `#101: NOT verified; treat as no citation (asked on #447 and named in this issue's body, but <reason>)`
@@ -234,7 +234,7 @@ names #970, and comment 111 was written by the maintainer and never edited.
   and inherited lines keep their text, and a missing or unreadable triage
   file changes nothing for a named answer.
 
-- AC-6. **The review and the question check are told what a named line is.**
+- AC-6. Amended by [542-telegram-answer-named-by-another-issue](../542-telegram-answer-named-by-another-issue/spec.md) AC-4: the review prompt also says what stands for an answer given on Telegram. **The review and the question check are told what a named line is.**
   Given `agents/stages/review.md`, then under `Cited maintainer answers:` it
   says, in substance: a line marked `(asked on #<n>; named in this issue's
   body)` is an answer the maintainer gave on another issue, which the
