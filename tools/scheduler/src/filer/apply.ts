@@ -7,6 +7,7 @@ import {createIssueRecorded} from '../events/filed.ts';
 import {BLOCKED_LABEL,unblockedComment,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,isUnbuilt,latestBlockedBy,parseBlockedBy,resolveSuperseded,supersessions} from './blocked.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
 import {correctionLines,correctionTargetReason} from '../chain/correction.ts';
+import {appendAdvisoryRow,pathsOfFinding} from './advisory-ledger.ts';
 import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,checkTriageRows,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
 export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;corrects?:string;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number;blocked_by?:number[]}
 /** Model-written text reaches GitHub with no marker of any family in it (spec 014 AC-6, spec 066 AC-5, spec 076 AC-2). */
@@ -168,7 +169,10 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
     advisory.title=strip(advisory.title);advisory.description=strip(advisory.description);
     const privateMarker=`<!-- panelator-security-finding:${dec.ref} -->`;
     row.advisory=(await d.gh.findDraftSecurityAdvisory(privateMarker))??await d.gh.createDraftSecurityAdvisory({...advisory,description:`${advisory.description}\n\n${privateMarker}`});
-    await d.notify(`Security advisory ${row.advisory}`,dec.ref);
+    // Spec 549 AC-2, AC-3: the private ledger takes the advisory; no notice per advisory. A ledger failure is not an advisory failure: the daily step adds the row.
+    const at=d.now().toISOString();
+    try{await appendAdvisoryRow(d.paths,{id:row.advisory,ref:dec.ref,title:advisory.title,severity:advisory.severity,paths:pathsOfFinding(record?.finding),created_at:at,state:'new',at,by:'filer'},d.log);}
+    catch{d.log?.({kind:'advisory-ledger-unwritten',id:row.advisory});}
    }
    catch(e){
     const {kind,status,message}=classify(e);

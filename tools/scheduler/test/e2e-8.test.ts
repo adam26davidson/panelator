@@ -13,6 +13,7 @@ import { readAgentState, writeAgentState } from '../src/standing/state.ts';
 import { emit } from '../src/standing/events.ts';
 import { runStandingAgent } from '../src/standing/run.ts';
 import { readJsonLines, type TriageEntry } from '../src/filer/input.ts';
+import { readAdvisoryLedger } from '../src/filer/advisory-ledger.ts';
 import { openIndex } from "../src/events/index.ts";
 import { chainWorld, standingWorld, RATE_LIMITED, NETWORK_DOWN, UNREACHABLE_REASON, AUTH_FAILED } from "./helpers/e2e-routes.ts";
 import { BOT, repoFiles, ask, SEND, inputsOf, recordWorlds } from "./helpers/e2e-chain.ts";
@@ -44,8 +45,9 @@ describe('standing agents: recorded runs through the real runner and mocked App'
   const triage=await readJsonLines<TriageEntry>(w.paths.findingsTriage);expect(triage.map(t=>t.outcome)).toEqual(['file','discard','merge_into','security','security']);
   expect(w.mock.calls.filter(c=>c.method==='POST'&&c.url==='/repos/o/r/issues')).toHaveLength(1);
   expect(w.mock.calls.filter(c=>c.method==='POST'&&c.url==='/repos/o/r/security-advisories')).toHaveLength(2);expect(w.mock.unmatched).toEqual([]);
-  // AC-22: each advisory notification has its own rate-limit key (issue:gate:label), so neither is dropped as a duplicate of the other.
-  const keys=w.notifications.map(n=>`${n.issue}:${n.gate}:${n.label}`);expect(keys).toHaveLength(2);expect(new Set(keys).size).toBe(2);expect(keys.every(k=>k.startsWith('0:standing:findings-filer:'))).toBe(true);
+  // Spec 549 AC-3: a created advisory sends no notice; the private ledger holds one row for each (AC-2).
+  expect(w.notifications).toEqual([]);
+  const ledger=await readAdvisoryLedger(w.paths);expect(ledger.map(r=>r.ref)).toEqual(['4','5']);expect(new Set(ledger.map(r=>r.id)).size).toBe(2);expect(ledger.map(r=>r.id)).toEqual(triage.filter(t=>t.outcome==='security').map(t=>t.advisory));
  },30000);
  it('retries abandoned work twice and then defers after re-abandonment',async()=>{
   const result={summary:'retry with a corrected approach',decisions:[{ref:'issue:7',outcome:'retry',reason:'Read the new design before implementing'}]};
