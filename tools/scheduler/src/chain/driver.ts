@@ -1384,7 +1384,6 @@ function stageDefinition(deps: DriverDeps, state: ChainState, stage: AgentStageN
     : deps.stages[stage];
 }
 
-/** The model, harness, tier and launch request of a stage's first run, as the launch step and the outlook (spec 386 AC-2) both take them. */
 /** Spec 535: a resume session the run the launch step would start does not resume (its harness is not that run's) is unresumable. */
 function sessionUnresumable(deps: DriverDeps, state: ChainState, stage: AgentStageName): boolean {
   const rs = state.resumeSession;
@@ -1393,6 +1392,7 @@ function sessionUnresumable(deps: DriverDeps, state: ChainState, stage: AgentSta
   return !(rs.harness === h || rs.harness === deps.adapterFor(h).harness);
 }
 
+/** The model, harness, tier and launch request of a stage's first run, as the launch step and the outlook (spec 386 AC-2) both take them. */
 function launchBasis(deps: DriverDeps, state: ChainState, stage: AgentStageName, what: string) {
   const def = stageDefinition(deps, state, stage);
   const unresumable = sessionUnresumable(deps, state, stage);
