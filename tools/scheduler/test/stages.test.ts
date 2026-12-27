@@ -369,6 +369,10 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
     const t = readFileSync(join(agentsDir, "stages", "implement.md"), "utf8");
     expect(t).toContain("Then push the branch with `git push -u origin HEAD` and open a pull request with `gh pr create`\nwhose body starts with \"Closes #<issue>\".");
   });
+  it("implement.md refuses a closing keyword before another issue (spec 537 AC-6)", () => {
+    const t = readFileSync(join(agentsDir, "stages", "implement.md"), "utf8").replace(/\s+/g, " ");
+    expect(t).toContain("whose body starts with \"Closes #<issue>\". Write no closing keyword (`closes`, `fixes`, `resolves` and their other forms) before any other issue reference anywhere in the description: GitHub closes that issue when the pull request merges, and the scheduler sends such a description back to the fix stage.");
+  });
   it("fix.md has the run bring the pull request's description up to date (spec 222 AC-7)", () => {
     const t = readFileSync(join(agentsDir, "stages", "fix.md"), "utf8").replace(/\s+/g, " ");
     const at = t.indexOf("When the run edits the pull request's description");

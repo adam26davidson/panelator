@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Adapter, StageRun } from "../src/adapters/types.ts";
-import { descriptionFixText, initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
+import { descriptionFixText, issueDescriptionFixText, initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
 import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, launchOutlook, step, type DriverDeps } from "../src/chain/driver.ts";
 import { agentsDir } from "../src/config.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
@@ -2468,13 +2468,34 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       expect(s.history.some((h) => h.includes("failed:"))).toBe(false);
     }, 60_000);
 
-    it("leaves an issue-track fix's description alone", async () => {
-      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "issue-7", head: sha, body: "Fixes #3" } } }));
+    const issueText = (n: number, why: string) => issueDescriptionFixText(n, 7, why);
+    const why = "it holds a closing keyword before another issue's reference: `fixes #3`";
+    it("passes an issue-track fix whose description closes its own issue (spec 537)", async () => {
+      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "issue-7", head: sha, body: "Closes #7" } } }));
       const c = at(env.claim, { stage: "fix", track: "issue", plan: plan as never, pr: { number: 12, head_sha: "0".repeat(40) }, fixes: 0, pendingFixInput: "Review requested changes" });
       await writeClaim(env.paths, c);
       const s = (await step(env.deps, c)).claim.state;
       expect(s.stage).toBe("verify");
       expect(s.history.some((h) => h.includes("the description of PR"))).toBe(false);
+    }, 60_000);
+    it("sends an issue-track fix whose description closes another issue back to fix (spec 537)", async () => {
+      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "issue-7", head: sha, body: "Fixes #3" } } }));
+      const c = at(env.claim, { stage: "fix", track: "issue", plan: plan as never, pr: { number: 12, head_sha: "0".repeat(40) }, fixes: 0, pendingFixInput: "Review requested changes" });
+      await writeClaim(env.paths, c);
+      const s = (await step(env.deps, c)).claim.state;
+      expect(s).toMatchObject({ stage: "fix", fixes: 1 });
+      expect(s.pendingFixInput).toBe(issueText(12, "it holds a closing keyword before another issue's reference: `Fixes #3`"));
+      expect(s.history).toContain("fix: the description of PR #12 fails its check: it holds a closing keyword before another issue's reference: `Fixes #3`");
+    }, 60_000);
+    it("sends an implement result whose description closes another issue back to fix (spec 537)", async () => {
+      const env = await setup((sha) => ({ implement: [{ pr_number: 12, head_sha: sha, tasks_done: ["T1"] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "issue-7", head: sha, body: "Closes #7\n\nThis also fixes #3" } } }));
+      const c = at(env.claim, { stage: "implement", track: "issue", plan: plan as never });
+      await writeClaim(env.paths, c);
+      const s = (await step(env.deps, c)).claim.state;
+      expect(s).toMatchObject({ stage: "fix", fixes: 0, pr: { number: 12, head_sha: env.sha } });
+      expect(s.pendingFixInput).toBe(issueText(12, why));
+      expect(s.history).toContain(`implement: the description of PR #12 fails its check: ${why}`);
+      expect(s.history.some((h) => h.includes("failed:"))).toBe(false);
     }, 60_000);
   });
 
