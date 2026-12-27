@@ -3,7 +3,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {loadStageDefinitions} from '../src/stages/definition.ts';
-import {privateLaneBlock,withPrivateLaneBlock} from '../src/stages/private-lane.ts';
+import {privateLaneBlock,withPrivateLaneBlock} from '../src/stages/prompt.ts';
 import {privateNumbers,privateNumbersFailure} from '../src/gates/private-text.ts';
 import {appendAdvisoryRow,appendPrivateChainRow,readAdvisoryLedger,isAdvisoryRow,type AdvisoryRow} from '../src/filer/advisory-ledger.ts';
 import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
