@@ -196,7 +196,7 @@ tests of `chain.test.ts`, `driver-*.test.ts`, `loop-*.test.ts` and `e2e-7.test.t
   records the call, then the e2e worlds' `rerun_check` route is the
   `rerun-failed-jobs` path and the `check-runs/{id}/rerequest` route is no
   longer called by the chain (a test asserts the mock never sees it).
-- AC-3. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: on the issue track the once-per-head rule applies per failed check and is retained after an unchanged fix. **One re-run per head.** Given a `stage_ok` for `fix` on the spec or
+- AC-3. Amended by [566-unchanged-fix-reruns-failed-check](../566-unchanged-fix-reruns-failed-check/spec.md) AC-2: a fix that returns the head its check failure was read on gets one more re-run of that check on that head, recorded apart from `checkRerun`. Amended by [424-no-fix-or-rescue-for-a-check-failing-on-main](../424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md) AC-4: on the issue track the once-per-head rule applies per failed check and is retained after an unchanged fix. **One re-run per head.** Given a `stage_ok` for `fix` on the spec or
   design track whose head is unchanged, then `checkRerun` keeps its value; it
   is cleared only when the PR's head changes (a fix or rebase that pushes a
   new head, a spec or design run's new PR head), as spec 060 AC-3's last

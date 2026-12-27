@@ -258,7 +258,7 @@ tests have a name in common.
   `<run_id>` through `actions: write`; a refusal is logged and is not an
   error of the step. The finding is sent once per block. The record, the
   freed slot and the worktree are spec 060 AC-4's.
-- AC-4. Amended by [440-board-failure-after-main-update-is-run-again](../440-board-failure-after-main-update-is-run-again/spec.md) AC-1 and AC-2: on a head that differs from an approved head only by the scheduler's update from main with the patch unchanged, each HIL failure left uncounted is filed as a finding, and a second failure that shares no test with the first gets one more re-run before AC-2 or the fix. **One re-run per check per head before a fix or main-red block.**
+- AC-4. Amended by [566-unchanged-fix-reruns-failed-check](../566-unchanged-fix-reruns-failed-check/spec.md) AC-2: an unchanged fix result on the head its required-check failure was read on requests one more re-run of that check, once per check per head, recorded apart from `checkReruns`. Amended by [440-board-failure-after-main-update-is-run-again](../440-board-failure-after-main-update-is-run-again/spec.md) AC-1 and AC-2: on a head that differs from an approved head only by the scheduler's update from main with the patch unchanged, each HIL failure left uncounted is filed as a finding, and a second failure that shares no test with the first gets one more re-run before AC-2 or the fix. **One re-run per check per head before a fix or main-red block.**
   The issue track gains `checkReruns: { head, checks: string[] } | null`;
   an old claim without it has no re-runs recorded. Spec/design tracks keep
   their existing `checkRerun` and ordering unchanged. Given an issue-track
