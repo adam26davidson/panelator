@@ -2112,10 +2112,12 @@ mod note_result_tests {
             let l = lines();
             assert_eq!(l.lines().count(), 1, "{l}");
             assert!(
-                l.contains("WARN") && l.contains("b1") && l.contains("no_space"),
+                l.contains("WARN")
+                    && l.contains("board=\"b1\"")
+                    && l.contains("result=\"no_space\""),
                 "{l}"
             );
-            assert!(l.contains("asset=a"), "{l}");
+            assert!(l.contains("asset=a "), "{l}");
             assert!(!lock(&state).held.contains_key("a"));
             assert!(lock(&state).refused);
             note_result("b1", st, &res("a", AssetOutcome::Stored));
@@ -2128,12 +2130,18 @@ mod note_result_tests {
             }
             let l = lines();
             assert_eq!(l.lines().count(), 2, "{l}");
-            assert!(l.lines().nth(1).unwrap().contains("corrupt"));
+            let second = l.lines().nth(1).unwrap();
+            assert!(
+                second.contains("asset=a ") && second.contains("result=\"corrupt\""),
+                "{l}"
+            );
             lock(&state).begin("c");
             for _ in 0..5 {
                 note_result("b1", st, &res("c", AssetOutcome::Failed));
             }
-            assert_eq!(lines().lines().count(), 3);
+            let l = lines();
+            assert_eq!(l.lines().count(), 3, "{l}");
+            assert!(l.lines().nth(2).unwrap().contains("asset=c "), "{l}");
         });
     }
 }
