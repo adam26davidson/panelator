@@ -167,8 +167,9 @@ The issue leaves these to the spec.
      left as it is.
   2. The book's spend at the report is `window.spent_usd` less the
      `cost_usd` of every entry of `runs` whose `ended_at` is later than
-     `t`, and not below 0. The run observed ended after `t`, so its own
-     cost is never in it. The report is **over** when that spend divided by
+     `t`, and not below 0. The observed run's own cost is excluded from
+     the spend at the report when its `ended_at` is later than `t`, and
+     included when its `ended_at` equals `t`. The report is **over** when that spend divided by
      `C`, less the reported `utilization`, is strictly greater than 0.25.
   3. The window counts consecutive over reports. A report that is not over
      sets the count to 0. A report that is over adds 1.
