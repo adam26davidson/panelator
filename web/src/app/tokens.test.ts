@@ -128,7 +128,10 @@ const walkTsx = (dir: string): string[] =>
         ? [join(dir, e.name)]
         : [],
   );
-const appSet = walkTsx(resolve(here, "..")).map((f) => ({ file: f.slice(root.length + 1), text: readFileSync(f, "utf8") }));
+const appSet = walkTsx(resolve(here, "..")).map((f) => ({
+  file: f.slice(root.length + 1),
+  text: readFileSync(f, "utf8"),
+}));
 const brackets = (text: string) => [...text.matchAll(/\[[^\]\s]*\]/g)].map((m) => m[0]);
 
 describe("the landed designs and the app name their sizes (spec 553)", () => {
