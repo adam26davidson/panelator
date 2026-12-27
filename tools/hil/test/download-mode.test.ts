@@ -30,7 +30,7 @@ describe("downloadModeNote (spec 528 AC-1)", () => {
   });
 });
 
-function setup(sessions: string[][], withReopen = true) {
+function setup(sessions: string[][], withReopen = true, withNetwork = false) {
   const clock = new FakeClock();
   let reopens = 0;
   let current = 0;
@@ -51,7 +51,9 @@ function setup(sessions: string[][], withReopen = true) {
     if (current >= sessions.length && sessions.length === 0) throw new Error("no session");
     live = make(sessions[current] ?? []);
   };
-  const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", withReopen ? reopen : undefined);
+  // A network write that leaves the board in the next session, as a real write ends in a reset.
+  const writeNetwork = async () => { current++; live = make(sessions[current] ?? []); };
+  const board = new LiveBoard(session, clock, new Log(), SHA, config, "interp", withReopen ? reopen : undefined, withNetwork ? { writeNetwork } : {});
   return { board, clock, reopens: () => reopens };
 }
 
@@ -81,10 +83,8 @@ describe("LiveBoard's repeat (spec 528 AC-2)", () => {
     await s.board.waitForLine(/never/, 1000);
     expect(s.reopens()).toBe(0);
   });
-  it("arms again after a reset, and after writeNetwork", async () => {
-    const clock = new FakeClock();
+  it("arms again after a reset", async () => {
     const s = setup([[banner(SHA)], [banner(SHA), RST, WAIT], [RST, WAIT], [banner(SHA)]]);
-    void clock;
     await s.board.waitForLine(/never/, 1000);
     await s.board.reset!();
     expect(s.reopens()).toBe(1);
@@ -95,6 +95,24 @@ describe("LiveBoard's repeat (spec 528 AC-2)", () => {
     await s.board.waitForLine(/panelator boot /, 60_000);
     expect(s.reopens()).toBe(3);
     expect(s.board.repeatedResets).toBe(1);
+  });
+  it("arms again after writeNetwork", async () => {
+    const s = setup([[banner(SHA)], [RST, WAIT], [banner(SHA)]], true, true);
+    await s.board.waitForLine(/never/, 1000); // the boot line disarms the board
+    expect(s.reopens()).toBe(0);
+    await s.board.writeNetwork!();
+    expect(await s.board.waitForLine(/panelator boot /, 60_000)).toBe(banner(SHA));
+    expect(s.reopens()).toBe(1);
+    expect(s.board.repeatedResets).toBe(1);
+    expect(s.board.lines()).toEqual([banner(SHA), RST, WAIT, banner(SHA)]);
+  });
+  it("arms nothing on writeNetwork without reopen", async () => {
+    const s = setup([[banner(SHA)], [RST, WAIT]], false, true);
+    await s.board.waitForLine(/never/, 1000);
+    await s.board.writeNetwork!();
+    expect(await s.board.waitForLine(/never/, 1000)).toBeNull();
+    expect(s.reopens()).toBe(0);
+    expect(s.board.repeatedResets).toBe(0);
   });
   it("rejects with the error of a rejected repeat", async () => {
     const clock = new FakeClock();
