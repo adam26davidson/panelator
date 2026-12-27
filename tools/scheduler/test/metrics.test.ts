@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, closeSync, mkdirSync, openSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -511,22 +511,15 @@ describe("the commands (AC-6)", () => {
     const p = await fixtureState();
     const config = join(p.root, "cli-config.json");
     writeFileSync(config, JSON.stringify({ ...loadConfig(defaultConfigPath), state_dir: p.root }));
-    // The command ends with process.exit, which cuts a piped stdout short once the report is large; a file is written synchronously.
-    const run = (a: string[]) => {
-      const out = join(p.root, "cli-out.txt");
-      const fd = openSync(out, "w");
-      try {
-        execFileSync(process.execPath, [join(agentsDir, "..", "tools", "scheduler", "bin", "scheduler.ts"), ...a, "--config", config], { stdio: ["ignore", fd, "pipe"] });
-      } finally {
-        closeSync(fd);
-      }
-      return readFileSync(out, "utf8");
-    };
+    const run = (a: string[]) =>
+      execFileSync(process.execPath, [join(agentsDir, "..", "tools", "scheduler", "bin", "scheduler.ts"), ...a, "--config", config], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024 });
     return { p, run: () => run(args), runOther: run };
   }
   it("prints the report as JSON, records one snapshot with --snapshot, and queries read-only", async () => {
     const { p, runOther } = await cli([]);
-    const report = JSON.parse(runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]));
+    const out = runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]);
+    expect(out.length).toBeGreaterThan(65_536);
+    const report = JSON.parse(out);
     expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(26);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
