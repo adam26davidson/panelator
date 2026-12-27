@@ -8,7 +8,11 @@ import { join, relative } from "node:path";
 import { E2E_FILES } from "../../scheduler/test/helpers/e2e-files.ts";
 import { vitestRun } from "./command.ts";
 import { namedPaths } from "./names.ts";
+import { exitCodeFor, GroupRunner, STOP_SIGNALS, StoppedError } from "./process-group.ts";
 import { selectTests, type PackageInfo, type Selection } from "./select.ts";
+
+const runner = new GroupRunner();
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 const DOCS_PREFIX = "vitest run --project tests ";
 
@@ -55,7 +59,7 @@ function readPackages(root: string): PackageInfo[] {
   return out;
 }
 
-function findSelection(): { root: string; base: string; changedPaths: string[]; selection: Selection } {
+async function findSelection(): Promise<{ root: string; base: string; changedPaths: string[]; selection: Selection }> {
   const root = git(undefined, ["rev-parse", "--show-toplevel"]).trim();
   const base = git(root, ["merge-base", "HEAD", "origin/main"]).trim();
   const changedPaths = [
@@ -78,12 +82,12 @@ function findSelection(): { root: string; base: string; changedPaths: string[]; 
   const changed = changedPaths.map((path) => ({ path, exists: present(path) }));
   const input = { changed, docsFiles, related: [] as string[] | Error, e2eNames, packages, schedulerTestFiles, agentsTestFiles, namedPaths: named };
   if (selectTests(input).reasons.some((r) => r.rule === "related")) {
+    await tick();
     try {
-      const r = spawnSync(sh("pnpm", ["exec", "vitest", "list", "--filesOnly", "--json", "--project", "tests", "--changed", base]), {
-        shell: true,
+      const r = await runner.run(sh("pnpm", ["exec", "vitest", "list", "--filesOnly", "--json", "--project", "tests", "--changed", base]), {
         cwd: root,
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
+        env: process.env,
+        capture: true,
       });
       if (r.error) throw r.error;
       if (r.status !== 0) throw new Error(`vitest list exited ${r.status}: ${r.stderr.trim()}`);
@@ -92,6 +96,7 @@ function findSelection(): { root: string; base: string; changedPaths: string[]; 
       if (!Array.isArray(parsed)) throw new Error("vitest list did not print a JSON array");
       input.related = parsed.map((e: { file: string }) => relative(root, e.file));
     } catch (err) {
+      if (err instanceof StoppedError) throw err;
       input.related = err instanceof Error ? err : new Error(String(err));
     }
   }
@@ -115,13 +120,15 @@ function describeSelection(base: string | undefined, sel: Selection): string[] {
   return out;
 }
 
-function runPart(root: string | undefined, cmd: string, args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
+async function runPart(root: string | undefined, cmd: string, args: string[], env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  await tick();
+  if (runner.signal !== undefined) throw new StoppedError();
   console.log(`\n$ ${cmd} ${args.join(" ")}`);
-  const r = spawnSync(sh(cmd, args), { shell: true, cwd: root, stdio: "inherit", env });
+  const r = await runner.run(sh(cmd, args), { cwd: root, env });
   return r.status === 0;
 }
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number | undefined> {
   const unknown = argv.filter((a) => a !== "--dry-run");
   if (unknown.length > 0) {
     console.error(`test:affected: unknown argument ${unknown.join(" ")}; the only argument is --dry-run`);
@@ -129,12 +136,25 @@ function main(argv: string[]): number {
   }
   const dry = argv.includes("--dry-run");
   const t0 = Date.now();
+  const onSignal = (sig: (typeof STOP_SIGNALS)[number]): void => {
+    const first = runner.signal === undefined;
+    const done = runner.stop(sig);
+    if (!first) return;
+    void done.then(() => {
+      const s = Math.round((Date.now() - t0) / 1000);
+      console.log(`test:affected: stopped by ${sig} after ${s} s`);
+      if (runner.leftover !== undefined) console.log(`test:affected: process group ${runner.leftover} still has processes`);
+      process.exit(exitCodeFor(sig));
+    });
+  };
+  for (const sig of STOP_SIGNALS) process.on(sig, () => onSignal(sig));
   let root: string | undefined;
   let base: string | undefined;
   let selection: Selection;
   try {
-    ({ root, base, selection } = findSelection());
+    ({ root, base, selection } = await findSelection());
   } catch (err) {
+    if (err instanceof StoppedError) return undefined;
     selection = {
       mode: "full",
       reasons: [],
@@ -146,20 +166,35 @@ function main(argv: string[]): number {
     };
     root = undefined;
   }
+  await tick();
+  if (runner.signal !== undefined) return undefined;
   for (const l of describeSelection(base, selection)) console.log(l);
   if (dry) return 0;
 
+  try {
+    return await runAll(root, selection, t0);
+  } catch (err) {
+    if (err instanceof StoppedError) return undefined;
+    throw err;
+  }
+}
+
+async function runAll(root: string | undefined, selection: Selection, t0: number): Promise<number | undefined> {
   let ok = true;
   const run = vitestRun(selection, process.env);
-  if (run !== undefined) ok = runPart(root, run.cmd, run.args, run.env) && ok;
-  else if (selection.mode === "docs") ok = runPart(root, "pnpm", ["run", "test:docs"]) && ok;
+  if (run !== undefined) ok = (await runPart(root, run.cmd, run.args, run.env)) && ok;
+  else if (selection.mode === "docs") ok = (await runPart(root, "pnpm", ["run", "test:docs"])) && ok;
   else console.log("\nno test file selected");
-  for (const c of selection.checks) ok = runPart(root, "pnpm", ["-F", c.pkg, c.script]) && ok;
+  for (const c of selection.checks) ok = (await runPart(root, "pnpm", ["-F", c.pkg, c.script])) && ok;
 
+  await tick();
+  if (runner.signal !== undefined) return undefined;
   const n = selection.mode === "full" ? "all" : String(selection.files.length);
   const s = Math.round((Date.now() - t0) / 1000);
   console.log(`test:affected: ${selection.mode}, ${n} test files, ${selection.checks.length} package checks, ${ok ? "passed" : "failed"}, ${s} s`);
   return ok ? 0 : 1;
 }
 
-process.exitCode = main(process.argv.slice(2));
+void main(process.argv.slice(2)).then((code) => {
+  if (code !== undefined && runner.signal === undefined) process.exitCode = code;
+});
