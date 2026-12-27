@@ -114,7 +114,8 @@ client, a mocked notifier and a mocked deployment reader, as in
   `by: "fix-follow"`. `appendAdvisoryTransition` (tools/scheduler/src/filer/advisory-ledger.ts)
   gains the states it may append from, `['new']` when not given, so its
   existing callers are unchanged; this spec appends `public` → `merged`,
-  `public` → `new` and `merged` → `ended` only while the id's current row is
+  `public` → `new`, `public` → `ended` (AC-2 case (b) only) and `merged` →
+  `ended` only while the id's current row is
   in the state it moves from.
 - AC-2. **A public fix that merges.** For each current row in state `public`,
   at most once per *follow run* (AC-9), the scheduler reads the issue the row
@@ -130,8 +131,11 @@ client, a mocked notifier and a mocked deployment reader, as in
   merged `spec-<n>` pull request that added a design under `docs/designs/`
   (spec 031 AC-9): the fix goes on in the children filed from that design,
   that is, the issues whose body carries the marker
-  `<!-- panelator-child:<that design's path>:` (spec 031). While any of them is
-  open, the row stays `public` and nothing changes; once all are closed, the
+  `<!-- panelator-child:<that design's path>:` (spec 031). The row stays
+  `public` and nothing changes while the children are not all filed (fewer
+  such issues than the design's `## Children` section has `- planned:`
+  bullets, or none of either, which falls to case (c)) and while any filed
+  child is open; once all are filed and closed, the
   fixing pull request is the latest by `merged_at` of their fixing pull
   requests (found as above, for each child), and the row becomes `merged`
   with it, or else falls to case (c). The disclosure check files no second
@@ -141,14 +145,21 @@ client, a mocked notifier and a mocked deployment reader, as in
   comment's `**Merged pull requests:**` line names merged pull requests of
   the repository, then the latest by `merged_at` is followed as the fixing
   pull request and the row becomes `merged`; given it names none, then the
-  row becomes `ended` with `end` `outside`. Neither returns to `new`, so no
+  scheduler closes the draft through `closeDraftSecurityAdvisory(id)` (spec
+  552 AC-5) and the row becomes `ended` with `end` `closed` (a failed close
+  leaves the row `public`, logged as `advisory-end-failed`, and is tried at
+  the next follow run). Neither returns to `new`, so no
   second public issue is filed for a flaw that `main` already fixes. (c) *Any
   other* (the issue was abandoned or closed as overtaken), or the issue no
   longer exists: the row becomes `new`, without `issue`, with the reason `the
   public issue #<n> was closed without a merged fix`, and the disclosure check
   judges it again (spec 552 AC-3); but when the ledger already holds two such
-  returns of the id (lines in state `new` with that reason), the row becomes
-  `ended` with `end` `outside` instead, so a repeated return is bounded.
+  returns of the id (lines in state `new` with that reason), the row stays
+  `public` with its closed issue and nothing changes, so a repeated return is
+  bounded and no further public issue is filed. The advisory is not ended:
+  its draft stays open, its clock runs (AC-3), it is reported late (AC-4) and
+  listed late on the daily notice with the entry text of AC-12 for a bounded
+  row, which asks the maintainer to decide.
   A spec pull request (head branch `spec-<n>`) is never the fixing pull
   request. Given the read fails, then the row is left as it is and logged as
   `advisory-follow-failed` with the id and the status, no message.
@@ -157,8 +168,10 @@ client, a mocked notifier and a mocked deployment reader, as in
   call, which the answer asked the spec to propose; kept)*. An advisory's
   *verdict time* V is the `at` of its first ledger line in state `public`,
   `waiting`, `private` or `landing`; an advisory with none (never judged) has no clock, and nor has one
-  whose current row is `duplicate` or `ended`, however its earlier lines read,
-  since nothing is left to merge for it (spec 552 AC-11). The *private chain's start* P is the `at`
+  with no `merged` line whose current row is `duplicate` or `ended`, however
+  its earlier lines read, since nothing is left to merge for it (spec 552
+  AC-11); an id with a `merged` line keeps its clock after it is `ended`, with
+  its end E below, so that it is measured (AC-11). The *private chain's start* P is the `at`
   of the first ledger line of any id in state `private`, or none while no
   such line exists *(agent's call: the first advisory the private chain takes
   is when that chain exists in fact, so the rule needs no setting that the
@@ -209,7 +222,8 @@ client, a mocked notifier and a mocked deployment reader, as in
   after the state's suffix and before the `(changed)` and `(no longer a draft
   on GitHub)` markers. Given a `public` row late by 2 days and unchanged since
   the last notice, then the next notice lists it with that marker; given the
-  same row once `merged`, then it has no clock, so it carries no marker: the
+  same row once `merged`, then it is no longer late, because it has
+  a `merged` line, so it carries no marker: the
   first notice after it lists it as changed, and, as `merged` waits (AC-12),
   every notice after that lists it unchanged, until it is `ended`.
 - AC-6. **What is deployed.** A merged fix is *deployed* when each deployment
@@ -259,7 +273,8 @@ client, a mocked notifier and a mocked deployment reader, as in
   it is logged as `advisory-end-failed` with the id, the action and the
   status, no message, and the next follow run tries again. Given the draft
   listing fails, then no row is ended in that run. A row is ended only from
-  `merged`, so a row that the private path has not merged is never published.
+  `merged`, except the close of AC-2 case (b), so a row that the private path
+  has not merged is never published.
 - AC-8. **The follow state, a classified store.** The file
   `findings/advisory-follow.json` under the state directory, the state path
   `advisoryFollow`, holds `{ followed_at, reported, measured, publish }`:
@@ -364,6 +379,10 @@ client, a mocked notifier and a mocked deployment reader, as in
     wait; next step `None: the advisory has ended. Who: nobody; nothing is
     asked of you.`; its lines end `| published after pr #<n>`, `| closed after
     pr #<n>` or `| ended outside the pipeline`, by its `end`.
+  - `public` whose issue is closed with two returns already in the ledger
+    (AC-2 (c), bounded): its next step gains, at its end, ` Its public issue
+    was closed without a fix repeatedly and no new one is filed: please decide
+    how this flaw is fixed. Who: you.`
   - `waiting`: its next step keeps its text and gains, at its end, ` Its
     target clock does not run until the private chain takes its first
     advisory.` while the ledger has no line in state `private` (AC-3), and
