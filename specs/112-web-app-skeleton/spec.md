@@ -388,6 +388,8 @@ Interfaces the later web children build on:
 
 ## 7. UI design
 
+> Amended by [115-simulator-engine](../115-simulator-engine/spec.md) section 7: Home also has the link to the simulator and the note's new wording, drawn in that spec's own design (`home`, in `specs/115-simulator-engine/design/`); this design is not edited.
+
 Screens: home, not-found, error
 
 This is the product app's first design, so it fixes two things later web
