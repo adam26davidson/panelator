@@ -149,12 +149,20 @@ GitHub calls and two exemptions in the scan.
   is live only when `latestBlockedBy` is not null, and a `blocked_until`
   marker never counts: the retry neither reads, posts nor lifts one. Given the
   record's labels hold `blocked` and its comments hold no live marker, then
-  the record's `blocked` is hand-set (spec 066 AC-7): a retry, plain or with
-  `blocked_by`, never removes it; a retry with `blocked_by` on such a record posts
-  its marker and keeps `blocked` (the hand-set block now has a marker), and a
-  plain retry changes nothing but its comment and the removal of `abandoned`,
-  as today. A `filer.test.ts` test asserts each of these cases, including that
-  a hand-set `blocked` on a plain retry is left on the issue.
+  the record's `blocked` is hand-set (spec 066 AC-7), or stands with a
+  `blocked_until` marker, and stays a block that only a person lifts: a retry,
+  plain or with `blocked_by`, never removes `blocked` and never posts a
+  blocked-by marker on such a record. A retry with `blocked_by` there is
+  applied as a plain retry: its comment and the removal of `abandoned`, as
+  today, no `blocked` added or removed and no marker comment; the row carries
+  no `blocked_by` (so `retryWaits` of AC-4 does not take the issue up), and its
+  `reason` notes the numbers it kept, for `[1627, 1644]` with
+  ` (blocked_by #1627, #1644 not applied: blocked is held by hand)`. A plain retry there likewise changes
+  nothing but its comment and the removal of `abandoned`. A `filer.test.ts`
+  test asserts each of these cases, including that on a record with a
+  hand-set `blocked`, both a plain retry and a retry with `blocked_by` leave
+  the label on the issue, post no blocked-by marker, and write a row without
+  `blocked_by`.
 
 **Lifting the wait**
 
