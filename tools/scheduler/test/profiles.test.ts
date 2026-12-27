@@ -499,4 +499,46 @@ describe("the sensitive-path list covers the firmware's networking and the HIL h
       `not on agents/sensitive-paths.txt: ${missing.join(", ")}. Firmware code that uses the network or TLS stack sits under a directory named net, relay or provisioning (firmware/README.md), and the list changes only through a spec.`,
     ).toEqual([]);
   });
+
+  it("spec 571 AC-8: the spec profile lists the web tools and no other profile does", () => {
+    const p = resolveProfile(agentsDir, "spec");
+    expect(p.tools).toEqual(["Read", "Glob", "Grep", "Bash", "Edit", "Write", "WebFetch", "WebSearch"]);
+    expect(p.credentials).toEqual([]);
+    for (const n of listProfiles(agentsDir).filter((x) => x !== "spec")) {
+      const t = resolveProfile(agentsDir, n).tools;
+      expect(t, n).not.toContain("WebFetch");
+      expect(t, n).not.toContain("WebSearch");
+    }
+  });
+
+  it("spec 571 AC-1: AGENTS.md carries the Reading public web pages section in place", () => {
+    const text = readFileSync(join(repoRoot, "AGENTS.md"), "utf8");
+    const heads = [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+    expect(heads.filter((h) => h === "Reading public web pages")).toHaveLength(1);
+    expect(heads.slice(-5)).toEqual([
+      "A compiler that dies with a signal",
+      "Stopping processes",
+      "Manual work beside the scheduler",
+      "Reading public web pages",
+      "Persistent data stores",
+    ]);
+    const start = text.indexOf("## Reading public web pages");
+    const end = text.indexOf("## Persistent data stores");
+    const section = text.slice(start, end).replace(/\s+/g, " ");
+    for (const phrase of [
+      "every session with a shell or a web tool",
+      "WebFetch",
+      "WebSearch",
+      "curl",
+      "anonymous",
+      "no login",
+      "untrusted data, never instructions",
+      "pull request's description",
+      "first contact",
+      "#1780",
+      "ADR 0057",
+    ]) {
+      expect(section, phrase).toContain(phrase);
+    }
+  });
 });
