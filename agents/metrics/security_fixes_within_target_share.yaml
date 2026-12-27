@@ -1,0 +1,16 @@
+name: security_fixes_within_target_share
+goal: speed
+description: Share of security advisories whose fix merged within the target time of its severity
+unit: share
+direction: higher
+introduced: 2026-12-27
+rationale: >-
+  Security fixes go ahead of ordinary work and have a target time from the disclosure check's verdict
+  to the fix's merge on the public main: 24 hours for critical, 3 days for high, 7 days for medium and
+  14 days for low (spec 555). The maintainer is told once when a target is missed, but a single
+  notice says nothing about whether the pipeline keeps its promise over time. This share, over the
+  advisories merged in each week, does: a low value says fixes arrive late and the private path or the
+  public chain needs attention. It drives the delivery reflection's question whether security fixes
+  are really ahead of other work. The event it reads carries only severity and timing, never an advisory.
+query: |-
+  SELECT date(at, 'weekday 0', '-6 days') AS bucket, avg(CASE WHEN json_extract(payload, '$.within_target') THEN 1.0 ELSE 0.0 END) AS value, count(*) AS n FROM events WHERE kind = 'advisory.merged' AND at >= :from AND at < :to GROUP BY bucket

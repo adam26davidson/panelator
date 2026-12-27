@@ -54,7 +54,8 @@
             "quota.limit",
             "quota.deferred",
             "quota.drift",
-            "quota.probe"
+            "quota.probe",
+            "advisory.merged"
           ]
         },
         "issue": {
