@@ -414,10 +414,12 @@ What this asks of `firmware-widget-storage-logs-and-overruns`:
 ## 6. Verification
 
 - `backend/check.sh` passes with the tests of AC-12 (CI's `test` check).
-- `pnpm test` passes: `tools/schema-types/test/schema-types.test.ts` with the
-  new schemas, fixtures and count, the web checks with the regenerated types,
-  and the firmware host build with the new fixtures in the index (CI's `test`
-  check).
+- `pnpm test` passes: `tools/schema-types/test/schema-types.test.ts`
+  with the new schemas, fixtures and count, and the web checks with the
+  regenerated types (CI's `test` check).
+- `firmware/scripts/check-host.sh` passes: the firmware host build with
+  the new fixtures in the index. CI runs it in the `firmware-host` job,
+  part of the required `test` check; `pnpm test` does not run it.
 - The review checks by reading: that the documents say what AC-11 asks; that
   no migration or file write was added for reports; that no `tracing` call
   holds a line's text or an error's detail; and that the diff changes nothing

@@ -147,7 +147,8 @@ connection is open. *A signed-in request* is spec 231's.
   `firmware/scripts/test_gen_fixture_tables.py` gains a case showing that an
   index holding a `time-` entry, accepted or rejected, gives no row for it,
   and that the real index (with this AC's fixtures) still generates. The
-  firmware host build (`firmware/scripts/check-host.sh`, run by `pnpm test`)
+  firmware host build (`firmware/scripts/check-host.sh`, run by CI's `firmware-host` job, part
+  of the required `test` check, and not by `pnpm test`)
   passes with the new fixtures in the index.
 
 - AC-3. **The rules come from the tz database.** Given the backend's tz
@@ -428,12 +429,14 @@ The message, in its JSON form (the `.json` fixture of `time-europe-berlin`):
 - `backend/check.sh` passes, with the tests of AC-15.
 - `SQLX_OFFLINE=true cargo build --locked -p panelator-backend` in
   `backend/` succeeds with no database reachable.
-- `pnpm test` passes, including the firmware host build and tests
-  (`firmware/scripts/check-host.sh`) with the `time` fixtures in the index,
-  `tools/schema-types/test/schema-types.test.ts`
-  with the new schemas and `web/checks.test.ts` with the regenerated types;
-  running the regenerate command on the finished tree leaves `git status`
-  clean.
+- `firmware/scripts/check-host.sh` passes: the firmware host build and
+  tests with the `time` fixtures in the index. CI runs it in the
+  `firmware-host` job, part of the required `test` check; `pnpm test`
+  runs none of these.
+- `pnpm test` passes, including
+  `tools/schema-types/test/schema-types.test.ts` with the new schemas and
+  `web/checks.test.ts` with the regenerated types; running the regenerate
+  command on the finished tree leaves `git status` clean.
 - `cargo deny check` passes with the tz crates.
 - The implementation PR's description gives the message, the routes and the
   three moments as built, for `firmware-board-time` and `web-board-timezone`

@@ -605,9 +605,11 @@ event: time conn=<n> unix_ms=<n> timezone=<name> rule=<rule> bytes=<n>
 
 ## 6. Verification
 
-- `pnpm test` passes, including the firmware host build and tests
-  (`firmware/scripts/check-host.sh`) with the `time` fixtures in the tables,
-  `test_time.c`, the generator's tests and the `tools/hil` unit tests.
+- `firmware/scripts/check-host.sh` passes: the firmware host build and
+  tests with the `time` fixtures in the tables, `test_time.c` and the
+  generator's tests. CI runs it in the `firmware-host` job, part of the
+  required `test` check; `pnpm test` runs none of these.
+- `pnpm test` passes, including the `tools/hil` unit tests.
 - `backend/check.sh` passes, with the stub's tests of AC-11 and the server
   test of AC-5.
 - `firmware/scripts/build.sh` builds both modes.
