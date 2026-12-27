@@ -2302,6 +2302,14 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
       expect(r.line).toBe(base);
       expect(r.reads).toEqual(["/repos/o/r/issues/comments/111"]);
     }, 60_000);
+    const REC = "Answer from the maintainer (Telegram)\n> Local\n<!-- panelator-telegram-answer:5 -->";
+    it("verifies a named Telegram answer whose scheduler record stands (spec 542 AC-1)", async () => {
+      for (const author of ["panelator-pipeline", "panelator-pipeline[bot]"]) {
+        const r = await run({ entry: { channel: "telegram" }, over: { 111: { author, body: REC } } });
+        expect(r.line).toBe(base);
+        expect(r.reads).toEqual(["/repos/o/r/issues/comments/111"]);
+      }
+    }, 120_000);
     it("shows the reply as it stands after the maintainer's edit", async () => {
       expect((await run({ over: { 111: { body: "Local, on the host", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"] } } })).line).toBe(
         `${base} | Reply #111 as it stands, edited by the maintainer (last edit 2026-11-22T10:31:00Z): Local, on the host`,
