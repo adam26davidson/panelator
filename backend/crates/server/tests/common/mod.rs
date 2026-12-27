@@ -35,6 +35,29 @@ use tokio::sync::{Barrier, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
+/// Calls `check` every 10 ms until it returns `true`; panics naming `what` after 20 s.
+pub async fn eventually<F, Fut>(what: impl std::fmt::Display, mut check: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let waited = tokio::time::timeout(Duration::from_secs(20), async {
+        while !check().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(waited.is_ok(), "gave up after 20 s waiting for {what}");
+}
+
+/// Waits until the relay has seen the board's socket close.
+pub async fn disconnected(relay: &Relay, key: &BoardKey) {
+    eventually("the relay to see the board's socket close", || async {
+        !relay.is_connected(key)
+    })
+    .await;
+}
+
 pub type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub fn fixtures() -> PathBuf {
