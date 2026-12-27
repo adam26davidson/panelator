@@ -228,7 +228,7 @@ Paths in this section without a directory are under `tools/scheduler/`.
   - **Stale.** There is no `asked`, or the callback's `<k>` is not that of
     `asked.found`: the reply is `That question is about an earlier scope; nothing was recorded.`
     and the record is unchanged.
-  - **Narrowed** (the first button, or a text whose first word is `narrowed`
+  - **Narrowed** Amended by [550-private-security-repository-lane](../550-private-security-repository-lane/spec.md) AC-5: with `private_lane` set, the reply on `ok` names the configured repository and the private one as the only repositories reached. (the first button, or a text whose first word is `narrowed`
     or `done`, in any case): the scope check runs now and its result is
     judged by AC-3. On `ok` the reply is
     `The installation reaches <the configured repository> only.` On the same
