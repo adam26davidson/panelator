@@ -76,9 +76,12 @@ export function parseStageDefinition(markdown: string): StageDefinition {
   };
 }
 
+/** Spec 558 AC-8: `.md` files of agents/stages that are prompt fragments, not stage definitions. */
+export const PROMPT_FRAGMENTS: readonly string[] = ["private-lane.md"];
+
 export function loadStageDefinitions(dir: string): Record<AgentStageName, StageDefinition> {
   const out = {} as Record<AgentStageName, StageDefinition>;
-  for (const f of readdirSync(dir).filter((f) => f.endsWith(".md"))) {
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".md") && !PROMPT_FRAGMENTS.includes(f))) {
     const d = parseStageDefinition(readFileSync(join(dir, f), "utf8"));
     out[d.name] = d;
   }
