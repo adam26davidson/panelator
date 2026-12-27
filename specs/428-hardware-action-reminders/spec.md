@@ -247,7 +247,7 @@ test holds that `acceptPlan` accepts an output whose `actions_text` is the
 lead, 16 lines of 144 characters and every other line of the list, written
 out in that test, which imports nothing of the hardware-check package.
 
-AC-8. **Sensitive input.** Given the fictional registers of spec 427 AC-14,
+AC-8. Amended by [565-reminder-projection-dates](../565-reminder-projection-dates/spec.md) AC-1: the rule against a date other than the plan's `day` holds for the plan and the command's two streams, while the summary's register sections carry no date and the version 3 projection carries none but `order.current.observed_on`. **Sensitive input.** Given the fictional registers of spec 427 AC-14,
 with its canaries also as every action's `due_on`, `attempt`, `reminder`,
 `next`, `resolution` and `id`, as extra keys of an action and in the
 directory's name, when the version 3 projection, the summary, the plan and
