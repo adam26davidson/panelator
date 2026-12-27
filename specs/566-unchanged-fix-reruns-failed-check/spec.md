@@ -149,24 +149,38 @@ Terms used below:
   holds on the issue, spec and design tracks alike. The note and the input
   paragraph of spec 101 AC-4 (`unchangedWithoutVerdict`) are unchanged.
 - AC-3. **The re-run's result decides.** Given a state whose record has
-  `awaiting` A, when a `checks` event is handled at verify:
+  `awaiting` A, the step judges the record when a `checks` event is handled
+  at verify, and also when a `board` event with action `wait` or `evidence`
+  is handled there (spec 406). The driver sends a `board` event in place of
+  a `checks` event only on green checks, when the state has a board request
+  or an open board wait (`tools/scheduler/src/chain/driver.ts`), so for
+  this judgement such an event counts as a `green` read of the head it was
+  taken on. A `board` event with action `refused` or `dropped` already
+  reaches `verifyChecks` as a `green` `checks` event. The judgement is made
+  before `boardStep` acts, and the actions of `boardStep` follow the
+  `check_rerun_outcome` action. In the cases below, "the event" is the
+  `checks` event or that `board` event:
   - If `pr.head_sha` differs from the record's `head`, the step first sets
     `awaiting` to null and emits
     `{ type: "check_rerun_outcome", check: A.check, sha: <record head>, outcome: "superseded" }`.
     It then handles the event as today, on the new head.
-  - If the status is `pending`, the step is today's and `awaiting` stays.
-  - If the status is `green`, then `fixes` becomes `max(0, fixes − 1)`, so
-    the unchanged fix is not counted, and `awaiting` becomes null. The
-    history gains
+  - If the event is a `checks` event with status `pending` and A.check is in
+    neither its `failed` nor its `passed`, the step is today's and
+    `awaiting` stays. A `pending` event that lists A.check in `passed`
+    settles as `passed` below.
+  - If the event is `green`, or a `board` event as above, or lists A.check in
+    `passed`, then `fixes` becomes `max(0, fixes − 1)`, so the unchanged fix
+    is not counted, and `awaiting` becomes null. The history gains
     `check <check> passed on its re-run after the unchanged fix; the fix is not counted`.
     The step emits `check_rerun_outcome` with `outcome: "passed"`, and then
-    the actions of today's green step: review, or merge when approvals cover
-    the head (spec 352 AC-1).
-  - If the status is `failed`, the outcome is `not_run` when the event's
-    `failedId` equals `A.id`, meaning the run the fix was given is still the
-    latest because the re-run was refused or never started. Otherwise it is
-    `failed`. `awaiting` becomes null, `fixes` is unchanged, and the history
-    gains
+    the actions of today's step for the event: review, or merge when
+    approvals cover the head (spec 352 AC-1) for `green`, the board step for
+    a `board` event, the failed step for the other checks' failure.
+  - If the event is `failed` and lists A.check in `failed`, the outcome is
+    `not_run` when the event's `failedId` equals `A.id`, meaning the run the
+    fix was given is still the latest because the re-run was refused or
+    never started. Otherwise it is `failed`. `awaiting` becomes null,
+    `fixes` is unchanged, and the history gains
     `check <check> failed on its re-run after the unchanged fix; the fix stands`
     or, for `not_run`,
     `check <check> was not re-run after the unchanged fix; the fix stands`.
@@ -176,6 +190,9 @@ Terms used below:
     stand, through the fix loop's gate. The record keeps C's `check` for this
     head, so a later fix that again returns this head unchanged asks for no
     second re-run (AC-2's last condition).
+  - If the event is `failed` and lists A.check in neither `failed` nor
+    `passed` (another check failed and A.check has not finished), the step
+    is today's and `awaiting` stays, so no outcome is recorded for A.check.
   - The `firmwareBehind` and `firmware` events of spec 293 are handled as
     today, and `awaiting` is left as it is.
 - AC-4. **One re-run per check per head, bounded.** Given a chain whose every
@@ -231,7 +248,8 @@ implementation may change or add.
   - `verifyChecks` sets `pendingFixCheck` in its `toFix` call beside
     `pendingFixHead` (AC-1), and, after its `firmwareBehind` and `firmware`
     branches and before it reads the status, judges a record that is
-    awaiting a result (AC-3);
+    awaiting a result (AC-3); `boardStep` judges it the same way for a
+    `board` event with action `wait` or `evidence`, before it acts (AC-3);
   - the `implement`/`fix` case of `stage_ok` takes AC-2's step in place of
     its final `verify` step when AC-2's conditions hold.
 - `tools/scheduler/src/chain/driver.ts`: applies `check_rerun_outcome` by
@@ -325,6 +343,16 @@ The suite carries every criterion, and CI's required `test` check runs it.
     `failedId: 41` the outcome is `not_run`. A further `stage_ok` with
     `head_sha: H` then takes today's `verify` step, with no second
     `rerun_check`.
+  - AC-3, board event: from AC-2's state with a board request, a `board`
+    event with action `wait` gives `fixes` one below AC-2's state's,
+    `awaiting: null`, `check_rerun_outcome` (`passed`, sha H) before the
+    dispatch and wait, and a later `checks` event on a new head H′ records
+    no `superseded` outcome.
+  - AC-3, another check: from AC-2's state, a `failed` event with
+    `failed: ["docs"]` and `failedId: 50`, and A.check `test` in `passed`,
+    gives `passed` for `test`; with `test` in neither list it records no
+    outcome and keeps `awaiting`; with `failed: ["test"]` and
+    `failedId: 42` it gives `failed`.
   - AC-3, superseded: from AC-2's state with `pr.head_sha` set to H′, a
     `pending` event gives `check_rerun_outcome` (`superseded`, sha H) and the
     wait, with `awaiting: null` and `fixes` unchanged.
