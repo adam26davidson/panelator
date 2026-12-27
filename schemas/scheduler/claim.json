@@ -74,6 +74,9 @@
           "type": "integer",
           "minimum": 0
         },
+        "scopeFixOwed": {
+          "type": ["string", "null"]
+        },
         "planFailures": {
           "type": "integer",
           "minimum": 0

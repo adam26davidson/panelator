@@ -10,7 +10,7 @@ const H2 = "c".repeat(40);
 const plan: PlanResult = { verdict: "ready", domain: "backend", tasks: [{ id: "T1", description: "d", files: ["a.ts"] }] };
 const impl: ImplementResult = { pr_number: 3, head_sha: H, tasks_done: ["T1"] };
 const bad = { ok: false as const, violations: ["web/x.ts: outside plan file scope"] };
-const S = "Diff touches files outside the plan's file scope:\nweb/x.ts: outside plan file scope";
+const S = "Diff touches files outside the plan's file scope:\n- web/x.ts: outside plan file scope";
 const GONE = `The rebase conflict is gone: origin/main no longer conflicts with head ${H}. Do the work below; there is no conflict to resolve.`;
 const at = (stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainState => ({ ...initialChainState(1), stage, ...over });
 const implOk = (scope: { ok: true } | typeof bad): ChainEvent => ({ type: "stage_ok", stage: "implement", result: impl, scope });
@@ -23,7 +23,7 @@ describe("spec 521: the owed scope fix is recorded (AC-1)", () => {
     const r = transition(at("implement", { plan }), implOk(bad));
     expect(r.state).toMatchObject({ stage: "fix", scopeViolations: 1, scopeFixOwed: S, pr: { head_sha: H } });
     const r2 = transition(r.state, fixOk(H2, { ok: false, violations: ["web/y.ts: outside plan file scope"] }));
-    expect(r2.state.scopeFixOwed).toBe("Diff touches files outside the plan's file scope:\nweb/y.ts: outside plan file scope");
+    expect(r2.state.scopeFixOwed).toBe("Diff touches files outside the plan's file scope:\n- web/y.ts: outside plan file scope");
   });
   it("records the description text after the scope text", () => {
     const r = transition(owed({ scopeViolations: 0, scopeFixOwed: null }), { ...fixOk(H2, bad), body: { ok: false, reason: "no Closes line" } } as ChainEvent);
@@ -83,8 +83,8 @@ describe("spec 521: a conflict that is gone runs the scope fix (AC-4 to AC-6)", 
     expect(ok.state.scopeFixOwed ?? null).toBeNull();
     expect(ok.state.fixes).toBe(run.fixes);
     const again = transition(run, fixOk(H2, bad));
-    expect(again.state.stage).not.toBe("verify");
-    expect(JSON.stringify(again.actions)).toContain("scope violated a second time");
+    expect(again.state).toMatchObject({ stage: "fix", rescues: 1, rescueRun: true });
+    expect(again.state.scopeFixOwed).toContain("web/x.ts");
   });
   it("a failed fix after a recorded rebase keeps it owed (AC-6)", () => {
     const failed = transition({ ...owed(), pr: { number: 3, head_sha: H2 } }, { type: "stage_failed", stage: "fix", reason: "boom" } as ChainEvent).state;

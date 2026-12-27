@@ -375,7 +375,7 @@ function escalate(state: ChainState, stuck: Stuck, reason: string, fixInput: str
   };
   const close = (why: string): Action[] => (s.pr ? [{ type: "close_pr", pr: s.pr.number, branch: branchOf(s), comment: `${why}${clip(reason)}` }] : []);
   if (s.replans < MAX_REPLANS) {
-    const next = toPlan(s, { ...dropPr, plan: null, fixes: 0, scopeViolations: 0, planFailures: 0, implementFailures: 0, replans: s.replans + 1 });
+    const next = toPlan(s, { ...dropPr, plan: null, fixes: 0, scopeViolations: 0, scopeFixOwed: null, planFailures: 0, implementFailures: 0, replans: s.replans + 1 });
     return { state: next.state, actions: [...close("Closed by the scheduler to re-plan: "), ...next.actions] };
   }
   if (s.specRevisions < MAX_SPEC_REVISIONS) {
@@ -392,7 +392,7 @@ function designToSpecRevise(s: ChainState, reason: string, holds: ChainState["he
   const closes: Action[] = s.pr ? [{ type: "close_pr", pr: s.pr.number, branch: branchOf(s), comment: `Closed by the scheduler to revise the spec: ${clip(reason)}` }] : [];
   const next = toSpec(s, "revise", {
     pr: null, pendingFixInput: null, conflictPending: false, conflictRounds: 0, conflictRound: false, rescueRun: false, rescueOn: null, rescueFirstRun: false, decideInput: null, decidedQuestion: null, recordAnswer: false, securityPass: false,
-    designProblem: null, designRevisions: 0, fixes: 0, scopeViolations: 0, specProblem: problem,
+    designProblem: null, designRevisions: 0, fixes: 0, scopeViolations: 0, scopeFixOwed: null, specProblem: problem,
     // Spec 155 AC-2: a fresh attempt on spec-<n> keeps only the issue-<n> holds.
     heldWork: holds.filter((h) => h.branch === `issue-${s.issue}`), specRevisions: s.specRevisions + 1,
   });
@@ -661,7 +661,9 @@ function toConflictFix(state: ChainState, fixInput: string, patch: Partial<Chain
 export function owesFixWork(s: ChainState): boolean {
   // Spec 353 AC-6: a planned spec change is owed work too; an unplanned one still needs its plan.
   const plannedChange = s.track === "issue" && s.specChange?.planned === true;
-  return s.recordAnswer || s.recordIds.length > 0 || s.answer !== null || s.decideInput !== null || plannedChange;
+  // Spec 521 AC-3: a scope violation no fix has repaired is owed work.
+  const scopeOwed = typeof s.scopeFixOwed === "string" && s.scopeFixOwed !== "";
+  return s.recordAnswer || s.recordIds.length > 0 || s.answer !== null || s.decideInput !== null || plannedChange || scopeOwed;
 }
 
 /**
@@ -673,7 +675,9 @@ function conflictGone(state: ChainState): Step {
   const text = `The rebase conflict is gone: origin/main no longer conflicts with head ${state.pr?.head_sha ?? "(no PR)"}.`;
   const s = note({ ...state, conflictPending: false, conflictRounds: state.conflictRounds + 1 }, `${text} No fix ran for it.`);
   if (owesFixWork(s)) {
-    const input = `${text} Do the work below; there is no conflict to resolve.`;
+    // Spec 521 AC-4: the scope fix the conflict displaced runs with its text.
+    const scopeText = typeof s.scopeFixOwed === "string" && s.scopeFixOwed !== "" ? `\n\n${s.scopeFixOwed}` : "";
+    const input = `${text} Do the work below; there is no conflict to resolve.${scopeText}`;
     // The round is already counted: this run's success spends no fix (it is part of the conflict round).
     return run(s, "fix", { fixInput: input }, { pendingFixInput: input, conflictRound: true });
   }
@@ -836,6 +840,8 @@ function stageOk(state: ChainState, event: StageOk): Step {
         boardRequest: boardRuns && pr ? { head: pr.head_sha, runs: boardRuns } : carriedRequest, boardWait: keptWait, boardEvidenceRun: false,
         boardWaits: event.stage === "implement" && state.pr?.number !== pr?.number ? 0 : state.boardWaits ?? 0,
         ...(owed?.planned ? { specChange: null } : {}),
+        // Spec 521 AC-2: a result the gate passes settles the owed scope fix.
+        ...(scope.ok ? { scopeFixOwed: null } : {}),
       };
       const bodyText = badBody !== null && pr ? descriptionFixText(pr.number, badBody) : null;
       const described = badBody !== null && pr ? note(done, `fix: the description of PR #${pr.number} fails its check: ${badBody}`) : done;
@@ -843,8 +849,10 @@ function stageOk(state: ChainState, event: StageOk): Step {
         const text = `Diff touches files outside the plan's file scope:\n${violationList(scope.violations)}`;
         const noted = note(described, text);
         const input = bodyText === null ? text : `${text}\n\n${bodyText}`;
-        if (state.scopeViolations >= 1) return escalate(noted, event.stage, "scope violated a second time", input);
-        return toFix(noted, input, { scopeViolations: 1 });
+        // Spec 521 AC-1: the scope fix stays owed, with its input, until a judged head passes the gate.
+        const owing = { ...noted, scopeFixOwed: input };
+        if (state.scopeViolations >= 1) return escalate(owing, event.stage, "scope violated a second time", input);
+        return toFix(owing, input, { scopeViolations: 1 });
       }
       if (bodyText !== null) return toFix(described, bodyText);
       if (owed && !owed.planned) return run({ ...done, pendingFixInput: null }, "plan");
@@ -898,13 +906,13 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (r.pr_number === undefined || r.head_sha === undefined) throw new Error(`spec revised without a PR (issue ${state.issue})`);
       const scope = scopeOf(state, event);
       const done: ChainState = {
-        ...unholdIfBound(settle(state, "spec")), pr: { number: r.pr_number, head_sha: r.head_sha }, fixes: 0, conflictRounds: 0, scopeViolations: 0, specMode: null,
+        ...unholdIfBound(settle(state, "spec")), pr: { number: r.pr_number, head_sha: r.head_sha }, fixes: 0, conflictRounds: 0, scopeViolations: 0, scopeFixOwed: null, specMode: null,
         pendingFixInput: null, conflictPending: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
       };
       if (scope.ok) return { state: { ...done, stage: "verify" }, actions: [{ type: "verify" }] };
       // AC-22: handled like implement's first violation; the fix's second violation follows the spec-track rule.
       const text = `Diff touches files outside the spec PR's scope:\n${violationList(scope.violations)}`;
-      return toFix(note(done, text), text, { scopeViolations: 1 });
+      return toFix(note(done, text), text, { scopeViolations: 1, scopeFixOwed: text });
     }
     case "design": {
       const r = event.result;
@@ -917,12 +925,12 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (r.pr_number === undefined || r.head_sha === undefined) throw new Error(`design designed without a PR (issue ${state.issue})`);
       const scope = scopeOf(state, event);
       const done: ChainState = {
-        ...unholdIfBound(settle(state, "design")), pr: { number: r.pr_number, head_sha: r.head_sha }, fixes: 0, conflictRounds: 0, scopeViolations: 0,
+        ...unholdIfBound(settle(state, "design")), pr: { number: r.pr_number, head_sha: r.head_sha }, fixes: 0, conflictRounds: 0, scopeViolations: 0, scopeFixOwed: null,
         pendingFixInput: null, conflictPending: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
       };
       if (scope.ok) return { state: { ...done, stage: "verify" }, actions: [{ type: "verify" }] };
       const text = `Diff touches files outside the design PR's scope:\n${violationList(scope.violations)}`;
-      return toFix(note(done, text), text, { scopeViolations: 1 });
+      return toFix(note(done, text), text, { scopeViolations: 1, scopeFixOwed: text });
     }
     case "no-change-check": {
       const kept = state.noChange;
@@ -1406,7 +1414,7 @@ type PostMergeGate = NonNullable<Extract<ChainEvent, { type: "merge_result" }>["
 
 /** The counters a merged spec or design PR starts the next stage with. */
 const FRESH: Partial<ChainState> = {
-  fixes: 0, conflictRounds: 0, conflictRound: false, scopeViolations: 0, planFailures: 0, implementFailures: 0, conflictPending: false, pendingFixInput: null, pendingSince: null, checksRerun: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
+  fixes: 0, conflictRounds: 0, conflictRound: false, scopeViolations: 0, scopeFixOwed: null, planFailures: 0, implementFailures: 0, conflictPending: false, pendingFixInput: null, pendingSince: null, checksRerun: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
   rescueRun: false, rescueOn: null, rescueFirstRun: false, specProblem: null, specMode: null, decideInput: null, decidedQuestion: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
   recordIds: [], recordKind: null,
   recordAnswer: false, securityPass: false,
@@ -1854,8 +1862,9 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       if (event.type === "verify_scope_failed") {
         const text = `Diff touches files outside the plan's file scope:\n${violationList(event.scope.violations)}`;
         const noted = note({ ...state, mainUpdate: null, hilUnconfirmed: null, mainUpdateScope: null }, text);
-        if (state.scopeViolations >= 1) return escalate(noted, "fix", "scope violated a second time", text);
-        return toFix(noted, text, { scopeViolations: 1 });
+        const owing = { ...noted, scopeFixOwed: text };
+        if (state.scopeViolations >= 1) return escalate(owing, "fix", "scope violated a second time", text);
+        return toFix(owing, text, { scopeViolations: 1 });
       }
       if (event.type === "checks") return verifyChecks(state, event, bounds);
       if (event.type === "board") return boardStep(state, event, bounds);
