@@ -2,7 +2,8 @@ import { App, Octokit } from "octokit";
 import type { Config } from "../config.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { rm } from "node:fs/promises";
-import { writeToken, writeTokenTo, type TokenFile } from "../state/token.ts";
+import { writeTokenTo } from "../lanes/token-file.ts";
+import { writeToken, type TokenFile } from "../state/token.ts";
 
 export interface AppClient {
   octokit: Octokit;

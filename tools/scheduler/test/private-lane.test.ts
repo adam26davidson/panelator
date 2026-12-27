@@ -9,7 +9,7 @@ import { laneApi } from "../src/lanes/api.ts";
 import { ensureLaneClone, lanes } from "../src/lanes/lane.ts";
 import { CI_PATH, afterPush, checkLane, countMinutes, jobMinutes, laneReady, laneTick, pushMain, readLane, retryRefused, type LaneCtx } from "../src/lanes/private.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
-import { writeTokenTo } from "../src/state/token.ts";
+import { writeTokenTo } from "../src/lanes/token-file.ts";
 import { Octokit } from "octokit";
 import { mockGitHub } from "./helpers/mock-github.ts";
 import { rm } from "node:fs/promises";

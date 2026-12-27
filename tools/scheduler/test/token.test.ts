@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { stageEnv } from "../src/runner/credentials.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
-import { writeToken, writeTokenTo } from "../src/state/token.ts";
+import { writeTokenTo } from "../src/lanes/token-file.ts";
+import { writeToken } from "../src/state/token.ts";
 
 const binDir = join(import.meta.dirname, "..", "bin");
 
