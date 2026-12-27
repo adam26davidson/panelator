@@ -16,6 +16,8 @@ export interface AgentState {
  running?:{run_id:string;started_at:string};
  /** Spec 013 AC-7: not started again before this instant (a quota limit or a deferral). */
  postponed_until?:string;
+ /** Spec 534 AC-3: `postponed_until` was set by a quota limit (not a plan deferral or an outage backoff); the tick follows the book for it. */
+ limit_wait?:boolean;
  /** Spec 028 AC-6: a reflection's period start and plan key, fixed before its first attempt so every retry reuses them. */
  reflection?:{period_from:string;plan_key:string};
  /**
