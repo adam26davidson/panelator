@@ -382,29 +382,37 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
     };
     /** Runs the step with the base holding `base` and the head applying `change`; returns the output file and status. */
     function decide(base: string[], change: (dir: string) => void, event = "pull_request", baseSha?: string) {
-      const origin = mkdtempSync(join(tmpdir(), "ci-origin-"));
-      const work = mkdtempSync(join(tmpdir(), "ci-work-"));
-      git(origin, "init", "-q");
-      for (const f of base) put(origin, f, "base\n");
-      put(origin, "keep.txt", "keep\n");
-      git(origin, "add", "-A");
-      git(origin, "commit", "-q", "-m", "base");
-      const sha = git(origin, "rev-parse", "HEAD");
-      git(work, "init", "-q");
-      git(work, "remote", "add", "origin", `file://${origin}`);
-      git(work, "fetch", "-q", "--no-tags", "origin", sha);
-      git(work, "checkout", "-q", "--detach", sha);
-      change(work);
-      git(work, "add", "-A");
-      git(work, "commit", "-q", "--allow-empty", "-m", "head");
-      const out = join(work, "..", `out-${Date.now()}-${Math.random()}`);
-      writeFileSync(out, "");
-      const r = spawnSync("bash", ["-e", "-c", run], {
-        cwd: work,
-        env: { ...process.env, GITHUB_EVENT_NAME: event, BASE_SHA: baseSha ?? sha, GITHUB_OUTPUT: out },
-        encoding: "utf8",
-      });
-      return { status: r.status, output: readFileSync(out, "utf8").trim() };
+      const made: string[] = [];
+      try {
+        const origin = mkdtempSync(join(tmpdir(), "ci-origin-"));
+        made.push(origin);
+        const work = mkdtempSync(join(tmpdir(), "ci-work-"));
+        made.push(work);
+        git(origin, "init", "-q");
+        for (const f of base) put(origin, f, "base\n");
+        put(origin, "keep.txt", "keep\n");
+        git(origin, "add", "-A");
+        git(origin, "commit", "-q", "-m", "base");
+        const sha = git(origin, "rev-parse", "HEAD");
+        git(work, "init", "-q");
+        git(work, "remote", "add", "origin", `file://${origin}`);
+        git(work, "fetch", "-q", "--no-tags", "origin", sha);
+        git(work, "checkout", "-q", "--detach", sha);
+        change(work);
+        git(work, "add", "-A");
+        git(work, "commit", "-q", "--allow-empty", "-m", "head");
+        const out = join(tmpdir(), `ci-out-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        made.push(out);
+        writeFileSync(out, "");
+        const r = spawnSync("bash", ["-e", "-c", run], {
+          cwd: work,
+          env: { ...process.env, GITHUB_EVENT_NAME: event, BASE_SHA: baseSha ?? sha, GITHUB_OUTPUT: out },
+          encoding: "utf8",
+        });
+        return { status: r.status, output: readFileSync(out, "utf8").trim() };
+      } finally {
+        for (const p of made) rmSync(p, { recursive: true, force: true });
+      }
     }
     const edit = (...files: string[]) => (dir: string) => {
       for (const f of files) put(dir, f, "changed\n");
@@ -554,13 +562,18 @@ describe("hil.yml (AC-8)", () => {
     // Run the naming step's script for the cases of the spec.
     const script = board.steps.find((s: any) => s.name === "Name the check").run as string;
     const name = (env: Record<string, string>) => {
-      const file = join(mkdtempSync(join(tmpdir(), "hil-env-")), "env");
-      writeFileSync(file, "");
-      const r = spawnSync("bash", ["-c", script], {
-        env: { PATH: process.env.PATH, GITHUB_ENV: file, EVENT: "workflow_dispatch", SOAK: "false", MODE: inputs.mode.default, SCENE: "spike", BUDGET_US: "", ...env },
-        encoding: "utf8",
-      });
-      return r.status === 0 ? readFileSync(file, "utf8").trim() : `failed: ${r.stderr}`;
+      const dir = mkdtempSync(join(tmpdir(), "hil-env-"));
+      try {
+        const file = join(dir, "env");
+        writeFileSync(file, "");
+        const r = spawnSync("bash", ["-c", script], {
+          env: { PATH: process.env.PATH, GITHUB_ENV: file, EVENT: "workflow_dispatch", SOAK: "false", MODE: inputs.mode.default, SCENE: "spike", BUDGET_US: "", ...env },
+          encoding: "utf8",
+        });
+        return r.status === 0 ? readFileSync(file, "utf8").trim() : `failed: ${r.stderr}`;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     };
     const other = inputs.mode.default === "interp" ? "aot" : "interp";
     expect(name({})).toBe("CHECK_NAME=hil");
@@ -767,27 +780,34 @@ describe("build.sh refuses a bad PANELATOR_EXTRA_CA_FILE before any build (spec 
   const pem = read("tools/hil/rig-ca.pem");
   // A certificate that is no CA, made here (the committed server fixture is one), whose subject reads like the extension.
   const leafDir = mkdtempSync(join(tmpdir(), "extra-ca-leaf-"));
-  spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", join(leafDir, "key"), "-out", join(leafDir, "leaf.pem"), "-subj", "/CN=CA:TRUE", "-days", "1", "-addext", "basicConstraints=critical,CA:FALSE"]);
-  const leaf = readFileSync(join(leafDir, "leaf.pem"), "utf8");
-  rmSync(leafDir, { recursive: true, force: true });
+  let leaf: string;
+  try {
+    spawnSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", join(leafDir, "key"), "-out", join(leafDir, "leaf.pem"), "-subj", "/CN=CA:TRUE", "-days", "1", "-addext", "basicConstraints=critical,CA:FALSE"]);
+    leaf = readFileSync(join(leafDir, "leaf.pem"), "utf8");
+  } finally {
+    rmSync(leafDir, { recursive: true, force: true });
+  }
   const attempt = (content: string | null) => {
     const dir = mkdtempSync(join(tmpdir(), "extra-ca-"));
-    const file = join(dir, "ca.pem");
-    if (content !== null) writeFileSync(file, content);
-    // The script is stopped at its first build step, so an accepted value is seen to get that far.
-    const bin = join(dir, "bin");
-    mkdirSync(bin);
-    for (const tool of ["docker", "cargo"]) writeFileSync(join(bin, tool), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
-    mkdirSync(join(dir, "firmware/scripts"), { recursive: true });
-    mkdirSync(join(dir, "sdk/rust"), { recursive: true });
-    copyFileSync(join(root, "firmware/scripts/build.sh"), join(dir, "firmware/scripts/build.sh"));
-    writeFileSync(join(dir, "firmware/idf-image.txt"), "image\n");
-    writeFileSync(join(dir, "sdk/rust/build-widgets.sh"), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
-    const r = spawnSync("bash", [join(dir, "firmware/scripts/build.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, PANELATOR_EXTRA_CA_FILE: file }, encoding: "utf8" });
-    const extra = join(dir, "firmware/build/sdkconfig.run");
-    const out = { status: r.status, stderr: r.stderr, sdkconfig: existsSync(extra) ? readFileSync(extra, "utf8") : "" };
-    rmSync(dir, { recursive: true, force: true });
-    return out;
+    try {
+      const file = join(dir, "ca.pem");
+      if (content !== null) writeFileSync(file, content);
+      // The script is stopped at its first build step, so an accepted value is seen to get that far.
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      for (const tool of ["docker", "cargo"]) writeFileSync(join(bin, tool), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
+      mkdirSync(join(dir, "firmware/scripts"), { recursive: true });
+      mkdirSync(join(dir, "sdk/rust"), { recursive: true });
+      copyFileSync(join(root, "firmware/scripts/build.sh"), join(dir, "firmware/scripts/build.sh"));
+      writeFileSync(join(dir, "firmware/idf-image.txt"), "image\n");
+      writeFileSync(join(dir, "sdk/rust/build-widgets.sh"), "#!/bin/sh\nexit 97\n", { mode: 0o755 });
+      const r = spawnSync("bash", [join(dir, "firmware/scripts/build.sh")], { env: { PATH: `${bin}:${process.env.PATH}`, PANELATOR_EXTRA_CA_FILE: file }, encoding: "utf8" });
+      const extra = join(dir, "firmware/build/sdkconfig.run");
+      const out = { status: r.status, stderr: r.stderr, sdkconfig: existsSync(extra) ? readFileSync(extra, "utf8") : "" };
+      return out;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   };
 
   it.each([
