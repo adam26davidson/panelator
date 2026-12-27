@@ -212,8 +212,8 @@ edited and holds `<!-- panelator-telegram-answer:5 -->`.
 Searches for spec 395 in the test files, for its AC-2 reason literal
 `it has no reply comment of the maintainer's to read`, for `replyStands`,
 `replyToRead` and `namedOutcomes`, and for the review prompt's sentence found
-the files above; `tools/scheduler/test/named-answers.test.ts`,
-`tools/scheduler/test/driver-2.test.ts` and `tools/scheduler/test/schema.test.ts`
+the files above; tools/scheduler/test/named-answers.test.ts,
+tools/scheduler/test/driver-2.test.ts and tools/scheduler/test/schema.test.ts
 hold no assertion this spec makes false, and no new store is added.
 
 Every path above is under tools/scheduler/ or agents/, both sensitive, so the
