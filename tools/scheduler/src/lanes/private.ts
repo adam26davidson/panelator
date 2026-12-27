@@ -6,6 +6,7 @@ import type { Notifier } from "../notify/types.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { LaneApi } from "./api.ts";
 import type { LaneState } from "./lane.ts";
+import { readAdvisoryLedger } from "../filer/advisory-ledger.ts";
 
 export const CI_PATH = ".github/workflows/ci.yml";
 export const PUSH_WINDOW_MS = 10 * 60_000;
@@ -100,6 +101,20 @@ export async function laneReady(ctx: Pick<LaneCtx, "paths">): Promise<boolean> {
   return (await readLane(ctx.paths)).state === "ready";
 }
 
+/** Spec 558 AC-15: the id of the advisory whose private fix holds the lane (a ledger row `private` or `landing`), or null. */
+export async function heldAdvisory(ctx: Pick<LaneCtx, "paths">): Promise<string | null> {
+  try {
+    return (await readAdvisoryLedger(ctx.paths)).find((r) => r.state === "private" || r.state === "landing")?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+/** Spec 558 AC-15 (amending spec 550 AC-4): the lane token goes unless the lane is `actions-off` and a fix holds it. */
+export async function dropLaneToken(ctx: Pick<LaneCtx, "paths" | "app">): Promise<void> {
+  if ((await readLane(ctx.paths)).state === "actions-off" && (await heldAdvisory(ctx)) !== null) return;
+  await ctx.app.removeLaneToken(ctx.paths);
+}
+
 const status = (e: unknown): number | undefined => (e as { status?: number }).status;
 
 type Observed = LaneState | null;
@@ -142,7 +157,7 @@ export async function checkLane(ctx: LaneCtx): Promise<{ state: LaneState | null
     f.state = held ? f.state : observed;
     f.checked_at = now;
   });
-  if (f.state !== "ready") await ctx.app.removeLaneToken(ctx.paths);
+  if (f.state !== "ready") await dropLaneToken(ctx);
   await report(ctx);
   return { state: f.state, observed };
 }
@@ -204,7 +219,7 @@ export async function pushMain(ctx: LaneCtx, commit?: string, opts: { fromAction
     await ctx.git(["fetch", "--no-tags", "public", c]);
     await ctx.git(["push", `--force-with-lease=main:${lease ?? ""}`, "origin", `${c}:refs/heads/main`]);
   } catch (e) {
-    if (state !== "ready") await ctx.app.removeLaneToken(ctx.paths);
+    if (state !== "ready") await dropLaneToken(ctx);
     return { pushed: false, reason: `push failed: ${(e as Error).message}` };
   }
   await updateLane(ctx.paths, (f) => { f.pushed = { sha: c, at: ctx.now().toISOString(), ci_seen: false, done: false, temp_token: Boolean(opts.tempToken) }; });
@@ -243,7 +258,7 @@ export async function afterPush(ctx: LaneCtx): Promise<void> {
   });
   if (finished) {
     // The token a push from `actions-off` needed is deleted again when the listing has ended and the lane is not ready.
-    if (after.state !== "ready") await ctx.app.removeLaneToken(ctx.paths);
+    if (after.state !== "ready") await dropLaneToken(ctx);
     await countMinutes(ctx);
   }
   await report(ctx);
@@ -329,6 +344,12 @@ export async function retryRefused(ctx: LaneCtx): Promise<void> {
 export async function recoverActionsOff(ctx: LaneCtx): Promise<void> {
   const f = await readLane(ctx.paths);
   if (f.state !== "actions-off") return;
+  const held = await heldAdvisory(ctx);
+  if (held !== null && (await pullRequestRunSeen(ctx, f))) {
+    await updateLane(ctx.paths, (g) => { if (g.state === "actions-off") g.state = "ready"; });
+    await report(ctx);
+    return;
+  }
   const head = await ctx.publicHead();
   if (!head) return;
   let main: string | null;
@@ -338,8 +359,24 @@ export async function recoverActionsOff(ctx: LaneCtx): Promise<void> {
     return;
   }
   if (main === head) return;
+  // Spec 558 AC-15: merged work of a held fix is never dropped by the recovery's push.
+  if (held !== null && main !== f.pushed?.sha) {
+    ctx.log({ kind: "private-lane-recover-deferred", advisory: held });
+    return;
+  }
   const r = await pushMain(ctx, head, { fromActionsOff: true, tempToken: true });
   if (!r.pushed) ctx.log({ kind: "private-lane-recover-skipped", reason: r.reason });
+}
+
+/** Spec 558 AC-15: a `ci.yml` run of a pull request created after the ten-minute listing of the last push is evidence that Actions run. */
+async function pullRequestRunSeen(ctx: LaneCtx, f: LaneFile): Promise<boolean> {
+  if (!f.pushed) return false;
+  const after = Date.parse(f.pushed.at) + PUSH_WINDOW_MS;
+  try {
+    return (await ctx.api.prRuns()).some((r) => r.path === CI_PATH && r.event === "pull_request" && r.created_at != null && Date.parse(r.created_at) > after);
+  } catch {
+    return false;
+  }
 }
 
 /** Spec 550 AC-6 to AC-10 as one tick step. Never throws: a lane error must not stop the public lane. */
@@ -361,7 +398,7 @@ export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Pr
     }
     await afterPush(ctx);
     const g = await readLane(ctx.paths);
-    if (g.state === "ready") await refreshToken(ctx);
+    if (g.state === "ready" || (g.state === "actions-off" && (await heldAdvisory(ctx)) !== null)) await refreshToken(ctx);
     else await ctx.app.removeLaneToken(ctx.paths);
   } catch (e) {
     ctx.log({ kind: "error", error: `private lane: ${(e as Error).message}` });
@@ -372,7 +409,8 @@ export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Pr
 
 /** Spec 550 AC-4: the lane token's refresh while the lane is `ready`: on the 50-minute timer (`force`), at wake and at the start of a tick (margin). */
 export async function refreshLaneIfReady(ctx: LaneCtx, opts: { force?: boolean } = {}): Promise<void> {
-  if ((await readLane(ctx.paths)).state !== "ready") return;
+  const st = (await readLane(ctx.paths)).state;
+  if (st !== "ready" && !(st === "actions-off" && (await heldAdvisory(ctx)) !== null)) return;
   if (opts.force) await ctx.app.refreshLaneToken(ctx.paths, ctx.cfg.repo);
   else await refreshToken(ctx);
 }

@@ -26,7 +26,7 @@ async function world(over: Partial<{ repo: () => Promise<{ private: boolean; has
   const gitCalls: string[][] = [];
   const reqs: string[] = [];
   const st = { repo: over.repo ?? (async () => ({ private: true, has_issues: true })), head: over.head ?? "a".repeat(40), main: over.main ?? null as string | null,
-    workflows: [] as WorkflowInfo[], runs: [] as RunInfo[], completed: [] as RunInfo[], jobs: {} as Record<number, JobInfo[]>, cancelled: [] as number[], disabled: [] as number[], reruns: [] as number[], mintFails: 0 };
+    workflows: [] as WorkflowInfo[], runs: [] as RunInfo[], prRuns: [] as RunInfo[], completed: [] as RunInfo[], jobs: {} as Record<number, JobInfo[]>, cancelled: [] as number[], disabled: [] as number[], reruns: [] as number[], mintFails: 0 };
   const api: LaneApi = {
     repo: async () => { reqs.push("repo"); return st.repo(); },
     mainRef: async () => { reqs.push("main"); return st.main; },
@@ -34,6 +34,7 @@ async function world(over: Partial<{ repo: () => Promise<{ private: boolean; has
     disableWorkflow: async (id) => { reqs.push("disable"); st.disabled.push(id); st.workflows.find((w) => w.id === id)!.state = "disabled_manually"; },
     enableWorkflow: async () => { reqs.push("enable"); },
     pushRuns: async (sha) => { reqs.push("pushRuns"); return st.runs.filter((r) => r.head_sha === sha); },
+    prRuns: async () => { reqs.push("prRuns"); return st.prRuns; },
     cancelRun: async (id) => { reqs.push("cancel"); st.cancelled.push(id); },
     completedRuns: async () => { reqs.push("completed"); return st.completed; },
     jobs: async (id) => { reqs.push("jobs"); return st.jobs[id] ?? []; },
@@ -181,6 +182,58 @@ describe("spec 550 AC-9: workflows and the runs a push starts", () => {
     await laneTick(w.ctx);
     expect(w.gitCalls).toEqual([]);
     expect((await readLane(w.paths)).state).toBe("actions-off");
+  });
+});
+
+describe("spec 558 AC-15: the recovery while a fix holds the lane", () => {
+  async function held(opts: { mainIsPushed: boolean; row?: boolean }) {
+    const w = await world({ main: null });
+    await checkLane(w.ctx);
+    await pushMain(w.ctx);
+    const pushedSha = (await readLane(w.paths)).pushed!.sha;
+    w.advance(11 * 60_000);
+    await afterPush(w.ctx);
+    if (opts.row !== false) {
+      const { appendAdvisoryRow } = await import("../src/filer/advisory-ledger.ts");
+      await appendAdvisoryRow(w.paths, { id: "GHSA-1", ref: null, title: "t", severity: "high", paths: [], created_at: "2026-12-01T00:00:00Z", state: "private", at: "2026-12-02T00:00:00Z", by: "private-chain", private_issue: 3 });
+    }
+    w.st.head = "e".repeat(40);
+    w.st.main = opts.mainIsPushed ? pushedSha : "f".repeat(40);
+    w.gitCalls.length = 0;
+    w.advance(25 * 3_600_000);
+    return w;
+  }
+  it("keeps the token and pushes nothing when the private main holds merged work, logging once", async () => {
+    const w = await held({ mainIsPushed: false });
+    const logs: Record<string, unknown>[] = [];
+    w.ctx.log = (r) => logs.push(r);
+    await laneTick(w.ctx);
+    expect(w.gitCalls.filter((g) => g[0] === "push")).toEqual([]);
+    expect(logs.filter((l) => l.kind === "private-lane-recover-deferred")).toEqual([{ kind: "private-lane-recover-deferred", advisory: "GHSA-1" }]);
+    expect(existsSync(w.paths.privateLaneToken)).toBe(true);
+    expect((await readLane(w.paths)).state).toBe("actions-off");
+  });
+  it("pushes once when nothing was merged since the last push", async () => {
+    const w = await held({ mainIsPushed: true });
+    await laneTick(w.ctx);
+    expect(w.gitCalls.filter((g) => g[0] === "push")).toHaveLength(1);
+  });
+  it("returns to ready on a pull_request run created after the listing, not within it", async () => {
+    const w = await held({ mainIsPushed: false });
+    const at = Date.parse((await readLane(w.paths)).pushed!.at);
+    w.st.prRuns = [run(30, { event: "pull_request", created_at: new Date(at + 10 * 60_000).toISOString() })];
+    await laneTick(w.ctx);
+    expect((await readLane(w.paths)).state).toBe("actions-off");
+    w.st.prRuns = [run(31, { event: "pull_request", created_at: new Date(at + 10 * 60_000 + 1000).toISOString() })];
+    w.advance(25 * 3_600_000);
+    await laneTick(w.ctx);
+    expect((await readLane(w.paths)).state).toBe("ready");
+    expect(w.gitCalls.filter((g) => g[0] === "push")).toEqual([]);
+  });
+  it("deletes the token again when no row holds the lane", async () => {
+    const w = await held({ mainIsPushed: true, row: false });
+    await laneTick(w.ctx);
+    expect(existsSync(w.paths.privateLaneToken)).toBe(false);
   });
 });
 

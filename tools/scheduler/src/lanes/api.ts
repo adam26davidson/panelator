@@ -3,7 +3,7 @@ import type { Octokit } from "octokit";
 /** Spec 550 AC-6 to AC-10: the requests the private lane makes to the private repository, and no others. */
 export interface RepoInfo { private: boolean; has_issues: boolean }
 export interface WorkflowInfo { id: number; path: string; state: string }
-export interface RunInfo { id: number; path: string; event: string; status: string; conclusion: string | null; head_sha: string; completed_at: string | null }
+export interface RunInfo { id: number; path: string; event: string; status: string; conclusion: string | null; head_sha: string; completed_at: string | null; created_at?: string | null }
 export interface JobInfo { started_at: string | null; completed_at: string | null; conclusion: string | null; runner_name: string | null; steps: number; run_attempt: number }
 
 export interface LaneApi {
@@ -16,6 +16,8 @@ export interface LaneApi {
   enableWorkflow(id: number): Promise<void>;
   /** Runs of event `push` on branch `main` whose head is `sha`. */
   pushRuns(sha: string): Promise<RunInfo[]>;
+  /** Spec 558 AC-15: runs of event `pull_request` (never cancelled). */
+  prRuns(): Promise<RunInfo[]>;
   cancelRun(id: number): Promise<void>;
   completedRuns(): Promise<RunInfo[]>;
   jobs(runId: number): Promise<JobInfo[]>;
@@ -30,7 +32,7 @@ export function laneApi(octokit: Octokit, repo: string): LaneApi {
   const base = { owner, repo: name };
   const toRun = (r: Record<string, unknown>): RunInfo => ({
     id: r.id as number, path: bare(r.path), event: String(r.event), status: String(r.status), conclusion: (r.conclusion as string | null) ?? null,
-    head_sha: String(r.head_sha), completed_at: (r.updated_at as string | undefined) ?? null,
+    head_sha: String(r.head_sha), completed_at: (r.updated_at as string | undefined) ?? null, created_at: (r.created_at as string | undefined) ?? null,
   });
   return {
     async repo() {
@@ -60,6 +62,13 @@ export function laneApi(octokit: Octokit, repo: string): LaneApi {
     },
     async pushRuns(sha) {
       const rows = await octokit.paginate("GET /repos/{owner}/{repo}/actions/runs", { ...base, event: "push", branch: "main", head_sha: sha, per_page: 100 });
+      return (rows as unknown as Record<string, unknown>[]).map(toRun);
+    },
+    async prRuns() {
+      const rows = await octokit.paginate("GET /repos/{owner}/{repo}/actions/runs", { ...base, event: "pull_request", per_page: 100 }, (res, done) => {
+        if (res.data.length >= 300) done();
+        return res.data;
+      });
       return (rows as unknown as Record<string, unknown>[]).map(toRun);
     },
     async cancelRun(id) {
