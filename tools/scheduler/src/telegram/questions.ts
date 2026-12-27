@@ -63,24 +63,25 @@ export function doneLine(
           ? `The ${detail} run failed; the chain retries`
           : "Done: continuing with your answer";
 }
+const isPriv = (r: PausedRecord): boolean => r.lane === "private";
+/** Spec 558 AC-12: how a record is listed and picked: a private one as `p<n> Private fix <advisory id>` with `pick:p<n>`. */
+const listLabel = (r: PausedRecord): string => (isPriv(r) ? `p${r.issue} Private fix ${r.state.advisoryId ?? "(advisory)"}` : `#${r.issue} ${r.issue_title ?? r.question.question.split("\n")[0]}`);
+const pickData = (r: PausedRecord): string => `pick:${isPriv(r) ? "p" : ""}${r.issue}`;
 export function openQuestionsList(records: PausedRecord[]) {
   return {
     text: records.length
       ? records
-          .map(
-            (r) =>
-              `#${r.issue} ${r.issue_title ?? r.question.question.split("\n")[0]}`,
-          )
+          .map(listLabel)
           .join("\n")
       : NO_OPEN_QUESTION,
     reply_markup: {
       inline_keyboard: records.map((r) => [
         {
-          text: `#${r.issue} ${r.issue_title ?? r.question.question}`.slice(
+          text: (isPriv(r) ? listLabel(r) : `#${r.issue} ${r.issue_title ?? r.question.question}`).slice(
             0,
             64,
           ),
-          callback_data: `pick:${r.issue}`,
+          callback_data: pickData(r),
         },
       ]),
     } satisfies Keyboard,
@@ -131,12 +132,18 @@ export function matchUpdate(
     return { kind: "answer", record: r, text: label, viaCallback: { id: cb.id, message_id: cb.message?.message_id ?? 0, n: Number(option) } };
   }
   if (pending) {
-    const picked = cb?.data?.startsWith("pick:")
-      ? Number(cb.data.slice(5))
-      : m?.reply_to_message?.message_id === pending.list_message_id
-        ? Number(m.text?.match(/#?(\d+)/)?.[1])
-        : NaN;
-    const r = open.find((r) => r.issue === picked);
+    // Spec 558 AC-12: a private record is picked by `pick:p<n>` or a reply naming `p<n>`, a public one by `pick:<n>` or `<n>` / `#<n>`; never across lanes.
+    let picked = NaN, priv = false;
+    if (cb?.data?.startsWith("pick:")) {
+      const d = cb.data.slice(5);
+      priv = d.startsWith("p");
+      picked = Number(priv ? d.slice(1) : d);
+    } else if (m?.reply_to_message?.message_id === pending.list_message_id) {
+      const pm = m.text?.match(/\bp(\d+)\b/i);
+      priv = !!pm;
+      picked = Number(pm ? pm[1] : m.text?.match(/#?(\d+)/)?.[1]);
+    }
+    const r = open.find((r) => r.issue === picked && isPriv(r) === priv);
     if (r) return { kind: "pick", record: r, text: pending.text };
   }
   if (!m?.text) return { kind: "ignore" };

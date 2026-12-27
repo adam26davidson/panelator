@@ -70,6 +70,8 @@ export interface Blocked {
 
 export interface BuildSpaceDeps {
   paths: StatePaths;
+  /** Spec 558 AC-4: the private lane's records; its claims are scanned beside the public ones, keyed `private:<n>`. */
+  privatePaths?: StatePaths;
   freeSpace?: (path: string) => Promise<FreeSpace>;
   /** The bytes a worktree holds; a throw, or `cut`, counts as 0. */
   walk?: (worktree: string) => Promise<{ bytes: number; cut: boolean }>;
@@ -78,8 +80,9 @@ export interface BuildSpaceDeps {
 }
 
 export interface BuildSpace {
-  admit(issue: number, stage: string, worktree: string, reserve?: ReserveClass): Promise<AdmitResult>;
-  release(issue: number): void;
+  /** `lane` (spec 558 AC-4): `private` keys the admission apart from the public issue of the same number. */
+  admit(issue: number, stage: string, worktree: string, reserve?: ReserveClass, lane?: "private"): Promise<AdmitResult>;
+  release(issue: number, lane?: "private"): void;
   /** AC-5: true once after each deferral. */
   takeSweepRequest(): boolean;
   blocked(): Blocked | null;
@@ -89,7 +92,7 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
   const read = deps.freeSpace ?? statfsFreeSpace;
   const walk = deps.walk ?? ((w: string) => allocatedBytes(w, HOLDER_WALK_MAX));
   const now = deps.now ?? (() => new Date());
-  const admitted = new Map<number, { stage: string; worktree: string; reserve?: ReserveClass }>();
+  const admitted = new Map<string, { stage: string; worktree: string; reserve?: ReserveClass }>();
   let chain: Promise<unknown> = Promise.resolve();
   let sweepAsked = false;
   let armed = false;
@@ -105,28 +108,33 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
     }
   };
 
-  const building = async (self: number): Promise<Map<number, { stage: string; worktree: string; reserve?: ReserveClass }>> => {
-    const out = new Map<number, { stage: string; worktree: string; reserve?: ReserveClass }>();
-    for (const [n, v] of admitted) if (n !== self) out.set(n, v);
-    const names = await readdir(deps.paths.claims).catch(() => [] as string[]);
-    for (const name of names) {
-      const m = /^(\d+)\.json$/.exec(name);
-      if (!m) continue;
-      const n = Number(m[1]);
-      if (n === self || out.has(n)) continue;
-      const claim = await readClaim(deps.paths, n).catch(() => null);
-      if (claim?.run_id && isBuildStage(claim.state.stage)) out.set(n, { stage: claim.state.stage, worktree: claim.worktree, reserve: reserveFor(claim.state) });
+  const keyOf = (n: number, lane?: "private"): string => `${lane === "private" ? "private" : "issue"}:${n}`;
+  const building = async (self: string): Promise<Map<string, { stage: string; worktree: string; reserve?: ReserveClass }>> => {
+    const out = new Map<string, { stage: string; worktree: string; reserve?: ReserveClass }>();
+    for (const [k, v] of admitted) if (k !== self) out.set(k, v);
+    for (const [lane, p] of [[undefined, deps.paths], ["private" as const, deps.privatePaths]] as const) {
+      if (!p) continue;
+      const names = await readdir(p.claims).catch(() => [] as string[]);
+      for (const name of names) {
+        const m = /^(\d+)\.json$/.exec(name);
+        if (!m) continue;
+        const n = Number(m[1]), k = keyOf(n, lane);
+        if (k === self || out.has(k)) continue;
+        const claim = await readClaim(p, n).catch(() => null);
+        if (claim?.run_id && isBuildStage(claim.state.stage)) out.set(k, { stage: claim.state.stage, worktree: claim.worktree, reserve: reserveFor(claim.state) });
+      }
     }
     return out;
   };
 
-  const decide = async (issue: number, stage: string, worktree: string, reserve?: ReserveClass): Promise<AdmitResult> => {
+  const decide = async (issue: number, stage: string, worktree: string, reserve?: ReserveClass, lane?: "private"): Promise<AdmitResult> => {
+    const self = keyOf(issue, lane);
     const floor = BUILD_FLOOR_BYTES;
     const need = needBytes(stage, await held(worktree), reserve);
-    const others = await building(issue);
+    const others = await building(self);
     let reserved = 0;
     for (const [, v] of others) reserved += needBytes(v.stage, await held(v.worktree), v.reserve);
-    const running = [...others.keys()].sort((a, b) => a - b);
+    const running = [...others.keys()].map((k) => Number(k.split(":")[1])).sort((a, b) => a - b);
     let free: number | null = null;
     try {
       free = (await read(deps.paths.worktrees)).bytes;
@@ -134,7 +142,7 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
       deps.log({ kind: "host-space-unknown", path: deps.paths.worktrees, error: e instanceof Error ? e.message : String(e) });
     }
     if (free === null || free >= floor + need + reserved) {
-      admitted.set(issue, { stage, worktree, reserve });
+      admitted.set(self, { stage, worktree, reserve });
       blocked = null;
       armed = swept = false;
       return { admitted: true, free, need, reserved, floor, running };
@@ -152,13 +160,13 @@ export function createBuildSpace(deps: BuildSpaceDeps): BuildSpace {
   };
 
   return {
-    admit(issue, stage, worktree, reserve) {
-      const p = chain.then(() => decide(issue, stage, worktree, reserve));
+    admit(issue, stage, worktree, reserve, lane) {
+      const p = chain.then(() => decide(issue, stage, worktree, reserve, lane));
       chain = p.catch(() => undefined);
       return p;
     },
-    release(issue) {
-      admitted.delete(issue);
+    release(issue, lane) {
+      admitted.delete(keyOf(issue, lane));
     },
     takeSweepRequest() {
       if (!sweepAsked) return false;

@@ -1398,7 +1398,7 @@ async function runAgentStageOnce(deps: DriverDeps, claim: Claim, stage: AgentSta
   } finally {
     // Spec 370: a stage that launched no child and was not held established that it cannot start now.
     if (!decided.childStarted && !decided.held) deps.priority?.settleNotStarted(claim.issue);
-    deps.buildSpace?.release(claim.issue);
+    deps.buildSpace?.release(claim.issue, claim.state.privateLane ? "private" : undefined);
     if (decided.what !== null) {
       await releaseInFlight(deps.paths, { what: decided.what, stage }).catch((e: Error) => deps.log({ kind: "quota-release-failed", issue: claim.issue, stage, error: e.message }));
     }
@@ -1676,7 +1676,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 362 AC-1, AC-4: a stage that builds starts only when the volume has room for what it may still write.
   if (deps.buildSpace && isBuildStage(stage) && !state.conversation) {
     const reserve = reserveFor(claim.state);
-    const r = await deps.buildSpace.admit(claim.issue, stage, claim.worktree, reserve);
+    const r = await deps.buildSpace.admit(claim.issue, stage, claim.worktree, reserve, claim.state.privateLane ? "private" : undefined);
     if (!r.admitted) {
       const until = new Date(deps.now().getTime() + BUILD_DEFER_S * 1000).toISOString();
       const m = (b: number): number => Math.floor(b / 2 ** 20);

@@ -14,7 +14,7 @@ export interface QueueRecord {ref:string; finding:Finding; repeat?:string; advis
 export interface AbandonedRecord {ref:string;issue:IssueData;comments:unknown[];ledgers:unknown[];retries:number}
 /** `issue_classes`: the exact class labels an issue decision may carry, so the model need not guess them (spec 018 AC-1). */
 export interface FilerInput {records:QueueRecord[];abandoned:AbandonedRecord[];open_issues:{number:number;title:string}[];cursor:number;issue_classes:string[];stops_pipeline_label:string}
-export interface TriageEntry {ref:string;outcome:string;reason:string;run_id:string;at:string;issue?:number;advisory?:string;failed?:boolean;finding?:Finding;attempt?:number;failure?:AdvisoryFailure;held?:boolean;capability_issue?:number;rests_on_pr?:number;stops_pipeline?:boolean;blocked_by?:number[];blocked_until?:string;rests_on_pr_state?:'merged'|'reoffer_limit';reoffered?:boolean}
+export interface TriageEntry {/** Spec 558 AC-11: the record came from a private chain; its events stay out of the public store. */lane?:'private';ref:string;outcome:string;reason:string;run_id:string;at:string;issue?:number;advisory?:string;failed?:boolean;finding?:Finding;attempt?:number;failure?:AdvisoryFailure;held?:boolean;capability_issue?:number;rests_on_pr?:number;stops_pipeline?:boolean;blocked_by?:number[];blocked_until?:string;rests_on_pr_state?:'merged'|'reoffer_limit';reoffered?:boolean}
 /** Every writer of the triage log calls this on the rows it is about to append, so none that fails `triage-entry` is written (spec 086 AC-9, spec 156). */
 export function checkTriageRows(rows:TriageEntry[]):void {
  for(const row of rows){const v=validate('triage-entry',row);if(!v.ok)throw new Error(`invalid triage entry ${row.ref}: ${v.errors.join('; ')}`);}

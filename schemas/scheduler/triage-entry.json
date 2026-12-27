@@ -3,6 +3,7 @@
   "$id": "triage-entry.json",
   "type": "object",
   "properties": {
+    "lane": { "const": "private" },
     "ref": {
       "type": "string",
       "minLength": 1

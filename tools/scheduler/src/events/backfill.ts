@@ -54,6 +54,8 @@ export async function backfillEvents(paths: StatePaths, log: (rec: Record<string
     for (const [i, line] of (await lines(path)).entries()) {
       let r: Record<string, unknown>;
       try { r = JSON.parse(line) as Record<string, unknown>; } catch { counts.skipped++; continue; }
+      // Spec 558 AC-11: a private chain's line in a shared file is never copied into the public store (its position still counts).
+      if (r.lane === "private") continue;
       await put(kind, file, i, at(r), payload(r), who(r));
     }
   };

@@ -215,3 +215,27 @@ describe("replay of issue 1086's deferral (spec 517 AC-4)", () => {
     expect((await t.bs.admit(2, "implement", "/wt/2", "build")).reserved).toBe(LIGHT_RESERVE_BYTES);
   });
 });
+
+describe("spec 558 AC-4: admissions keyed by lane and issue", () => {
+  it("counts public and private issue 7 together, releases them independently, and scans both lanes' claims after a restart", async () => {
+    const t = await setup(200 * GiB);
+    const pub = t.paths, priv = statePaths(mkdtempSync(join(tmpdir(), "panelator-test-bs-")));
+    await ensureStateDirs(priv);
+    const bs = createBuildSpace({ paths: pub, privatePaths: priv, freeSpace: async () => ({ bytes: 200 * GiB, inodes: null }), walk: async () => ({ bytes: 0, cut: false }), log: () => {} });
+    expect((await bs.admit(7, "implement", "/wt/pub")).admitted).toBe(true);
+    const second = await bs.admit(7, "implement", "/wt/priv", undefined, "private");
+    expect(second.running).toEqual([7]);
+    expect(second.reserved).toBeGreaterThan(0);
+    bs.release(7, "private");
+    const third = await bs.admit(8, "implement", "/wt/8");
+    expect(third.running).toEqual([7]);
+    bs.release(7);
+    expect((await bs.admit(9, "implement", "/wt/9")).running).toEqual([8]);
+    // after a restart nothing is admitted in memory; a build stage claimed in each lane counts
+    const claimIn = async (p: typeof pub, issue: number) => writeClaim(p, { issue, state: { ...initialChainState(issue), stage: "implement" as never }, worktree: `/wt/${issue}`, started_at: "2026-12-21T00:00:00Z", last_activity_at: "2026-12-21T00:00:00Z", run_id: "r" } as Claim);
+    await claimIn(pub, 7);
+    await claimIn(priv, 7);
+    const fresh = createBuildSpace({ paths: pub, privatePaths: priv, freeSpace: async () => ({ bytes: 200 * GiB, inodes: null }), walk: async () => ({ bytes: 0, cut: false }), log: () => {} });
+    expect((await fresh.admit(20, "implement", "/wt/20")).running).toEqual([7, 7]);
+  });
+});

@@ -96,7 +96,7 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
   const prior=triage.filter(t=>t.ref===dec.ref).at(-1);
   if(prior&&!prior.failed&&!record?.rests_on_pr_closed&&(!abandoned||Date.parse(prior.at)>d.now().getTime()-7*86400000))continue;
   if(prior?.held&&prior.capability_issue!==undefined)touchedHeld=true;
-  const row:TriageEntry={ref:dec.ref,outcome:dec.outcome,reason:dec.reason,run_id:runId,at:d.now().toISOString(),...(record?{finding:record.finding}:{}),...(record?.rests_on_pr_closed?{reoffered:true}:{}),...(dec.issue?.stops_pipeline?{stops_pipeline:true}:{}),...(dec.outcome==='discard'&&dec.rests_on_pr!==undefined?{rests_on_pr:dec.rests_on_pr}:{})};
+  const row:TriageEntry={...(record?.lane==='private'?{lane:'private' as const}:{}),ref:dec.ref,outcome:dec.outcome,reason:dec.reason,run_id:runId,at:d.now().toISOString(),...(record?{finding:record.finding}:{}),...(record?.rests_on_pr_closed?{reoffered:true}:{}),...(dec.issue?.stops_pipeline?{stops_pipeline:true}:{}),...(dec.outcome==='discard'&&dec.rests_on_pr!==undefined?{rests_on_pr:dec.rests_on_pr}:{})};
   const marker=`<!-- panelator-finding:${runId}:${dec.ref} -->`;
   // Set when an issue is created with the default label because the model's class could not be resolved (spec 018 AC-3).
   const applied:{fallback?:{class:string;used:string}}={};
@@ -250,7 +250,7 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
   const copies=row.failed?[]:(record?.duplicate_refs??[]).filter(ref=>!settled.has(ref)||reopened(ref)).map(ref=>({...shared,ref,reason:`same record as ref ${dec.ref}: ${row.reason}`,...(reopened(ref)?{reoffered:true}:{})}));
   checkTriageRows([row,...copies]);
   await appendFile(d.paths.findingsTriage,[row,...copies].map(c=>JSON.stringify(c)+'\n').join(''));triage.push(row,...copies);
-  for(const c of [row,...copies])await recordEvt(d.paths,'finding.triaged',c.at,c as unknown as Record<string,unknown>,{run_id:runId});
+  for(const c of [row,...copies])if(c.lane!=='private')await recordEvt(d.paths,'finding.triaged',c.at,c as unknown as Record<string,unknown>,{run_id:runId});
   // Logged once the decision is kept, so a settled ref or a batch that aborts earlier logs nothing (spec 018 AC-3).
   if(fb)d.log?.({kind:'filer-class-fallback',run_id:runId,ref:dec.ref,class:fb.class,used:fb.used});
   // Advisories work again, so the capability question is settled (spec 014 AC-6); done after the row is kept, and

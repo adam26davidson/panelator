@@ -15,6 +15,7 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "lane":{"const":"private"},
     "issue_title":{"type":"string"},
     "issue": {
       "type": "integer",

@@ -402,6 +402,17 @@ describe("backfill (AC-4)", () => {
     expect(JSON.parse(readFileSync(p.eventsBackfilled, "utf8")).recorded.merge).toBe(1);
   });
 
+  it("skips every line of the queue and the triage file that carries lane private, whatever else it holds (spec 558 AC-11)", async () => {
+    const p = await stateWith();
+    appendFileSync(p.findingsQueue, JSON.stringify({ issue: 0, stage: "implement", run_id: "r-priv", timestamp: "2026-12-28T00:00:00.000Z", lane: "private", finding: { what: "SECRET-CANARY" } }) + "\n");
+    appendFileSync(p.findingsTriage, JSON.stringify({ at: "2026-12-28T00:00:00.000Z", run_id: "r-priv", lane: "private", reason: "SECRET-CANARY" }) + "\n");
+    const first = await backfillEvents(p);
+    expect(first.recorded["finding.queued"]).toBe(1);
+    expect(first.recorded["finding.triaged"]).toBe(1);
+    const all = readdirSync(p.events).filter((f) => f.endsWith(".jsonl")).map((f) => readFileSync(join(p.events, f), "utf8")).join("");
+    expect(all).not.toContain("SECRET-CANARY");
+  });
+
   it("records nothing on a second run", async () => {
     const p = await stateWith();
     await backfillEvents(p);

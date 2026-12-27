@@ -28,3 +28,16 @@ export function notifierChain(deps: NotifierChainDeps): Notifier {
     now,
   );
 }
+
+/**
+ * Spec 558 AC-12: the notifier a private chain's notices go through: the label is prefixed `private-` and the text
+ * `Private fix <advisory id> (<private repo>#<n>): `, so it never collapses with a public issue's notice of the same number (spec 102).
+ */
+export function privateNotifier(base: Notifier, advisoryId: string, repo: string): Notifier {
+  const prefix = (n: number) => `Private fix ${advisoryId} (${repo}#${n}): `;
+  return {
+    notify: (n, extra) => base.notify({ ...n, label: `private-${n.label}`, text: prefix(n.issue) + n.text, ...(n.record_text === undefined ? {} : { record_text: prefix(n.issue) + n.record_text }) }, extra),
+    ...(base.flush ? { flush: () => base.flush!() } : {}),
+    ...(base.clear ? { clear: (sel) => base.clear!({ ...sel, ...(sel.label === undefined ? {} : { label: `private-${sel.label}` }), ...(sel.labelPrefix === undefined ? {} : { labelPrefix: `private-${sel.labelPrefix}` }) }) } : {}),
+  };
+}
