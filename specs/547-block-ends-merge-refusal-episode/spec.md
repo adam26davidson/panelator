@@ -152,7 +152,7 @@ a sensitive path, so each is listed here for the scope gate.
   the next step goes to the fix, which AC-2 and AC-3 make false).
 
 The searches for the tests that pin the change: the test files that name spec
-352 (`rg -i 'spec 352'` over `*.test.*` files) and those that name
+352 (`rg -i 'spec 352'` over the files named like *.test.*) and those that name
 `refusal` beside `block` or `unblocked`. The only hit that asserts a refusal
 across a block is the driver test above. The spec 060 AC-8 test in
 tools/scheduler/test/chain.test.ts ("unblocked verifies again after a rebase
