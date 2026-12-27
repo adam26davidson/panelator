@@ -29,7 +29,7 @@ one function that makes it.
   section whose producer has not landed without reading it as success.
 - **An allowlist by construction.** The function builds the summary field by
   field and carries no text it has not matched. Every string in a summary is
-  a member of a fixed list in section 4, a calendar day, an instant or a
+  the constant `SCHEMA`, one of the two section status words (`available`, `unavailable`), a member of a fixed list in section 4, a calendar day, an instant or a
   revision label of one letter and one or two digits; every number is a
   bounded integer. Free text,
   unknown keys and unlisted values are dropped and counted. So a summary
@@ -84,7 +84,7 @@ the keys `status` and `reason`, with `reason` from `UNAVAILABLE_REASONS`.
 
 AC-2. **Nothing is copied.** Given any input that YAML or JSON parsing can
 produce, in any position, when `summarize` returns, then every string in the
-summary is a member of one of the lists of section 4, a day (`YYYY-MM-DD`), an
+summary is the constant `schema` value, a section `status` word (`available` or `unavailable`), a member of one of the lists of section 4, a day (`YYYY-MM-DD`), an
 instant in `Date.prototype.toISOString` form or, for `revision` alone, a label
 matching the pattern of AC-9; every number is an integer within the bounds
 section 4 gives, and every key is one section 4 names.
@@ -182,7 +182,7 @@ An empty array gives an available section with `latest` `null`.
 AC-9. **Prototype gates.** Given a `prototype` mapping, then the section is
 available with `revision` (the record's value when it matches
 `^[A-Z][0-9]{1,2}$`, else `unknown`), `stage` (from `STAGES`, else
-`unknown`), `checked_on`, `age_days`, `freshness`, `requirements`, `gates` and
+`unknown`; an absent `revision` or `stage` counts `field-missing`, a present one that is not valid or not listed counts `unrecognized-value`), `checked_on`, `age_days`, `freshness`, `requirements`, `gates` and
 `gates_not_passed`. `requirements` has `user_soldering` (`true`, `false` or
 `"unknown"`) and `placements_per_board` and `permitted_omissions` (an integer
 from 0 to 9999, or `null` for unknown); an absent requirement is its unknown
@@ -210,8 +210,9 @@ with `entries` and `truncated`. Each mapping entry becomes
 `{ category, owner, state }`: `category` from `ACTION_CATEGORIES`, an unlisted
 or absent one becoming `other`; `owner` from `ACTION_OWNERS`, else `unknown`;
 `state` `open` or `resolved`, anything else becoming `open` (an action is
-never resolved by a missing or unreadable state). Each replaced value counts
-an `unrecognized-value` issue, each entry that is not a mapping is dropped
+never resolved by a missing or unreadable state). Each replaced value, an
+absent `category`, `owner` or `state` included, counts an `unrecognized-value`
+issue (not `field-missing`), each entry that is not a mapping is dropped
 with `entry-malformed`, and any other key of an entry is dropped with
 `unknown-key`. Entries keep their input order. At most `MAX_ACTIONS` (16) are
 kept: later ones are dropped, `truncated` is `true` and a `truncated` issue
