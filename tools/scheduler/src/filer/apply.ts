@@ -1,19 +1,22 @@
 import {appendFile,writeFile,rename} from 'node:fs/promises';
 import type {IssueData,Question} from '../types.ts';
+import type {IssueComment} from '../github/types.ts';
 import {validate} from '../schema/validate.ts';
 import {record as recordEvt} from '../events/store.ts';
 import {createIssueRecorded} from '../events/filed.ts';
-import {BLOCKED_LABEL,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,isUnbuilt,latestBlockedBy,parseBlockedBy,resolveSuperseded,supersessions} from './blocked.ts';
+import {BLOCKED_LABEL,unblockedComment,blockedByComment,blockedUntilComment,hasBlockedUntilMarker,isDone,isUnbuilt,latestBlockedBy,parseBlockedBy,resolveSuperseded,supersessions} from './blocked.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
 import {correctionLines,correctionTargetReason} from '../chain/correction.ts';
 import {readJsonLines,recordKey,settledCursor,advisoryAttempts,isRestingDiscard,checkTriageRows,isCapabilityIssue,hasCapabilityClosedComment,ADVISORY_ATTEMPTS,CAPABILITY_MARKER,CAPABILITY_TITLE,CAPABILITY_CLOSED_MARKER,type AdvisoryFailure,type FilerDeps,type FilerInput,type TriageEntry} from './input.ts';
-export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;corrects?:string;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number}
+export interface Decision {ref:string;outcome:'discard'|'file'|'merge_into'|'escalate'|'security'|'retry'|'rewrite'|'close'|'defer';reason:string;issue?:{title:string;body:string;class:string;stops_pipeline?:boolean;corrects?:string;blocked_by?:number[];blocked_until?:string};issue_number?:number;question?:Question;advisory?:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'};rests_on_pr?:number;blocked_by?:number[]}
 /** Model-written text reaches GitHub with no marker of any family in it (spec 014 AC-6, spec 066 AC-5, spec 076 AC-2). */
 const strip=neutraliseMarkers;
 /** The App's record of a finding ref: the author's whole marker, ref escaped (spec 008 AC-18, spec 076 AC-4). */
 const findingMarkerOf=(ref:string)=>new RegExp(`<!-- panelator-finding:[^:]+:${ref.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')} -->`);
 export interface FilerResult {summary:string;decisions:Decision[]}
 export async function applyFilerResult(d:FilerDeps,runId:string,input:FilerInput,result:FilerResult):Promise<void> {
+ // A top-level block belongs to a retry alone; said before the schema, which also refuses it (spec 545 AC-1).
+ for(const dec of Array.isArray(result?.decisions)?result.decisions:[])if(dec?.blocked_by!==undefined&&dec.outcome!=='retry')throw new Error(`a retry alone may wait for issues: ${dec.ref}`);
  const valid=validate('filer-result',result);if(!valid.ok)throw new Error(valid.errors.join('; '));
  // One decision per distinct ref, even if an input ever held a ref twice (spec 014 AC-3).
  const refs=new Set([...input.records,...input.abandoned].map(r=>r.ref)),decided=new Set(result.decisions.map(r=>r.ref));
@@ -96,22 +99,26 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
   const marker=`<!-- panelator-finding:${runId}:${dec.ref} -->`;
   // Set when an issue is created with the default label because the model's class could not be resolved (spec 018 AC-3).
   const applied:{fallback?:{class:string;used:string}}={};
+  // The numbers of a block still worth waiting for, shared by file, rewrite and retry (spec 066 AC-3, spec 218 AC-2, spec 545 AC-2).
+  const keepBlockers=async(wanted:number[],row:TriageEntry,ref:string,own?:number)=>{
+   const kept:number[]=[];
+   if(own!==undefined)for(const w of wanted){const t=resolveSuperseded(w,superseded);if(t!==w)row.reason+=` (blocked_by #${w} was superseded by #${t})`;}
+   for(const n of [...new Set(wanted.map(n=>resolveSuperseded(n,superseded)))].sort((a,b)=>a-b)) {
+    if(own!==undefined&&n===own){row.reason+=` (blocked_by #${n} is this issue)`;continue;}
+    const dep=madeNow.has(n)?null:(await allIssues()).find(i=>i.number===n);
+    if(closedNow.has(n)){row.reason+=` (blocked_by #${n} was closed without being built)`;continue;}
+    if(!madeNow.has(n)&&!dep){row.reason+=` (blocked_by #${n} does not exist)`;d.log?.({kind:'filer-blocked-by-unknown',run_id:runId,ref,issue:n});}
+    else if(dep&&isDone(dep))row.reason+=` (blocked_by #${n} is done)`;
+    else if(dep&&isUnbuilt(dep))row.reason+=` (blocked_by #${n} was closed without being built)`;
+    else kept.push(n);
+   }
+   return kept;
+  };
   const blockComment=(nums:number[]|undefined,until:string|undefined)=>nums?blockedByComment(nums):blockedUntilComment(strip(until!));
   const file=async()=>{
    const issue=dec.issue?{...dec.issue}:{title:record?.finding.what??abandoned!.issue.title,body:JSON.stringify(record?.finding??abandoned!.issue,null,2),class:defaultClass(d.classes)};
    // The numbers still worth waiting for: a done issue and one that does not exist are dropped, each noted on the row (spec 066 AC-3).
-   let waitsFor:number[]|undefined;
-   if(dec.issue?.blocked_by) {
-    waitsFor=[];
-    for(const n of [...new Set(dec.issue.blocked_by.map(n=>resolveSuperseded(n,superseded)))].sort((a,b)=>a-b)) {
-     const dep=madeNow.has(n)?null:(await allIssues()).find(i=>i.number===n);
-     if(closedNow.has(n)){row.reason+=` (blocked_by #${n} was closed without being built)`;continue;}
-     if(!madeNow.has(n)&&!dep){row.reason+=` (blocked_by #${n} does not exist)`;d.log?.({kind:'filer-blocked-by-unknown',run_id:runId,ref:dec.ref,issue:n});}
-     else if(dep&&isDone(dep))row.reason+=` (blocked_by #${n} is done)`;
-     else if(dep&&isUnbuilt(dep))row.reason+=` (blocked_by #${n} was closed without being built)`;
-     else waitsFor.push(n);
-    }
-   }
+   const waitsFor=dec.issue?.blocked_by?await keepBlockers(dec.issue.blocked_by,row,dec.ref):undefined;
    const blockedUntil=dec.issue?.blocked_until===undefined?undefined:strip(dec.issue.blocked_until);
    const blocked=blockedUntil!==undefined||!!waitsFor?.length;
    if(waitsFor?.length)row.blocked_by=waitsFor;
@@ -186,9 +193,31 @@ async function applyDecisions(d:FilerDeps,runId:string,input:FilerInput,result:F
     if(!target){row.outcome='file';row.reason+=' (merge target closed or not bot-authored)';row.issue=await file();}
     else {const comments=await d.gh.listComments(target.number);if(!comments.some(c=>c.author===d.botLogin&&findingMarkerOf(dec.ref).test(c.body)))await d.gh.comment(target.number,strip(`${JSON.stringify(record?.finding,null,2)}\n\n${dec.reason}`)+`\n\n${marker}`);if(dec.issue?.stops_pipeline)await d.gh.addLabels(target.number,[d.stopsPipelineLabel]);row.issue=target.number;}break;
    }
-   case 'retry':
+   case 'retry': {
     if(triage.filter(t=>t.ref===dec.ref&&t.outcome==='retry').length>=2){row.outcome='defer';row.reason='retry limit of two exhausted';break;}
-    await d.gh.comment(abandoned!.issue.number,strip(`Retry: ${dec.reason}`)+`\n\n${marker}`);await d.gh.removeLabel(abandoned!.issue.number,'abandoned');row.issue=abandoned!.issue.number;break;
+    const number=abandoned!.issue.number,hasLabel=abandoned!.issue.labels?.includes(BLOCKED_LABEL)??false;
+    const comments=(abandoned!.comments??[]).filter((c):c is IssueComment=>typeof (c as IssueComment)?.author==='string'&&typeof (c as IssueComment).body==='string');
+    // Only a live blocked-by marker of the bot is the retry's own block; any other `blocked` is held by hand (spec 545 AC-3).
+    const live=latestBlockedBy(comments,d.botLogin);
+    const want=dec.blocked_by===undefined?[]:await keepBlockers(dec.blocked_by,row,dec.ref,number);
+    if(live===null&&hasLabel) {
+      if(want.length)row.reason+=` (blocked_by ${want.map(n=>`#${n}`).join(', ')} not applied: blocked is held by hand)`;
+    }
+    else if(live===null) {
+      if(want.length){await d.gh.comment(number,blockedByComment(want));await d.gh.addLabels(number,[BLOCKED_LABEL]);row.blocked_by=want;}
+    }
+    else if(want.length) {
+      const same=want.length===live.length&&[...new Set(live)].sort((a,b)=>a-b).every((n,i)=>n===want[i]);
+      if(!same)await d.gh.comment(number,blockedByComment(want));
+      if(!hasLabel)await d.gh.addLabels(number,[BLOCKED_LABEL]);
+      row.blocked_by=want;
+    }
+    else {
+      await d.gh.comment(number,unblockedComment(live,[],'the retry waits for nothing'));
+      if(hasLabel)await d.gh.removeLabel(number,BLOCKED_LABEL);
+    }
+    await d.gh.comment(number,strip(`Retry: ${dec.reason}`)+`\n\n${marker}`);await d.gh.removeLabel(number,'abandoned');row.issue=number;break;
+   }
    case 'rewrite': {
     row.issue=await file();
     // The issues that waited on the old one now wait on its replacement, before the old one closes (spec 066 AC-6, spec 218 AC-3).

@@ -47,6 +47,10 @@ describe('the filer prompt (spec 025 AC-1)',()=>{
   expect(p).toMatch(/`issue`/);expect(p).toMatch(/rests_on_pr/);expect(p).toMatch(/rests_on_pr_closed/);
   expect(p).toContain('"blocked_by":[');expect(p).toContain('"blocked_until":');expect(p).toContain('lifted by hand');expect(p).toContain('closed without being built');
  });
+ it('offers a retry that waits (spec 545 AC-6)',()=>{
+  expect(examples().some(d=>d.outcome==='retry'&&Array.isArray((d as {blocked_by?:unknown}).blocked_by))).toBe(true);
+  expect(filer().prompt).toContain('a retry may carry blocked_by');
+ });
  it('rendering leaves the examples intact',()=>{
   const rendered=renderStandingPrompt(filer().prompt,{agent:'a',events:'e',since:'s',parameters:'p',profile_instructions:''});
   for(const e of examples())expect(rendered).toContain(JSON.stringify(e));

@@ -81,6 +81,7 @@ There must be one decision per records[].ref and abandoned[].ref. Every decision
 {"ref":"16","outcome":"escalate","reason":"The design and spec 008 disagree.","issue":{"title":"Short title","body":"What, where, evidence, how noticed, what you verified.","class":"class:bug"},"question":{"kind":"technical","question":"Which is right?","options":[{"label":"Change the spec","cost":"one PR"}],"recommendation":"Change the spec"}}
 {"ref":"17","outcome":"security","reason":"Exposes a token.","advisory":{"title":"Short title","description":"Details.","severity":"high"}}
 {"ref":"issue:20","outcome":"retry","reason":"What to do differently: read the new design first."}
+{"ref":"issue:24","outcome":"retry","reason":"Needs #1627 first; the spec has landed.","blocked_by":[1627,1644]}
 {"ref":"issue:21","outcome":"rewrite","reason":"The issue asks for the wrong fix.","issue":{"title":"Short title","body":"What, where, evidence, how noticed, what you verified.","class":"class:bug","blocked_until":"an ESP-IDF project exists under firmware/"}}
 {"ref":"issue:22","outcome":"close","reason":"Done elsewhere, in #40."}
 {"ref":"issue:23","outcome":"defer","reason":"Blocked until the design settles."}
@@ -110,6 +111,13 @@ done. An issue closed without being built ends the wait too, and the waiting iss
 built without it. Use `issue.blocked_until` instead only when no issue stands for the predecessor, as one
 sentence saying what must be true (the label is then lifted by hand, so say it only for work a
 design or spec calls for). Never both, and never on escalate or merge_into.
+Know that a retry may carry blocked_by, at the decision's top level, when the issue is still wanted but
+can only succeed once the open issues it names are done, naming only numbers from
+`input.open_issues` or quoted in the issue or its comments, never a guess. The scheduler then
+labels it `blocked`, removes `abandoned`, and the chain starts once every named issue is done,
+with no further decision. Use it instead of defer when what the issue waits for is named open
+issues, and instead of rewrite when the issue itself is right (a rewrite files a new issue
+without the old `Spec:` line, so a spec that has landed would be written again); never on defer.
 For abandoned issues use retry (reason includes what to do differently; maximum twice),
 rewrite (new issue supersedes it), close (why not worth doing or done elsewhere; the issues blocked only on it are unblocked at
 the next scan), escalate
