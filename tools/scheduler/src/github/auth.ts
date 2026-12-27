@@ -1,13 +1,19 @@
 import { App, Octokit } from "octokit";
 import type { Config } from "../config.ts";
 import type { StatePaths } from "../state/paths.ts";
-import { writeToken, type TokenFile } from "../state/token.ts";
+import { rm } from "node:fs/promises";
+import { writeToken, writeTokenTo, type TokenFile } from "../state/token.ts";
 
 export interface AppClient {
   octokit: Octokit;
-  installationToken(): Promise<TokenFile>;
-  refreshTokenFile(paths: StatePaths): Promise<TokenFile>;
-  startTokenRefresh(paths: StatePaths, intervalMs?: number, retryMs?: number): () => void;
+  /** Spec 550 AC-4: with `repo` (`owner/name`) the token reaches that repository alone; without it the token is unscoped and never written to a file. */
+  installationToken(repo?: string): Promise<TokenFile>;
+  /** Spec 550 AC-4: writes `token.json` minted for `repo`. */
+  refreshTokenFile(paths: StatePaths, repo: string): Promise<TokenFile>;
+  /** Spec 550 AC-4: writes the private lane's token file, minted for `repo`; `removeLaneToken` deletes it and stops a refresh in flight from writing it again. */
+  refreshLaneToken(paths: StatePaths, repo: string): Promise<TokenFile | null>;
+  removeLaneToken(paths: StatePaths): Promise<void>;
+  startTokenRefresh(paths: StatePaths, repo: string, intervalMs?: number, retryMs?: number): () => void;
   botLogin(): Promise<string>;
   /** `GET /app` with the App JWT; it mints no installation token (spec 069 AC-2). */
   appIdentity(): Promise<{ id: number; slug: string }>;
@@ -26,6 +32,7 @@ export function createAppClient(cfg: Config["app"], privateKey: string, fetchFn:
   const defaults = opts.retry === false ? { retry: { enabled: false }, request: { fetch: fetchFn } } : { request: { fetch: fetchFn } };
   const app = new App({ appId: cfg.id, privateKey, Octokit: Octokit.defaults(defaults) });
   let installation: Octokit | null = null;
+  let laneGen = 0;
 
   const installationOctokit = async () => (installation ??= await app.getInstallationOctokit(cfg.installation_id));
   const client: AppClient = {
@@ -33,19 +40,31 @@ export function createAppClient(cfg: Config["app"], privateKey: string, fetchFn:
       if (!installation) throw new Error("call installationToken() before using the client");
       return installation;
     },
-    async installationToken() {
+    async installationToken(repo) {
       // Installation-authenticated client for all repository calls; octokit renews its own token internally.
       installation ??= await app.getInstallationOctokit(cfg.installation_id);
       // `refresh: true` bypasses octokit's token cache so every call here mints a fresh one for token.json.
-      const a = (await app.octokit.auth({ type: "installation", installationId: cfg.installation_id, refresh: true })) as { token: string; expiresAt: string };
+      const a = (await app.octokit.auth({ type: "installation", installationId: cfg.installation_id, refresh: true, ...(repo ? { repositoryNames: [repo.split("/")[1]!] } : {}) })) as { token: string; expiresAt: string };
       return { token: a.token, expires_at: a.expiresAt };
     },
-    async refreshTokenFile(paths) {
-      const t = await client.installationToken();
+    async refreshTokenFile(paths, repo) {
+      const t = await client.installationToken(repo);
       await writeToken(paths, t);
       return t;
     },
-    startTokenRefresh(paths, intervalMs = TOKEN_REFRESH_MS, retryMs = TOKEN_RETRY_MS) {
+    async refreshLaneToken(paths, repo) {
+      const gen = laneGen;
+      const t = await client.installationToken(repo);
+      // A removal that came while the mint was in flight wins: a revoked file is never written again.
+      if (gen !== laneGen) return null;
+      await writeTokenTo(paths.privateLaneToken, t);
+      return t;
+    },
+    async removeLaneToken(paths) {
+      laneGen++;
+      await rm(paths.privateLaneToken, { force: true });
+    },
+    startTokenRefresh(paths, repo, intervalMs = TOKEN_REFRESH_MS, retryMs = TOKEN_RETRY_MS) {
       let stopped = false;
       let inFlight = false;
       let retry: ReturnType<typeof setTimeout> | null = null;
@@ -57,7 +76,7 @@ export function createAppClient(cfg: Config["app"], privateKey: string, fetchFn:
       const attempt = (n: number) => {
         inFlight = true;
         client
-          .refreshTokenFile(paths)
+          .refreshTokenFile(paths, repo)
           .catch((e) => {
             console.error(`token refresh failed (attempt ${n}/${TOKEN_RETRY_ATTEMPTS}): ${(e as Error).message}`);
             if (stopped || n >= TOKEN_RETRY_ATTEMPTS) return;

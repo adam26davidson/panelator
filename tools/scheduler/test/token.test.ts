@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { stageEnv } from "../src/runner/credentials.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
-import { writeToken } from "../src/state/token.ts";
+import { writeToken, writeTokenTo } from "../src/state/token.ts";
 
 const binDir = join(import.meta.dirname, "..", "bin");
 
@@ -58,7 +58,7 @@ describe("gh shim", () => {
 describe("git credential helper", () => {
   it("answers github.com over https with the token and stays silent for other hosts and plain http", async () => {
     const p = await stateWithToken();
-    const env = { ...process.env, PANELATOR_STATE_DIR: p.root };
+    const env = { ...process.env, PANELATOR_STATE_DIR: p.root, PANELATOR_TOKEN_FILE: "" };
     const gh = execFileSync(process.execPath, [join(binDir, "git-credential-panelator.ts"), "get"], { env, input: "protocol=https\nhost=github.com\n\n", encoding: "utf8" });
     expect(gh).toBe("username=x-access-token\npassword=ghs_secret\n");
     const other = execFileSync(process.execPath, [join(binDir, "git-credential-panelator.ts"), "get"], { env, input: "protocol=https\nhost=gitlab.com\n\n", encoding: "utf8" });
@@ -101,5 +101,33 @@ describe("git credential helper", () => {
       .toBe("panelator-pipeline[bot] <panelator-pipeline[bot]@users.noreply.github.com>");
     expect(execFileSync("git", ["log", "-1", "--format=%cn <%ce>"], { cwd: repo, encoding: "utf8" }).trim())
       .toBe("panelator-pipeline[bot] <panelator-pipeline[bot]@users.noreply.github.com>");
+  });
+});
+
+describe("spec 550 AC-4: one token file per lane", () => {
+  it("a stage of each lane sees only its own lane's token, through the shim and the credential helper", async () => {
+    const p = await stateWithToken();
+    await writeTokenTo(p.privateLaneToken, { token: "ghs_private", expires_at: "2099-01-01T00:00:00Z" });
+    const fakeBin = join(p.root, "fakebin");
+    mkdirSync(fakeBin);
+    writeFileSync(join(fakeBin, "gh"), '#!/bin/sh\necho "token=$GH_TOKEN"\n', { mode: 0o755 });
+    for (const [file, want, other, otherFile] of [[p.token, "ghs_secret", "ghs_private", p.privateLaneToken], [p.privateLaneToken, "ghs_private", "ghs_secret", p.token]] as const) {
+      const e = stageEnv(binDir, p.root, undefined, undefined, undefined, file);
+      expect(e.PANELATOR_TOKEN_FILE).toBe(file);
+      expect(Object.values(e)).not.toContain(otherFile);
+      const env = { ...process.env, ...e, PATH: `${binDir}:${fakeBin}:/usr/bin:/bin` };
+      const r = spawnSync("gh", ["pr", "list"], { env, encoding: "utf8", timeout: 5000 });
+      expect(r.stdout).toBe(`token=${want}\n`);
+      const out = execFileSync(process.execPath, [join(binDir, "git-credential-panelator.ts"), "get"], { env, input: "protocol=https\nhost=github.com\n\n", encoding: "utf8" });
+      expect(out).toBe(`username=x-access-token\npassword=${want}\n`);
+      expect(out + r.stdout).not.toContain(other);
+    }
+  });
+  it("the shim fails closed when the named file holds no token", async () => {
+    const p = await stateWithToken();
+    const e = stageEnv(binDir, p.root, undefined, undefined, undefined, p.privateLaneToken);
+    const r = spawnSync("gh", ["pr", "list"], { env: { ...process.env, ...e, PATH: `${binDir}:/usr/bin:/bin` }, encoding: "utf8", timeout: 5000 });
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toContain("no token in");
   });
 });

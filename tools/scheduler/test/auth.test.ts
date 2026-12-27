@@ -22,6 +22,16 @@ describe("createAppClient", () => {
     expect(await c.botLogin()).toBe("panelator-pipeline[bot]");
   });
 
+  it("spec 550 AC-4: token.json is minted for the public repository alone", async () => {
+    const gh = mockGitHub([tokenRoute, appRoute]);
+    const c = createAppClient(app, testKey, gh.fetch);
+    const p = statePaths(mkdtempSync(join(tmpdir(), "auth-")));
+    await ensureStateDirs(p);
+    await c.refreshTokenFile(p, "o/panelator");
+    expect(gh.calls.filter((x) => x.url.endsWith("/access_tokens")).map((x) => x.body)).toEqual([{ repositories: ["panelator"] }]);
+    expect((await readToken(p))?.token).toBe("ghs_mock-panelator");
+  });
+
   // Real timers throughout: octokit queues requests on Bottleneck's real setTimeout, and @octokit/auth-app
   // merges concurrent in-flight token requests, so fake-clock tick counting is not deterministic.
   it("writes token.json, refreshes on the interval, and stop() ends the refresh (review focus 5)", async () => {
@@ -29,11 +39,11 @@ describe("createAppClient", () => {
     const c = createAppClient(app, testKey, gh.fetch);
     const p = statePaths(mkdtempSync(join(tmpdir(), "auth-")));
     await ensureStateDirs(p);
-    await c.refreshTokenFile(p);
-    expect((await readToken(p))?.token).toBe("ghs_mock");
+    await c.refreshTokenFile(p, "o/panelator");
+    expect((await readToken(p))?.token).toBe("ghs_mock-panelator");
     const count = () => gh.calls.filter((x) => x.url.endsWith("/access_tokens")).length;
     const before = count();
-    const stop = c.startTokenRefresh(p, 30, 10);
+    const stop = c.startTokenRefresh(p, "o/panelator", 30, 10);
     await vi.waitFor(() => expect(count() - before).toBeGreaterThanOrEqual(2), { timeout: 5000 });
     stop();
     await sleep(100); // let a tick that fired just before stop() reach the mock
@@ -57,7 +67,7 @@ describe("createAppClient", () => {
     const c = createAppClient(app, testKey, gh.fetch);
     const p = statePaths(mkdtempSync(join(tmpdir(), "auth-")));
     await ensureStateDirs(p);
-    await c.refreshTokenFile(p);
+    await c.refreshTokenFile(p, "o/panelator");
     const count = () => gh.calls.filter((x) => x.url.endsWith("/access_tokens")).length;
     const before = count();
     rmSync(p.token); // only the retry can recreate it
@@ -66,10 +76,10 @@ describe("createAppClient", () => {
     try {
       // First tick at 2 s fails; its retry 10 ms later succeeds. The 3.5 s wait ends before the 4 s tick,
       // so only the retry (not the next interval tick) can produce the second mint.
-      const stop = c.startTokenRefresh(p, 2000, 10);
+      const stop = c.startTokenRefresh(p, "o/panelator", 2000, 10);
       await vi.waitFor(() => expect(count() - before).toBe(2), { timeout: 3500 });
       stop();
-      await vi.waitFor(async () => expect((await readToken(p))?.token).toBe("ghs_mock"));
+      await vi.waitFor(async () => expect((await readToken(p))?.token).toBe("ghs_mock-panelator"));
       expect(err).toHaveBeenCalledTimes(1);
       expect(String(err.mock.calls[0][0])).toMatch(/^token refresh failed \(attempt 1\/3\): /);
     } finally {
