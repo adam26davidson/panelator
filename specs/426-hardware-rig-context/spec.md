@@ -343,8 +343,13 @@ Files the implementation adds or changes:
 - `tools/scheduler/src/config.ts`: the `hardware` block (AC-13).
 - `tools/scheduler/src/state/paths.ts`: the path of the observation history
   in the state directory (AC-9).
-- `tools/scheduler/src/` for the place that builds the driver's dependencies
-  and passes the real reader, whose file the plan names.
+- No separate file builds the real reader: `DriverDeps` in
+  `tools/scheduler/src/chain/driver.ts` has an optional `rigEvidence`
+  (`(issue: number) => Promise<string>`), and when it is absent the driver
+  builds the real reader from its own dependencies (`repoDir`, the
+  observation history path, the configuration and the log). So
+  `tools/scheduler/bin/scheduler.ts`, which builds the dependency object,
+  stays unchanged.
 - `schemas/scheduler/stage-input.json`: the field (AC-10).
 - `agents/scheduler.yaml` (AC-13) and the eight stage templates (AC-10):
   `agents/stages/spec.md`, `agents/stages/plan.md`,
@@ -401,6 +406,11 @@ and the guides:
   the fields of spec 305 and 307 and gains the cases of AC-10: a relevant run
   of each stage kind gets the reader's text, an unrelated run starts no
   reader, and the two runs of AC-12 leave the same chain state.
+  It also gains the cases of AC-11: a resumed run after a maintainer's reply,
+  a conversation turn and a usage-limit resume each get one newly read
+  paragraph between the reply or the resume note and `Continue`, and an
+  unrelated continuation starts no reader and is the continuation as before,
+  to the byte.
 - `tools/scheduler/test/config.test.ts` reads agents/scheduler.yaml and gains
   AC-13.
 - `tools/scheduler/test/` for a driver or runner test that an exact prompt or
@@ -445,6 +455,10 @@ and the guides:
 
 ## 6. Verification
 
+- AC-11's driver half (the field is set on a continuation, and a resumed
+  prompt that lost the paragraph fails) is held by the cases of
+  `driver-plan-input.test.ts` above and by the two resumed-retry assertions of
+  `e2e-3.test.ts`, which require the exact paragraph.
 - AC-1 to AC-9, AC-12 and the rendering half of AC-10 and AC-11 are held by
   the three new test files and the additions to the five existing ones named
   in section 4, all of which `pnpm test` runs (CI's required `test` check).
