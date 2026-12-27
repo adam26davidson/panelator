@@ -7,8 +7,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use common::{
-    Answer, Player, board, board_id, connect_as, fixture, fixture_json, next_binary, next_message,
-    reconnect, request, send_json, start, unclaimed,
+    Answer, Player, board, board_id, connect_as, disconnected, eventually, fixture, fixture_json,
+    next_binary, next_message, reconnect, request, send_json, start, unclaimed,
 };
 use futures_util::StreamExt;
 use panelator_wire::BackendMessage;
@@ -112,7 +112,7 @@ async fn the_path_of_the_milestone(pool: PgPool) {
     assert_eq!(next_binary(&mut ws, WAIT).await, Some(push.clone()));
     let player = ws.player.clone();
     drop(ws);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    disconnected(&backend.relay, &player.key).await;
     // The board reconnects: `claimed`, then the push; no code.
     let mut ws = reconnect(a, &backend.relay, &player, 64, 32).await;
     assert_eq!(next_binary(&mut ws, WAIT).await, Some(push));
@@ -387,7 +387,7 @@ async fn factory_reset_of_a_board_that_is_away(pool: PgPool) {
     let ws = board(a, &backend.relay, "Kitchen", 64, 32).await;
     let player = ws.player.clone();
     drop(ws);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    disconnected(&backend.relay, &player.key).await;
     let b = board_id(a, "Kitchen").await;
     let r = send_json(
         a,
@@ -412,15 +412,15 @@ async fn factory_reset_of_a_board_that_is_away(pool: PgPool) {
         Some(BackendMessage::FactoryReset)
     );
     assert_eq!(close_code(&mut ws).await, Some(1000));
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(
+    eventually("the reset to be recorded as sent", || async {
         count(
             &pool,
-            "SELECT count(*) FROM released_keys WHERE reset_sent_at IS NOT NULL"
+            "SELECT count(*) FROM released_keys WHERE reset_sent_at IS NOT NULL",
         )
-        .await,
-        1
-    );
+        .await
+            == 1
+    })
+    .await;
     backend.stop().await;
 }
 
@@ -460,8 +460,11 @@ async fn delete_account_releases_its_boards(pool: PgPool) {
     let mut one = keep.pop().unwrap();
     let _ = next_message(&mut one, WAIT).await; // claimed
     let _other = board(a, &backend.relay, "Mine", 64, 32).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(count(&pool, "SELECT count(*) FROM boards").await, 3);
+    disconnected(&backend.relay, &two_player.key).await;
+    eventually("the three boards to be stored", || async {
+        count(&pool, "SELECT count(*) FROM boards").await == 3
+    })
+    .await;
 
     let r = as_account(a, &doomed, "DELETE", "/api/v0/account", None).await;
     assert_eq!(r.status, 204, "{}", r.body);

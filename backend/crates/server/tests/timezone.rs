@@ -5,8 +5,8 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    Answer, board, board_id, connect_as, get, next_raw, next_time, request, send_json, start,
-    unclaimed,
+    Answer, board, board_id, connect_as, disconnected, get, next_raw, next_time, request,
+    send_json, start, unclaimed,
 };
 use panelator_wire::{BackendMessage, decode_backend_message};
 use serde_json::{Value, json};
@@ -67,7 +67,7 @@ async fn every_board_is_utc_until_set_and_a_set_is_sent_at_once(pool: PgPool) {
     // A board that is not connected gets the zone when it connects.
     let player = ws.player.clone();
     drop(ws);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    disconnected(&backend.relay, &player.key).await;
     let r = put(a, &b, &json!({ "timezone": "Asia/Kolkata" })).await;
     assert_eq!(
         (r.status, r.body),
