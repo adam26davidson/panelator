@@ -18,6 +18,9 @@ const inRepo = (pr: Rec): boolean => {
   return head !== undefined && head !== null && head === base;
 };
 
+/** Spec 549 AC-4: a draft security advisory as the ledger's backfill reads it. */
+export interface DraftSecurityAdvisory {ghsa_id:string;summary:string;severity:string|null;description:string|null;created_at:string|null}
+
 export class GitHubClient {
   readonly octokit: Octokit;
   readonly owner: string;
@@ -387,8 +390,13 @@ export class GitHubClient {
     if(comment)await this.comment(n,comment);
     await this.octokit.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}',{...this.base,issue_number:n,state:'closed'});
   }
-  async findDraftSecurityAdvisory(marker:string):Promise<string|null> {
+  /** Spec 549 AC-4: every draft repository security advisory, with the five fields the ledger and its backfill read. */
+  async listDraftSecurityAdvisories():Promise<DraftSecurityAdvisory[]> {
     const rows=await this.octokit.paginate('GET /repos/{owner}/{repo}/security-advisories',{...this.base,state:'draft',per_page:100});
+    return rows.map(r=>({ghsa_id:r.ghsa_id,summary:r.summary??'',severity:r.severity??null,description:r.description??null,created_at:r.created_at??null}));
+  }
+  async findDraftSecurityAdvisory(marker:string):Promise<string|null> {
+    const rows=await this.listDraftSecurityAdvisories();
     return rows.find(r=>r.description?.includes(marker))?.ghsa_id??null;
   }
   async createDraftSecurityAdvisory(input:{title:string;description:string;severity:'low'|'medium'|'high'|'critical'}):Promise<string> {
