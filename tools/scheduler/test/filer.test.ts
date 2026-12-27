@@ -945,6 +945,12 @@ describe('545: a retry may wait for issues',()=>{
   expect(calls(x.gh.comment)[0][1]).toBe('Unblocked: nothing is left to wait for (the retry waits for nothing).\n\n<!-- panelator-unblocked-by:1627,1644 -->');
   expect(calls(x.gh.removeLabel)).toEqual([[907,'blocked'],[907,'abandoned']]);expect(rows[0].blocked_by).toBeUndefined();
  });
+ it('AC-3: a live marker without the label and nothing kept posts the unblock and writes no label',async()=>{
+  const x=await setup();
+  const rows=await go(x,aband(907,['abandoned'],[botComment(live)]),retry());
+  expect(calls(x.gh.comment)[0][1]).toBe('Unblocked: nothing is left to wait for (the retry waits for nothing).\n\n<!-- panelator-unblocked-by:1627,1644 -->');
+  expect(calls(x.gh.removeLabel)).toEqual([[907,'abandoned']]);expect(x.gh.addLabels).not.toHaveBeenCalled();expect(rows[0].blocked_by).toBeUndefined();
+ });
  it('AC-3: the retry limit gives a defer and writes nothing',async()=>{
   const x=await setup();
   const prior=row('issue:907',{outcome:'retry',at:'2026-09-01T00:00:00Z'})+row('issue:907',{outcome:'retry',at:'2026-09-10T00:00:00Z'});
