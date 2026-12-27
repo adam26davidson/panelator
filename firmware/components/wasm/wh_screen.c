@@ -106,8 +106,16 @@ wh_screen_outcome_t wh_screen_fall_back(const wh_screen_message_t* pushed, const
   return WH_SCREEN_RAN_LIVE;
 }
 
+void wh_screen_set_stored(wh_screen_record_t* record, const uint8_t sha256[WH_SCREEN_SHA_BYTES], bool stored) {
+  record->stored = stored && record->screen.running && memcmp(record->screen.sha256, sha256, WH_SCREEN_SHA_BYTES) == 0;
+}
+
 void wh_screen_commit(wh_screen_record_t* shared, const wh_screen_record_t* after, wh_screen_outcome_t outcome) {
   if (outcome == WH_SCREEN_RAN_KEPT) {
+    return;
+  }
+  if (outcome == WH_SCREEN_RAN_PUSHED && shared->screen.running && after->screen.running &&
+      memcmp(shared->screen.sha256, after->screen.sha256, WH_SCREEN_SHA_BYTES) == 0) {
     return;
   }
   *shared = *after;

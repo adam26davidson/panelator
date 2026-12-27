@@ -47,7 +47,7 @@ export function recordedNotifier(inner: Notifier, paths: StatePaths, clock: () =
     async notify(n, extra) {
       const res = await inner.notify(n, extra);
       if (res?.channel !== "telegram" && res?.channel !== "queued") return res;
-      const item: Kept = { at: clock(), issue: n.issue || undefined, payload: { channel: res.channel, kind: n.contact?.kind ?? "notification", ...(n.issue ? { issue: n.issue } : {}), label: n.label || n.gate, text: n.text, ...(n.contact?.request ? { request: n.contact.request } : {}) } };
+      const item: Kept = { at: clock(), issue: n.issue || undefined, payload: { channel: res.channel, kind: n.contact?.kind ?? "notification", ...(n.issue ? { issue: n.issue } : {}), label: n.label || n.gate, text: n.record_text ?? n.text, ...(n.contact?.request ? { request: n.contact.request } : {}) } };
       await serial(async () => {
         if (await drain()) {
           try {

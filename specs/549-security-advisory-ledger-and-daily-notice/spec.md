@@ -75,7 +75,7 @@ After this spec:
 "Given" states use temporary state directories, a fixed clock, a mocked GitHub
 client and a mocked notifier, as in `tools/scheduler/test/filer.test.ts`.
 
-- AC-1. **The ledger.** The ledger is the file `findings/advisories.jsonl`
+- AC-1. Amended by [552-security-disclosure-check-and-public-fix](../552-security-disclosure-check-and-public-fix/spec.md) AC-8: the disclosure check also writes rows `by: "disclosure-check"` in the states `duplicate`, `public` and `waiting`, carrying `duplicate_of`, `issue` or `proposed_fix`. **The ledger.** The ledger is the file `findings/advisories.jsonl`
   under the state directory, the state path `advisoryLedger`. Each line is one
   JSON row `{ id, ref, title, severity, paths, created_at, state, at, by }`:
   `id` the advisory's GHSA id; `ref` the finding's queue ref, or `null` when
@@ -145,7 +145,7 @@ client and a mocked notifier, as in `tools/scheduler/test/filer.test.ts`.
   done at 09:05 on a day, then a tick at 15:00 that day runs no step and lists
   no advisories; a tick at 09:00 the next day runs it. Given a tick at 08:59,
   then no step runs.
-- AC-6. **What the notice says.** An advisory is *listed* when its current
+- AC-6. Amended by [552-security-disclosure-check-and-public-fix](../552-security-disclosure-check-and-public-fix/spec.md) AC-11: the states `duplicate`, `public` and `waiting` gain their entries and line suffixes, a `waiting` line carries its proposed fix, and the next step of `new` names the running check. **What the notice says.** An advisory is *listed* when its current
   row's state differs from its entry in `states` (an id absent from `states`
   has changed), or when its state waits on something. This child defines the
   entry of `new`: it waits on something; its state in words reads `new, not

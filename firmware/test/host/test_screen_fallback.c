@@ -138,6 +138,74 @@ static void the_live_scene_is_committed_as_not_running(void) {
   TEST_ASSERT_FALSE(shared.stored);
 }
 
+static void assert_record(const wh_screen_record_t* r, bool running, const uint8_t* sha, bool stored) {
+  TEST_ASSERT_EQUAL(running, r->screen.running);
+  if (sha != NULL) {
+    TEST_ASSERT_EQUAL_MEMORY(sha, r->screen.sha256, WH_SCREEN_SHA_BYTES);
+  }
+  TEST_ASSERT_EQUAL(stored, r->stored);
+}
+
+static void a_stale_save_leaves_the_other_screen_unstored(void) {
+  wh_screen_record_t r = running_p();
+  memcpy(r.screen.sha256, k_sha_n, WH_SCREEN_SHA_BYTES);
+  wh_screen_set_stored(&r, k_sha_p, true);
+  assert_record(&r, true, k_sha_n, false);
+}
+
+static void a_stale_save_clears_a_stored_flag(void) {
+  wh_screen_record_t r = running_p();
+  memcpy(r.screen.sha256, k_sha_n, WH_SCREEN_SHA_BYTES);
+  r.stored = true;
+  wh_screen_set_stored(&r, k_sha_p, true);
+  assert_record(&r, true, k_sha_n, false);
+}
+
+static void a_matching_save_sets_the_result(void) {
+  wh_screen_record_t r = running_p();
+  wh_screen_set_stored(&r, k_sha_p, true);
+  assert_record(&r, true, k_sha_p, true);
+  wh_screen_set_stored(&r, k_sha_p, false);
+  assert_record(&r, true, k_sha_p, false);
+}
+
+static void a_save_with_no_screen_running_leaves_stored_zero(void) {
+  wh_screen_record_t r = running_p();
+  r.screen.running = false;
+  wh_screen_set_stored(&r, k_sha_p, true);
+  assert_record(&r, false, NULL, false);
+}
+
+static void run_commit_p(wh_screen_record_t* shared, bool relay_saves) {
+  wh_screen_record_t copy = *shared;
+  if (relay_saves) {
+    wh_screen_set_stored(shared, k_sha_p, true);
+  }
+  fake_t fake = {.fails = ""};
+  const wh_screen_outcome_t outcome = wh_screen_fall_back(&MSG_k_p, &MSG_k_n, &copy, fake_create, &fake);
+  TEST_ASSERT_EQUAL_INT(WH_SCREEN_RAN_PUSHED, outcome);
+  wh_screen_commit(shared, &copy, outcome);
+}
+
+static void a_second_post_of_the_recorded_screen_keeps_the_save(void) {
+  wh_screen_record_t shared = running_p();
+  run_commit_p(&shared, true);
+  assert_record(&shared, true, k_sha_p, true);
+}
+
+static void a_second_post_with_no_save_stays_unstored(void) {
+  wh_screen_record_t shared = running_p();
+  run_commit_p(&shared, false);
+  assert_record(&shared, true, k_sha_p, false);
+}
+
+static void a_post_of_the_recorded_bytes_not_running_is_written(void) {
+  wh_screen_record_t shared = running_p();
+  shared.screen.running = false;
+  run_commit_p(&shared, false);
+  assert_record(&shared, true, k_sha_p, false);
+}
+
 int main(void) {
   UNITY_BEGIN();
   RUN_TEST(a_kept_stored_zero_screen_beats_an_older_stored_one);
@@ -148,5 +216,12 @@ int main(void) {
   RUN_TEST(a_kept_fallback_with_no_save_leaves_stored_zero);
   RUN_TEST(a_created_push_is_committed_unstored_whatever_was_saved);
   RUN_TEST(the_live_scene_is_committed_as_not_running);
+  RUN_TEST(a_stale_save_leaves_the_other_screen_unstored);
+  RUN_TEST(a_stale_save_clears_a_stored_flag);
+  RUN_TEST(a_matching_save_sets_the_result);
+  RUN_TEST(a_save_with_no_screen_running_leaves_stored_zero);
+  RUN_TEST(a_second_post_of_the_recorded_screen_keeps_the_save);
+  RUN_TEST(a_second_post_with_no_save_stays_unstored);
+  RUN_TEST(a_post_of_the_recorded_bytes_not_running_is_written);
   return UNITY_END();
 }

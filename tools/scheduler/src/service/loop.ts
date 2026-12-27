@@ -52,6 +52,7 @@ import { savePatch } from "../state/patches.ts";
 import { pruneUsage } from "../state/runs.ts";
 import { checkPlainFiles } from "../credentials/plain-files.ts";
 import { hardwareConsoleEvidence, HARDWARE_EVIDENCE_INTERVAL_MS } from "../hardware/console-evidence.ts";
+import { advisoryNotice as runAdvisoryNotice } from "../filer/advisory-notice.ts";
 import { hardwareReminders, REMINDER_INTERVAL_MS, type ChildStarter } from "../hardware/reminders.ts";
 import { expiryEvents } from "../credentials/check.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
@@ -95,6 +96,8 @@ export interface SchedulerDeps extends DriverDeps {
   plainFiles?: { store: CredentialStore; paths: Partial<Record<"github-app-key" | "telegram-bot", string>>; fromStore: ReadonlySet<string> };
   /** Spec 428 AC-15: the child starter, the path of `node` and the environment of the hardware reminders' reader; absent (or no `hardware_reminders` block) means no step. */
   hardwareReminders?: { start: ChildStarter; node: string; env: Record<string, string> };
+  /** Spec 549 AC-5: the daily advisory notice's hour (UTC); absent means no step. */
+  advisoryNotice?: { hourUtc: number };
   /** Spec 446 AC-5: the evidence reader's child starter, node and environment; absent (or no `console` block) means no step. */
   hardwareConsoleEvidence?: { start: ChildStarter; node: string; env: Record<string, string> };
   /** Spec 099 AC-3: the index reader of the hourly `credential_expiry` step. */
@@ -1438,6 +1441,12 @@ export class Scheduler {
           start: d.hardwareReminders.start, node: d.hardwareReminders.node, env: d.hardwareReminders.env, repoDir: d.repoDir, block: d.cfg.hardware_reminders,
           statePath: d.paths.hardwareReminders, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec),
         }).catch((e) => d.serviceLog.write({ kind: "hardware-reminders-failed", reason: "step-error", error: (e as Error).message }));
+      }
+
+      // Spec 549 AC-5, AC-8: the daily advisory notice, only when the dependency is supplied; the step never throws.
+      if (d.advisoryNotice) {
+        await runAdvisoryNotice({ paths: d.paths, gh: d.gh, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec), hourUtc: d.advisoryNotice.hourUtc })
+          .catch((e) => d.serviceLog.write({ kind: "advisory-notice-failed", error: (e as Error).message }));
       }
 
       // Spec 446 AC-5: the hardware evidence of the console, on the first tick and then at most every ten minutes; the step never throws and gates nothing.

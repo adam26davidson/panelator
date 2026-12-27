@@ -484,24 +484,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
 ## Children
 
 - `specs/549-security-advisory-ledger-and-daily-notice/spec.md` (issue #1681)
-- planned: security-disclosure-check-and-public-fix
-  title: An independent check judges each security advisory, and one that is safe to disclose is fixed by the public chain
-  brief: Section 4 of this design. A read-only stage run, independent of the reporting run and of the
-    filer, judges each advisory in state `new`, the open backlog included at a bounded daily rate: it
-    returns `duplicate` (the newer draft is closed and the row names the older), `safe` with public
-    text that describes the change and not the attack, or `private` with a severity and a proposed
-    fix; any doubt or failure is `private`. The child adds the file under `agents/` that lists what
-    runs today and the check's prompt and result schema. For `safe` the scheduler files an ordinary
-    issue from the public text with the advisory's id and the `priority` label, and the row becomes
-    `public`; for `private` the row becomes `waiting` and the daily notice lists it every day with
-    severity and proposed fix until the private path takes it. The spec marks spec 008 AC-22, spec 014
-    AC-9 and spec 019 AC-2, which now hold for findings not judged safe, and its implementation brings
-    `docs/process-spec.md` section 4.2 item 4 in line with design tree R8.Q5, including its review
-    sentence: a public fix gets the security review only where its diff is sensitive, as for any
-    issue; every private fix still gets it. It leaves the private
-    repository, the private chain, the targets and the end of an advisory to its siblings.
-  after: specs/549-security-advisory-ledger-and-daily-notice/spec.md
-  class: class:tooling
+- `specs/552-security-disclosure-check-and-public-fix/spec.md` (issue #1682)
 - `specs/550-private-security-repository-lane/spec.md` (issue #1683)
 - planned: private-fix-chain
   title: An exploitable or doubtful security finding is specified, built, reviewed and tested by the chain in the private lane, ahead of ordinary work
@@ -518,7 +501,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
     place the scheduler writes outside its host and shows that none carries a private fix's text in
     public. A fix that is abandoned frees the lane and returns its row to `waiting`. It leaves pushing
     anything to the public repository to `private-fix-landing`.
-  after: security-disclosure-check-and-public-fix, specs/550-private-security-repository-lane/spec.md
+  after: specs/552-security-disclosure-check-and-public-fix/spec.md, specs/550-private-security-repository-lane/spec.md
   class: class:tooling
 - planned: private-fix-landing
   title: An approved private fix lands on the public main as one commit that merges as soon as the required test check passes
@@ -551,5 +534,5 @@ section 7; it covers private fixes from the day section 7 sets that state.
     publication reaches the maintainer once as a capability question, as spec 014 AC-6 does. It reads
     only the ledger's states and so needs nothing of `private-fix-landing` beyond the `merged` state
     that sibling sets.
-  after: security-disclosure-check-and-public-fix
+  after: specs/552-security-disclosure-check-and-public-fix/spec.md
   class: class:tooling

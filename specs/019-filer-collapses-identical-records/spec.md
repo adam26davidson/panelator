@@ -65,7 +65,7 @@ as in `tools/scheduler/test/filer.test.ts`.
   Given the live shape (hundreds of copies ahead of distinct findings), then
   one batch holds one entry for the copies and the distinct findings behind
   them.
-- AC-2. **One decision settles every copy.** Given a decision on an entry with
+- AC-2. Amended by [552-security-disclosure-check-and-public-fix](../552-security-disclosure-check-and-public-fix/spec.md) AC-6: a confidential record's advisory becomes a public issue only when the disclosure check judges it `safe`. **One decision settles every copy.** Given a decision on an entry with
   `duplicate_refs`, then after its own triage row each listed ref not already
   settled gets a row with the same outcome, issue and advisory and the reason
   `same record as ref <ref>: <reason>`, and no further GitHub call is made for

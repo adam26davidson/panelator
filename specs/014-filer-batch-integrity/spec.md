@@ -170,7 +170,7 @@ body carries the marker `<!-- panelator-capability:security-advisories -->`.
   permission was granted without an answer, the daily probe succeeds and
   closes the issue (AC-6); the paused record of a closed issue is dropped as
   today (spec 006, review focus 5).
-- AC-9. **A record once judged security stays private.** Given a record in
+- AC-9. Amended by [552-security-disclosure-check-and-public-fix](../552-security-disclosure-check-and-public-fix/spec.md) AC-6: the record stays private until the disclosure check judges its advisory `safe`, when the scheduler files the check's public text as an issue. **A record once judged security stays private.** Given a record in
   the batch with `advisory_failed: true`, or whose ref has any earlier
   `security` triage row, or whose finding has `security: true`, then any
   decision other than `discard` is applied as `security`: no issue is

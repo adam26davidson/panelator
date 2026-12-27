@@ -155,7 +155,7 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
   const closed=new Map<number,(typeof issues)[number]>();
   /** `failCreateAt`: the Nth issue creation after it is set answers 500 (spec 028's crash tests). */
   const hooks={failCreateAt:0,creates:0};
-  let nextNumber=100;
+  let nextNumber=100,nextAdvisory=1;
   const routes:Route[]=[
     {method:'GET',path:/^\/repos\/o\/r\/issues$/,reply:()=>({body:issues})},
     {method:'GET',path:/^\/repos\/o\/r\/issues\/comments\/(\d+)$/,reply:m=>({body:{id:Number(m[1]),node_id:'C_'+m[1],user:{login:'adam26davidson'},body:'',created_at:'2026-10-20T00:00:00Z'}})},
@@ -173,7 +173,7 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
     {method:'GET',path:/^\/repos\/o\/r\/issues\/(\d+)$/,reply:m=>{const n=Number(m[1]);const i=issues.find(i=>i.number===n)??closed.get(n);if(!i)return {status:404,body:{message:'Not Found'}};return {body:{...i,number:n,state:closed.has(n)?'closed':'open',closed_at:closed.has(n)?now.toISOString():null}};}},
     {method:'POST',path:/^\/repos\/o\/r\/actions\/runs\/\d+\/(rerun|cancel)$/,reply:()=>({status:202,body:{}})},
     {method:'GET',path:/^\/repos\/o\/r\/security-advisories$/,reply:()=>({body:[]})},
-    {method:'POST',path:/^\/repos\/o\/r\/security-advisories$/,reply:()=>({status:201,body:{ghsa_id:'GHSA-fixture'}})},
+    {method:'POST',path:/^\/repos\/o\/r\/security-advisories$/,reply:()=>({status:201,body:{ghsa_id:`GHSA-fixture-${nextAdvisory++}`}})},
     {method:'GET',path:/^\/repos\/o\/r\/commits\/[^/]+\/check-runs$/,reply:()=>({body:{total_count:1,check_runs:[{id:1,name:'test',status:'completed',conclusion:'success'}]}})},
   ];
   const mock=mockGitHub(routes),gh=new GitHubClient(new Octokit({auth:'x',throttle:{enabled:false},request:{fetch:mock.fetch}}),'o/r'),adapter=scripted(results),notifications:Notification[]=[],clears:ClearSelector[]=[],clearFails={v:false};
