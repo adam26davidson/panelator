@@ -483,18 +483,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
 
 ## Children
 
-- planned: security-advisory-ledger-and-daily-notice
-  title: Security advisories are kept in a private ledger and reported in one daily notice with a next step for each
-  brief: Section 3 of this design. The scheduler writes one private record per draft advisory when
-    `applyFilerResult` creates it (id, ref, title, severity, affected paths, created time, state), with
-    the states of the table in section 3, of which this child sets only `new`, and backfills a record
-    for every draft advisory already open. The notice `Security advisory <id>` sent per advisory is
-    replaced by one notification a day at most, under one fixed label, listing every advisory whose
-    state changed or that waits on something, each with its id, title, severity, affected paths, state
-    and next step; a day with nothing to report sends none. The notices of a failed or held advisory
-    (spec 014 AC-5) stay. The spec marks spec 008 AC-22 for the notice it replaces. It leaves judging
-    an advisory, and every state after `new`, to its siblings.
-  class: class:tooling
+- `specs/549-security-advisory-ledger-and-daily-notice/spec.md` (issue #1681)
 - planned: security-disclosure-check-and-public-fix
   title: An independent check judges each security advisory, and one that is safe to disclose is fixed by the public chain
   brief: Section 4 of this design. A read-only stage run, independent of the reporting run and of the
@@ -511,7 +500,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
     sentence: a public fix gets the security review only where its diff is sensitive, as for any
     issue; every private fix still gets it. It leaves the private
     repository, the private chain, the targets and the end of an advisory to its siblings.
-  after: security-advisory-ledger-and-daily-notice
+  after: specs/549-security-advisory-ledger-and-daily-notice/spec.md
   class: class:tooling
 - planned: private-security-repository-lane
   title: The scheduler gains a private lane: a private repository it mirrors main to, with tokens scoped to one repository per stage run
