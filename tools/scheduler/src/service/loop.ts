@@ -109,6 +109,8 @@ export interface SchedulerDeps extends DriverDeps {
   requestRestart: () => void;
   /** I3: rewrites token.json now; the 50-minute timer does not fire across a laptop sleep. */
   refreshToken?: () => Promise<void>;
+  /** Spec 550: the private lane's tick step; absent when no `private_lane` is set. A failure is logged and never stops the tick. */
+  lane?: { tick: () => Promise<void> };
   /** Spec 031 AC-3: the children scan; defaults to fileDesignChildren over the designs of the checked-out main. */
   scanChildren?: () => Promise<unknown>;
   /** Spec 022: the delivery-system AWS step of a tick; absent means no step (a context without a config is "AWS off"). */
@@ -1467,6 +1469,11 @@ export class Scheduler {
         } catch (e) {
           info.errors.push(`credential expiry: ${(e as Error).message}`);
         }
+      }
+
+      if (d.lane) {
+        steps.enter("lane");
+        await d.lane.tick().catch((e) => d.serviceLog.write({ kind: "private-lane-error", error: (e as Error).message }));
       }
 
       steps.enter("claims");

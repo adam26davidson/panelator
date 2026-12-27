@@ -1,6 +1,6 @@
 /** Spec 343 AC-7: where a tick's time went. The names and their meaning are the spec's table. */
 export type TickStep =
-  | "start" | "host-paused" | "fetch" | "children" | "merges" | "sweep" | "credentials" | "claims" | "listing"
+  | "start" | "host-paused" | "fetch" | "children" | "merges" | "sweep" | "credentials" | "lane" | "claims" | "listing"
   | "paused" | "blocked" | "aws" | "firmware" | "standing" | "shortlist" | "claim" | "end";
 
 export interface StepTime {

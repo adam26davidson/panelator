@@ -39,6 +39,7 @@ import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import type {TelegramChannel} from '../src/telegram/channel.ts';
 import {contactsCommand,scopeCommand} from '../src/contacts/commands.ts';
 import {formatScopeAuthLine,judgeScope,readScopeRecord} from '../src/contacts/scope-decision.ts';
+import { startLane, removeStaleLaneToken } from '../src/lanes/wire.ts';
 import {checkInstallationScope,expectedRepos,type ScopeResult} from '../src/contacts/scope.ts';
 import {readContactLog} from '../src/contacts/log.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
@@ -361,7 +362,7 @@ if (servicePath) {
     // AC-3: the notice's channel does not wait for the poller; startTelegram below says when Telegram is off.
     const channel = await startTelegram(cfg, credStore, () => {}).catch(() => null);
     attachedTelegram = channel && withSendDeadline(channel);
-    ({ token, botLogin } = await waitForGithub({ monitor: host, token: () => app.refreshTokenFile(paths), botLogin: () => app.botLogin(), notifier, write: (rec) => serviceLog.write(rec), signal: abort.signal }));
+    ({ token, botLogin } = await waitForGithub({ monitor: host, token: () => app.refreshTokenFile(paths, cfg.repo), botLogin: () => app.botLogin(), notifier, write: (rec) => serviceLog.write(rec), signal: abort.signal }));
   } catch (e) {
     if (abort.signal.aborted) process.exit(0);
     throw e;
@@ -373,7 +374,7 @@ if (servicePath) {
     attachedTelegram = null;
   }
 } else {
-  token = await app.refreshTokenFile(paths);
+  token = await app.refreshTokenFile(paths, cfg.repo);
   botLogin = await app.botLogin();
 }
 const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
@@ -383,7 +384,12 @@ if (has("--check-auth")) {
   console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths), expectedRepos(cfg)));
   process.exit(0);
 }
-const stopRefresh = app.startTokenRefresh(paths);
+// Spec 550: the private lane, when the setting names one; its token file is minted for that repository alone and only while the lane is ready.
+let laneStep: ReturnType<typeof startLane> | undefined;
+if (cfg.private_lane) {
+  laneStep = startLane({ cfg: { repo: cfg.repo, private_lane: cfg.private_lane }, paths, app, notifier, publicRepoDir: repoRoot, binDir, log: (rec) => serviceLog.write(rec) });
+} else await removeStaleLaneToken(paths);
+const stopRefresh = app.startTokenRefresh(paths, cfg.repo, undefined, undefined, cfg.private_lane ? { repo: cfg.private_lane.repo, ready: () => laneStep!.ready() } : undefined);
 const gh = new GitHubClient(app.octokit, cfg.repo);
 gh.scopeExpected = expectedRepos(cfg);
 
@@ -478,7 +484,7 @@ const scheduler: Scheduler = new Scheduler({
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
   unitActive: (unit) => systemdUnitActive(unit, { enabled: cfg.systemd.scope }),
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
-  refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
+  refreshToken: () => app.refreshTokenFile(paths, cfg.repo).then(() => {}), lane: laneStep,
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
   aws: awsContext, advisoryNotice: { hourUtc: ADVISORY_NOTICE_HOUR_UTC }, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, hardwareConsoleEvidence: { start: startReminderChild, node: process.execPath, env: Object.fromEntries((['PATH', 'HOME', 'PANELATOR_HIL_PORT', 'GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT'] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
