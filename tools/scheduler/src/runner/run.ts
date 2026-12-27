@@ -7,7 +7,7 @@ import { JsonlSplitter } from "../adapters/jsonl.ts";
 import { normalizeFilerResult } from "../filer/normalize.ts";
 import { fillCarried } from "../chain/review-record.ts";
 import type { Adapter, Judgement, RunOutcome, StageRun } from "../adapters/types.ts";
-import { FRESH_WITH_ANSWER_NOTE, renderCutResumePrompt, renderReplyPrompt, renderPrompt, type StageInput } from "../stages/prompt.ts";
+import { FRESH_WITH_ANSWER_NOTE, renderCutResumePrompt, renderReplyPrompt, renderPrompt, withPrivateLaneBlock, type StageInput } from "../stages/prompt.ts";
 import { appendFindings } from "../state/findings.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { newRunId, runDir, writeUsageRecord, type TimeoutRecord, type UsageRecord } from "../state/runs.ts";
@@ -49,6 +49,8 @@ export interface RunnerContext {
   priority?: PriorityAdmission;
   /** Spec 550 AC-4: the token file of the lane the stage runs in; the public `token.json` when unset. */
   tokenFile?: string;
+  /** Spec 558 AC-8: the private lane's stages get the private-lane block first in every prompt. */
+  lane?: 'public' | 'private';
   /** Spec 370 AC-5: the extra headroom gate for the runner-owned fresh run after a failed resume; true when it must be held. Records the fresh run in flight on admit. */
   freshHeld?: (req: StageRequest) => Promise<boolean>;
 }
@@ -209,7 +211,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
       events: await prepareMetaOverview(rec(req.standingInput?.events).input, resolve(dir), resolve(dir, "input.json")),
     }
     : req.standingInput;
-  const prompt = req.replyPrompt ?? (req.resume?.cut
+  const prompt0 = req.replyPrompt ?? (req.resume?.cut
     ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree, pr_diff_path: prDiffPath, patch_base: input.patch_base, review_tree: input.review_tree, spec_number: input.spec_number, adr_number: input.adr_number, rig_evidence: input.rig_evidence })
     : req.resume || req.conversation
     ? renderReplyPrompt({
@@ -219,6 +221,8 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
     : req.def.kind === 'standing'
       ? renderStandingPrompt(req.def.prompt, {...standingValues,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
       : renderPrompt(req.def.prompt, input) + (input.answer && req.def.name !== 'question-check' ? `\n\n${FRESH_WITH_ANSWER_NOTE}\n${input.resume_tree ? `\n${input.resume_tree}\n` : ''}` : ''));
+  const advisoryId = ctx.lane === 'private' ? /<!-- panelator-security-private:(\S+) -->/.exec(input.issue.body)?.[1] : undefined;
+  const prompt = ctx.lane === 'private' ? withPrivateLaneBlock(prompt0, advisoryId ?? 'unknown') : prompt0;
   // Spec 325 AC-2: an oversized prompt starts no harness.
   if (meta && Buffer.byteLength(prompt) > META_PROMPT_MAX_BYTES) throw new Error(`meta-reflection prompt is ${Buffer.byteLength(prompt)} bytes, over ${META_PROMPT_MAX_BYTES}`);
   await writeFile(join(dir, "prompt.md"), prompt);

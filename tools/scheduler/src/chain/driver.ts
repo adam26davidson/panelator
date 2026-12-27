@@ -1791,7 +1791,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   }
   const diffBefore = await ownChangedFiles(claim.worktree, state);
   // C5: a sensitive diff gets the normal review first, then the security review (the state's security pass).
-  const sensitive = stage === "review" && (state.sensitive || isSensitive(diffBefore, sensitiveGlobs).length > 0);
+  const sensitive = stage === "review" && (deps.lane === "private" || state.sensitive || isSensitive(diffBefore, sensitiveGlobs).length > 0);
   const security = sensitive && state.securityPass;
   const profile = pickProfile(deps, def, state, security);
   const ci = stage === "review" && state.pr ? await ciSummary(deps, state.pr.head_sha, state.pr.number) : undefined;
@@ -2037,7 +2037,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       try {
        out = await runStage(
         {
-          paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}), configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
+          paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}), ...(deps.lane ? { lane: deps.lane } : {}), configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
         },
         cont ? freshRequest(request, cont) : request,
@@ -2262,7 +2262,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     let rep: StageOutcome;
     try {
       rep = await runStage(
-        { paths: deps.paths, adapter: deps.adapterFor(refused.usage.harness), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}), configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
+        { paths: deps.paths, adapter: deps.adapterFor(refused.usage.harness), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}), ...(deps.lane ? { lane: deps.lane } : {}), configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log },
         { def: { ...def, bounds: { ...def.bounds, max_turns: Math.min(def.bounds.max_turns, REPAIR_MAX_TURNS) } }, input, issue: claim.issue, attempt, worktree: claim.worktree, profile,
           model: refused.usage.model, harness: refused.usage.harness, runId: repairId, credentials: entriesFor(deps.catalogue, profile?.credentials),
