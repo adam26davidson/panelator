@@ -69,7 +69,7 @@ The dependency order is the right one and AC-4 is brought in line with it.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The scan posts a blocked comment it failed to post.** On every
+- AC-1. Amended by [545-filer-retry-waits-for-issues](../545-filer-retry-waits-for-issues/spec.md) AC-5: a planned child whose bot comments hold a live panelator-blocked-by marker gets no blocked comment and is left to the filer's pass. **The scan posts a blocked comment it failed to post.** On every
   scan, in the pass that judges unblocking (spec 031 AC-6), for every planned
   child whose issue (resolved as AC-4 and AC-7 say) is open, carries
   `blocked`, was not filed by this same scan, and is the scan's own issue

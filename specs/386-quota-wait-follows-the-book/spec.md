@@ -164,7 +164,7 @@ would decide at this moment, computed without changing anything (AC-2).
   `claude-opus-5-5` ends `ok` through `observeRun`, which deletes the limit;
   the next tick logs `quota-wake` with `because: "run"` and starts the review.
 
-- AC-2. Amended by [535-unresumable-session-gets-launch-decision](../535-unresumable-session-gets-launch-decision/spec.md) AC-5: a resume session that the run would not resume (its harness is not the run's) counts as none, so a claim carrying one takes the fourth case, and a cut one is not judged by the second. **The outlook is the launch step's own decision, made without
+- AC-2. Amended by [544-cut-session-gives-way-to-free-fallback](../544-cut-session-gives-way-to-free-fallback/spec.md) AC-2: the outlook of a cut session that a `claude` limit blocks is a run when the same claim without the session would run now, and otherwise the wait on that limit. Amended by [535-unresumable-session-gets-launch-decision](../535-unresumable-session-gets-launch-decision/spec.md) AC-5: a resume session that the run would not resume (its harness is not the run's) counts as none, so a claim carrying one takes the fourth case, and a cut one is not judged by the second. **The outlook is the launch step's own decision, made without
   effects.** Given a limit wait, then its outlook is computed for the stage in
   `resumeStage` with the definition, tier, model, fallback and flags the
   launch step in `runAgentStageBody` would use for that claim, by code the
