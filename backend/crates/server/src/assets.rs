@@ -10,7 +10,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use futures_util::StreamExt;
-use panelator_assets::{AssetStore, StoreError as FileError};
+use panelator_assets::AssetStore;
 use panelator_auth::SignedIn;
 use panelator_screens::{
     AssetRow, BoardRow, FramesRow, FramesWrite, NewAsset, ScreenRow, Store, StoreError,
@@ -35,6 +35,8 @@ pub const MAX_UPLOAD: usize = 10_485_760;
 const REQUEST_DELETE_BUDGET: Duration = Duration::from_secs(5);
 /// How long one delete may take.
 const ONE_DELETE: Duration = Duration::from_secs(10);
+/// How long the read of an original inside a turn may take (spec 522 AC-2).
+const ORIGINAL_READ: Duration = Duration::from_secs(10);
 
 fn unavailable(what: &str) -> Failure {
     Failure::new(
@@ -52,6 +54,57 @@ fn work_failure(e: WorkError) -> Failure {
             "busy",
             "the image workers are busy; try again",
         ),
+    }
+}
+
+/// Takes the account's turn at the workers' pool, reads the original inside it (limited in time)
+/// and transcodes it in the same turn (spec 522 AC-1, AC-2). A request that waits holds no bytes.
+async fn transcode_in_turn(
+    st: &AppState,
+    files: &Arc<dyn AssetStore>,
+    account: &str,
+    key: &str,
+    file_bytes: i64,
+    params: (u32, u32, Fit, bool),
+) -> Result<panelator_workers::Frames, TurnFailure> {
+    let turn = st.workers.turn(account).await.map_err(TurnFailure::Work)?;
+    let read = tokio::time::timeout(
+        ORIGINAL_READ,
+        files.read_range(key, 0, u64::try_from(file_bytes).unwrap_or(0)),
+    )
+    .await;
+    let original = match read {
+        Ok(Ok(b)) => b,
+        Ok(Err(e)) => {
+            tracing::warn!("reading an upload failed: {e}");
+            drop(turn);
+            return Err(TurnFailure::Storage);
+        }
+        Err(_) => {
+            tracing::warn!("reading an upload timed out");
+            drop(turn);
+            return Err(TurnFailure::Storage);
+        }
+    };
+    let (width, height, fit, still) = params;
+    turn.run(move || {
+        panelator_workers::transcode(&original, width, height, fit, still, MAX_ASSET_BYTES as u64)
+    })
+    .await
+    .map_err(TurnFailure::Work)
+}
+
+enum TurnFailure {
+    Storage,
+    Work(WorkError),
+}
+
+impl From<TurnFailure> for Failure {
+    fn from(f: TurnFailure) -> Self {
+        match f {
+            TurnFailure::Storage => unavailable("the asset storage failed"),
+            TurnFailure::Work(e) => work_failure(e),
+        }
     }
 }
 
@@ -414,27 +467,15 @@ pub(crate) async fn frames(
             }
         }
     }
-    let original = files
-        .read_range(&row.key, 0, u64::try_from(row.file_bytes).unwrap_or(0))
-        .await
-        .map_err(|e: FileError| {
-            tracing::warn!("reading an upload failed: {e}");
-            unavailable("the asset storage failed")
-        })?;
-    let made = st
-        .workers
-        .run(&account.to_string(), move || {
-            panelator_workers::transcode(
-                &original,
-                width,
-                height,
-                fit,
-                still,
-                MAX_ASSET_BYTES as u64,
-            )
-        })
-        .await
-        .map_err(work_failure)?;
+    let made = transcode_in_turn(
+        &st,
+        &files,
+        &account.to_string(),
+        &row.key,
+        row.file_bytes,
+        (width, height, fit, still),
+    )
+    .await?;
     Ok(octet_stream(Bytes::from(made.bytes)))
 }
 
@@ -621,39 +662,20 @@ pub(crate) async fn apply(
             .find(|(_, m)| m.as_ref().is_some_and(|m| m.name == n.name))
             .map_or(Fit::Contain, |(r, _)| r.asset.fit);
         let (width, height) = (*w, *h);
-        let original = match files
-            .read_range(
-                &n.upload.key,
-                0,
-                u64::try_from(n.upload.file_bytes).unwrap_or(0),
-            )
-            .await
+        let made = match transcode_in_turn(
+            st,
+            &files,
+            &account.to_string(),
+            &n.upload.key,
+            n.upload.file_bytes,
+            (width, height, fit, false),
+        )
+        .await
         {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::warn!("reading an upload failed: {e}");
-                discard(st, &new_keys).await;
-                return Err(unavailable("the asset storage failed"));
-            }
-        };
-        let made = st
-            .workers
-            .run(&account.to_string(), move || {
-                panelator_workers::transcode(
-                    &original,
-                    width,
-                    height,
-                    fit,
-                    false,
-                    MAX_ASSET_BYTES as u64,
-                )
-            })
-            .await;
-        let made = match made {
             Ok(m) => m,
             Err(e) => {
                 discard(st, &new_keys).await;
-                return Err(work_failure(e));
+                return Err(e.into());
             }
         };
         let key = panelator_assets::key(&board.id.to_string());

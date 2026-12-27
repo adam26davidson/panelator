@@ -1163,3 +1163,149 @@ async fn an_image_config_with_u0000_resolves_pushes_and_reads_back(pool: PgPool)
             .unwrap();
     }
 }
+
+/// Two placements: the first shows `first`, the second `second`, side by side.
+fn two_pictures(first: &str, second: &str) -> Value {
+    let mut s = screen_json(32, 16, first, None);
+    let mut p = s["config"]["placements"][0].clone();
+    p["id"] = json!("pic2");
+    p["x"] = json!(32);
+    p["config"]["image"] = json!({ "asset": second });
+    s["config"]["placements"].as_array_mut().unwrap().push(p);
+    s
+}
+
+async fn one_turn_backend(
+    pool: PgPool,
+    store: Arc<MemoryStore>,
+) -> (common::Backend, tempfile::TempDir) {
+    let dir = picture_dir();
+    let backend = start_all(
+        pool,
+        Some(dir.path()),
+        &[],
+        RelayConfig::default(),
+        None,
+        Some(store),
+        PoolLimits {
+            total: 1,
+            per_account: 1,
+            wait: Duration::from_secs(1),
+        },
+    )
+    .await;
+    (backend, dir)
+}
+
+async fn key_of(pool: &PgPool, asset: &str) -> String {
+    sqlx::query_scalar("SELECT key FROM assets WHERE id::text = $1")
+        .bind(asset)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn applied_count(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM applied_frames")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_waiting_request_reads_no_upload_and_the_read_is_inside_the_turn(pool: PgPool) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = one_turn_backend(pool.clone(), store.clone()).await;
+    let a = backend.addr;
+    let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
+    let b = board_id(a, "Kitchen").await;
+    let x = upload(a, &b, "x.png", "image/png", png(8, 8)).await.body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let y = upload(a, &b, "y.png", "image/png", png(9, 9)).await.body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (kx, ky) = (key_of(&pool, &x).await, key_of(&pool, &y).await);
+    let path = format!("/api/v0/boards/{b}/screens");
+    let s = send_json(a, "POST", &path, &screen_json(32, 16, &y, None)).await;
+    let sid = s.body["id"].as_str().unwrap().to_owned();
+    let frames = |id: &str| format!("/api/v0/boards/{b}/assets/{id}/frames?width=32&height=16");
+    store.hold_reads_of(&kx);
+    let first = tokio::spawn({
+        let p = frames(&x);
+        async move { raw(a, &p).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), store.wait_for_reads(&kx, 1))
+        .await
+        .expect("X's read started");
+    // X holds the account's turn: Y's frames request and an apply needing Y are busy and read nothing.
+    let r = raw(a, &frames(&y)).await;
+    assert_eq!(r.0, 503, "{}", String::from_utf8_lossy(&r.1));
+    assert!(String::from_utf8_lossy(&r.1).contains("busy"));
+    let r = send_json(
+        a,
+        "POST",
+        &format!("{path}/{sid}/apply"),
+        &json!({ "revision": 1 }),
+    )
+    .await;
+    assert_eq!(r.status, 503, "{}", r.body);
+    assert_eq!(r.body["error"], "busy", "{}", r.body);
+    assert_eq!(store.reads_of(&ky), 0, "a waiting request read the upload");
+    assert_eq!(applied_count(&pool).await, 0);
+    store.release_reads_of(&kx);
+    assert_eq!(first.await.unwrap().0, 200);
+    assert_eq!(raw(a, &frames(&y)).await.0, 200);
+    assert_eq!(store.reads_of(&ky), 1);
+    backend.stop().await;
+}
+
+#[sqlx::test(migrator = "panelator_screens::MIGRATOR")]
+async fn a_read_that_hangs_inside_the_turn_is_given_up_after_its_limit(pool: PgPool) {
+    let store = Arc::new(MemoryStore::new());
+    let (backend, _dir) = started(pool.clone(), store.clone()).await;
+    let a = backend.addr;
+    let _board = board(a, &backend.relay, "Kitchen", 64, 32).await;
+    let b = board_id(a, "Kitchen").await;
+    let x = upload(a, &b, "x.png", "image/png", png(8, 8)).await.body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let y = upload(a, &b, "y.png", "image/png", png(9, 9)).await.body["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let kx = key_of(&pool, &x).await;
+    let originals = store.keys();
+    let path = format!("/api/v0/boards/{b}/screens");
+    let s = send_json(a, "POST", &path, &two_pictures(&y, &x)).await;
+    assert_eq!(s.status, 201, "{}", s.body);
+    let sid = s.body["id"].as_str().unwrap().to_owned();
+    let frames = |id: &str| format!("/api/v0/boards/{b}/assets/{id}/frames?width=32&height=16");
+    store.hold_reads_of(&kx);
+    let r = tokio::time::timeout(Duration::from_secs(15), raw(a, &frames(&x)))
+        .await
+        .expect("answered within 15 seconds");
+    assert_eq!(r.0, 503);
+    assert!(String::from_utf8_lossy(&r.1).contains("the asset storage failed"));
+    let r = tokio::time::timeout(
+        Duration::from_secs(15),
+        send_json(
+            a,
+            "POST",
+            &format!("{path}/{sid}/apply"),
+            &json!({ "revision": 1 }),
+        ),
+    )
+    .await
+    .expect("answered within 15 seconds");
+    assert_eq!(r.status, 503, "{}", r.body);
+    assert_eq!(r.body["error"], "unavailable", "{}", r.body);
+    assert!(r.body.to_string().contains("the asset storage failed"));
+    assert_eq!(store.keys(), originals, "Y's frames were removed");
+    assert_eq!(applied_count(&pool).await, 0);
+    assert_eq!(raw(a, &frames(&y)).await.0, 200);
+    backend.stop().await;
+}
