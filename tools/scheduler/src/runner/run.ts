@@ -23,7 +23,7 @@ import { spawnBounded, type SpawnResult } from "./process.ts";
 import { rateLimited } from "./retry.ts";
 import type { PiJudgement } from "../adapters/pi.ts";
 import { linkProfileSkills } from "./skills.ts";
-import { noteRunStarted, observeRun, type Limit } from "../quota/book.ts";
+import { chainWhat, noteRunStarted, observeRun, type Limit } from "../quota/book.ts";
 import { record } from "../events/store.ts";
 import type { HoldReason, LaunchGrant, PriorityAdmission } from "../service/pipeline-priority.ts";
 
@@ -252,7 +252,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
   await writeFile(join(dir, "command.txt"), JSON.stringify({ argv: cmd.argv, ...(cmd.stdin === undefined ? {} : { stdin_bytes: Buffer.byteLength(cmd.stdin) }), env: Object.keys(cmd.env), cwd: req.worktree }, null, 2));
 
   // Spec 260 AC-1: a Claude run in flight is in the quota book from its start; a book error never fails the run.
-  const what = req.def.kind === 'standing' ? `agent:${req.def.name}` : `issue:${req.issue}`;
+  const what = req.def.kind === 'standing' ? `agent:${req.def.name}` : chainWhat(req.issue, req.privateLane ? 'private' : undefined);
   const quotaHarness = ctx.adapter.quotaHarness ?? harness;
   if (quotaHarness === 'claude') await noteRunStarted(ctx.paths, { what, stage: req.def.name, model, started_at: startedAt.toISOString() }).catch(() => {});
 

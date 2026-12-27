@@ -447,6 +447,9 @@ function capReset(resetsAt: Date, scope: LimitScope, now: Date, sessionWindowMs:
   return resetsAt.getTime() > cap ? new Date(cap) : resetsAt;
 }
 
+/** Spec 558 AC-3: the in-flight subject of a chain's stage; a private chain's is `private:<n>`, so it is never taken for a public issue's. */
+export const chainWhat = (issue: number, lane?: "public" | "private"): string => (lane === "private" ? `private:${issue}` : `issue:${issue}`);
+
 /** AC-4, AC-8: every run ends here. Returns the limit a 429 recorded, or null. */
 export async function observeRun(paths: StatePaths, usage: UsageRecord, judgement: Judgement, now: Date, sessionWindowMs = DEFAULT_QUOTA_PARAMS.sessionWindowMs, opts: OpenAIContext & { what?: string } = {}): Promise<Limit | null> {
   const subscriptionFailure = usage.harness === 'pi' && usage.model.startsWith('openai/') && judgement.apiErrorStatus === 429 && chatgptLimit(judgement.reason);

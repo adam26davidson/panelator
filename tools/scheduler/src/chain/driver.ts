@@ -28,7 +28,7 @@ import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../p
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
 import type { ParameterStore } from "../parameters/store.ts";
 import { BUILD_DEFER_S, isBuildDefer, isBuildStage, reserveFor, type BuildSpace } from "../runner/build-space.ts";
-import { admitPinnedRun, blocking, modelLimitFallback, peekDecision, planLaunch, refreshOpenAIForLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit, type Book, type Limit } from "../quota/book.ts";
+import { admitPinnedRun, blocking, chainWhat, modelLimitFallback, peekDecision, planLaunch, refreshOpenAIForLaunch, quotaParams, readBook, releaseInFlight, waitAfterLimit, type Book, type Limit } from "../quota/book.ts";
 import { OUTSIDE_CONVERSATION, PriorityHold, freshRequest, runStage, type FreshContinuation, type StageOutcome, type StageRequest } from "../runner/run.ts";
 import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority.ts";
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
@@ -1520,7 +1520,7 @@ async function cutSessionVerdict(deps: DriverDeps, claim: Claim, state: ChainSta
 
 async function outlookForStage(deps: DriverDeps, claim: Claim, startState: ChainState, stage: AgentStageName, book: Book, now: Date): Promise<Outlook | null> {
   let state = startState;
-  const what = `issue:${claim.issue}`;
+  const what = chainWhat(claim.issue, deps.lane);
   const waitOn = (blk: Limit | null): Outlook => (blk ? { kind: "wait", until: blk.resets_at, plan: false } : { kind: "run" });
   const verdict = await cutSessionVerdict(deps, claim, state, stage, book, now);
   if (verdict.kind === "wait") return { kind: "wait", until: verdict.blk.resets_at, plan: false };
@@ -1576,7 +1576,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 013 AC-6, AC-8, AC-9: the quota book decides, before the worktree is touched, whether the stage starts now
   // and on which model. A resumed session or conversation keeps its model and meets a limit as a 429.
   const quota = await quotaParams(deps.parameters);
-  const what = `issue:${claim.issue}`;
+  const what = chainWhat(claim.issue, deps.lane);
   const openai = { reader: deps.openaiReader, now: deps.now, log: deps.log };
   // Spec 370 AC-2, AC-6: a launch the coordinator holds yields the drive before anything is reserved or touched.
   const prio = deps.priority;
