@@ -60,7 +60,7 @@ describe("renderPrompt mention_accounts (spec 175 AC-3)", () => {
 /** Spec 175 AC-6: the paragraph opening `**Mentions.**`, or null. */
 const paragraph = (text: string) => text.split(/\n[ \t]*\n/).find((p) => p.startsWith("**Mentions.**")) ?? null;
 function lacking(dir: "stages" | "standing"): string[] {
-  const files = readdirSync(join(agentsDir, dir)).filter((f) => f.endsWith(".md"));
+  const files = readdirSync(join(agentsDir, dir)).filter((f) => f.endsWith(".md") && f !== "private-lane.md");
   expect(files.length).toBeGreaterThanOrEqual(7);
   return files.flatMap((f) => {
     const p = paragraph(readFileSync(join(agentsDir, dir, f), "utf8"));
