@@ -23,7 +23,8 @@ export const STATE_ENTRIES:Partial<Record<AdvisoryState,StateEntry>>={
  new:{words:'new, not yet judged',waits:true,next:'The disclosure check judges it, at most 10 advisories a day, most severe first. Who: the scheduler; nothing is asked of you.'},
  duplicate:{words:'duplicate, closed in favour of an older advisory',waits:false,next:'None: the older advisory named on the line carries the fix. Who: nobody; nothing is asked of you.'},
  public:{words:'public, judged safe to disclose',waits:false,next:'The ordinary chain fixes it from the public issue named on the line. Who: the pipeline; nothing is asked of you.'},
- waiting:{words:'waiting, judged exploitable or in doubt',waits:true,next:'The private fix path is not live yet (docs/designs/security-fix-paths.md sections 5 to 7); it is listed here every day with its severity and proposed fix until the private chain takes it. Who: the scheduler\'s private chain, once built; nothing is asked of you.'},
+ waiting:{words:'waiting, judged exploitable or in doubt',waits:true,next:'The private chain takes it, most severe and oldest first, one fix at a time, while the private lane is ready (the lane\'s own notices say when it is not). Who: the scheduler; nothing is asked of you.'},
+ private:{words:'private, a private fix chain holds it',waits:true,next:'The private chain specifies, builds, reviews and tests the fix; landing it on the public repository follows (docs/designs/security-fix-paths.md section 7). Who: the pipeline; nothing is asked of you.'},
 
  merged:{words:'merged, its fix is on the public main',waits:true,next:'The scheduler closes the advisory, or publishes it when the fix went by the private path and the flaw is in what users run, once the fix is deployed where that applies. Who: the scheduler; nothing is asked of you.'},
  ended:{words:'ended, the advisory is closed or published',waits:false,next:'None: the advisory has ended. Who: nobody; nothing is asked of you.'},
@@ -64,8 +65,12 @@ const oneLine=(t:string)=>t.replace(/\s+/g,' ').trim();
 const cut=(t:string,n:number)=>{const c=Array.from(oneLine(t));return c.length>n?c.slice(0,n).join(''):c.join('');};
 const pathsText=(p:string[])=>p.length===0?'none stated':p.slice(0,PATHS_SHOWN).join(', ')+(p.length>PATHS_SHOWN?` +${p.length-PATHS_SHOWN} more`:'');
 export const FIX_SHOWN=120;
+const PRIVATE_REPO='adam26davidson/panelator-security';
+const isAbandoned=(r:AdvisoryRow)=>r.state==='waiting'&&r.reason?.startsWith('abandoned:')===true;
+/** Spec 558 AC-13: the next step of a `waiting` row whose private fix was given up. */
+export const abandonedEntry=(r:AdvisoryRow):StateEntry=>({words:STATE_ENTRIES.waiting!.words,waits:true,next:`A private fix was given up (${r.reason!.slice('abandoned: '.length)}) and needs your direction: comment on the private issue if you want to steer it, and remove its abandoned label to have the chain try again. Who: you.`});
 /** Spec 552 AC-11: what follows the paths on the line of a state that carries one. */
-const suffixOf=(r:AdvisoryRow)=>r.state==='merged'?` | pr #${r.pr}`:r.state==='ended'?(r.end==='published'?` | published after pr #${r.pr}`:r.end==='closed'?(r.pr!==undefined?` | closed after pr #${r.pr}`:' | closed, main already holds the fix'):' | ended outside the pipeline'):r.state==='duplicate'&&r.duplicate_of?` | duplicate of ${r.duplicate_of}`:r.state==='public'&&r.issue!==undefined?` | issue #${r.issue}`:r.state==='waiting'?` | fix: ${cut(r.proposed_fix??'none stated',FIX_SHOWN)}`:'';
+const suffixOf=(r:AdvisoryRow)=>r.state==='merged'?` | pr #${r.pr}`:r.state==='ended'?(r.end==='published'?` | published after pr #${r.pr}`:r.end==='closed'?(r.pr!==undefined?` | closed after pr #${r.pr}`:' | closed, main already holds the fix'):' | ended outside the pipeline'):r.state==='duplicate'&&r.duplicate_of?` | duplicate of ${r.duplicate_of}`:r.state==='public'&&r.issue!==undefined?` | issue #${r.issue}`:r.state==='waiting'?` | fix: ${cut(r.proposed_fix??'none stated',FIX_SHOWN)}${r.reason?.startsWith('abandoned:')&&r.private_issue!==undefined?` | private issue ${PRIVATE_REPO}#${r.private_issue}`:''}`:r.state==='private'&&r.private_issue!==undefined?` | private issue ${PRIVATE_REPO}#${r.private_issue}`:'';
 const lineOf=(l:Listed)=>`- ${l.row.id} [${l.row.severity}] ${cut(l.row.title,TITLE_MAX)} | paths: ${pathsText(l.row.paths)}${suffixOf(l.row)}${l.late!==undefined?` (late by ${l.late})`:''}${l.changed?' (changed)':''}${l.gone?' (no longer a draft on GitHub)':''}`;
 
 /** AC-6: the text, whole advisory lines left out from the end until it fits `max` UTF-16 units. */
@@ -73,8 +78,8 @@ export function renderNotice(listed:Listed[],last:NoticeState|null,max:number=ME
  const changed=listed.filter(l=>l.changed).length;
  const since=last?.sent_at?utcDay(new Date(last.sent_at)):'the first notice';
  const head=`Security advisories: ${listed.length} listed, ${changed} changed since ${since}.`;
- const keyOf=(l:Listed)=>l.bounded?'public!':l.row.state;
- const rank=(k:string)=>ADVISORY_STATES.indexOf(k.replace('!','') as AdvisoryState)+(k.endsWith('!')?0.5:0);
+ const keyOf=(l:Listed)=>l.bounded?'public!':isAbandoned(l.row)?`waiting!${l.row.id}`:l.row.state;
+ const rank=(k:string)=>ADVISORY_STATES.indexOf(k.split('!')[0] as AdvisoryState)+(k.includes('!')?0.5:0);
  const groups=[...new Set(listed.map(keyOf))].sort((a,b)=>rank(a)-rank(b));
  const ordered=groups.map(s=>({state:s,items:listed.filter(l=>keyOf(l)===s).sort((a,b)=>sevRank(b.row.severity)-sevRank(a.row.severity)||Date.parse(a.row.created_at)-Date.parse(b.row.created_at)||(a.row.id<b.row.id?-1:1))}));
  const build=(keep:number)=>{
@@ -82,7 +87,7 @@ export function renderNotice(listed:Listed[],last:NoticeState|null,max:number=ME
   for(const g of ordered) {
    const shown=g.items.slice(0,left);left-=shown.length;
    if(shown.length===0)continue;
-   const e=g.state==='public!'?BOUNDED_ENTRY:g.state==='waiting'&&!privateStarted?{...entryOf('waiting'),next:entryOf('waiting').next+WAITING_CLOCK_SENTENCE}:entryOf(g.state as AdvisoryState);
+   const e=g.state==='public!'?BOUNDED_ENTRY:g.state.startsWith('waiting!')?abandonedEntry(g.items[0].row):g.state==='waiting'&&!privateStarted?{...entryOf('waiting'),next:entryOf('waiting').next+WAITING_CLOCK_SENTENCE}:entryOf(g.state as AdvisoryState);
    parts.push(`${e.words} (${g.items.length})\nNext step: ${e.next}\n${shown.map(lineOf).join('\n')}`);
   }
   const more=listed.length-keep;

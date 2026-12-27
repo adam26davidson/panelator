@@ -12,7 +12,7 @@ export const ADVISORY_STATES=['new','duplicate','public','waiting','private','la
 export type AdvisoryState=typeof ADVISORY_STATES[number];
 export const ADVISORY_SEVERITIES=['low','medium','high','critical'] as const;
 export type AdvisorySeverity=typeof ADVISORY_SEVERITIES[number];
-export interface AdvisoryRow {id:string;ref:string|null;title:string;severity:AdvisorySeverity;paths:string[];created_at:string;state:AdvisoryState;at:string;by:'filer'|'backfill'|'disclosure-check'|'fix-follow';pr?:number;merged_at?:string;end?:'closed'|'published'|'outside';duplicate_of?:string;issue?:number;proposed_fix?:string;reason?:string}
+export interface AdvisoryRow {id:string;ref:string|null;title:string;severity:AdvisorySeverity;paths:string[];created_at:string;state:AdvisoryState;at:string;by:'filer'|'backfill'|'disclosure-check'|'fix-follow'|'private-chain';private_issue?:number;pr?:number;merged_at?:string;end?:'closed'|'published'|'outside';duplicate_of?:string;issue?:number;proposed_fix?:string;reason?:string}
 type Log=((rec:Record<string,unknown>)=>void)|undefined;
 
 const isTime=(v:unknown)=>typeof v==='string'&&!Number.isNaN(Date.parse(v));
@@ -22,7 +22,8 @@ export function isAdvisoryRow(v:unknown):v is AdvisoryRow {
  const r=v as Record<string,unknown>;
  return typeof r.id==='string'&&r.id!==''&&(r.ref===null||typeof r.ref==='string')&&typeof r.title==='string'
   &&(ADVISORY_SEVERITIES as readonly unknown[]).includes(r.severity)&&Array.isArray(r.paths)&&r.paths.every(p=>typeof p==='string')
-  &&isTime(r.created_at)&&isTime(r.at)&&(ADVISORY_STATES as readonly unknown[]).includes(r.state)&&(r.by==='filer'||r.by==='backfill'||r.by==='disclosure-check'||r.by==='fix-follow')
+  &&isTime(r.created_at)&&isTime(r.at)&&(ADVISORY_STATES as readonly unknown[]).includes(r.state)&&(r.by==='filer'||r.by==='backfill'||r.by==='disclosure-check'||r.by==='fix-follow'||r.by==='private-chain')
+  &&(r.private_issue===undefined||(Number.isInteger(r.private_issue)&&(r.private_issue as number)>0))
   &&(r.pr===undefined||(Number.isInteger(r.pr)&&(r.pr as number)>0))&&(r.merged_at===undefined||isTime(r.merged_at))&&(r.end===undefined||r.end==='closed'||r.end==='published'||r.end==='outside')
   &&(r.duplicate_of===undefined||(typeof r.duplicate_of==='string'&&r.duplicate_of!==''))&&(r.issue===undefined||(Number.isInteger(r.issue)&&(r.issue as number)>0))
   &&(r.proposed_fix===undefined||typeof r.proposed_fix==='string')&&(r.reason===undefined||typeof r.reason==='string');
@@ -122,4 +123,25 @@ export async function backfillAdvisories(d:BackfillDeps):Promise<{drafts:Set<str
  }
  const written=await appendAdvisoryRows(d.paths,rows,d.log);
  return {drafts,added:written.length};
+}
+
+/** Spec 558 AC-2: the row the private chain writes for an advisory's current row `cur`: identity, proposed fix and creation time kept. */
+export type PrivateChainEvent={kind:'private'}|{kind:'abandoned';reason:string}|{kind:'no-change';ground:string};
+export function privateChainRow(cur:AdvisoryRow,privateIssue:number,ev:PrivateChainEvent,at:Date):AdvisoryRow {
+ const base:AdvisoryRow={id:cur.id,ref:cur.ref,title:cur.title,severity:cur.severity,paths:cur.paths,created_at:cur.created_at,state:'private',at:at.toISOString(),by:'private-chain',private_issue:privateIssue};
+ if(cur.proposed_fix!==undefined)base.proposed_fix=cur.proposed_fix;
+ if(ev.kind==='abandoned')return {...base,state:'waiting',reason:'abandoned: '+Array.from(ev.reason).slice(0,200).join('')};
+ if(ev.kind==='no-change')return {...base,state:'merged',reason:'no change: '+ev.ground};
+ return base;
+}
+const FROM:Record<PrivateChainEvent['kind'],readonly AdvisoryState[]>={private:['waiting'],abandoned:['private','landing'],'no-change':['private']};
+/** Spec 558 AC-2: appends the private chain's row for `id` while its current row is in a state the event may follow. Returns whether it was written. */
+export async function appendPrivateChainRow(paths:StatePaths,id:string,privateIssue:number,ev:PrivateChainEvent,now:Date,log?:Log):Promise<boolean> {
+ return withStateLock(paths.advisoryLedger,async()=>{
+  const cur=(await readAdvisoryLedger(paths,log)).find(r=>r.id===id);
+  if(!cur||!FROM[ev.kind].includes(cur.state))return false;
+  await mkdir(dirname(paths.advisoryLedger),{recursive:true});
+  await appendFile(paths.advisoryLedger,JSON.stringify(privateChainRow(cur,privateIssue,ev,now))+'\n');
+  return true;
+ });
 }

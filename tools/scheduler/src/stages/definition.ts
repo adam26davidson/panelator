@@ -13,6 +13,9 @@ export function parseAgentDefinition(markdown:string,events:readonly string[]=[]
  return fm.kind==='standing'?parseStandingDefinition(markdown,events,actions):parseStageDefinition(markdown);
 }
 
+/** Spec 558 AC-8: prompt fragments of the stages directory, not stage definitions. */
+export const PROMPT_FRAGMENTS: readonly string[] = ["private-lane.md"];
+
 const STAGES: AgentStageName[] = ["plan", "implement", "review", "fix", "spec", "design", "question-check", "no-change-check"];
 
 export function splitFrontmatter(markdown: string): { frontmatter: string; body: string } {
@@ -78,7 +81,7 @@ export function parseStageDefinition(markdown: string): StageDefinition {
 
 export function loadStageDefinitions(dir: string): Record<AgentStageName, StageDefinition> {
   const out = {} as Record<AgentStageName, StageDefinition>;
-  for (const f of readdirSync(dir).filter((f) => f.endsWith(".md"))) {
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".md") && !PROMPT_FRAGMENTS.includes(f))) {
     const d = parseStageDefinition(readFileSync(join(dir, f), "utf8"));
     out[d.name] = d;
   }

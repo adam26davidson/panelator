@@ -63,10 +63,10 @@ describe('spec 549 AC-6: what the notice says',()=>{
   expect(renderNotice(listedRows(rows,null,null),null)).not.toContain('no longer a draft');
  });
  it('groups by state in the table order, a state with no entry is named and listed only when changed',()=>{
-  const rows=[row('P',{state:'public'}),row('D',{state:'private'}),row('N')];
+  const rows=[row('P',{state:'public'}),row('D',{state:'landing'}),row('N')];
   const last={day:'2026-12-26',sent_at:'2026-12-26T09:00:00Z',states:{P:'public',D:'new',N:'new'}};
   const listed=listedRows(rows,last,null);expect(listed.map(l=>l.row.id).sort()).toEqual(['D','N']);
-  const t=renderNotice(listed,last);expect(t.indexOf('new, not yet judged (1)')).toBeLessThan(t.indexOf('private (1)'));expect(t).toContain('Next step: not defined yet');
+  const t=renderNotice(listed,last);expect(t.indexOf('new, not yet judged (1)')).toBeLessThan(t.indexOf('landing (1)'));expect(t).toContain('Next step: not defined yet');
   expect(t.split('\n')[0]).toBe('Security advisories: 2 listed, 1 changed since 2026-12-26.');
  });
  it('spec 552 AC-11: the four entries, the suffixes after the paths and the daily listing of waiting',()=>{
