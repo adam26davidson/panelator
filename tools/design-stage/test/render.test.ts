@@ -62,8 +62,17 @@ describe("renderFailure", () => {
     expect(c.process).toBe("renderer");
     expect(c.story).toBe("sample--default");
     expect(c.viewport).toBe("desktop");
-    expect(c.message.startsWith("Chromium's renderer process crashed while rendering story sample--default at viewport desktop")).toBe(true);
-    for (const t of ["this is not an error in the story", "page.evaluate: Target crashed", "coredumpctl list chrome-headless-shell", "spec 540"])
+    expect(
+      c.message.startsWith(
+        "Chromium's renderer process crashed while rendering story sample--default at viewport desktop",
+      ),
+    ).toBe(true);
+    for (const t of [
+      "this is not an error in the story",
+      "page.evaluate: Target crashed",
+      "coredumpctl list chrome-headless-shell",
+      "spec 540",
+    ])
       expect(c.message).toContain(t);
     expect(c.message).not.toMatch(/threw|has no story/);
     expect(c.message.indexOf("not an error")).toBeLessThan(c.message.indexOf("Target crashed"));
