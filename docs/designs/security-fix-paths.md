@@ -296,7 +296,9 @@ mocked client, and reported when it is not.
 
 ## 6. The private fix chain
 
-Child: `private-fix-chain`.
+Child: `private-fix-chain`, a sub-design of five children
+(docs/designs/private-fix-chain.md), since one spec for the whole section
+proved larger than one chain.
 
 **Intake.** When the lane is ready, the scheduler takes the `waiting`
 advisories, most severe first and oldest first within a severity, and for
@@ -486,7 +488,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
 - `specs/549-security-advisory-ledger-and-daily-notice/spec.md` (issue #1681)
 - `specs/552-security-disclosure-check-and-public-fix/spec.md` (issue #1682)
 - `specs/550-private-security-repository-lane/spec.md` (issue #1683)
-- `specs/558-private-fix-chain/spec.md` (issue #1684)
+- `docs/designs/private-fix-chain.md` (issue #1684)
 - planned: private-fix-landing
   title: An approved private fix lands on the public main as one commit that merges as soon as the required test check passes
   brief: Section 7 of this design. When a private fix's implementation pull request has both reviews'
@@ -503,6 +505,6 @@ section 7; it covers private fixes from the day section 7 sets that state.
     `pr` (the public pull request's number) and `merged_at`, the line before it being in state
     `landing`, as `specs/555-security-fix-targets-and-advisory-end/spec.md` AC-1 gives the row. It
     leaves the targets and the end of the advisory to that spec.
-  after: specs/558-private-fix-chain/spec.md
+  after: docs/designs/private-fix-chain.md
   class: class:tooling
 - `specs/555-security-fix-targets-and-advisory-end/spec.md` (issue #1686)
