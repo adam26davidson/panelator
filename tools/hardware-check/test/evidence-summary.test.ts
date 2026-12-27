@@ -43,7 +43,7 @@ const keys = new Set<string>([
 ]);
 function walk(v: unknown, path = ""): void {
   if (typeof v === "string") {
-    const ok = allowed.has(v) || /^\d{4}-\d{2}-\d{2}$/.test(v) || (/^\d{4}-\d{2}-\d{2}T.*Z$/.test(v) && new Date(v).toISOString() === v) ||
+    const ok = allowed.has(v) || /^\d{4}-\d{2}-\d{2}$/.test(v) || (/^[+-]?\d{4,6}-\d{2}-\d{2}T.*Z$/.test(v) && new Date(v).toISOString() === v && (/^\d/.test(v) || path === ".generated_at")) ||
       (path.endsWith(".revision") && /^[A-Z][0-9]{1,2}$/.test(v));
     if (!ok) throw new Error(`string not allowed at ${path}`);
   } else if (typeof v === "number") {
@@ -615,5 +615,34 @@ describe("AC-18 no access and no effect", () => {
       const text = readFileSync(join(dir, f), "utf8");
       expect(text).not.toMatch(/process\.env|child_process|node:net|node:http|spawn\(|writeFile|createServer/);
     }
+  });
+});
+
+describe("AC-15 generated_at of an extended year", () => {
+  const years = [-1, 0, 9999, 10000];
+  for (const y of years) {
+    it(`reads year ${y}`, () => {
+      const now = new Date(Date.UTC(2000, 0, 1));
+      now.setUTCFullYear(y);
+      const s = sum({ record: undefined }, now);
+      expect(s.generated_at).toBe(now.toISOString());
+      walk(s);
+      expect(readSummary(s)).toEqual({ ok: true, summary: s });
+      expect(readSummary(JSON.parse(JSON.stringify(s))).ok).toBe(true);
+    });
+  }
+  it("refuses a malformed generated_at", () => {
+    const s = sum() as any;
+    for (const g of ["+010000-01-01T00:00:00Z", "-000000-01-01T00:00:00.000Z", "+012345-13-01T00:00:00.000Z", "+10000-01-01T00:00:00.000Z", "+275761-01-01T00:00:00.000Z", "+999999-01-01T00:00:00.000Z", "2026-12-24T00:00:00Z", "", 5, null]) {
+      expect(readSummary({ ...s, generated_at: g })).toEqual({ ok: false, reason: "invalid" });
+    }
+  });
+  it("keeps the four-digit restriction on observed_at", () => {
+    const o = { host: "rig-host", observed_at: "+010000-01-01T00:00:00.000Z", serial: "candidate" };
+    const s = sum({ host_observations: [o] }) as any;
+    expect(s.host_observation.rejected).toBe(1);
+    const t = sum({ host_observations: [] }) as any;
+    t.host_observation.latest = { observed_at: "+010000-01-01T00:00:00.000Z", serial: "candidate", age_s: 0 };
+    expect(readSummary(t).ok).toBe(false);
   });
 });
