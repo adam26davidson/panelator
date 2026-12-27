@@ -1,14 +1,14 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveBoard, Log, type BoardRelay } from "../src/board.ts";
 import { parseStatus, parseTime, parseTz } from "../src/lines.ts";
 import { serveArgs } from "../src/relay-stub.ts";
 import type { SerialSession } from "../src/serial.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import { notAfterMs, startOf, timeRule } from "../src/suite/time.ts";
-import { banner, bootLines, config, FakeClock, FakeRelay, FakeSerial, NET, network, networkLines, SERVER_CERT, screenNone, SHA, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
+import { banner, bootLines, config, FakeClock, FakeRelay, FakeSerial, HOST_MS, NET, network, networkLines, SERVER_CERT, screenNone, SHA, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
 
 const NAMES = ["time-set", "time-rule", "time-cert-dates"];
 
@@ -82,6 +82,24 @@ const ruleFrom = (uptime: number) => {
 };
 
 describe("the three time tests (spec 247 AC-12)", () => {
+  // The fake board's unix_s and the host's time that time-set compares it with (spec 247 AC-12)
+  // must be one instant, so real time that passes while the suite runs cannot move them apart.
+  // Only Date is faked: setTimeout and the other timers stay real.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(HOST_MS);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("time-set passes when real time passes between building the fixture and the run", async () => {
+    const lines = boot();
+    await new Promise((r) => setTimeout(r, (config.expected.time.tolerance_s + 0.1) * 1000));
+    const { outcomes } = await run(lines);
+    expect(statuses(outcomes)).toEqual(["pass", "pass", "pass"]);
+  });
+
   it("run after reset-button, in order, and all pass on a healthy board", async () => {
     expect(suite.map((t) => t.name).slice(-8, -4)).toEqual(["reset-button", ...NAMES]);
     const { outcomes, relay } = await run(boot());
