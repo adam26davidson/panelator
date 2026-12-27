@@ -5,8 +5,13 @@ Status: written 2026-12-27 for issue #1683 from
 section 5. Specs derived from that design need no maintainer approval
 (delivery-system design section 11). Amends
 [099-beyond-github-rest-on-the-credential-store](../099-beyond-github-rest-on-the-credential-store/spec.md)
-AC-11 through AC-5 here. Spec 099 is built (issue #257 is closed); the mark is
-plain and this spec's build carries out the amendment.
+AC-10 (through AC-4 here) and AC-11 (through AC-5 here),
+[030-beyond-github](../030-beyond-github/spec.md) AC-3 (through AC-4 here) and
+[281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md)
+AC-5 (the reply to a narrowed answer, through AC-5 here), each marked in this
+spec's PRs. Specs 099, 030 and 281 are built (issues #257, #39 and #574
+are closed); the marks are plain and this spec's build carries out the
+amendments.
 Class: tooling. Domain: backend (sensitive paths: section 4).
 Parent: docs/designs/security-fix-paths.md
 Derives from: [security-fix-paths design](../../docs/designs/security-fix-paths.md)
@@ -21,7 +26,11 @@ and [ADR 0030](../../docs/decisions/0030-wider-installation-scope-is-asked-once-
 AC-10 and AC-11 (the shim and the scope check; it marks both);
 [030-beyond-github](../030-beyond-github/spec.md) AC-3 (marked) and AC-6 and
 [022-delivery-aws-account](../022-delivery-aws-account/spec.md) AC-7 (a funds
-request and the scheduler's own funds notice); `AGENTS.md`, section
+request and the scheduler's own funds notice);
+[281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md)
+AC-5 (the reply to a narrowed answer; marked) and
+[457-recovery-scheduler-checkpoint](../457-recovery-scheduler-checkpoint/spec.md)
+AC-1 (`CHECKPOINT_PATHS` follows the catalog); `AGENTS.md`, section
 "Persistent data stores".
 
 ## 1. Goal
@@ -173,7 +182,16 @@ start again (AC-10).
   - `privateLaneState` to the existing `scheduler-work-state` (privacy
     `internal`, protected as that dataset is): the lane's state, the last
     state reported, the last check and the pending push of AC-9, which name
-    no finding;
+    no finding. That dataset's snapshot is `writer-checkpoint`, so
+    `CHECKPOINT_PATHS` of `tools/scheduler/src/recovery/checkpoint.ts` gains
+    the element `lanes/private/lane.json` *(agent's call, answering the plan
+    stage)*: spec 457 AC-1 has that list equal, as a set, the
+    `scheduler-state` match paths of the `writer-checkpoint` datasets, and
+    `tools/recovery/test/checkpoint-paths.test.ts` fails until it follows, so
+    the lane's state is copied by the scheduler's checkpoint export as the
+    rest of its work state is. No other new key is a checkpoint path:
+    `scheduler-spend` is copied by `file-copy`, and the token and the three
+    new datasets are excluded;
   - `privateLaneMinutes` to the existing `scheduler-spend` (privacy
     `internal`, protected as that dataset is): run ids, workflow paths,
     months and minutes;
@@ -237,10 +255,25 @@ start again (AC-10).
   "installed on adam26davidson/panelator and adam26davidson/panelator-security
   only (repository_selection: selected); each token a stage run gets reaches
   one of them", and `agents/standing/credential-check.md` quotes the new line
-  as the baseline. Tests: with the lane set, the two repositories pass, the
+  as the baseline. **The reply to a narrowed answer** *(agent's call,
+  answering the plan stage)*: when the maintainer answers a scope question
+  "narrowed" (spec 281 AC-5) and the scope check run then returns `ok`,
+  `TelegramAnswers.handle` in `tools/scheduler/src/telegram/answers.ts`
+  replies `The installation reaches <repo> only.` when `private_lane` is
+  unset, as today, and, when it is set, `The installation reaches no
+  repository but <repo> and <private_lane.repo>.` That sentence is true both
+  when the installation lists the two repositories and when it lists the
+  public one alone, which are the two lists AC-5 finds `ok`, so the reply
+  never tells the maintainer that the App reaches the public repository only
+  while it may reach the private one too; `ScopeResult` keeps its shape. The
+  other replies of spec 281 AC-5 are unchanged. Tests: with the lane set, the two repositories pass, the
   public one alone passes, and a third fails naming it; with the lane unset,
   the private repository listed fails naming it; the catalogue line names
-  exactly the repositories of the committed `agents/scheduler.yaml`.
+  exactly the repositories of the committed `agents/scheduler.yaml`; in
+  `tools/scheduler/test/scope-decision.test.ts`, a narrowed answer whose
+  recheck is `ok` gets `The installation reaches o/r only.` with the lane
+  unset, as its existing case asserts, and `The installation reaches no
+  repository but o/r and o/r-private.` (the test's names) with the lane set.
 - AC-6. **Readiness.** `checkLane(ctx)` asks, with the scheduler's own client,
   `GET /repos/<private repo>` and, when that succeeds, mints a token for the
   private repository, and sets the lane's state in `privateLaneState`:
@@ -378,6 +411,11 @@ under tools/scheduler/, tools/recovery/ and agents/):
   token files (AC-4).
 - `tools/scheduler/src/contacts/scope.ts` and `tools/scheduler/src/contacts/scope-decision.ts`:
   the expected repositories and `SCOPE_FIX` (AC-5).
+- `tools/scheduler/src/telegram/answers.ts`: the reply to a narrowed answer
+  whose recheck is `ok`, naming both repositories when the lane is set
+  (AC-5).
+- `tools/scheduler/src/recovery/checkpoint.ts`: `CHECKPOINT_PATHS` gains
+  `lanes/private/lane.json` (AC-3).
 - `agents/scheduler.yaml`: the `private_lane` block (AC-1).
 - `agents/credentials.yaml`: the `github-app-key` installation line (AC-5).
 - `agents/standing/credential-check.md`: the quoted baseline line (AC-5).
@@ -392,12 +430,17 @@ under tools/scheduler/, tools/recovery/ and agents/):
   false by changing `tools/scheduler/bin/gh`: the test is removed, and the
   shim's behaviour is asserted in `tools/scheduler/test/token.test.ts`),
   `tools/scheduler/test/scope-decision.test.ts` (it gains AC-5's scope
-  cases), `tools/scheduler/test/auth.test.ts` (the mint's
+  cases and the narrowed reply with the lane set; its case asserting
+  `The installation reaches o/r only.` stays as it is, with the lane unset), `tools/scheduler/test/auth.test.ts` (the mint's
   `repositories`, AC-4), `tools/scheduler/test/token.test.ts` (the shim and
   helper reading `PANELATOR_TOKEN_FILE`, AC-4) and
   `tools/scheduler/test/config.test.ts` (the committed block, AC-1).
 - `tools/recovery/test/catalog.test.ts`: its table of keys and datasets
-  gains the six keys of AC-3. The store checks of
+  gains the six keys of AC-3. tools/recovery/test/checkpoint-paths.test.ts
+  compares `CHECKPOINT_PATHS` with the catalog and needs no change; it passes
+  once both name `lanes/private/lane.json` (AC-3), and
+  tools/scheduler/test/recovery-checkpoint.test.ts reads the list from the
+  constant and needs no change either. The store checks of
   tools/recovery/test/governance.test.ts compare the register with
   `statePaths` and need no change; they pass once the register names the
   keys.
@@ -406,6 +449,9 @@ The test of spec 099 AC-11 that reads the catalogue line, and the
 byte-identical test of spec 099 AC-10, are the ones in
 `tools/scheduler/test/contacts.test.ts` named above; the search for `spec 099`,
 `AC-10` and `AC-11` in the tests found no other assertion this spec makes false.
+The search for the narrowed reply's text (`installation reaches`) found only
+the case of `tools/scheduler/test/scope-decision.test.ts` named above, and the
+search for `CHECKPOINT_PATHS` only the two checkpoint tests named above.
 
 Interfaces:
 
@@ -423,8 +469,9 @@ Interfaces:
   check carries every criterion: AC-1 in `tools/scheduler/test/config.test.ts`;
   AC-2 and AC-4 to AC-11 in the tests the plan adds under
   `tools/scheduler/test/` and those it changes; AC-3 in
-  `tools/recovery/test/catalog.test.ts` and the store checks of
-  `tools/recovery/test/governance.test.ts`.
+  `tools/recovery/test/catalog.test.ts`, the store checks of
+  `tools/recovery/test/governance.test.ts` and the checkpoint-list check of
+  `tools/recovery/test/checkpoint-paths.test.ts`.
 - The review checks by reading: the committed `agents/scheduler.yaml` has the
   `private_lane` block with `repo: adam26davidson/panelator-security` alone
   (AC-1); `agents/credentials.yaml` and `agents/standing/credential-check.md`
