@@ -221,7 +221,8 @@ The implementation changes or adds only these files:
 
 Tests searched and needing no change: the "worktrees (AC-16)" tests and every
 other caller of `ensureWorktree` in tools/scheduler/test/ (none reads the
-branch's upstream, and every push in them names its ref), and the tests in
+branch's upstream, and none pushes, pulls or rebases without naming its
+ref, so a branch with no upstream changes none of them), and the tests in
 tools/test-affected/test/wiring.test.ts and
 tools/scheduler/test/workspace-config.test.ts, which read the fix and
 implement prompts only for their `pnpm test:affected` text, which this spec
@@ -244,10 +245,13 @@ the git config of a worktree's branch, inside the worktree's repository.
 - The tests of AC-1 to AC-6 named in section 4 pass in `pnpm test`, which CI's
   required `test` check runs on the pull request.
 - The implement stage, before changing `tools/scheduler/src/runner/worktree.ts`,
-  runs the new AC-1 and AC-2 tests
+  runs the new tests
   (`pnpm exec vitest run tools/scheduler/test/worktree.test.ts`) and reports
-  in the pull request's description that they fail on the unchanged source
-  (`issue-<n>@{upstream}` resolves to `origin/main`). The review reads that
+  in the pull request's description that both AC-1 tests and AC-2's two
+  tests of a branch with an upstream fail on the unchanged source
+  (`issue-<n>@{upstream}` resolves to `origin/main`), while AC-2's
+  no-upstream test and AC-3's tests pass there, since they pin git's
+  behaviour and what `checkoutBranch` already does. The review reads that
   report as a claim. What the criteria ask is held by the tests above.
 - The review checks by reading that the list of files the pull request changes
   is the nine files of section 4, at most. It also checks that, in the head,
