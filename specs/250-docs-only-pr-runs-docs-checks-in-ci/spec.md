@@ -35,6 +35,8 @@ kept by name);
 
 ## 1. Goal
 
+> Amended by [557-docs-tests-cover-every-docs-reader](../557-docs-tests-cover-every-docs-reader/spec.md) section 1: the audit missed two tests that read the documentation, `quota-capacity-replay.test.ts` and `text-diffed-files.test.ts`, which join `test:docs` with a guard in the suite against further ones.
+
 A spec PR's diff holds only documentation, and only two test files can fail
 on it, but CI's required `test` check runs the whole suite, the Rust, backend
 and firmware checks on it all the same. This spec has CI decide, at the start
@@ -271,7 +273,7 @@ reading the files where they say so.
   `success` or `skipped` it does not have in that pattern; `DOCS_ONLY` empty
   or `yes`; `RESULTS` empty; and `RESULTS` with one pair left out.
 
-- AC-7. **The documentation checks are the ones that read the
+- AC-7. Amended by [557-docs-tests-cover-every-docs-reader](../557-docs-tests-cover-every-docs-reader/spec.md) AC-1: the script runs five files, these three and then `tools/scheduler/test/quota-capacity-replay.test.ts` and `tools/test-affected/test/text-diffed-files.test.ts`, and `pnpm test:docs` prints `Test Files  5 passed (5)`. **The documentation checks are the ones that read the
   documentation.** Given the root `package.json`, then its `test` script is
   as on `main` and its `test:docs` script is `vitest run --project tests
   tools/scheduler/test/design-tree.test.ts
