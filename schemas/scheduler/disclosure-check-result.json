@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "disclosure-check-result.json",
+  "allOf": [
+    { "$ref": "standing-result.json" },
+    {
+      "type": "object",
+      "required": ["verdicts"],
+      "not": { "anyOf": [{ "required": ["actions"] }, { "required": ["warnings"] }] },
+      "properties": {
+        "verdicts": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": ["id", "verdict", "of", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "verdict": { "const": "duplicate" },
+                  "of": { "type": "string", "minLength": 1 },
+                  "reason": { "type": "string" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["id", "verdict", "title", "body", "class", "paths", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "verdict": { "const": "safe" },
+                  "title": { "type": "string" },
+                  "body": { "type": "string" },
+                  "class": { "type": "string" },
+                  "paths": { "type": "array", "items": { "type": "string" } },
+                  "reason": { "type": "string" }
+                }
+              },
+              {
+                "type": "object",
+                "required": ["id", "verdict", "severity", "proposed_fix", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "verdict": { "const": "private" },
+                  "severity": { "enum": ["low", "medium", "high", "critical"] },
+                  "proposed_fix": { "type": "string" },
+                  "reason": { "type": "string" }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
