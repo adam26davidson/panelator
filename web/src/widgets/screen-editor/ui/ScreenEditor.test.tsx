@@ -719,3 +719,51 @@ describe("the log panel and the stopped widgets (spec 382)", () => {
     });
   });
 });
+
+describe("the view notes sit 8px under the view controls (spec 532)", () => {
+  const APPLIED = { screen_id: "s1", applied_at: "2026-12-12T09:14:00Z", config: config([place("clock-1")]) };
+  const blockOf = async () => {
+    const draft = await screen.findByRole("radio", { name: "Draft" });
+    const led = screen.getByRole("radio", { name: "LED look" });
+    let el: HTMLElement | null = draft;
+    while (el && !el.contains(led)) el = el.parentElement;
+    return el as HTMLElement;
+  };
+  const noteOf = (text: RegExp) => screen.getByText(text).closest("p") as HTMLElement;
+  const checkShape = async () => {
+    const block = await blockOf();
+    const wrapper = block.parentElement as HTMLElement;
+    const column = wrapper.parentElement as HTMLElement;
+    expect(wrapper.classList.contains("gap-2")).toBe(true);
+    expect(wrapper.classList.contains("gap-3")).toBe(false);
+    expect(column.classList.contains("gap-3")).toBe(true);
+    expect(column.firstElementChild).toBe(wrapper);
+    expect(wrapper.firstElementChild).toBe(block);
+    const reason = await screen.findByText(/^LED look /, { selector: "p" });
+    expect(reason.parentElement).toBe(wrapper);
+    return { wrapper, column, reason };
+  };
+  it("holds the Applied is unavailable line in Draft with no applied screen", async () => {
+    show();
+    const { wrapper, reason } = await checkShape();
+    const note = noteOf(/Applied is unavailable/);
+    expect(note.parentElement).toBe(wrapper);
+    expect(note.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it("holds the last-sent note in Applied", async () => {
+    show([CLOCK], { view: "applied", applied: APPLIED });
+    const { wrapper, reason } = await checkShape();
+    const note = noteOf(/What the board was last sent/);
+    expect(note.parentElement).toBe(wrapper);
+    expect(note.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it("keeps the other-panel notice outside it", async () => {
+    show([CLOCK], { applied: APPLIED, boardPanel: { width: 64, height: 32 } });
+    const { wrapper, column } = await checkShape();
+    expect(screen.queryByText(/Applied is unavailable/)).toBeNull();
+    expect(screen.queryByText(/What the board was last sent/)).toBeNull();
+    const alert = screen.getByText("This screen is for another panel size").closest("[role=alert]") as HTMLElement;
+    expect(wrapper.contains(alert)).toBe(false);
+    expect(column.contains(alert)).toBe(true);
+  });
+});
