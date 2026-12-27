@@ -3734,6 +3734,9 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       case "rerun_check":
         await rerunCheck(deps, claim, a.id);
         break;
+      case "check_rerun_outcome":
+        await record(deps.paths, "check.rerun", deps.now(), { check: a.check, sha: a.sha, pr: claim.state.pr?.number ?? null, outcome: a.outcome }, { issue: claim.issue });
+        break;
       case "retest_main":
         await retestMain(deps, claim, a.check, a.sha, a.run_id);
         break;

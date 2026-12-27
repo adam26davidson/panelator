@@ -131,6 +131,26 @@
           ],
           "description": "Spec 516: the pull request's head the check failure in pendingFixInput was read on; null for any other input."
         },
+        "pendingFixCheck": {
+          "type": ["object", "null"],
+          "description": "Spec 566 AC-1: the failed required check and run the check-failure input in pendingFixInput was read from; null for a HIL failure or no run id.",
+          "properties": { "check": { "type": "string" }, "id": { "type": "integer" } },
+          "required": ["check", "id"]
+        },
+        "fixRerun": {
+          "type": ["object", "null"],
+          "description": "Spec 566 AC-2: the re-run asked after a fix returned head unchanged; checks are those spent on head, awaiting the one whose result is unread.",
+          "properties": {
+            "head": { "type": "string" },
+            "checks": { "type": "array", "items": { "type": "string" } },
+            "awaiting": {
+              "type": ["object", "null"],
+              "properties": { "check": { "type": "string" }, "id": { "type": "integer" } },
+              "required": ["check", "id"]
+            }
+          },
+          "required": ["head", "checks", "awaiting"]
+        },
         "postponedUntil": {
           "type": [
             "string",

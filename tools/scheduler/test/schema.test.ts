@@ -974,3 +974,22 @@ describe("spec 516 AC-5: claim state pendingFixHead", () => {
     expect(validate("claim", claim({ ...state, pendingFixHead: 5 })).ok).toBe(false);
   });
 });
+
+describe("spec 566 AC-7: claim state pendingFixCheck and fixRerun", () => {
+  const claim = (state: object) => ({ issue: 7, state, worktree: "/tmp/wt", started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null });
+  const state = initialChainState(7);
+  const ok = (over: object) => validate("claim", claim({ ...state, ...over })).ok;
+  it("admits each as an object, null or nothing", () => {
+    expect(ok({ pendingFixCheck: { check: "test", id: 41 } })).toBe(true);
+    expect(ok({ pendingFixCheck: null, fixRerun: null })).toBe(true);
+    expect(ok({ fixRerun: { head: "a".repeat(40), checks: ["test"], awaiting: { check: "test", id: 41 } } })).toBe(true);
+    expect(ok({ fixRerun: { head: "a".repeat(40), checks: [], awaiting: null } })).toBe(true);
+    const { pendingFixCheck: _a, fixRerun: _b, ...legacy } = state;
+    expect(validate("claim", claim(legacy)).ok).toBe(true);
+  });
+  it("rejects a check with no id and a string record", () => {
+    expect(ok({ pendingFixCheck: { check: "test" } })).toBe(false);
+    expect(ok({ fixRerun: "x" })).toBe(false);
+    expect(ok({ fixRerun: { head: "a", checks: ["test"], awaiting: { check: "test" } } })).toBe(false);
+  });
+});
