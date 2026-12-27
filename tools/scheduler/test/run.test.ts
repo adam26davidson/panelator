@@ -13,6 +13,14 @@ import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
 import { FRESH_WITH_ANSWER_NOTE } from "../src/stages/prompt.ts";
 import { readBook } from "../src/quota/book.ts";
+import { agentsDir } from "../src/config.ts";
+import { step } from "../src/chain/driver.ts";
+import { initialChainState } from "../src/chain/machine.ts";
+import { readClaim, writeClaim } from "../src/state/claims.ts";
+import { ParameterStore } from "../src/parameters/store.ts";
+import { loadParameterDefinitions } from "../src/parameters/definitions.ts";
+import { readLedger } from "../src/state/ledger.ts";
+import { at, events as driverEvents, plan as driverPlan, script as driverScript, setup as driverSetup } from "./helpers/driver-harness.ts";
 
 const script = join(import.meta.dirname, "fixtures", "stage-script.ts");
 const planDef: StageDefinition = {
@@ -825,4 +833,115 @@ describe("runStage on a review result (spec 407 AC-1, AC-5, AC-6)", () => {
     expect(existsSync(join(w.dir, "pr.diff"))).toBe(false);
     expect(JSON.parse(readFileSync(join(w.dir, "input.json"), "utf8")).pr_diff_path).toBe("/elsewhere/pr.diff");
   });
+});
+
+// Issue #1599, spec 370 AC-5, AC-6: the runner's fresh run after a failed resume passes the stopper's reserved-headroom gate
+// through the driver's production `freshHeld` wiring, with the real quota book, claim persistence and coordinator.
+describe("the fresh run after a failed resume on reserved headroom (spec 370 AC-5, AC-6)", () => {
+  const FM = "claude-fable-5-2";
+  async function world(now: string, stopper: "active" | "unlabelled") {
+    const { PipelinePriority } = await import("../src/service/pipeline-priority.ts");
+    const t = await driverSetup(() => ({}));
+    const empty = join(t.paths.root, "empty.jsonl");
+    writeFileSync(empty, "");
+    const ran: (string | undefined)[] = [];
+    const adapter = {
+      harness: "fake" as const, quotaHarness: "claude" as const,
+      buildCommand: (run: { resume?: { sessionId: string }; resultPath: string; prompt?: string }) => {
+        ran.push(run.resume?.sessionId);
+        // A resume whose stream holds no init event and exits 1: the runner's fresh fallback. The fresh run succeeds.
+        const argv = [process.execPath, driverScript, run.resume ? empty : driverEvents, run.resultPath, run.resume ? "1" : "0", "0"];
+        if (!run.resume) argv.push(JSON.stringify(driverPlan));
+        return { argv, env: {} };
+      },
+      judge: (_e: unknown, exit: number) => exit === 1 ? { outcome: "failed" as const, reason: "harness crashed", apiErrorStatus: null, finalText: null } : { outcome: "ok" as const, reason: null, apiErrorStatus: null, finalText: "x" },
+      usage: () => ({ cost_usd: 0.5, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
+    };
+    const logs: Record<string, unknown>[] = [];
+    t.deps.adapterFor = (() => adapter) as never;
+    t.deps.now = () => new Date(now);
+    t.deps.log = (r) => { logs.push(r); };
+    t.deps.parameters = new ParameterStore(t.paths, loadParameterDefinitions(join(agentsDir, "parameters.yaml"), t.deps.cfg, {}));
+    // Window 02:00-07:00, capacity 40, spent 12; the sensitive stopper at implement owes 20 (12 + 4 + 4); a plan run on Fable estimates 8.
+    // The resume fits exactly (12 + 8 + 20 = 40); after its recorded 0.5 the fresh run does not (12.5 + 8 + 20 = 40.5).
+    const hit = { kind: "hit", window_start: "2026-10-24T00:00:00Z", window_end: "2026-10-24T05:00:00Z", observed_at: "2026-10-24T04:00:00Z", spent_usd: 40, model_spend_usd: { [FM]: 40 }, run_id: "h0" };
+    writeFileSync(t.paths.quota, JSON.stringify({
+      capacity: [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, in_flight: {},
+      costs: { [`plan|${FM}`]: [8], "implement|claude-sonnet-5-5": [12], "review|claude-opus-5-5": [4] },
+      window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: 12, model_spend_usd: { [FM]: 12 } },
+    }));
+    const stopperAt = (stage: string) => writeClaim(t.paths, { issue: 884, state: { ...initialChainState(884), stage: stage as never, track: "issue", sensitive: true }, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
+    const observe = (stage: string, labelled: number[]) => p.observe({ ok: true, labelled: new Set(labelled) }, [{ issue: 884, started_at: "2026-10-29T01:00:00Z", state: { stage } } as never]);
+    const p = new PipelinePriority();
+    const acks: string[] = [];
+    t.deps.priority = { mustHold: (i: number | null) => p.mustHold(i), stoppersFor: (i: number | null) => p.stoppersFor(i), markReady: (i: number) => p.markReady(i), markNotReady: (i: number) => p.markNotReady(i), settleNotStarted: (i: number) => p.settleNotStarted(i), childExited: (i: number) => p.childExited(i), beginLaunch: (i: number | null) => { const g = p.beginLaunch(i); return { started: () => { acks.push(`${i}:${ran.length}`); g.started(); }, notStarted: () => g.notStarted() }; } } as never;
+    await stopperAt("implement");
+    observe("implement", stopper === "active" ? [884] : []);
+    if (stopper === "active") p.beginLaunch(884).started(); // the stopper's own launch is served: only its headroom is protected
+    const session = { harness: "fake" as const, model: FM, session_id: "old-session", worktree: t.claim.worktree };
+    const claim = at(t.claim, { stage: "plan", resumeSession: session, answer: "Question #10: done", answerQuestionId: 10, answerQuestionIds: [10], answerKind: "product" });
+    await writeClaim(t.paths, claim);
+    const planDirs = () => readdirSync(t.paths.runs).filter((d) => d.startsWith("7-plan-")).sort();
+    const quotaEvents = () => readdirSync(t.paths.events).flatMap((f) => readFileSync(join(t.paths.events, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { kind: string }));
+    return { t, claim, ran, acks, logs, stopperAt, observe, planDirs, quotaEvents };
+  }
+
+  it("is held on the stopper's headroom before its directory, persists the fresh continuation, and starts once without the resume again", async () => {
+    const w = await world("2026-10-29T06:14:39Z", "active");
+    const { t } = w;
+    const ledgerBefore = await readLedger(t.paths, 7);
+    const r1 = await step(t.deps, (await readClaim(t.paths, 7))!);
+    expect(r1.status).toBe("waiting");
+    // exactly one resume child, acknowledged and judged once; no fresh child, directory or usage
+    expect(w.ran).toEqual(["old-session"]);
+    expect(w.acks).toEqual(["7:1"]);
+    const resumeDirs = w.planDirs();
+    expect(resumeDirs).toHaveLength(1);
+    expect(resumeDirs[0]).not.toMatch(/-fresh$/);
+    expect(readdirSync(t.paths.usage)).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(t.paths.runs, resumeDirs[0], "outcome.json"), "utf8")).resume_fallback).toBe("resume: no init event");
+    expect(r1.claim.priority_hold).toMatchObject({ reason: "reserved-headroom" });
+    expect(w.logs.find((l) => l.kind === "priority-reserved-headroom")).toMatchObject({ capacity: 40, reserved: 20, estimate: 8 });
+    // the claim: the stage, attempt, budgets, ledger, answer and session are as before the hold
+    expect(r1.claim.state).toMatchObject({ stage: "plan", attempt: w.claim.state.attempt, answer: "Question #10: done", resumeSession: { session_id: "old-session" } });
+    expect(r1.claim.state.history).toEqual(w.claim.state.history);
+    expect(await readLedger(t.paths, 7)).toEqual(ledgerBefore);
+    // the continuation is on disk with the fresh run's identity, the fallback reason, the original session and the fresh-prompt choice
+    const disk = (await readClaim(t.paths, 7))!;
+    expect(disk.pending_invocation).toMatchObject({ kind: "fresh-after-resume", stage: "plan", run_id: `${resumeDirs[0]}-fresh`, resumed_session_id: "old-session", fresh_prompt: true, reason: "resume: no init event" });
+    expect(JSON.parse(readFileSync(t.paths.quota, "utf8")).in_flight ?? {}).toEqual({});
+    expect(w.quotaEvents().filter((e) => e.kind === "quota.deferred" || e.kind === "quota.limit")).toEqual([]);
+    // the stopper's chain reaches verify before the reset: the fresh run starts exactly once
+    await w.stopperAt("verify");
+    w.observe("verify", [884]);
+    const r2 = await step(t.deps, disk);
+    expect(w.ran).toEqual(["old-session", undefined]);
+    expect(w.acks).toEqual(["7:1", "7:2"]);
+    const dirs = w.planDirs();
+    expect(dirs).toEqual([resumeDirs[0], `${resumeDirs[0]}-fresh`].sort());
+    expect(readdirSync(t.paths.usage)).toHaveLength(2);
+    const prompt = readFileSync(join(t.paths.runs, `${resumeDirs[0]}-fresh`, "prompt.md"), "utf8");
+    expect(prompt).toContain(FRESH_WITH_ANSWER_NOTE);
+    expect(prompt).toContain("Question #10: done");
+    const freshInput = JSON.parse(readFileSync(join(t.paths.runs, `${resumeDirs[0]}-fresh`, "input.json"), "utf8"));
+    expect(freshInput.answer).toBe("Question #10: done");
+    expect(r2.claim.state.stage).toBe("implement");
+    expect(r2.claim.state.resumeSession ?? null).toBeNull();
+    expect(r2.claim.pending_invocation).toBeUndefined();
+    expect(r2.claim.priority_hold).toBeUndefined();
+    expect((await readClaim(t.paths, 7))!.pending_invocation).toBeUndefined();
+    expect(w.quotaEvents().filter((e) => e.kind === "quota.deferred" || e.kind === "quota.limit")).toEqual([]);
+  }, 60_000);
+
+  it("control: the same failed resume with no active stopper starts its fresh run in the same step", async () => {
+    const w = await world("2026-10-29T06:14:39Z", "unlabelled");
+    const r = await step(w.t.deps, (await readClaim(w.t.paths, 7))!);
+    expect(w.ran).toEqual(["old-session", undefined]);
+    expect(w.acks).toEqual(["7:1", "7:2"]);
+    expect(w.planDirs().filter((d) => d.endsWith("-fresh"))).toHaveLength(1);
+    expect(r.claim.state.stage).toBe("implement");
+    expect(r.claim.pending_invocation).toBeUndefined();
+    expect(r.claim.priority_hold).toBeUndefined();
+    expect(w.logs.some((l) => l.kind === "priority-reserved-headroom")).toBe(false);
+  }, 60_000);
 });
