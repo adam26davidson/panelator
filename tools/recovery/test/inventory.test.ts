@@ -89,6 +89,65 @@ describe("spec 431 AC-7: refusals", () => {
   });
 });
 
+describe("spec 567: an unreadable directory marks its dataset incomplete", () => {
+  const cat = (): string => catalogFile([dataset("pr", [["alpha", "pr"]]), dataset("deep", [["alpha", "pr/inner/x"]]), dataset("seen", [["alpha", "pr/inner/y"]]), excluded("ex", [["alpha", "ex"]])]);
+  const failOpen = (suffix: string): FsPair => ({ lstat: realFs.lstat, opendir: (p) => { if (p.endsWith(suffix)) throw err("ENOENT"); return realFs.opendir(p); } });
+  it("writes the report with exit 1 and no new code", () => {
+    const r = tempDir();
+    build(r, { "pr/inner/y/f": "1", "ex/f": "1", "pr/other/f": "1" });
+    const res = run(["--root", `alpha=${r}`, "--catalog", cat()], { fs: failOpen("/pr/inner") });
+    expect(res.code).toBe(1);
+    const doc = json(res.out);
+    const byId = (id: string) => doc.roots[0].datasets.find((d: any) => d.id === id);
+    expect(doc.roots[0].unreadable_entries).toBe(1);
+    expect(byId("pr").reasons).toContain("entry-unreadable");
+    expect(byId("pr").complete).toBe(false);
+    for (const id of ["deep", "seen"]) { expect(byId(id).reasons).toContain("entry-unreadable"); expect(byId(id).complete).toBe(false); }
+    expect(byId("deep").state).toBe("unknown");
+    expect(byId("ex").complete).toBe(true);
+    expect(doc.gaps.filter((g: any) => g.code === "entry-unreadable").map((g: any) => g.dataset).sort()).toEqual(["deep", "pr", "seen"]);
+    for (const g of doc.gaps) expect(GAP_CODES).toContain(g.code);
+  });
+  it("keeps the state of a dataset strictly below with an entry", () => {
+    const r = tempDir();
+    build(r, { "pr/inner/y/f": "1" });
+    const c = catalogFile([dataset("pr", [["alpha", "pr"]]), dataset("seen", [["alpha", "pr/inner/y"]])]);
+    const partial = { readSync: (() => { let i = 0; return () => { if (i++ === 0) return { name: "inner" }; throw err("EIO"); }; })(), closeSync: () => {} };
+    const res = run(["--root", `alpha=${r}`, "--catalog", c], { fs: { lstat: realFs.lstat, opendir: (p) => (p.endsWith("/pr") ? partial : realFs.opendir(p)) } });
+    expect(res.code).toBe(1);
+    const seen = json(res.out).roots[0].datasets.find((d: any) => d.id === "seen");
+    expect(seen.state).toBe("local-copy-only");
+    expect(seen.complete).toBe(false);
+    expect(seen.reasons).toContain("entry-unreadable");
+  });
+  it("gives a dataset below with an entry its normal state", () => {
+    const r = tempDir();
+    build(r, { "pr/f": "1" });
+    const c = catalogFile([dataset("pr", [["alpha", "pr"]]), dataset("deep", [["alpha", "pr/inner/y"]])]);
+    const root = (p: string) => p;
+    const res = run(["--root", `alpha=${r}`, "--catalog", c], { fs: { lstat: realFs.lstat, opendir: (p) => { if (root(p).endsWith("/pr")) return { readSync: (() => { let i = 0; return () => (i++ === 0 ? { name: "f" } : (() => { throw err("EIO"); })()); })(), closeSync: () => {} }; return realFs.opendir(p); } } });
+    const doc = json(res.out);
+    expect(res.code).toBe(1);
+    expect(doc.roots[0].datasets.find((d: any) => d.id === "pr").state).toBe("local-copy-only");
+    expect(doc.roots[0].datasets.find((d: any) => d.id === "deep").state).toBe("unknown");
+  });
+  it("records an unclassified directory as a gap with no dataset", () => {
+    const r = tempDir();
+    build(r, { "ex/f": "1", "stray/f": "1" });
+    const res = run(["--root", `alpha=${r}`, "--catalog", cat()], { fs: failOpen("/stray") });
+    expect(res.code).toBe(1);
+    expect(json(res.out).gaps).toContainEqual({ code: "entry-unreadable", root: 0, dataset: null });
+  });
+  it("leaks no canary from names or messages", () => {
+    const r = tempDir();
+    build(r, { "pr/CANARY-dir/f": "1" });
+    const res = run(["--root", `alpha=${r}`, "--catalog", cat()], { fs: failOpen("CANARY-dir") });
+    expect(res.out + res.err).not.toContain("CANARY");
+    const res2 = run(["--root", `alpha=${r}`, "--catalog", cat()], { fs: { lstat: realFs.lstat, opendir: (p) => { const d = realFs.opendir(p); return { readSync: () => { throw err("EIO"); }, closeSync: () => { d.closeSync(); throw err("EIO"); } }; } } });
+    expect(res2.out + res2.err).not.toContain("CANARY");
+  });
+});
+
 describe("spec 431 AC-11: the report", () => {
   it("has the keys in order, and repeats byte for byte", () => {
     const r = tempDir();

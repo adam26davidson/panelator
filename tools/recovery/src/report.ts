@@ -22,18 +22,25 @@ const POLICY = ["snapshot", "frequency", "retention", "priority", "validation", 
 
 const hasEntry = (t: Tally | undefined): boolean => !!t && t.files + t.directories + t.links + t.other + t.unreadable > 0;
 
+/** Whether an unreadable directory lies above the dataset's rules (spec 567 AC-3): the root's own listing reaches every rule. */
+export function listingLost(d: Dataset, kind: string, scan: RootScan, catalog: Catalog): boolean {
+  const rules = rulesOf(catalog, kind).filter((r) => r.dataset.id === d.id);
+  return scan.unreadableDirs.some((u) => rules.some((r) => (u.length === 0 ? true : r.segments.length > u.length && startsWith(r.segments, u))));
+}
+
 export function datasetState(d: Dataset, kind: string, scan: RootScan, catalog: Catalog): { state: State; complete: boolean } {
   const rules = rulesOf(catalog, kind).filter((r) => r.dataset.id === d.id);
   const t = scan.datasets.get(d.id);
   const entry = hasEntry(t);
   const above = (code: string[]): boolean => scan.notEntered.some((n) => code.includes(n.code) && rules.some((r) => r.segments.length > n.segments.length && startsWith(r.segments, n.segments)));
   const own = scan.notEntered.some((n) => n.code === "directory-denied" && (n.dataset === d.id || rules.some((r) => startsWith(r.segments, n.segments))));
-  const complete = scan.status === "scanned" && !own && !above(["depth-limit", "mount-not-crossed"]) && !(t && INCOMPLETE.some((c) => t.reasons.has(c)));
+  const lost = listingLost(d, kind, scan, catalog);
+  const complete = scan.status === "scanned" && !own && !lost && !above(["depth-limit", "mount-not-crossed"]) && !(t && INCOMPLETE.some((c) => t.reasons.has(c)));
   let state: State;
   if (scan.status === "denied" || own) state = "denied";
   else if (scan.status === "not-a-directory" || scan.status === "link") state = "unknown";
   else if (scan.status === "missing") state = "not-present";
-  else if ((!entry && scan.status === "truncated") || above(["depth-limit", "mount-not-crossed"])) state = "unknown";
+  else if ((!entry && (scan.status === "truncated" || lost)) || above(["depth-limit", "mount-not-crossed"])) state = "unknown";
   else if (!entry) state = "not-present";
   else if (d.treatment === "exclude" && d.exclusion === "rebuildable") state = "rebuildable";
   else if (d.treatment === "exclude") state = "excluded";
@@ -66,7 +73,9 @@ export function buildReport(inp: ReportInput): { document: Record<string, unknow
       const c = (n: number | undefined): number | null => (secret ? null : (n ?? 0));
       const b = (n: number | undefined): number | null => (secret || top ? null : (n ?? 0));
       const present = hasEntry(t);
-      for (const code of t?.reasons ?? []) if (INCOMPLETE.includes(code)) gap(code, index, d.id);
+      const reasonSet = new Set(t?.reasons ?? []);
+      if (listingLost(d, r.kind, s, catalog)) reasonSet.add("entry-unreadable");
+      for (const code of reasonSet) if (INCOMPLETE.includes(code)) gap(code, index, d.id);
       if (state === "local-copy-only") gap("local-copy-only", index, d.id);
       let unique: Record<string, unknown>;
       if (d.unique_work === "none") unique = { kind: "none" };
@@ -77,7 +86,7 @@ export function buildReport(inp: ReportInput): { document: Record<string, unknow
         files: c(t?.files), directories: c(t?.directories), links: c(t?.links), other: c(t?.other),
         bytes: b(t?.bytes), allocated_bytes: b(t?.allocated),
         newest_mtime: secret ? null : iso(t?.newest ?? null), oldest_mtime: secret ? null : iso(t?.oldest ?? null),
-        unique_work: unique, reasons: [...(t?.reasons ?? [])].sort(),
+        unique_work: unique, reasons: [...reasonSet].sort(),
       };
     });
     return {

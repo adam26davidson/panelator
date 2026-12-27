@@ -62,10 +62,13 @@ export interface RootScan {
   notEntered: NotEntered[];
   /** Whether any directory was not entered for a code, per dataset id (null: none of its own). */
   unreadableDatasets: Set<string | null>;
+  /** Directories (as path segments; empty for the root's own) whose open or listing failed with a coded error. */
+  unreadableDirs: string[][];
 }
 
 const newTally = (): Tally => ({ files: 0, directories: 0, links: 0, other: 0, bytes: 0, allocated: 0, newest: null, oldest: null, unreadable: 0, linkAtRule: false, reasons: new Set() });
 const code = (e: unknown): string | undefined => (typeof e === "object" && e !== null ? (e as { code?: string }).code : undefined);
+const hasCode = (e: unknown): boolean => typeof code(e) === "string";
 const denied = (e: unknown): boolean => code(e) === "EACCES" || code(e) === "EPERM";
 const byteOrder = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const startsWith = (full: string[], pre: string[]): boolean => pre.length <= full.length && pre.every((s, i) => s === full[i]);
@@ -74,7 +77,7 @@ export function scanRoot(catalog: Catalog, kind: string, path: string, limits: L
   const rules = rulesOf(catalog, kind);
   const out: RootScan = {
     kind, status: "scanned", entries: 0, links: 0, mountBoundaries: 0, deniedDirectories: 0, unreadableEntries: 0,
-    datasets: new Map(), unclassified: { entries: 0, topLevel: 0, files: 0, bytes: 0, allocated: 0 }, notEntered: [], unreadableDatasets: new Set(),
+    datasets: new Map(), unclassified: { entries: 0, topLevel: 0, files: 0, bytes: 0, allocated: 0 }, notEntered: [], unreadableDatasets: new Set(), unreadableDirs: [],
   };
   let rootStat: StatLike;
   try { rootStat = fs.lstat(path); } catch (e) {
@@ -100,16 +103,40 @@ export function scanRoot(catalog: Catalog, kind: string, path: string, limits: L
   };
   const ruleBelowOrAt = (segs: string[], strictly: boolean): boolean => rules.some((r) => startsWith(r.segments, segs) && (!strictly || r.segments.length > segs.length));
 
+  // A coded failure of a directory below the root: the directory stays counted, its dataset is incomplete, the scan goes on.
+  const noteUnreadableDir = (segs: string[]): void => {
+    out.unreadableDirs.push(segs);
+    out.unreadableEntries++;
+    const rule = resolveRule(rules, segs);
+    out.unreadableDatasets.add(rule ? rule.dataset.id : null);
+    if (rule) tallyOf(rule.dataset.id).reasons.add("entry-unreadable");
+  };
+  // Reads and closes an open directory; a coded failure of either keeps the names read so far and records the directory once.
+  const readAll = (dir: DirLike, segs: string[]): string[] => {
+    const names: string[] = [];
+    let failed = false;
+    try {
+      for (let ent = dir.readSync(); ent !== null; ent = dir.readSync()) names.push(ent.name);
+    } catch (e) {
+      if (!hasCode(e)) { try { dir.closeSync(); } catch { /* the first failure is the one reported */ } throw e; }
+      failed = true;
+    }
+    try { dir.closeSync(); } catch (e) {
+      if (!hasCode(e)) throw e;
+      failed = true;
+    }
+    if (failed) noteUnreadableDir(segs);
+    return names;
+  };
+
   const walk = (dirPath: string, segs: string[], depth: number): void => {
     let dir: DirLike;
     try { dir = fs.opendir(dirPath); } catch (e) {
       if (denied(e)) { noteNotEntered("directory-denied", segs); return; }
+      if (hasCode(e)) { noteUnreadableDir(segs); return; }
       throw e;
     }
-    const names: string[] = [];
-    try {
-      for (let ent = dir.readSync(); ent !== null; ent = dir.readSync()) names.push(ent.name);
-    } finally { dir.closeSync(); }
+    const names = readAll(dir, segs);
     names.sort(byteOrder);
     for (const name of names) {
       if (truncated) return;
@@ -180,10 +207,7 @@ export function scanRoot(catalog: Catalog, kind: string, path: string, limits: L
     if (denied(e)) { out.status = "denied"; return out; }
     throw e;
   }
-  const names: string[] = [];
-  try {
-    for (let ent = rootDir.readSync(); ent !== null; ent = rootDir.readSync()) names.push(ent.name);
-  } finally { rootDir.closeSync(); }
+  const names = readAll(rootDir, []);
   names.sort(byteOrder);
   for (const name of names) {
     if (truncated) break;

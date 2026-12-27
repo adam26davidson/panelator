@@ -114,7 +114,7 @@ const clip = (text: string): string => text.slice(0, HISTORY_ENTRY_MAX);
 export function initialChainState(issue: number, specProblem: string | null = null, ledger: LedgerSource | null = null, designProblem: string | null = null): ChainState {
   return {
     issue, stage: "claimed", attempt: 1, fixes: 0, scopeViolations: 0, planFailures: 0, implementFailures: 0,
-    sensitive: false, pr: null, plan: null, pendingFixInput: null, pendingFixHead: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
+    sensitive: false, pr: null, plan: null, pendingFixInput: null, pendingFixHead: null, pendingFixCheck: null, fixRerun: null, postponedUntil: null, resumeStage: null, conflictPending: false, conflictRounds: 0, conflictRound: false, timeoutRetries: 0,
     track: "issue", rescues: 0, specRescues: 0, replans: 0, specRevisions: 0, designRevisions: 0, specAnswers: 0, decideReturns: 0, incompleteRequests: 0, waits: 0, prMerged: false, history: [],
     rescueRun: false, rescueOn: null, rescueFirstRun: false, specMode: null, specProblem, designProblem, question: null, askingStage: null, askingAttempt: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
     pendingAnswer: null, recordIds: [], recordKind: null, recordAnswer: false, decideInput: null, decidedQuestion: null, parkedPr: null, pendingSince: null, checksRerun: false, securityPass: false, specChange: null,
@@ -300,6 +300,45 @@ const CHECK_FAILURE_PREFIX = "A required check failed:";
 function owedFixStale(s: ChainState): boolean {
   return !!s.pendingFixInput?.startsWith(CHECK_FAILURE_PREFIX) && typeof s.pendingFixHead === "string" && s.pr !== null
     && s.pr.head_sha !== s.pendingFixHead && !s.conflictPending && !s.conflictRound && s.boardEvidenceRun !== true;
+}
+
+/**
+ * Spec 566 AC-2: the re-run an unchanged fix for a failed check asks for, or null. `s` is the state before the fix result;
+ * the owed check is `pendingFixCheck` under a check-failure input read on this head, with no conflict or evidence round.
+ */
+function unchangedFixRerun(s: ChainState, headUnchanged: boolean, head: string): { check: { check: string; id: number }; record: NonNullable<ChainState["fixRerun"]> } | null {
+  const c = s.pendingFixCheck;
+  if (!headUnchanged || !c || !s.pendingFixInput?.startsWith(CHECK_FAILURE_PREFIX) || s.pendingFixHead !== head
+    || s.conflictPending || s.conflictRound || s.boardEvidenceRun === true) return null;
+  const rec = s.fixRerun ?? null;
+  if (rec?.awaiting) return null;
+  const prior = rec && rec.head === head ? rec.checks : [];
+  if (prior.includes(c.check)) return null;
+  return { check: c, record: { head, checks: [...prior, c.check], awaiting: c } };
+}
+
+/**
+ * Spec 566 AC-3: judge the re-run a record awaits against a read of the head: the state with the record settled and the
+ * `check_rerun_outcome` action, or the state as it was while the result is not in.
+ */
+function judgeFixRerun(s: ChainState, read: { status: "green" | "pending" | "failed"; failed?: string[]; passed?: string[]; failedId?: number }): { state: ChainState; actions: Action[] } {
+  const rec = s.fixRerun;
+  const a = rec?.awaiting;
+  if (!rec || !a) return { state: s, actions: [] };
+  const settle = (outcome: "passed" | "failed" | "not_run" | "superseded", entry: string | null, refund: boolean) => {
+    const settled: ChainState = { ...s, fixRerun: { ...rec, awaiting: null }, ...(refund ? { fixes: Math.max(0, s.fixes - 1) } : {}) };
+    return { state: entry ? note(settled, entry) : settled, actions: [{ type: "check_rerun_outcome" as const, check: a.check, sha: rec.head, outcome }] };
+  };
+  if (s.pr && s.pr.head_sha !== rec.head) return settle("superseded", null, false);
+  const passedEntry = `check ${a.check} passed on its re-run after the unchanged fix; the fix is not counted`;
+  if (read.status === "green") return settle("passed", passedEntry, true);
+  if ((read.passed ?? []).includes(a.check)) return settle("passed", passedEntry, true);
+  if (read.status === "failed" && (read.failed ?? []).includes(a.check)) {
+    return read.failedId === a.id
+      ? settle("not_run", `check ${a.check} was not re-run after the unchanged fix; the fix stands`, false)
+      : settle("failed", `check ${a.check} failed on its re-run after the unchanged fix; the fix stands`, false);
+  }
+  return { state: s, actions: [] };
 }
 
 /** Spec 516 AC-2, AC-3: verify the moved head instead of starting the owed fix. `s` holds the stale owed fix. */
@@ -887,6 +926,14 @@ function stageOk(state: ChainState, event: StageOk): Step {
       }
       if (bodyText !== null) return toFix(described, bodyText);
       if (owed && !owed.planned) return run({ ...done, pendingFixInput: null }, "plan");
+      const asked = unchangedFixRerun(state, headUnchanged, result.head_sha);
+      if (asked) {
+        const entry = `fix returned the head unchanged; check ${asked.check.check} re-run requested on ${result.head_sha.slice(0, 12)} before the fix is judged`;
+        return {
+          state: note({ ...done, stage: "verify", pendingFixInput: null, fixRerun: asked.record }, entry),
+          actions: [{ type: "rerun_check", id: asked.check.id }, { type: "wait", seconds: PENDING_WAIT_S }],
+        };
+      }
       return { state: { ...done, stage: "verify", pendingFixInput: null }, actions: [{ type: "verify" }] };
     }
     case "review": {
@@ -1276,6 +1323,13 @@ function blockOnHil(failed: ChainState, name: string, mh: NonNullable<Extract<Ch
 }
 
 function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
+  if (event.firmwareBehind || event.firmware || !state.fixRerun?.awaiting) return verifyChecksRead(state, event, bounds);
+  const judged = judgeFixRerun(state, { status: event.status, failed: event.failed, passed: event.passed, failedId: event.failedId });
+  const step = verifyChecksRead(judged.state, event, bounds);
+  return { state: step.state, actions: [...judged.actions, ...step.actions] };
+}
+
+function verifyChecksRead(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
   const checked = { ...state, sensitive: event.sensitive };
   if (event.firmwareBehind) {
     // Spec 293 AC-3: nothing is counted or blocked; the head is about to change.
@@ -1397,7 +1451,7 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
       };
     }
     const bounded = main ? note(failed, `check ${name} also fails on origin/main ${main.sha}; block bound reached (${MAX_BLOCKS} blocks), so the fix runs`) : failed;
-    const fixed = toFix({ ...(request ? { ...bounded, boardRequest: null } : bounded), pendingFixHead: bounded.pr?.head_sha ?? null }, `A required check failed:\n${log}${requestText}`);
+    const fixed = toFix({ ...(request ? { ...bounded, boardRequest: null } : bounded), pendingFixHead: bounded.pr?.head_sha ?? null, pendingFixCheck: !hilFailed && event.failedId !== undefined ? { check: name, id: event.failedId } : null }, `A required check failed:\n${log}${requestText}`);
     if (state.track !== "issue" || !fixed.actions.some((a) => a.type === "run_stage" && a.stage === "fix")) return fixed;
     // Spec 424 AC-5: this fix is charged to the failed check (a rescue that began now starts the count again in its own budget).
     const tests = hilFailed ? event.hilTests ?? [] : null;
@@ -1411,6 +1465,16 @@ function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "che
 
 /** Spec 406 AC-2 to AC-8: the step the driver took on a board request or wait, in the state's terms. */
 function boardStep(state: ChainState, event: Extract<ChainEvent, { type: "board" }>, bounds: Bounds): Step {
+  // Spec 566 AC-3: the driver sends a board event only on green checks; refused and dropped reach verifyChecks as green, which judges there.
+  if ((event.action === "wait" || event.action === "evidence") && state.fixRerun?.awaiting) {
+    const judged = judgeFixRerun(state, { status: "green" });
+    const step = boardStep0(judged.state, event, bounds);
+    return { state: step.state, actions: [...judged.actions, ...step.actions] };
+  }
+  return boardStep0(state, event, bounds);
+}
+
+function boardStep0(state: ChainState, event: Extract<ChainEvent, { type: "board" }>, bounds: Bounds): Step {
   const noted = event.note ? note(state, event.note) : state;
   const base: ChainState = {
     ...noted, boardRequest: null, boardWait: event.wait ?? noted.boardWait ?? null, boardWaits: (noted.boardWaits ?? 0) + (event.counted ? 1 : 0),
@@ -1449,7 +1513,7 @@ type PostMergeGate = NonNullable<Extract<ChainEvent, { type: "merge_result" }>["
 
 /** The counters a merged spec or design PR starts the next stage with. */
 const FRESH: Partial<ChainState> = {
-  fixes: 0, conflictRounds: 0, conflictRound: false, scopeViolations: 0, scopeFixOwed: null, planFailures: 0, implementFailures: 0, conflictPending: false, pendingFixInput: null, pendingSince: null, checksRerun: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
+  fixes: 0, conflictRounds: 0, conflictRound: false, scopeViolations: 0, scopeFixOwed: null, planFailures: 0, implementFailures: 0, conflictPending: false, pendingFixInput: null, pendingFixCheck: null, fixRerun: null, pendingSince: null, checksRerun: false, checkRerun: null, mainRetest: null, unchangedWithoutVerdict: false,
   rescueRun: false, rescueOn: null, rescueFirstRun: false, specProblem: null, specMode: null, decideInput: null, decidedQuestion: null, answer: null, answerQuestionId: null, answerQuestionIds: [], answerKind: null,
   recordIds: [], recordKind: null,
   recordAnswer: false, securityPass: false,

@@ -1,8 +1,8 @@
-import { chmodSync, linkSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, linkSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { scanRoot, realFs, type FsPair, type Limits, type StatLike } from "../src/scan.ts";
+import { scanRoot, realFs, type DirLike, type FsPair, type Limits, type StatLike } from "../src/scan.ts";
 import { build, cleanTemp, dataset, excluded, fixtureCatalog, isRoot, loaded, mainCatalog, tempDir } from "./helpers.ts";
 
 afterEach(cleanTemp);
@@ -154,11 +154,83 @@ describe("spec 431 AC-9: traversal", () => {
     expect(r.deniedDirectories).toBe(1);
     chmodSync(join(root, "data/closed"), 0o755);
   });
-  it("lets another opendir failure escape", () => {
+  for (const c of ["ENOENT", "ENOTDIR", "EMFILE"]) {
+    it(`records an opendir failure ${c} beneath the root as unreadable and goes on (spec 567)`, () => {
+      const root = tempDir();
+      build(root, { "data/d/f": "1", "data/e": "22" });
+      const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { if (p.endsWith("/d")) throw Object.assign(new Error("x"), { code: c }); return realFs.opendir(p); } };
+      const r = alpha(root, rec);
+      expect(r.datasets.get("data")?.directories).toBe(2);
+      expect(r.datasets.get("data")?.files).toBe(1);
+      expect(r.datasets.get("data")?.reasons.has("entry-unreadable")).toBe(true);
+      expect(r.unreadableEntries).toBe(1);
+      expect(r.deniedDirectories).toBe(0);
+      expect(r.entries).toBe(3);
+    });
+  }
+  it("lets an opendir failure with no code escape", () => {
     const root = tempDir();
     build(root, { "data/d/f": "1" });
-    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { if (p.endsWith("/d")) throw Object.assign(new Error("x"), { code: "EMFILE" }); return realFs.opendir(p); } };
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { if (p.endsWith("/d")) throw new TypeError("x"); return realFs.opendir(p); } };
     expect(() => alpha(root, rec)).toThrow();
+  });
+  it("records a directory removed between its lstat and its opendir", () => {
+    const root = tempDir();
+    build(root, { "data/d/f": "1", "data/e": "22" });
+    const rec: FsPair = { lstat: (p) => { const s = realFs.lstat(p); if (p.endsWith("/d")) rmSync(p, { recursive: true }); return s; }, opendir: realFs.opendir };
+    const r = alpha(root, rec);
+    expect(r.status).toBe("scanned");
+    expect(r.unreadableEntries).toBe(1);
+    expect(r.datasets.get("data")?.reasons.has("entry-unreadable")).toBe(true);
+  });
+  it("records an unclassified directory that cannot be opened with no dataset", () => {
+    const root = tempDir();
+    build(root, { "x/y/z": "1" });
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => { if (p.endsWith("/x")) throw Object.assign(new Error("x"), { code: "ENOENT" }); return realFs.opendir(p); } };
+    const r = alpha(root, rec);
+    expect(r.unreadableDatasets.has(null)).toBe(true);
+    expect(r.unreadableEntries).toBe(1);
+  });
+  const failing = (names: string[], readCode: string | undefined, closed: { n: number }, closeCode?: string): DirLike => {
+    let i = 0;
+    return {
+      readSync: () => { if (i < names.length) return { name: names[i++]! }; throw readCode === undefined ? new TypeError("x") : Object.assign(new Error("x"), { code: readCode }); },
+      closeSync: () => { closed.n++; if (closeCode) throw Object.assign(new Error("x"), { code: closeCode }); },
+    };
+  };
+  it("keeps the names read before a failing read, below the root", () => {
+    const root = tempDir();
+    build(root, { "data/d/a": "1", "data/d/b": "22" });
+    const closed = { n: 0 };
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => (p.endsWith("/d") ? failing(["b", "a"], "EIO", closed, "EIO") : realFs.opendir(p)) };
+    const r = alpha(root, rec);
+    expect(r.datasets.get("data")?.files).toBe(2);
+    expect(r.unreadableEntries).toBe(1);
+    expect(closed.n).toBe(1);
+    expect(r.status).toBe("scanned");
+  });
+  it("keeps the names read before a failing read, in the root's own directory", () => {
+    const root = tempDir();
+    build(root, { "data/a": "1", "keys/k": "s" });
+    const closed = { n: 0 };
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => (p === root ? failing(["keys", "data"], "EIO", closed) : realFs.opendir(p)) };
+    const r = alpha(root, rec);
+    expect(r.datasets.get("data")?.files).toBe(1);
+    expect(r.datasets.get("secret")).toMatchObject({ directories: 1 });
+    expect(r.entries).toBe(3);
+    expect(r.unreadableEntries).toBe(1);
+    expect(r.unreadableDirs).toEqual([[]]);
+    expect(closed.n).toBe(1);
+    expect(r.status).toBe("scanned");
+  });
+  it("records a failing close once, and lets an uncoded read failure escape", () => {
+    const root = tempDir();
+    build(root, { "data/d/a": "1" });
+    const closed = { n: 0 };
+    const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => (p.endsWith("/d") ? failing(["a"], "EIO", closed) : realFs.opendir(p)) };
+    expect(alpha(root, rec).unreadableEntries).toBe(1);
+    const bad: FsPair = { lstat: realFs.lstat, opendir: (p) => (p.endsWith("/d") ? failing(["a"], undefined, closed, "EIO") : realFs.opendir(p)) };
+    expect(() => alpha(root, bad)).toThrow(TypeError);
   });
 });
 
