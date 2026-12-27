@@ -11,9 +11,12 @@ AC-6 (all through AC-6 here: a ready private stage takes a free running slot
 first), and
 [552-security-disclosure-check-and-public-fix](../552-security-disclosure-check-and-public-fix/spec.md)
 AC-8 (through AC-2 here: the ledger rows this spec writes) and AC-11 (through
-AC-13 here: the daily notice's entries), each marked in this spec's PR. Specs
-016, 370, 439 and 552 are built (issues #17, #965, #1774 and #1682 are
-closed); the marks are plain and this spec's build carries out the
+AC-13 here: the daily notice's entries), each marked in this spec's PR, and
+[550-private-security-repository-lane](../550-private-security-repository-lane/spec.md)
+AC-9 (through AC-15 here: the recovery from `actions-off` while a fix holds
+the lane), marked in the PR that answered the plan stage's questions. Specs
+016, 370, 439, 550 and 552 are built (issues #17, #965, #1774, #1683 and
+#1682 are closed); the marks are plain and this spec's build carries out the
 amendments.
 Class: tooling. Domain: backend (sensitive paths: section 4).
 Parent: docs/designs/security-fix-paths.md
@@ -65,6 +68,8 @@ The parts:
   fix's text can reach there (section 4.1).
 - **The end of a private chain short of the landing** (AC-14): approved and
   waiting for the landing, given up, or found to need no change.
+- **The lane's recovery keeps a held fix** (AC-15): spec 550's recovery from
+  `actions-off` drops nothing merged for a fix that still holds the lane.
 
 ### Decisions this spec makes *(agent's call)*
 
@@ -205,13 +210,37 @@ The parts:
   private chain interrupted by a restart resumes as a public one does. The
   private chain's merge order and stacking (specs 439 and 486) are among the
   private lane's claims only. Every request a private chain makes to GitHub,
-  other than token mints, is under `/repos/adam26davidson/panelator-security/`
-  or reads the public repository's checks of AC-5; no client bound to the
-  public repository is handed to it. A test drives a private issue with a
+  other than token mints, is under `/repos/adam26davidson/panelator-security/`,
+  or reads the public repository's checks of AC-5, or is one of the existing
+  GraphQL operations of the `GitHubClient` (`POST /graphql`) bound to the
+  private repository *(agent's call)*: the issue-list count, whose `owner` and
+  `repo` variables are `adam26davidson` and `panelator-security`; the
+  comment-edit history, whose node id the client has just read by a REST
+  request under the private repository's path; and marking a draft pull
+  request ready, whose node id is that of a pull request the lane's client
+  read from the private repository. No other GraphQL operation is made by a
+  private chain, and no client bound to the public repository is handed to
+  it. The reservation coordinator of AC-10 is not the private chain: its
+  reads of the public repository's open pull requests are made with the
+  public lane's own client, independently of the private chain's, and write
+  nothing. The build-space admission of
+  `tools/scheduler/src/runner/build-space.ts` keys the builds it admits by
+  lane and issue (`issue:<n>` and `private:<n>`, as the quota book's
+  in-flight key of AC-3) *(agent's call)*, so that admitting or releasing
+  private issue 7 never overwrites or releases the admission of public issue
+  7, and its scan at a restart reads the claims of both lanes, so that a
+  running build of either counts; the public lane's calls keep their form,
+  the lane being an optional argument. A test drives a private issue with a
   fake adapter and a mocked GitHub from the spec stage to an approved
-  implementation pull request, and asserts the request paths, that the spec's
-  pull request was merged in the private repository, and that no request
-  wrote to `adam26davidson/panelator`.
+  implementation pull request, and asserts the request paths, the operation
+  and the variables of every `POST /graphql` (a `repo` variable of
+  `panelator-security`, or a node id the test's private repository returned),
+  that the spec's pull request was merged in the private repository, and that
+  no request wrote to `adam26davidson/panelator`. A build-space test admits
+  public and private issue 7 together, asserts both are counted, releases the
+  private one and asserts the public one still is, and asserts both are
+  counted by a new admission after a restart with a build stage claimed in
+  each lane.
 - AC-5. **What the private lane does not do.** In the private lane the chain
   requests no HIL run and waits for none (its prompts carry the line `No
   hardware run exists in the private lane: leave on-rig checks unverified.`);
@@ -284,9 +313,18 @@ The parts:
   A spec or design result of a private chain that splits is a failed attempt
   of that stage with the reason `a private fix is one spec: write one spec`,
   counted against the stage's bounds as any failed attempt. Public stages'
-  prompts are unchanged. A test builds the prompt of each stage for a private
+  prompts are unchanged. The block is a prompt fragment, not a stage: it has
+  no frontmatter, and `loadStageDefinitions` of
+  `tools/scheduler/src/stages/definition.ts`, which parses each `.md` file of
+  agents/stages as a stage definition, skips it by name, from a list of the
+  directory's prompt fragments that holds `private-lane.md` alone *(agent's
+  call)*; every other `.md` file there is still parsed as a stage, and a
+  missing stage still fails the load, so the scheduler's start and the tests
+  that load the committed stages read the eight stages as before. A test builds the prompt of each stage for a private
   claim and for a public one, and asserts the block is first in the private
-  ones and absent from the public ones.
+  ones and absent from the public ones; a test loads the committed
+  agents/stages and asserts it returns exactly the eight stages with
+  `private-lane.md` present in the directory.
 - AC-9. **No private number in committed text.** After a spec, design,
   implement or fix stage of a private chain returns, and before its result is
   accepted, `privateNumbers` in `tools/scheduler/src/gates/private-text.ts`
@@ -308,7 +346,12 @@ The parts:
   `docs/decisions/` (read from the lane's clone), of the files added by the
   private repository's open pull requests, and of the reservations of the
   lane's claims, paused and blocked records, other than the claim it reserves
-  for. A holder of the private lane is described as `the private lane`, with
+  for, which `holders` names by lane and issue, so that a private claim's
+  reservation never excepts the public claim of the same number or the
+  reverse. The coordinator reads each repository's open pull requests with
+  that repository's own client, the public one with the public lane's and the
+  private one with the lane's *(agent's call)*: they are reads, they write
+  nothing, and they are not requests of a chain (AC-4). A holder of the private lane is described as `the private lane`, with
   no path, title or number, wherever the reason for a held number is written,
   so a public stage's prompt or a public comment that cites it names nothing
   of the fix. A private claim keeps its reservation until its chain ends as
@@ -326,10 +369,29 @@ The parts:
   private issue number enters the public lane's records. Its `finding.queued`
   event is recorded in the lane's event store, not the public one. The filer
   can then only make it a draft advisory or discard it (spec 014 AC-9), and
-  the disclosure check judges it as any other advisory. A test queues a
+  the disclosure check judges it as any other advisory. Downstream, the
+  private finding stays out of the public event store as well *(agent's
+  call)*: the filer (`tools/scheduler/src/filer/apply.ts`) writes the triage
+  row of a record whose envelope carries `lane: "private"` with `lane:
+  "private"` too, still in the shared triage file, and records its
+  `finding.triaged` event in the lane's event store and none in the public
+  one; the backfill of the public event store
+  (`tools/scheduler/src/events/backfill.ts`) skips every line of the findings
+  queue and of the triage file that carries `lane: "private"`, so that a
+  missing marker never copies a private finding or the filer's reason for it
+  into the public store. The lane's event store is written live and is not
+  backfilled from the shared files: it lies under the lane's records root,
+  rebuildable (spec 550 AC-3). Omitting the events, rather than recording
+  reduced metadata, keeps the public metrics free of counts that would tell
+  when a private fix is running. A test queues a
   private stage's finding with `security: false` and asserts the queued line
   has `security: true`, `issue: 0` and `lane: "private"`, and that the public
-  event store has no `finding.queued` for it.
+  event store has no `finding.queued` for it; a filer test triages that
+  record and asserts the triage row carries `lane: "private"` and that its
+  `finding.triaged` event is in the lane's store and not in the public one;
+  a backfill test with a private queue line, its private triage line and a
+  public pair, and no marker, asserts that only the public pair is recorded
+  in the public store.
 - AC-12. **Questions and notices of a private chain.** A question of a
   private stage that the question check sends is posted as a comment on the
   private issue, by the lane's client, and sent by the notification channel;
@@ -338,13 +400,26 @@ The parts:
   the private issue, or by the notification channel to that question, is
   applied to the private chain: `TelegramAnswers.handle` finds the question in
   the lane's log and resumes the private chain, never a public issue of the
-  same number. Every notification a private chain sends has its label
+  same number. The paused records of both lanes are offered to the channel's
+  matching, and a private one carries `lane: "private"`; so that the
+  selection of an open question never confuses the two lanes *(agent's
+  call)*, `openQuestionsList` of `tools/scheduler/src/telegram/questions.ts`
+  lists a private record as `p<n> Private fix <advisory id>` with the
+  callback `pick:p<n>`, and a public record as today (`#<n> <title>`,
+  `pick:<n>`); `matchUpdate` picks a private record only by `pick:p<n>` or by
+  a reply to the list naming `p<n>`, and a public record only by `pick:<n>`
+  or a reply naming `<n>` or `#<n>`, never a record of the other lane; a
+  button with a question's nonce, or a reply to the question's own message,
+  its reminder or its thread, matches that one record, as today. Every notification a private chain sends has its label
   prefixed `private-` and its text prefixed `Private fix <advisory id>
   (adam26davidson/panelator-security#<n>): `, so it never collapses with a
   public issue's notice of the same number (spec 102). Tests: a private
   question is posted to the private repository's issue and sent once by the
   channel; a Telegram reply to it resumes the private claim while a public
-  claim of the same number is untouched.
+  claim of the same number is untouched; with a private and a public question
+  of issue 7 both open, the list offers `pick:p7` and `pick:7`, `pick:p7` and
+  a reply `p7` to the list pick the private record, and `pick:7` and a reply
+  `#7` pick the public one.
 - AC-13. Amends spec 552 AC-11. **The daily notice.** The state entries of
   the daily notice (`STATE_ENTRIES` of `tools/scheduler/src/filer/advisory-notice.ts`)
   become, for `waiting` and `private`, with the others as spec 552 AC-11 has
@@ -413,6 +488,43 @@ The parts:
   and the next tick takes the next row and not this one; removing the label
   makes the next intake claim the same private issue; a confirmed no-change
   writes `merged`.
+- AC-15. Amends spec 550 AC-9. **The recovery from `actions-off` while a fix
+  holds the lane.** *(agent's call)* Given the lane in `actions-off` and a
+  ledger row in state `private` or `landing`, when the daily check reaches
+  the recovery of spec 550 AC-9 (`recoverActionsOff` of
+  `tools/scheduler/src/lanes/private.ts`), then it lists and fixes the
+  workflows as before, and runs `pushMain` for the public head only when the
+  private `main` is the commit `lane.json` records as last pushed
+  (`pushed.sha`), that is, when nothing has been merged into the private
+  `main` since (no spec or design of the fix); otherwise it pushes nothing,
+  so the fix's merged work is never dropped while its advisory is held, and
+  logs `private-lane-recover-deferred` with the advisory id once at that
+  check. While the recovery is deferred, readiness returns in either of two
+  ways, and the held fix is kept in both:
+  - a `ci.yml` run of the private repository whose event is `pull_request`
+    and that was created after the ten-minute listing of the last push ended
+    (`pushed.at` plus ten minutes) is the same evidence as the push run of
+    spec 550 AC-9 that Actions run `ci.yml`: the daily check lists such runs
+    (`GET /repos/<private repo>/actions/runs` with event `pull_request`) and,
+    when one is listed, returns the state to `ready` and deletes a token file
+    that only the recovery wrote. A run of a pull request is never cancelled.
+    Once Actions are on, the chain's next push to one of its pull requests
+    starts such a run;
+  - once the fix ends here (AC-14: given up or no change), no row holds the
+    lane and the recovery runs as spec 550 AC-9 says, which drops nothing the
+    fix still needs: an abandoned fix's merged spec is dropped by the intake
+    and by a retry anyway (AC-1, AC-14). A landing's own pushes are the
+    sibling's (`private-fix-landing`).
+  While the lane is not `ready`, the private chain goes on under its ordinary
+  bounds; a pull request's `test` check that does not report is handled as
+  the chain handles any such check, and an abandonment that follows frees the
+  lane as AC-14 says. With no row in `private` or `landing`, the recovery is
+  exactly spec 550 AC-9's. Tests with a mocked client: `actions-off`, a row
+  `private`, a differing public head and a private `main` other than
+  `pushed.sha` push nothing and log `private-lane-recover-deferred`; the same
+  with a private `main` equal to `pushed.sha` pushes once, as spec 550 AC-9
+  does; a `pull_request` run of `ci.yml` created after the listing ended
+  returns the state to `ready`, and one created within it does not.
 
 ## 4. Interfaces and files
 
@@ -453,7 +565,19 @@ tools/scheduler/ and agents/):
 - `tools/scheduler/bin/scheduler.ts`: wiring the private lane's driver deps
   (AC-3).
 - `agents/stages/private-lane.md` (new): the block of AC-8.
-- `tools/scheduler/test/`: the tests of AC-1 to AC-14 and their helpers. Tests
+- `tools/scheduler/src/stages/definition.ts`: `loadStageDefinitions` skips
+  the prompt fragment `agents/stages/private-lane.md` (AC-8).
+- `tools/scheduler/src/runner/build-space.ts`: admissions keyed by lane and
+  issue, and the restart scan of both lanes' claims (AC-4).
+- `tools/scheduler/src/telegram/questions.ts`: the `p<n>` entries and
+  `pick:p<n>` callbacks of the open-question list and the lane-aware matching
+  (AC-12).
+- `tools/scheduler/src/filer/apply.ts` and `tools/scheduler/src/events/backfill.ts`:
+  the private triage row and its event in the lane's store, and the public
+  backfill that skips private lines (AC-11).
+- `tools/scheduler/src/lanes/private.ts`: the deferred recovery and the
+  `pull_request` run that returns the lane to `ready` (AC-15).
+- `tools/scheduler/test/`: the tests of AC-1 to AC-15 and their helpers. Tests
   that hold an assertion this spec makes false:
   `tools/scheduler/test/advisory-notice.test.ts`, whose case "groups by
   state in the table order, a state with no entry is named and listed only
@@ -475,7 +599,23 @@ accept the values they test and need no change. The search for the
 `waiting` next step's text (`not live yet`) found no test: the notice tests
 read `STATE_ENTRIES`. The search for `holders(` found
 tools/scheduler/test/numbers.test.ts and tools/scheduler/test/own-patch.test.ts,
-whose deps have no private lane and whose results stay as they are.
+whose deps have no private lane and whose results stay as they are. The
+search for spec 550 found the AC-9 cases of
+tools/scheduler/test/private-lane.test.ts ("turns to actions-off when no
+ci.yml run is listed in ten minutes, and the daily check pushes once and
+returns to ready", "pushes nothing and stays actions-off when the heads are
+equal"), which have no ledger row in `private` or `landing` and so stay true
+under AC-15. The searches for `createBuildSpace`, `openQuestionsList`,
+`matchUpdate`, `pick:`, the backfill and finding.triaged found
+tools/scheduler/test/build-space.test.ts, tools/scheduler/test/telegram.test.ts,
+tools/scheduler/test/loop-2.test.ts, tools/scheduler/test/e2e-1.test.ts,
+tools/scheduler/test/events.test.ts and tools/scheduler/test/metrics.test.ts:
+their calls and records are of the public lane, whose forms (a numeric
+admission, `pick:<n>`, `#<n>` in the list, lines without `lane`) AC-4, AC-11
+and AC-12 keep, so none needs a change. The search for
+`loadStageDefinitions` and agents/stages found
+tools/scheduler/test/stages.test.ts and the loop and driver harnesses, which
+load the eight stages and stay true with the fragment skipped (AC-8).
 
 No store is added, moved or reclassified (AC-2, AC-3): the private chain
 writes under the lane's records root, which spec 550 AC-3 classified
@@ -492,7 +632,11 @@ Interfaces:
   taken.
 - `laneDriverDeps(deps: DriverDeps, lane: Lane): DriverDeps`.
 - `privateNumbers(input: { added: { file: string; line: number; text: string }[]; messages: { sha: string; text: string }[]; numbers: number[] }): { where: string; text: string }[]`.
-- `FindingEnvelope` gains `lane?: "private"`.
+- `FindingEnvelope`, `TriageEntry` and `PausedRecord` gain `lane?: "private"`.
+- The build-space admission and release take an optional lane beside the
+  issue number.
+- The Telegram callback `pick:p<n>` for a private question.
+- Log kind `private-lane-recover-deferred`.
 - Claim state gains `awaiting_landing?: { pr: number; head_sha: string; tree: string }`.
 - The issue marker `<!-- panelator-security-private:<id> -->`.
 - Log kind `private-fix-approved`.
@@ -507,13 +651,13 @@ spec is built:
 
 | Place | What of a private fix reaches it | Why it is private or carries nothing |
 |---|---|---|
-| The public repository `adam26davidson/panelator` (issues, comments, labels, pull requests, branches, pushes, check re-runs) | Nothing. | The private chain's client is bound to the private repository (AC-3, AC-4); the reason for a held number names `the private lane` alone (AC-10); findings are security findings (AC-11); the only public reads are of the public head's checks (AC-5). The landing is the sibling's. |
+| The public repository `adam26davidson/panelator` (issues, comments, labels, pull requests, branches, pushes, check re-runs) | Nothing. | The private chain's client is bound to the private repository (AC-3, AC-4); the reason for a held number names `the private lane` alone (AC-10); findings are security findings (AC-11); its GraphQL operations name the private repository or its nodes (AC-4); the only public reads are of the public head's checks (AC-5), and the reservation coordinator's reads of the public open pull requests are the public lane's own (AC-10). The landing is the sibling's. |
 | The public repository's Actions logs | Nothing. | No private branch or commit is pushed there (AC-4); the private repository runs its own workflow, .github/workflows/ci.yml (spec 550). |
 | The private repository `adam26davidson/panelator-security` (issue, comments, branches, pull requests, Actions logs) | The fix's whole text. | Private (design section 2). |
 | Draft security advisories | A private stage's findings, as drafts. | Private; the filer can only draft or discard them (AC-11). |
 | The notification channel | Questions, notices and the daily notice. | Private (AC-12, AC-13). |
 | The hosted console | Nothing. | The console reads the public lane's claims, events, question log and usage only; the private chain's are under the lane's records root (AC-3, AC-12). |
-| Metrics and reflection | Nothing. | They read the public event store; a private chain's events are in the lane's (AC-3, AC-11). |
+| Metrics and reflection | Nothing. | They read the public event store; a private chain's events, its findings' finding.queued and finding.triaged among them, are in the lane's, and the public backfill skips the private lines of the shared queue and triage file (AC-3, AC-11). |
 | Recovery copies (the checkpoint export and the snapshots of the catalog) | The advisory ledger's rows, as today (dataset `scheduler-findings`), with the private issue's number added. | The lane's records, clone and worktrees are excluded (spec 550 AC-3); no new store (section 4). |
 | The delivery AWS account | Nothing. | The scheduler reads costs there and writes no chain text. |
 | The model provider of each stage's harness | The stage's prompt and its worktree's content. | The same as for every stage run, the disclosure check and the filer: the pipeline fixes the finding with agents, as the maintainer's answer asks, and the provider is not a public place in the sense of section 2. |
@@ -525,7 +669,7 @@ spec is built:
   intake's tests under `tools/scheduler/test/`; AC-2 and AC-13 in
   `tools/scheduler/test/advisory-ledger.test.ts`,
   `tools/scheduler/test/advisory-notice.test.ts` and the new tests; AC-3 to
-  AC-12 in the tests the plan adds under `tools/scheduler/test/`.
+  AC-12 and AC-15 in the tests the plan adds under `tools/scheduler/test/`.
 - The review checks by reading: the diff changes no file under `.github/`,
   no file under tools/recovery/, not agents/sensitive-paths.txt, not
   `isSensitive` in tools/scheduler/src/gates/sensitive.ts, not the rule of
