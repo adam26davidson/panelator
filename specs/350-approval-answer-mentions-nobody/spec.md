@@ -45,7 +45,7 @@ it notifies nobody.
 
 ## 3. Acceptance criteria
 
-- AC-1. Amended by [419-first-contact-approval-keeps-the-reply](../419-first-contact-approval-keeps-the-reply/spec.md) AC-1: an approval with words after its first word keeps the maintainer's whole reply after this answer, unchanged, so an at-sign the maintainer wrote stays; the scheduler's own text still holds none. **The approval answer holds no at-sign.** Amends spec 175 AC-4. Given
+- AC-1. Amended by [559-qualified-first-contact-reply-is-no-approval](../559-qualified-first-contact-reply-is-no-approval/spec.md) AC-1: a reply with words after its approving word is no approval and gets the refusal text before the maintainer's reply. Amended by [419-first-contact-approval-keeps-the-reply](../419-first-contact-approval-keeps-the-reply/spec.md) AC-1: an approval with words after its first word keeps the maintainer's whole reply after this answer, unchanged, so an at-sign the maintainer wrote stays; the scheduler's own text still holds none. **The approval answer holds no at-sign.** Amends spec 175 AC-4. Given
   an approval of a `first_contact` request whose `channel` is
   `github-mention` and whose `party` is `github:<name>` with a name spec 175
   AC-3 accepts (a login or `<org>/<team>`), when the scheduler acts on it,

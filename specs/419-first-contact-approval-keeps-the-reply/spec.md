@@ -73,7 +73,7 @@ request's party and channel: `approved (recorded; you may mention <name> on
 AC-1), and `approved (recorded; no channel can reach <party> yet: a
 credential that can is a credential request)` otherwise (spec 099 AC-5).
 
-- AC-1. **An approval with more words keeps the whole reply.** Amends spec
+- AC-1. Superseded by [559-qualified-first-contact-reply-is-no-approval](../559-qualified-first-contact-reply-is-no-approval/spec.md) AC-1: **An approval with more words keeps the whole reply.** Amends spec
   099 AC-5, spec 175 AC-4 and spec 350 AC-1. Given a `first_contact` request
   answered with a text that spec 099 AC-5 reads as an approval (its first
   word is `approve`, `approved`, `yes` or `ok`, case-insensitive, trailing
@@ -97,7 +97,7 @@ credential that can is a credential request)` otherwise (spec 099 AC-5).
   button, `approve`, `Yes.`, ` OK! `), then the answer is `<approval>`
   alone, with nothing appended.
 
-- AC-3. **What the approval does is unchanged.** Given the replies of AC-1
+- AC-3. Amended by [559-qualified-first-contact-reply-is-no-approval](../559-qualified-first-contact-reply-is-no-approval/spec.md) AC-1: a reply with words after its approving word records no party and its outcome is `text`. **What the approval does is unchanged.** Given the replies of AC-1
   and AC-2, then the party is appended to `contacts/parties.json` with the
   same fields as today (spec 099 AC-5) and the `outcome` is `approved`, with
   or without words after the first. The scheduler adds no at-sign of its
