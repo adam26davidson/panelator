@@ -213,8 +213,9 @@ client, a mocked notifier and a mocked deployment reader, as in
   process started from a commit before its merge, then it is not deployed;
   after the restart onto a later commit, it is.
 - AC-7. **The end of an advisory.** For each current row in state `merged`
-  that carries `pr`, once per follow run: given the day's draft listing
-  (`listDraftSecurityAdvisories`, spec 549 AC-4) succeeded without its id,
+  that carries `pr`, once per follow run: given the follow run's draft
+  listing (`listDraftSecurityAdvisories`, spec 549 AC-4, made once per follow
+  run that has a `merged` row) succeeded without its id,
   then the row becomes `ended` with `end: "outside"` and `pr`, and no GitHub
   call is made for it. Otherwise, once the fix is deployed (AC-6), the
   scheduler ends it:
