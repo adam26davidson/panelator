@@ -6,7 +6,7 @@ section 11). It marks units of four landed specs, all built (issues #360 and
 #619 are closed and the other two specs' steps are in `ci.yml` on `main`), so
 the marks are plain and this spec's build carries out the amendments. Of
 [167-docs-only-diff-runs-docs-checks](../167-docs-only-diff-runs-docs-checks/spec.md):
-section 1 (by AC-1) and AC-3 (by AC-9). Of
+section 1 (by AC-1), AC-1, AC-6 item 2 and section 5 (each by AC-7) and AC-3 (by AC-9). Of
 [244-ci-checks-run-in-parallel-jobs](../244-ci-checks-run-in-parallel-jobs/spec.md):
 AC-1 (by AC-2), AC-8 (by AC-2), AC-11 (by AC-5), AC-12 (by AC-6) and AC-14
 (by AC-8). Of
