@@ -64,6 +64,13 @@ export const screenNone = "panelator screen source=boot state=none";
 export const runtimeLines = (mode = "interp") => [
   runtimeLine({ mode }), placementLine(0), placementLine(1), placementLine(2), ...frameLines(), conformanceLine(), screenNone, budgetLine(),
 ];
+/** The lines with n filler lines before the first conformance line (they cost 50 ms each in fake time). */
+export const lengthened = (lines: string[], n: number): string[] => {
+  if (n <= 0) return lines;
+  const at = lines.findIndex((l) => l.startsWith("panelator conformance "));
+  const filler = Array.from({ length: n }, (_, i) => `panelator filler i=${i}`);
+  return [...lines.slice(0, at), ...filler, ...lines.slice(at)];
+};
 /** A healthy boot: the banner, the first status line, the panel line, the runtime's lines and three status lines. */
 export const bootLines = (sha: string, mode = "interp") => [
   "ESP-ROM:esp32s3-20210327", banner(sha), `panelator identity state=created key=${KEY}`, status(sha), panelLine(), storageLine, ...runtimeLines(mode),
@@ -292,7 +299,7 @@ export class FakeSerial implements Serial {
         }
         const l = lines.shift();
         if (l !== undefined) {
-          this.clock.t += 50;
+          if (!l.startsWith("panelator frame ")) this.clock.t += 50;
           return l;
         }
         this.clock.t += ms;
