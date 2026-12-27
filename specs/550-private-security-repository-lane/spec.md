@@ -228,7 +228,7 @@ start again (AC-10).
   The other datasets of AC-3 already exist, so no other list of the runbook
   changes, and `tools/recovery/activation.txt`, rendered from the custody
   register and not from the catalog, does not change.
-- AC-4. **One repository per token.** `AppClient.installationToken(repo?)`
+- AC-4. Amended by [558-private-fix-chain](../558-private-fix-chain/spec.md) AC-15: while the lane is `actions-off` and a private fix holds it, the lane's token file is kept. **One repository per token.** `AppClient.installationToken(repo?)`
   mints, when given `owner/name`, a token whose request to
   `POST /app/installations/{id}/access_tokens` carries `repositories:
   ["<name>"]` (octokit's `repositoryNames`). `refreshTokenFile` writes
@@ -359,7 +359,7 @@ start again (AC-10).
   whose repository reads `private: false` asserts that no git process starts,
   that the lane's token file is gone and that the state reported is `public`.
   `pushMain` is called by the siblings; this spec calls it from nothing but the daily check of a lane in `actions-off` (AC-9).
-- AC-9. **Workflows and the runs a push of `main` starts.** After each push of
+- AC-9. Amended by [558-private-fix-chain](../558-private-fix-chain/spec.md) AC-15: while a private fix holds the lane, the recovery from `actions-off` pushes only when the private `main` is the last pushed commit, and a later `pull_request` run of `ci.yml` also returns the lane to `ready`. **Workflows and the runs a push of `main` starts.** After each push of
   AC-8, `lane.json` records the pushed commit and the time. At each tick until
   ten minutes after the push, the scheduler, with its own client: lists the
   private repository's workflows (`GET /repos/<private repo>/actions/workflows`),
