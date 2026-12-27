@@ -651,7 +651,6 @@ export async function designTop(worktree: string, parent: string): Promise<strin
   return null;
 }
 
-/** AC-21, AC-22: the spec PR's scope, judged with the spec's Parent: from the worktree and the parent before (origin/main) and after; the spec's text goes to the gate for the links of spec 039 AC-4. */
 /** Spec 541 AC-3, AC-5: what the run is told about a withdrawal: the claim, the first check's reasoning and the withdrawal scope. */
 function withdrawalText(k: NonNullable<ChainState["noChange"]>): string {
   return [
@@ -690,6 +689,7 @@ async function withdrawalScope(deps: DriverDeps, claim: Claim, diff: string[]): 
   return withdrawalScopeGate(claim.issue, changes, base, now, diff);
 }
 
+/** AC-21, AC-22: the spec PR's scope, judged with the spec's Parent: from the worktree and the parent before (origin/main) and after; the spec's text goes to the gate for the links of spec 039 AC-4. */
 async function specTrackScope(deps: DriverDeps, claim: Claim, diff: string[], specPath: string | null): Promise<ScopeResult> {
   if (withdrawalPending(claim.state)) return withdrawalScope(deps, claim, diff);
   if (!specPath) return { ok: false, violations: ["the issue body has no Spec: line naming the spec this PR changes"] };
