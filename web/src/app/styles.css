@@ -106,6 +106,17 @@
   --size-placeholder-md: 112px;
   --size-placeholder-lg: 128px;
   --size-mark-drop: 3px;
+  /* spec 553: names for lengths the landed designs of specs 230 and 248 drew and the app copies: the editor's
+     Screen selector and loading placeholders, the resize handle's offset past a placement's corner, the timezone
+     section's choice box and button placeholder. The markup keeps the literals, which equal these. */
+  --size-screen-select: 240px;
+  --size-placeholder-xl: 160px;
+  --size-placeholder-2xl: 200px;
+  --size-loading-bar: 86px;
+  --size-loading-bar-wide: 78px;
+  --size-handle-offset: 9px;
+  --size-zone-choice: 248px;
+  --size-button-placeholder: 168px;
 
   --line: 1px;
   --line-focus: 2px;
