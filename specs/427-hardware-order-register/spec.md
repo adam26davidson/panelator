@@ -222,7 +222,8 @@ independently. Available `actions` and `units` are built as spec 425 AC-10 and
 AC-11 say. `summarizeV2` never throws but for the `now` of spec 425 AC-2,
 writes nothing and reads no clock.
 
-AC-11. **The order section.** Given `order` as a mapping, then the section is
+AC-11. Amended by [563-order-register-readings](../563-order-register-readings/spec.md) AC-1: a `current` whose `observed_on` is `null` has `age_days` `null` and `freshness` `unknown` with no issue under section `order`, while an absent `observed_on` is `field-missing`.
+**The order section.** Given `order` as a mapping, then the section is
 available with `revision` (a label matching AC-6's pattern, else `unknown`),
 `attempts` and `replaced` (integers from 0 to 99, else `0` with
 `unrecognized-value`) and `current`, which is `null` unless the input's is a
@@ -322,7 +323,8 @@ removed file, an added file, a symbolic link, a truncated register and an
 empty restore each fail with the counts expected, and no output of any case
 holds a canary or a path.
 
-AC-17. **No access beyond the two directories.** The projection module imports
+AC-17. Amended by [563-order-register-readings](../563-order-register-readings/spec.md) AC-3: `a process` is a process started, and each command module names `process.argv`, `process.stdout`, `process.stderr` and `process.exitCode` only after its entry guard, while the projection module names no `process`.
+**No access beyond the two directories.** The projection module imports
 nothing but the summary module, `yaml` and `node:fs`; the two command modules
 import nothing but the package's own modules, `node:fs`, `node:path`,
 `node:url` and `node:crypto`. A test reads the three new source files and
@@ -349,6 +351,8 @@ state. The guide's summary section names version 2, `summarizeV2` and
 package's `description` name the register's reader and the two commands.
 
 ## 4. Interfaces and files
+
+> Amended by [563-order-register-readings](../563-order-register-readings/spec.md) AC-2: the projection's `current.observed_on` is a day of ten characters, or `null` when the current attempt has no kept observation or evidence entry.
 
 *(agent's call)* The code stays in `tools/hardware-check/`, beside the
 summary it fills: the package is not a sensitive path, CI already type-checks
