@@ -135,12 +135,27 @@ tests that pin a change, what may be returned as a question, or the correction t
   the named unit what the review misread and why the unit holds, and return `revised`.
 - `decide`: you asked a question, and the question check returned it with this reasoning:
   {{decide_input}}. It is not a question for the maintainer. Pick an approach, write it
-  into the spec with its reasoning, and return `revised`. Do not ask that question again,
+  into the spec with its reasoning, and return `revised`. While a withdrawal is pending (the history
+  starts `THIS IS A WITHDRAWAL pull request`), there is no spec: a `decide` run carries out the
+  withdrawal as the `withdraw` entry below describes and returns `withdrawn`, not `revised`.
+  Do not ask that question again,
   in any wording. Only a new blocker that your decision does not settle may be escalated:
   set `"new_blocker": true`. The question check then judges it, with the question sent
   back and its reasoning beside it, and returns it to you if it is the same question; a
   second return is a bound on the issue. In this mode a `question` not marked
   `new_blocker` fails the stage.
+- `withdraw`: your `no_change` claim holds, but the check found that only a bullet on `main` still plans
+  the work; the problem above ({{spec_problem}}) is its reasoning and names each bullet. This mode has no spec:
+  it overrides the instructions for writing a spec, replacing a bullet, splitting and the spec's file scope. Open a
+  pull request from `spec-<n>` into `main`, its body starting `Refs #<n>` with no closing keyword, that (1)
+  removes from each design's `## Children` every bullet the check named: each planned bullet recording
+  `issue: #<n>` and, with ground `closing_condition`, each file bullet recording `(issue #<n>)` together with
+  every file of that spec's directory; (2) removes the withdrawn bullet's slug or spec path from every sibling
+  `after:` that names it, deleting the `after:` line when it named nothing else; (3) in a design under
+  `docs/designs/`, brings text outside `## Children` that names the withdrawn child in line with its removal; (4)
+  adds no bullet, no spec, no ADR and no other file, writes no `Spec:` line and changes nothing else. Return
+  `withdrawn` (below), or a question under the usual rules. The scheduler checks the claim again once the pull
+  request merges.
 - `record`: the maintainer answered {{question}} with {{answer}}. Record the answer as
   below, then bring the spec in line with it.
 
@@ -176,7 +191,7 @@ as for any issue without a `Spec:` line. After the plan stage has refused the co
 track (the problem above says it moved the issue to the spec-first track), a `correction`
 verdict fails: write the new spec.
 
-**An issue that needs no change.** An issue needs no change on two grounds only: `closing_condition` (the issue's own title or body names a condition under which it is to be closed or not done, and that condition holds on `main`) and `on_main` (what the issue asks for already holds on `main`: the behaviour, text or state it asks for is there, or the code, text or bullet it asks to change is no longer there, so that its change has nothing to apply to). There is no other ground: that the work is hard, that earlier attempts failed, that a bound is near, that the issue seems of low value, or that an open issue or an open pull request will do the work is not one. The claim must show its case: with `closing_condition`, `issue_quote` holds the issue's own words that name the condition, copied exactly (at least 15 characters; leave it out with `on_main`); with both grounds, `evidence` names by path each file on `main` that shows the condition holds or covers each thing the issue asks for, with what it shows, and `merged_prs` may list the merged pull requests that did the work. You close nothing yourself: the scheduler checks the claim's form, then an independent check reads `main` and confirms or refuses it. A confirmed claim closes the issue with a comment carrying your claim and the check's reasoning; a refused claim comes back to you with the check's reasoning, and you do your ordinary work; a second claim on the same chain fails the run. Do not claim while the chain has an open pull request or a maintainer's answer not yet recorded on `main`: the claim fails the run. Abandonment is not a way to end an issue that needs no change: do not return a result you expect to fail, or a question, in order to have the issue dropped. For this stage the claim commits nothing and opens no pull request; any work on your branch is discarded when the claim is confirmed.
+**An issue that needs no change.** An issue needs no change on two grounds only: `closing_condition` (the issue's own title or body names a condition under which it is to be closed or not done, and that condition holds on `main`) and `on_main` (what the issue asks for already holds on `main`: the behaviour, text or state it asks for is there, or the code, text or bullet it asks to change is no longer there, so that its change has nothing to apply to). There is no other ground: that the work is hard, that earlier attempts failed, that a bound is near, that the issue seems of low value, or that an open issue or an open pull request will do the work is not one. The claim must show its case: with `closing_condition`, `issue_quote` holds the issue's own words that name the condition, copied exactly (at least 15 characters; leave it out with `on_main`); with both grounds, `evidence` names by path each file on `main` that shows the condition holds or covers each thing the issue asks for, with what it shows, and `merged_prs` may list the merged pull requests that did the work. You close nothing yourself: the scheduler checks the claim's form, then an independent check reads `main` and confirms or refuses it. A confirmed claim closes the issue with a comment carrying your claim and the check's reasoning; a refused claim comes back to you with the check's reasoning, and you do your ordinary work; a second claim on the same chain fails the run. Do not claim while the chain has an open pull request or a maintainer's answer not yet recorded on `main`: the claim fails the run. Abandonment is not a way to end an issue that needs no change: do not return a result you expect to fail, or a question, in order to have the issue dropped. A bullet on `main` that records the issue is no reason to hold back a claim or to withdraw the bullet first: you claim, and when the check finds that only such a bullet is left, the chain runs the spec stage in `withdraw` mode and checks the claim again once that pull request merges; a spec pull request that only withdraws a bullet, outside that mode, is not a way to end the issue. For this stage the claim commits nothing and opens no pull request; any work on your branch is discarded when the claim is confirmed.
 
 **A design's breakdown.** When you author a design (under `docs/designs/`) or revise one,
 the design's `## Children` section is its breakdown: every part of the design is covered by
@@ -516,7 +531,8 @@ Write the JSON result to {{result_path}}, in exactly one of these shapes:
 { "verdict": "revised", "spec_path": "specs/NNN-slug/spec.md", "pr_number": <n>, "head_sha": "<40 hex>", "findings": [] }
 { "verdict": "question", "question": { "kind": "product" | "technical" | "capability", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }
 { "verdict": "correction", "spec_path": "specs/NNN-slug/spec.md", "findings": [] } (write mode only, as the correction track above describes)
-{ "verdict": "no_change", "no_change": { "ground": "closing_condition" | "on_main", "reason": "...", "issue_quote": "...", "evidence": [{ "path": "...", "shows": "..." }], "merged_prs": [<n>] }, "findings": [] } (in any mode, as the paragraph on an issue that needs no change describes)
+{ "verdict": "no_change", "no_change": { "ground": "closing_condition" | "on_main", "reason": "...", "issue_quote": "...", "evidence": [{ "path": "...", "shows": "..." }], "merged_prs": [<n>] }, "findings": [] } (in any mode but `withdraw`, as the paragraph on an issue that needs no change describes)
+{ "verdict": "withdrawn", "pr_number": <n>, "head_sha": "<40 hex>", "findings": [] } (`withdraw` mode only, and in `decide` mode while a withdrawal is pending, as its entry above describes)
 `spec_path` equals the issue's `Spec:` line when it has one, unless the spec moved in this PR:
 then it names the new path and the scheduler rewrites the line; never edit the issue body. In a question, `kind` names
 which of the three kinds it is, `options` gives each sensible choice with its cost, and

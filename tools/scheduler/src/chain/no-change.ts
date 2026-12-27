@@ -44,7 +44,7 @@ export async function noChangeCheck(
 export const NO_CHANGE_COMMENT_MAX = 60000;
 
 /** AC-5: the comment that closes the issue. No `@` of any account is written (the abandonment comment's rule). */
-export function noChangeComment(claim: NoChangeClaim, by: "spec" | "plan", reasoning: string, model: string | undefined): string {
+export function noChangeComment(claim: NoChangeClaim, by: "spec" | "plan", reasoning: string, model: string | undefined, withdrawnBy?: number): string {
   const build = (cap: number, entries: number): string => {
     const t = (s: string): string => {
       const plain = s.replaceAll("@", "(at)");
@@ -68,6 +68,7 @@ export function noChangeComment(claim: NoChangeClaim, by: "spec" | "plan", reaso
       ...shown.map((e) => `- \`${e.path.replaceAll("`", "'")}\`: ${t(e.shows)}`),
       ...(shown.length < claim.evidence.length ? [`- (${claim.evidence.length - shown.length} more entries omitted)`] : []),
       ...(claim.merged_prs?.length ? ["", `**Merged pull requests:** ${claim.merged_prs.map((n) => `#${n}`).join(", ")}`] : []),
+      ...(withdrawnBy !== undefined ? ["", `**Planned work withdrawn by:** #${withdrawnBy}`] : []),
       "",
       `**The check (${model ?? "model not recorded"}):** ${t(reasoning)}`,
       "",

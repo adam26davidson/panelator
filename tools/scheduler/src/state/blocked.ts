@@ -35,7 +35,11 @@ export async function writeBlocked(p: StatePaths, r: BlockedRecord): Promise<voi
 }
 
 export async function listBlocked(p: StatePaths): Promise<BlockedRecord[]> {
-  const names = (await readdir(p.blocked).catch(() => [] as string[])).filter((n) => /^\d+\.json$/.test(n));
+  const names = (await readdir(p.blocked).catch((e: NodeJS.ErrnoException) => {
+    // Spec 251 AC-1: only a missing directory reads as empty; any other failure must reach holders().
+    if (e.code === "ENOENT") return [] as string[];
+    throw e;
+  })).filter((n) => /^\d+\.json$/.test(n));
   const out: BlockedRecord[] = [];
   for (const n of names) {
     const r = JSON.parse(await readFile(join(p.blocked, n), "utf8")) as BlockedRecord;

@@ -121,6 +121,35 @@
       "additionalProperties": false,
       "required": [
         "verdict",
+        "pr_number",
+        "head_sha"
+      ],
+      "properties": {
+        "verdict": {
+          "const": "withdrawn"
+        },
+        "pr_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "head_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Side-channel finding records; validated when queued, never a reason to fail the stage."
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
         "no_change"
       ],
       "properties": {

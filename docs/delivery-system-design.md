@@ -153,8 +153,10 @@ issue asks for already holds on `main`. The stage closes nothing itself: an
 independent reviewer (section 6.3) reads `main` and confirms or refuses the
 claim. A confirmed claim closes the issue with a comment carrying the claim,
 its evidence and the reviewer's reasoning. A refused claim returns the issue to
-the stage, once per chain. Abandonment and the bounds are unchanged.
-*(author's call: ADR 0047, spec 393)*
+the stage, once per chain. When the reviewer finds that only a bullet on `main` still plans the
+work, the spec stage withdraws it in a spec PR, and the reviewer checks the claim again once that PR merges.
+Abandonment and the bounds are unchanged.
+*(author's call: ADR 0047, ADR 0055, spec 393, spec 541)*
 
 ## 5. The charter and self-modification
 

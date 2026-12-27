@@ -108,3 +108,25 @@
     a value `undecided`, or a store added with either file unnamed is a
     finding under this criterion. A spec that adds, moves and reclassifies no
     store needs no such statement.
+16. A withdrawal pull request (its review input says it is one) has no
+    spec: criteria 1 to 3, 9 to 13 and 15 do not apply to it. It removes from
+    `## Children` each bullet that the check's reasoning names and no other,
+    deletes the files of the spec of each file bullet it removes and no other
+    spec, removes each withdrawn slug or path from every sibling `after:`,
+    adds no bullet, spec or ADR, and changes outside `## Children` only text
+    of a design under `docs/designs/` that names the withdrawn child. A
+    withdrawal that does anything else, or that leaves a bullet the check
+    named, is a finding under this criterion.
+
+    Criteria 4 to 8 and 14 apply to a withdrawal as the following clause reads
+    them, and only so:
+
+    > Read for a withdrawal, criterion 5 allows the paths of the withdrawal
+    > scope (the pull request's input names them: files of `docs/designs/`, the
+    > `## Children` section of `docs/product-spec.md` or
+    > `docs/delivery-system-design.md`, and files deleted from the spec
+    > directory of a withdrawn file bullet), and deleting a withdrawn spec's
+    > files, `spec.md` included, is not an edit that needs a mark; criterion 8
+    > does not count the part of a design that a withdrawn child covered as
+    > uncovered, and its `after:` rule asks only that each remaining `after:`
+    > be justified.

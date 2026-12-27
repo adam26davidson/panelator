@@ -72,7 +72,7 @@ export interface IssueData {
   assignees?: string[];
 }
 
-export type SpecMode = "write" | "answer" | "revise" | "decide" | "record";
+export type SpecMode = "write" | "answer" | "revise" | "decide" | "record" | "withdraw";
 export type AskingStage = "plan" | "implement" | "review" | "fix" | "spec" | "design" | "verify";
 
 export interface Question {
@@ -127,7 +127,7 @@ export interface NoChangeClaim {
 
 /** Spec 393 AC-4: the independent check's verdict on a claim. */
 export interface NoChangeCheckResult {
-  verdict: "confirm" | "refuse";
+  verdict: "confirm" | "refuse" | "withdraw";
   reasoning: string;
   findings?: Finding[];
 }
@@ -141,7 +141,7 @@ export interface NoChangeResult {
 
 export interface SpecResult {
   /** Spec 200 AC-3: `correction` names the landed spec the issue corrects, with no PR. Spec 393: `no_change` claims the issue needs no change. */
-  verdict: "revised" | "question" | "correction" | "no_change";
+  verdict: "revised" | "question" | "correction" | "no_change" | "withdrawn";
   no_change?: NoChangeClaim;
   spec_path?: string;
   pr_number?: number;
