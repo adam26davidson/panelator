@@ -1140,6 +1140,12 @@ function increasing(idx: number[]): boolean {
   return idx.every((x, i) => x >= 0 && (i === 0 || x > idx[i - 1]!));
 }
 
+function isGeneratedAt(v: unknown): boolean {
+  if (typeof v !== "string" || v.length < 24 || v.length > 27) return false;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === v;
+}
+
 export function readSummary(value: unknown):
   | { ok: true; summary: HardwareEvidenceSummary }
   | { ok: false; reason: "not-an-object" | "unsupported-version" | "invalid" } {
@@ -1148,7 +1154,7 @@ export function readSummary(value: unknown):
     if (value.schema === SCHEMA && value.version !== VERSION) return { ok: false, reason: "unsupported-version" };
     const ok =
       exact(value, ["schema", "version", "generated_at", "reported_wiring", "host_observation", "prototype", "actions", "units", "conflicts", "issues"]) &&
-      value.schema === SCHEMA && value.version === VERSION && isInstant(value.generated_at) &&
+      value.schema === SCHEMA && value.version === VERSION && isGeneratedAt(value.generated_at) &&
       (["reported_wiring", "host_observation", "prototype", "actions", "units"] as const).every((k) => section(value[k], checkers[k]!)) &&
       Array.isArray(value.conflicts) && value.conflicts.length <= CONFLICTS.length &&
       increasing(value.conflicts.map((c: unknown) => (typeof c === "string" ? CONFLICTS.indexOf(c as Conflict) : -1))) &&
