@@ -1,8 +1,8 @@
 // Spec 521: a conflict that is gone runs the scope fix it displaced.
 import { describe, expect, it } from "vitest";
-import { initialChainState, normalizeChainState, owesFixWork, transition } from "../src/chain/machine.ts";
+import { initialChainState, MAX_RESCUES, normalizeChainState, owesFixWork, transition } from "../src/chain/machine.ts";
 import type { ChainEvent, ChainState } from "../src/chain/types.ts";
-import type { ImplementResult, PlanResult } from "../src/types.ts";
+import type { DesignResult, ImplementResult, PlanResult, Question, SpecResult } from "../src/types.ts";
 import { validate } from "../src/schema/validate.ts";
 
 const H = "b".repeat(40);
@@ -12,9 +12,16 @@ const impl: ImplementResult = { pr_number: 3, head_sha: H, tasks_done: ["T1"] };
 const bad = { ok: false as const, violations: ["web/x.ts: outside plan file scope"] };
 const S = "Diff touches files outside the plan's file scope:\n- web/x.ts: outside plan file scope";
 const GONE = `The rebase conflict is gone: origin/main no longer conflicts with head ${H}. Do the work below; there is no conflict to resolve.`;
+const D = "d".repeat(40);
+const specS = "Diff touches files outside the spec PR's scope:\n- web/x.ts: outside plan file scope";
+const designS = "Diff touches files outside the design PR's scope:\n- web/x.ts: outside plan file scope";
+const specRevised: SpecResult = { verdict: "revised", spec_path: "specs/010-x/spec.md", pr_number: 8, head_sha: D };
+const designed: DesignResult = { verdict: "designed", spec_path: "specs/010-x/spec.md", pr_number: 9, head_sha: D, screens: [{ name: "home", stories: ["home--default"], renders: ["a.png", "a.mobile.png", "a.tablet.png"] }] };
+const q: Question = { kind: "technical", question: "Which cache?", options: [{ label: "lru", cost: "memory" }, { label: "none", cost: "latency" }], recommendation: "lru" };
 const at = (stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainState => ({ ...initialChainState(1), stage, ...over });
 const implOk = (scope: { ok: true } | typeof bad): ChainEvent => ({ type: "stage_ok", stage: "implement", result: impl, scope });
 const fixOk = (sha: string, scope: { ok: true } | typeof bad): ChainEvent => ({ type: "stage_ok", stage: "fix", result: { head_sha: sha, addressed: [0] }, scope });
+const pr = () => ({ number: 3, head_sha: H });
 const owed = (over: Partial<ChainState> = {}) => at("fix", { plan, pr: { number: 3, head_sha: H }, scopeViolations: 1, scopeFixOwed: S, pendingFixInput: S, ...over });
 const conflicted = () => transition(owed(), { type: "rebase_conflict", detail: "CONFLICT a.ts" }).state;
 
@@ -28,6 +35,12 @@ describe("spec 521: the owed scope fix is recorded (AC-1)", () => {
   it("records the description text after the scope text", () => {
     const r = transition(owed({ scopeViolations: 0, scopeFixOwed: null }), { ...fixOk(H2, bad), body: { ok: false, reason: "no Closes line" } } as ChainEvent);
     expect(r.state.scopeFixOwed).toMatch(new RegExp(`^${S.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\n`));
+  });
+  it("records it on a spec stage's and a design stage's violation", () => {
+    const s = transition(at("spec", { track: "spec", specMode: "write" }), { type: "stage_ok", stage: "spec", result: specRevised, scope: bad } as ChainEvent);
+    expect(s.state).toMatchObject({ stage: "fix", scopeViolations: 1, scopeFixOwed: specS });
+    const d = transition(at("design", { track: "design" }), { type: "stage_ok", stage: "design", result: designed, scope: bad, head: D } as ChainEvent);
+    expect(d.state).toMatchObject({ stage: "fix", scopeViolations: 1, scopeFixOwed: designS });
   });
   it("records it on a verify_scope_failed", () => {
     const r = transition(at("verify", { plan, pr: { number: 3, head_sha: H } }), { type: "verify_scope_failed", scope: bad } as ChainEvent);
@@ -43,8 +56,44 @@ describe("spec 521: it stays owed until a judged head passes (AC-2)", () => {
     const failed = transition(c, { type: "stage_failed", stage: "fix", reason: "boom" } as ChainEvent);
     expect(failed.state.scopeFixOwed).toBe(S);
   });
-  it("clears on a passing scope result and on a counter reset", () => {
+  it("clears on a passing scope result", () => {
     expect(transition(owed(), fixOk(H2, { ok: true })).state.scopeFixOwed ?? null).toBeNull();
+    const spec = transition(at("spec", { track: "spec", specMode: "revise", scopeFixOwed: S }), { type: "stage_ok", stage: "spec", result: specRevised, scope: { ok: true } } as ChainEvent);
+    expect(spec.state.scopeFixOwed ?? null).toBeNull();
+    const design = transition(at("design", { track: "design", scopeFixOwed: S }), { type: "stage_ok", stage: "design", result: designed, scope: { ok: true }, head: D } as ChainEvent);
+    expect(design.state.scopeFixOwed ?? null).toBeNull();
+  });
+  it("clears on a replan", () => {
+    const r = transition(owed({ rescues: MAX_RESCUES, rescueRun: true, replans: 0 }), { type: "stage_failed", stage: "fix", reason: "boom" } as ChainEvent);
+    expect(r.state).toMatchObject({ stage: "plan", replans: 1, scopeViolations: 0 });
+    expect(r.state.scopeFixOwed ?? null).toBeNull();
+  });
+  it("clears on a design-to-spec revision", () => {
+    const r = transition(at("design", { track: "design", attempt: 2, rescues: MAX_RESCUES, scopeViolations: 1, scopeFixOwed: S }), { type: "stage_failed", stage: "design", reason: "boom" } as ChainEvent);
+    expect(r.state.stage).toBe("spec");
+    expect(r.state.scopeFixOwed ?? null).toBeNull();
+    expect(r.state.scopeViolations).toBe(0);
+  });
+  it("clears when a spec or design PR merges (FRESH)", () => {
+    for (const track of ["spec", "design"] as const) {
+      const r = transition(at("merge", { track, pr: pr(), scopeViolations: 1, scopeFixOwed: S }), { type: "merge_result", status: "merged", specGate: { ok: true } } as ChainEvent);
+      expect(r.state.scopeViolations).toBe(0);
+      expect(r.state.scopeFixOwed ?? null).toBeNull();
+    }
+  });
+  it("is kept through a postponement and the run after it", () => {
+    const w = transition(owed(), { type: "stage_failed", stage: "fix", reason: "429", postpone: true } as ChainEvent);
+    expect(w.state).toMatchObject({ stage: "waiting", scopeFixOwed: S });
+    const back = transition(w.state, { type: "start" });
+    expect(back.state).toMatchObject({ stage: "fix", scopeFixOwed: S });
+  });
+  it("is kept through a rescue and an escalation", () => {
+    const rescued = transition(owed({ rescueRun: false }), { type: "stage_failed", stage: "fix", reason: "boom" } as ChainEvent);
+    expect(rescued.state).toMatchObject({ stage: "fix", rescueRun: true, scopeFixOwed: S });
+  });
+  it("is kept through a question", () => {
+    const r = transition(owed(), { type: "stage_ok", stage: "fix", result: { escalation: q }, head: D } as ChainEvent);
+    expect(r.state).toMatchObject({ stage: "question-check", scopeFixOwed: S });
   });
 });
 
