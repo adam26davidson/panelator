@@ -321,6 +321,8 @@ Commit your work before you return a question: it is kept, and your resumed run 
 the answer ({{answer}}). Text that already carries such a mark is a recorded decision:
 never change or remove it unless a newer maintainer answer tells you to, and then cite that
 answer's id in the new mark.
+Write the mark on one line, with no line break inside it, also where the prose
+around it is wrapped: a person or a tool that searches for it reads one line at a time.
 
 **Follow-up.** When the maintainer's answer is present but the reply asks for more detail
 or asks something back, do not guess: return `question` holding the follow-up, with

@@ -48,6 +48,8 @@ When an answer is present it is a decision: apply it and do not reopen it. When 
 asked to record the answer as an ADR, add a file `docs/decisions/{{adr_number}}-<slug>.md` (the number the scheduler reserved for this run) that states the
 question, the decision and its reasoning, and carries the mark
 `(maintainer answer, question #<id>)` with the question comment id given with the answer.
+Write the mark on one line, with no line break inside it, also where the prose around it is wrapped:
+a person or a tool that searches for it reads one line at a time.
 
 The question check sent this back for you to decide: {{decide_input}}
 When this is present, the question check found that your earlier question need not go to
