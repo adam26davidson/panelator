@@ -36,6 +36,9 @@ pub struct MemoryStore {
     files: Mutex<HashMap<String, Bytes>>,
     faults: Mutex<HashMap<Op, Fault>>,
     hung_keys: Mutex<HashSet<String>>,
+    held_reads: Mutex<HashSet<String>>,
+    reads: Mutex<HashMap<String, usize>>,
+    changed: tokio::sync::Notify,
 }
 
 impl MemoryStore {
@@ -59,6 +62,53 @@ impl MemoryStore {
     /// If a lock is poisoned.
     pub fn hang_delete_of(&self, key: &str) {
         self.hung_keys.lock().expect("keys").insert(key.into());
+    }
+
+    /// Holds every read of `key` until [`Self::release_reads_of`]; a read counts when it starts.
+    ///
+    /// # Panics
+    /// If a lock is poisoned.
+    pub fn hold_reads_of(&self, key: &str) {
+        self.held_reads.lock().expect("held").insert(key.into());
+    }
+
+    /// Lets the held reads of `key` go on, now and later.
+    ///
+    /// # Panics
+    /// If a lock is poisoned.
+    pub fn release_reads_of(&self, key: &str) {
+        self.held_reads.lock().expect("held").remove(key);
+        self.changed.notify_waiters();
+    }
+
+    /// How many reads of `key` have started.
+    ///
+    /// # Panics
+    /// If a lock is poisoned.
+    #[must_use]
+    pub fn reads_of(&self, key: &str) -> usize {
+        self.reads
+            .lock()
+            .expect("reads")
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Waits until at least `n` reads of `key` have started.
+    ///
+    /// # Panics
+    /// If a lock is poisoned.
+    pub async fn wait_for_reads(&self, key: &str, n: usize) {
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.reads_of(key) >= n {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// The keys held, sorted.
@@ -106,6 +156,22 @@ impl AssetStore for MemoryStore {
     }
 
     async fn read_range(&self, key: &str, start: u64, len: u64) -> Result<Bytes, StoreError> {
+        *self
+            .reads
+            .lock()
+            .expect("reads")
+            .entry(key.into())
+            .or_insert(0) += 1;
+        self.changed.notify_waiters();
+        loop {
+            let notified = self.changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.held_reads.lock().expect("held").contains(key) {
+                break;
+            }
+            notified.await;
+        }
         self.gate(Op::Read).await?;
         let files = self.files.lock().expect("files");
         let file = files.get(key).ok_or(StoreError::NotFound)?;
