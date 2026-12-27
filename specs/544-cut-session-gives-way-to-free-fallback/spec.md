@@ -121,9 +121,14 @@ cut session that another key blocks.
 
 ## 3. Acceptance criteria
 
-The **fresh outlook** of a claim is what `launchOutlook` (spec 386 AC-2)
-returns for the same claim with `state.resumeSession` set to `null`, from the
-same book and at the same moment. A **Claude-blocked cut session** is a
+The **fresh outlook** of a claim for a stage is what `launchOutlook` (spec 386
+AC-2) returns for the same claim with `state.resumeSession` set to `null` and
+`state.resumeStage` set to that stage, from the same book and at the same
+moment. The stage is named explicitly because at the launch step the claim's
+`state.resumeStage` is already `null` (`run` clears it when the waiting claim
+starts its stage), and `launchOutlook` returns `null` at once when it is unset.
+The launch step of AC-1 therefore asks the shared function of AC-2 for the
+stage being launched, and never reads `state.resumeStage`. A **Claude-blocked cut session** is a
 `resumeSession` that has `cut_run_id`, on a claim that is not a conversation
 turn, which is resumable (spec 535) and whose model the book blocks with a
 limit of key `claude`.
