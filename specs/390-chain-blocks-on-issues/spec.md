@@ -123,7 +123,7 @@ joined by `, `.
   the `block` count and before `incomplete request`. A claim and a ledger
   written with `waits` validate against their schemas.
 
-- AC-3. **The driver writes the record, without a PR when the chain has
+- AC-3. Amended by [538-console-lists-issue-waits](../538-console-lists-issue-waits/spec.md) AC-1: a record whose condition is `issues` still gets no entry in `blocked` but gets one in the snapshot's new `waiting` list, which `schemas/scheduler/console-state.json` gains. **The driver writes the record, without a PR when the chain has
   none.** Given the driver applies a `block` action whose condition is
   `issues` (`blockIssue`), then it writes `blocked/<issue>.json` as spec 060
   AC-4 says, with `pr` when the state has a PR and without the key when it has
