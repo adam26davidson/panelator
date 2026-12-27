@@ -183,3 +183,4 @@ and each is measured on its own figure.
 - `specs/305-plan-of-a-small-spec-reads-only-its-files/spec.md` (issue #1192)
 - `specs/289-window-plan-keeps-a-margin/spec.md` (issue #1193)
 - `specs/424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md` (issue #1194)
+- `specs/562-strong-tier-design-states-446-rescues-as-recorded/spec.md` (issue #1731)
