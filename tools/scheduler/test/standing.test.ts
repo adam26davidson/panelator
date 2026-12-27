@@ -16,7 +16,9 @@ import { loadRegistry, parseDuration, renderStandingPrompt } from '../src/standi
 import { agentsDir } from '../src/config.ts';
 import {runStandingAgent} from '../src/standing/run.ts';
 import {readJsonLines} from '../src/state/jsonl.ts';
-import {standingWorld,RATE_LIMITED,type Scripted} from './helpers/e2e-routes.ts';
+import {standingWorld,RATE_LIMITED,NETWORK_DOWN,type Scripted} from './helpers/e2e-routes.ts';
+import {observeRun} from '../src/quota/book.ts';
+import {vi} from 'vitest';
 const text = `---
 name: test
 kind: standing
@@ -509,6 +511,7 @@ describe('a standing agent the window plan defers (spec 306)',()=>{
   expect(t.logs.filter(l=>l.kind==='quota-defer')).toHaveLength(1);
   expect((await t.deferred()).map(e=>e.payload.cause)).toEqual(['window']);
   expect((await t.state()).postponed_until).toBe(END);
+  expect((await t.state()).limit_wait).toBeUndefined();
  },30000);
  it('waits to the reported weekly reset when the week is forecast full (spec 380 AC-6, AC-8)',async()=>{
   const sample=(usd:number,points:number,i:number)=>({resets_at:'2026-10-01T05:00:00Z',points,usd,model_usd:{mixed:usd},closed_at:`2026-09-2${i}T00:00:00Z`,bucket:'mixed'});
@@ -525,6 +528,7 @@ describe('a standing agent the window plan defers (spec 306)',()=>{
   expect(line).not.toHaveProperty('spent');
   expect((await t.deferred()).map(e=>e.payload)).toMatchObject([{cause:'window',scope:'weekly',window:'seven_day',measure:'utilisation',resets_at:'2026-10-03T10:00:00Z'}]);
   expect((await t.state()).postponed_until).toBe('2026-10-03T10:00:00Z');
+  expect((await t.state()).limit_wait).toBeUndefined();
  },30000);
  it('runs on an independent agent\'s fallback and logs the move',async()=>{
   const t=await world([{summary:'all well'}],{independent:true,fallback:'openai/gpt-6.1-sol'});
@@ -604,4 +608,65 @@ describe('506 a changed default and a gained schedule reach an existing agent',(
   await run(paths,mk('12h'),new Date('2026-12-03'));
   expect(await readFile(join(paths.agents,'x.json'),'utf8')).toBe(st);expect(await readFile(paths.parametersHistory,'utf8')).toBe(h);
  });
+});
+
+// Spec 534 AC-3: the mark names a wait a limit caused; plan waits, the cost-cap relaunch and an outage backoff carry none.
+describe('the limit_wait mark on a standing agent (spec 534 AC-3)',()=>{
+ const AGENT='operator',WEEKLY="You've hit your weekly limit · resets Oct 15, 9am (UTC)";
+ async function world(results:Scripted[]){
+  const w=await standingWorld({[AGENT]:results});
+  w.deps.log=()=>{};
+  const wake=async()=>runStandingAgent({...w.deps,parameters:w.parameters},w.registry[AGENT]!,(await readAgentState(w.paths,AGENT))!);
+  const state=async()=>(await readAgentState(w.paths,AGENT))!;
+  return {w,wake,state};
+ }
+ const weekly=(w:Awaited<ReturnType<typeof world>>['w'])=>observeRun(w.paths,{run_id:'m1',issue:7,stage:'review',attempt:1,outcome:'failed',harness:'claude',model:'claude-fable-5-2',cost_usd:0,input_tokens:0,output_tokens:0,cache_read_tokens:0,cache_write_tokens:0,turns:1,tool_calls:0,wall_seconds:1,started_at:w.deps.now().toISOString(),ended_at:w.deps.now().toISOString(),events_path:''},{outcome:'failed',reason:WEEKLY,apiErrorStatus:429,finalText:null},w.deps.now());
+ it('marks a launch the book blocks',async()=>{
+  const t=await world([{summary:'never'}]);
+  await weekly(t.w);await t.wake();
+  expect(t.w.adapter.runs).toEqual([]);
+  expect(await t.state()).toMatchObject({postponed_until:'2026-10-08T00:00:00.000Z',limit_wait:true});
+ },30000);
+ it('marks a run a limit cut',async()=>{
+  const t=await world([RATE_LIMITED]);
+  await t.wake();
+  expect(t.w.adapter.runs).toHaveLength(1);
+  const st=await t.state();
+  expect(st.postponed_until).toBeDefined();expect(st.limit_wait).toBe(true);
+ },30000);
+ it('marks no cost-cap relaunch, which postpones to the run\'s own time',async()=>{
+  const t=await world([RATE_LIMITED]);
+  const def={...t.w.registry[AGENT]!,tier:'standard' as const,fallback:'openai/test'};
+  t.w.deps.cfg={...t.w.deps.cfg,retry_cost_limit_usd:0.001};
+  const base=t.w.adapter;
+  t.w.deps.adapterFor=()=>({...base,usage:(e:unknown[])=>({...base.usage(e),cost_usd:5})}) as never;
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),limit_wait:true});
+  await runStandingAgent({...t.w.deps,parameters:t.w.parameters},def,await t.state());
+  const st=await t.state();
+  expect(st.postponed_until).toBe(t.w.deps.now().toISOString());expect(st.limit_wait).toBeUndefined();
+ },30000);
+ it('marks no outage backoff, and drops an earlier mark',async()=>{
+  const t=await world([NETWORK_DOWN]);
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),limit_wait:true});
+  await t.wake();
+  const st=await t.state();
+  expect(st.outage).toBeDefined();expect(st.postponed_until).toBeDefined();expect(st.limit_wait).toBeUndefined();
+ },30000);
+ it('removes the mark when the run starts',async()=>{
+  const t=await world([{summary:'all well'}]);
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),postponed_until:'2026-09-30T00:00:00.000Z',limit_wait:true});
+  await t.wake();
+  expect(t.w.adapter.runs).toHaveLength(1);
+  const st=await t.state();expect(st.limit_wait).toBeUndefined();expect(st.postponed_until).toBeUndefined();
+ },30000);
+ it('restores the mark with the time when a priority hold stops the run before its child',async()=>{
+  const t=await world([{summary:'never'}]);
+  const was={postponed_until:'2026-09-30T00:00:00.000Z',limit_wait:true as const};
+  await writeAgentState(t.w.paths,AGENT,{...(await t.state()),...was});
+  const mustHold=vi.fn().mockReturnValueOnce(null).mockReturnValue('launch-order');
+  const pp={standingHeld:()=>false,mustHold,known:()=>true};
+  await runStandingAgent({...t.w.deps,parameters:t.w.parameters,pipelinePriority:pp as never},t.w.registry[AGENT]!,await t.state());
+  expect(t.w.adapter.runs).toEqual([]);
+  expect(await t.state()).toMatchObject(was);
+ },30000);
 });
