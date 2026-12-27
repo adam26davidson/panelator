@@ -2296,19 +2296,42 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
       return { line: inputOf(paths, "7-review-").answered_questions, reads, state: r.claim.state };
     };
     const base = "#101: verified (asked on #447; named in this issue's body). Question: Where?. Answer: Local";
+    const REC = "Answer from the maintainer (Telegram)\n> Local\n<!-- panelator-telegram-answer:5 -->";
     const no = (why: string) => `#101: NOT verified; treat as no citation (asked on #447 and named in this issue's body, but ${why})`;
+    it("reads nothing for an own-issue Telegram answer and leaves its line as before (spec 542 AC-3)", async () => {
+      const r = await run({ entry: { issue: 7, channel: "telegram" }, body: "question #101 on #7" });
+      expect(r.line).toBe("#101: verified. Question: Where?. Answer: Local");
+    }, 60_000);
     it("verifies a named answer whose reply stands", async () => {
       const r = await run();
       expect(r.line).toBe(base);
       expect(r.reads).toEqual(["/repos/o/r/issues/comments/111"]);
     }, 60_000);
+    it("verifies a named Telegram answer whose scheduler record stands (spec 542 AC-1)", async () => {
+      for (const author of ["panelator-pipeline", "panelator-pipeline[bot]"]) {
+        const r = await run({ entry: { channel: "telegram" }, over: { 111: { author, body: REC } } });
+        expect(r.line).toBe(base);
+        expect(r.reads).toEqual(["/repos/o/r/issues/comments/111"]);
+      }
+    }, 120_000);
     it("shows the reply as it stands after the maintainer's edit", async () => {
       expect((await run({ over: { 111: { body: "Local, on the host", lastEditedAt: "2026-11-22T10:31:00Z", editors: ["adam26davidson"] } } })).line).toBe(
         `${base} | Reply #111 as it stands, edited by the maintainer (last edit 2026-11-22T10:31:00Z): Local, on the host`,
       );
     }, 60_000);
     it("leaves the id unverified, with the reason, for each case that is not the maintainer's standing reply", async () => {
-      expect((await run({ entry: { channel: "telegram" } })).line).toBe(no("it has no reply comment of the maintainer's to read"));
+      const notRec = no("reply #111 is not the scheduler's unedited record of the maintainer's Telegram answer");
+      const tg = { channel: "telegram" };
+      const app = { author: "panelator-pipeline[bot]", body: REC };
+      expect((await run({ entry: { channel: "telegram", reply_comment_id: undefined } })).line).toBe(no("it has no reply comment of the maintainer's to read"));
+      expect((await run({ entry: tg, over: { 111: { body: "x", missing: true } } })).line).toBe(no("reply #111 no longer exists"));
+      expect((await run({ entry: tg, over: { 111: { body: "x", fail: true } } })).line).toBe(no("reply #111 could not be read (boom)"));
+      expect((await run({ entry: tg })).line).toBe(notRec);
+      expect((await run({ entry: tg, over: { 111: { ...app, author: "adam26davidson" } } })).line).toBe(notRec);
+      expect((await run({ entry: tg, over: { 111: { ...app, lastEditedAt: "2026-11-22T10:31:00Z", editors: ["panelator-pipeline[bot]"] } } })).line).toBe(notRec);
+      expect((await run({ entry: tg, over: { 111: { ...app, body: "Local" } } })).line).toBe(notRec);
+      expect((await run({ entry: { channel: "issue" }, over: { 111: app } })).line).toBe(no("reply #111 is not the maintainer's own, or its edit history cannot be checked"));
+      expect((await run({ entry: { channel: undefined }, over: { 111: app } })).line).toBe(no("reply #111 is not the maintainer's own, or its edit history cannot be checked"));
       expect((await run({ entry: { reply_comment_id: undefined } })).line).toBe(no("it has no reply comment of the maintainer's to read"));
       expect((await run({ over: { 111: { body: "x", missing: true } } })).line).toBe(no("reply #111 no longer exists"));
       const failed = await run({ over: { 111: { body: "x", fail: true } } });
@@ -2390,6 +2413,15 @@ describe("driver: questions (spec 006 AC-12, AC-13, AC-17)", () => {
       expect(t.input.answered_questions).not.toContain("#103");
       expect(t.input.reported_actions).toBe(`#102 (capability, answered 2026-10-20T00:00:00Z)${tag(447)}: Question: Access? Answer: Done`);
       expect(t.prompt).toContain(t.input.answered_questions!);
+    }, 60_000);
+
+    it("takes a named Telegram answer whose record stands through the same rule (spec 542 AC-1)", async () => {
+      const rec = { author: "panelator-pipeline[bot]", body: "A101\n<!-- panelator-telegram-answer:5 -->" };
+      const log = [ent(101, { channel: "telegram", answer: "Local", question: { ...Q, kind: "technical", question: "Where?" } })];
+      const qc = await go("question-check", log, { 111: rec });
+      expect(qc.input.answered_questions).toBe(`#101 (technical)${tag(447)}: Question: Where? Answer: Local`);
+      const plan = await go("plan", log, { 111: rec });
+      expect(plan.input.named_answers).toBe("#101 (technical, answered 2026-10-20T00:00:00Z, asked on #447): Question: Where? Answer: Local");
     }, 60_000);
 
     it("gives named answers to a plan stage, and to no other stage", async () => {

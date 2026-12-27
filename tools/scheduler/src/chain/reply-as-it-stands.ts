@@ -26,16 +26,24 @@ export function replySuffix(entry: QuestionLogEntry, maintainer: string, read: {
 
 export type ReplyRead = { ok: CommentAsItStands | null } | { error: string };
 
+const noBot = (login: string) => login.replace(/\[bot\]$/, "");
+const TELEGRAM_MARKER = /<!-- panelator-telegram-answer:\d+ -->/;
+
 /**
- * Spec 395 section 3, AC-2: whether the maintainer's own reply still stands, or why not. `read` is null when
- * `replyToRead` gave nothing to read. Pure.
+ * Spec 395 section 3, AC-2, and spec 542 section 3: whether the record of a named answer still stands, or why not. For a reply comment it is the
+ * maintainer's own reply; for a Telegram entry it is the scheduler's unedited comment (the App's, with the Telegram-answer marker). `read` is null
+ * when there was no reply comment to read. Pure.
  */
-export function replyStands(entry: QuestionLogEntry, maintainer: string, read: ReplyRead | null): { stands: true } | { stands: false; reason: string } {
+export function replyStands(entry: QuestionLogEntry, maintainer: string, appLogin: string, read: ReplyRead | null): { stands: true } | { stands: false; reason: string } {
   const id = entry.reply_comment_id;
   if (read === null) return { stands: false, reason: "it has no reply comment of the maintainer's to read" };
   if ("error" in read) return { stands: false, reason: `reply #${id} could not be read (${read.error.split("\n")[0]})` };
   const c = read.ok;
   if (c === null) return { stands: false, reason: `reply #${id} no longer exists` };
+  if (entry.channel === "telegram") {
+    const record = c.author !== null && noBot(c.author) === noBot(appLogin) && c.lastEditedAt === null && TELEGRAM_MARKER.test(c.body);
+    return record ? { stands: true } : { stands: false, reason: `reply #${id} is not the scheduler's unedited record of the maintainer's Telegram answer` };
+  }
   const own = c.author === maintainer
     && (c.lastEditedAt === null || (c.editCount <= 100 && c.editors.every((e) => e === maintainer) && c.deletedBy.every((d) => d === maintainer)));
   return own ? { stands: true } : { stands: false, reason: `reply #${id} is not the maintainer's own, or its edit history cannot be checked` };

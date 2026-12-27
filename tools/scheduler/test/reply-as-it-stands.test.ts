@@ -39,7 +39,8 @@ describe("replySuffix", () => {
 });
 
 describe("replyStands (spec 395)", () => {
-  const stands = (c: CommentAsItStands | null, e = entry()) => replyStands(e, M, { ok: c });
+  const A = "app[bot]";
+  const stands = (c: CommentAsItStands | null, e = entry()) => replyStands(e, M, A, { ok: c });
   const notOwn = { stands: false, reason: "reply #111 is not the maintainer's own, or its edit history cannot be checked" };
   it("stands when never edited or edited only by the maintainer, whatever kind, flag or date", () => {
     expect(stands(comment({ lastEditedAt: null, editors: [], editCount: 0 }))).toEqual({ stands: true });
@@ -48,13 +49,38 @@ describe("replyStands (spec 395)", () => {
     expect(stands(comment(), entry({ question: q, at: "2020-01-01T00:00:00Z" }))).toEqual({ stands: true });
   });
   it("gives each reason", () => {
-    expect(replyStands(entry({ channel: "telegram" }), M, null)).toEqual({ stands: false, reason: "it has no reply comment of the maintainer's to read" });
+    expect(replyStands(entry({ reply_comment_id: undefined }), M, A, null)).toEqual({ stands: false, reason: "it has no reply comment of the maintainer's to read" });
     expect(stands(null)).toEqual({ stands: false, reason: "reply #111 no longer exists" });
-    expect(replyStands(entry(), M, { error: "boom\nmore" })).toEqual({ stands: false, reason: "reply #111 could not be read (boom)" });
+    expect(replyStands(entry(), M, A, { error: "boom\nmore" })).toEqual({ stands: false, reason: "reply #111 could not be read (boom)" });
     expect(stands(comment({ author: "other", lastEditedAt: null }))).toEqual(notOwn);
     expect(stands(comment({ editors: ["other"] }))).toEqual(notOwn);
     expect(stands(comment({ editors: [null] }))).toEqual(notOwn);
     expect(stands(comment({ deletedBy: ["other"] }))).toEqual(notOwn);
     expect(stands(comment({ editCount: 101 }))).toEqual(notOwn);
+  });
+  describe("a Telegram entry (spec 542)", () => {
+    const tg = entry({ channel: "telegram" });
+    const rec = (x: Partial<CommentAsItStands> = {}) => comment({ author: "app", lastEditedAt: null, editors: [], editCount: 0, body: "Answer\n<!-- panelator-telegram-answer:5 -->", ...x });
+    const notRecord = { stands: false, reason: "reply #111 is not the scheduler's unedited record of the maintainer's Telegram answer" };
+    it("stands for the App's unedited marked comment, with or without [bot] on either login", () => {
+      expect(stands(rec(), tg)).toEqual({ stands: true });
+      expect(stands(rec({ author: "app[bot]" }), tg)).toEqual({ stands: true });
+      expect(replyStands(tg, M, "app", { ok: rec({ author: "app[bot]" }) })).toEqual({ stands: true });
+    });
+    it("gives each reason", () => {
+      expect(replyStands(entry({ channel: "telegram", reply_comment_id: undefined }), M, A, null)).toEqual({ stands: false, reason: "it has no reply comment of the maintainer's to read" });
+      expect(stands(null, tg)).toEqual({ stands: false, reason: "reply #111 no longer exists" });
+      expect(replyStands(tg, M, A, { error: "boom\nmore" })).toEqual({ stands: false, reason: "reply #111 could not be read (boom)" });
+      expect(stands(rec({ author: M }), tg)).toEqual(notRecord);
+      expect(stands(rec({ author: "other" }), tg)).toEqual(notRecord);
+      expect(stands(rec({ lastEditedAt: "2026-11-22T10:31:00Z", editors: ["app"] }), tg)).toEqual(notRecord);
+      expect(stands(rec({ lastEditedAt: "2026-11-22T10:31:00Z", editors: [M] }), tg)).toEqual(notRecord);
+      expect(stands(rec({ body: "Answer" }), tg)).toEqual(notRecord);
+      expect(stands(rec({ body: "<!-- panelator-telegram-answer:x -->" }), tg)).toEqual(notRecord);
+    });
+    it("rejects an App-authored reply comment of another channel", () => {
+      expect(stands(rec(), entry())).toEqual(notOwn);
+      expect(stands(rec(), entry({ channel: undefined }))).toEqual(notOwn);
+    });
   });
 });
