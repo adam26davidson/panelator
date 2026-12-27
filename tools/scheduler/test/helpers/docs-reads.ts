@@ -19,7 +19,7 @@ function canRead(flags: unknown): boolean {
   if (flags === undefined || flags === null) return true;
   if (typeof flags === "string") return flags.startsWith("r");
   if (typeof flags === "number") {
-    const mode = flags & fs.constants.O_ACCMODE;
+    const mode = flags & 3 /* O_ACCMODE */;
     return mode === fs.constants.O_RDONLY || mode === fs.constants.O_RDWR;
   }
   return false;

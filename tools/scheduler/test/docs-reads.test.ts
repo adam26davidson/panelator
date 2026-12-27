@@ -34,7 +34,7 @@ const drain = (s: fs.ReadStream) => new Promise<void>((res, rej) => s.on("error"
 async function readAll(p: string | URL | Buffer): Promise<void> {
   readFileSync(p);
   closeSync(openSync(p, "r"));
-  closeSync(openSync(p));
+  closeSync((openSync as (p: string | URL | Buffer) => number)(p));
   closeSync(openSync(p, constants.O_RDWR));
   await new Promise<void>((res, rej) => fs.readFile(p, (e) => (e ? rej(e) : res())));
   await new Promise<void>((res, rej) => fs.open(p, "r", (e, fd) => (e ? rej(e) : (closeSync(fd), res()))));
