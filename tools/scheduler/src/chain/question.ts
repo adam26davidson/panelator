@@ -72,12 +72,15 @@ export type RequestOutcomeName = "approved" | "denied" | "verified" | "check_fai
 export const REQUEST_BUTTONS = { credential: ["Done", "Can't do this"], funds: ["Approved", "Declined"], first_contact: ["Approve", "Deny"] } as const;
 
 /** Spec 099 AC-5: what the scheduler does for an answer to a request, before the stage resumes. Pure. */
-export function actOnAnswer(request: { type: string } | undefined, answer: string): { action: "approve_party" | "run_check" | "none"; outcome: RequestOutcomeName | null } {
+export function actOnAnswer(request: { type: string } | undefined, answer: string): { action: "approve_party" | "refuse_condition" | "run_check" | "none"; outcome: RequestOutcomeName | null } {
   if (!request) return { action: "none", outcome: null };
   const text = answer.trim();
   const first = (text.split(/\s+/)[0] ?? "").toLowerCase().replace(/[.,!;:]+$/, "");
   if (request.type === "first_contact") {
-    if (["approve", "approved", "yes", "ok"].includes(first)) return { action: "approve_party", outcome: "approved" };
+    if (["approve", "approved", "yes", "ok"].includes(first)) {
+      // Spec 559 AC-1: words after the approving word make no approval (counted as withReply counts them).
+      return text.split(/\s+/).length > 1 ? { action: "refuse_condition", outcome: "text" } : { action: "approve_party", outcome: "approved" };
+    }
     if (["deny", "denied", "no"].includes(first)) return { action: "none", outcome: "denied" };
     return { action: "none", outcome: "text" };
   }
@@ -98,7 +101,12 @@ export function approvedAnswer(party: string, channel: string, repo: string): st
   return `approved (recorded; no channel can reach ${party} yet: a credential that can is a credential request)`;
 }
 
-/** Spec 254 AC-6 (a credential done) and spec 419 AC-1 (a first_contact approval): the scheduler's text, then the maintainer's whole reply when it has any word after its first. */
+/** Spec 559 AC-1: what the stage is told first when a first_contact reply has words after its approving word. No at-sign. */
+export function refusedAnswer(party: string): string {
+  return `not approved (nothing recorded for ${party}: a reply with words after its approving word is no approval, because an approval holds for every later run of every issue and carries no condition; the Approve button or a one-word approval approves; ask again with the request if the contact is still needed)`;
+}
+
+/** Spec 254 AC-6 (a credential done) and spec 559 AC-1 (a first_contact reply refused for its extra words): the scheduler's text, then the maintainer's whole reply when it has any word after its first. */
 export function withReply(answer: string, reply: string): string {
   const r = reply.trim();
   return r.split(/\s+/).length > 1 ? `${answer}\n\nThe maintainer's reply: ${r}` : answer;
