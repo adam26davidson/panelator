@@ -150,6 +150,22 @@ describe("the six provisioning tests (spec 235 AC-20)", () => {
     expect((await run(slow)).outcomes["claim-code"]).toMatchObject(failing("rendering:"));
   });
 
+  it("reset-relay finds setup=portal after a boot that printed three status lines before the portal (issue 1644)", async () => {
+    const early = [0, 5, 10].map((t) => netStatus(SHA, t, { screen: "live", setup: "none" }));
+    const withEarly = (after: string[]) => {
+      const lines = edit(/portal state=up/, null);
+      const net = lines.findIndex((l) => /net config=missing/.test(l));
+      lines.splice(net + 1, 0, ...early, "panelator portal state=up ssid=panelator-a1b2", ...after);
+      return lines;
+    };
+    const ok = await run(withEarly([netStatus(SHA, 15, { screen: "live", setup: "portal" })]));
+    expect(ok.outcomes["reset-relay"]).toMatchObject({ status: "pass" });
+    // Three non-matching statuses after the portal line still fail, though a fourth matches.
+    const late = [15, 20, 25].map((t) => netStatus(SHA, t, { screen: "live", setup: "none" }));
+    const bad = await run(withEarly([...late, netStatus(SHA, 30, { screen: "live", setup: "portal" })]));
+    expect(bad.outcomes["reset-relay"]).toMatchObject(failing("no status line says setup=portal"));
+  });
+
   it("reset-relay fails with no reset line, the same key, no portal, a wrong ssid, no config=missing or no setup=portal", async () => {
     expect((await run(edit(/reset source=relay/, null))).outcomes["reset-relay"]).toMatchObject(failing("no reset source=relay"));
     expect((await run(edit(/reset source=relay/, "panelator reset source=relay nvs=failed storage=ok"))).outcomes["reset-relay"]).toMatchObject(failing("no reset source=relay"));

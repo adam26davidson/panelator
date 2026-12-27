@@ -253,7 +253,7 @@ export const resetRelay: HilTest = test("reset-relay", "claim-code", false, asyn
   await expectRead(board, /panelator net /, parseNet, (n) => n.config === "missing", banner, timeouts_s.reset, "net config=missing line after the reset");
   const portal = await expectRead(board, /panelator portal /, parsePortal, (p) => p.state === "up", banner, timeouts_s.reset, "portal state=up line");
   check(/^panelator-[0-9a-f]{4}$/.test((portal.value as { ssid: string }).ssid), `the portal's ssid is ${(portal.value as { ssid: string }).ssid}, not panelator-<4 hex>`);
-  await statusWhere(board, banner, (s) => s.setup === "portal", "setup=portal");
+  await statusWhere(board, portal.at, (s) => s.setup === "portal", "setup=portal");
   return pass(board.lines()[resetAt]);
 });
 
