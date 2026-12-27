@@ -925,3 +925,82 @@ describe("the evidence file's text (spec 478)", () => {
     expect(exists(join(r.cache, "board.lock"))).toBe(false);
   });
 });
+
+describe("a reset into the ROM's download mode (spec 528)", () => {
+  const RST = "rst:0x1 (POWERON),boot:0x20 (DOWNLOAD(USB/UART0))";
+  const WAIT = "waiting for download";
+  const DL = [RST, WAIT];
+  const NOTE = `the board is in the ROM's download mode: ${RST} | ${WAIT}`;
+  const REPEAT = "the harness reset the board once more after it read the ROM's download banner";
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(HOST_MS);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  /** bootLines with `sessions` download sessions inserted as the reset of time-cert-dates reopens. */
+  const withDownloads = (sessions: number): string[] => {
+    const lines = bootLines(SHA);
+    const at = lines.findIndex((l, i) => l === "reboot" && lines[i - 1]?.includes("attempt=2 error=cert"));
+    expect(at).toBeGreaterThan(0);
+    const insert = Array.from({ length: sessions }, () => [...DL, "reboot"]).flat();
+    lines.splice(at + 1, 0, ...insert);
+    return lines;
+  };
+  const opensReset = (r: ReturnType<typeof rig>): number => r.flasher.order.filter((o) => o === "open:reset").length;
+  const test = (res: Awaited<ReturnType<typeof runHil>>, name: string) => res.tests.find((t) => t.name === name)!;
+
+  it("resets once more and passes, naming the repeat (AC-2, AC-3.2)", async () => {
+    const healthy = rig([bootLines(SHA)]);
+    await runHil(input(), healthy.deps);
+    const r = rig([withDownloads(1)]);
+    const res = await runHil(input(), r.deps);
+    expect(test(res, "time-cert-dates")).toMatchObject({ status: "pass", message: expect.stringContaining(REPEAT) });
+    expect(test(res, "time-cert-dates").message).not.toContain("download mode:");
+    expect(opensReset(r)).toBe(opensReset(healthy) + 1);
+    expect(res.log).toContain(`--- hil: ${REPEAT} ---`);
+    expect(test(res, "time-set").message ?? "").not.toContain(REPEAT);
+  });
+
+  it("names the download mode and the repeat when the second reset lands there too, and the next test only the mode (AC-3.1, AC-3.2)", async () => {
+    const r = rig([withDownloads(2)]);
+    const res = await runHil(input(), r.deps);
+    const cert = test(res, "time-cert-dates");
+    expect(cert.status).toBe("fail");
+    expect(cert.message).toMatch(/^no boot banner after the reset within \d+ s/);
+    expect(cert.message).toContain("lines:");
+    expect(cert.message).toContain("stub events:");
+    expect(cert.message!.endsWith(`; ${NOTE}; ${REPEAT}`)).toBe(true);
+    const next = test(res, "portal-screen");
+    expect(next.status).toBe("fail");
+    expect(next.message!.endsWith(`; ${NOTE}`)).toBe(true);
+    expect(next.message).not.toContain(REPEAT);
+  });
+
+  it("leaves other messages as they were (AC-3.3)", async () => {
+    const r = rig([bootLines(SHA)]);
+    const res = await runHil(input(), r.deps);
+    for (const t of res.tests) expect(t.message ?? "").not.toMatch(/download mode|reset the board once more/);
+  });
+
+  it("logs each BOOT hold and its release before the line read after it (AC-5)", async () => {
+    const r = rig([bootLines(SHA)]);
+    await runHil(input(), r.deps);
+    const text = r.evidence[0]!.split("\n");
+    const holds = text.flatMap((l, i) => (l.startsWith("--- hil: BOOT hold: lines dtr=1 rts=0 for ") && l.endsWith(" ms ---") ? [i] : []));
+    const releases = text.flatMap((l, i) => (l === "--- hil: BOOT release: lines dtr=0 rts=0 ---" ? [i] : []));
+    expect(holds).toHaveLength(2);
+    expect(releases).toHaveLength(2);
+    let before = -1;
+    for (let k = 0; k < 2; k++) {
+      const held = text.findIndex((l, i) => i > releases[k]! && l.startsWith("panelator button state=held"));
+      expect(held).toBeGreaterThan(releases[k]!);
+      expect(holds[k]!).toBeLessThan(releases[k]!);
+      const prior = text.findLastIndex((l, i) => i < holds[k]! && l.startsWith("panelator "));
+      expect(prior).toBeGreaterThan(before);
+      expect(prior).toBeLessThan(holds[k]!);
+      before = held;
+    }
+  });
+});
