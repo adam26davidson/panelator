@@ -129,7 +129,9 @@ Terms used below:
   - the result's `head_sha` equals `pr.head_sha` before the step;
   - that head equals `pendingFixHead`;
   - the state has an owed check C;
-  - no record has `head` equal to that head with C's `check` in `checks`.
+  - no record has `head` equal to that head with C's `check` in `checks`;
+  - the record is null or its `awaiting` is null, so a fix for another check
+    never replaces a re-run whose result is still unread.
 
   Then no `verify` action is emitted. The step's state is today's, and so
   counts the fix (`fixes` as today), with:
@@ -193,6 +195,9 @@ Terms used below:
   - If the event is `failed` and lists A.check in neither `failed` nor
     `passed` (another check failed and A.check has not finished), the step
     is today's and `awaiting` stays, so no outcome is recorded for A.check.
+    If today's step then starts a fix for the other check and that fix
+    returns this head unchanged, AC-2 does not apply (its last condition), so
+    that fix takes today's verify step and A's result is still read.
   - The `firmwareBehind` and `firmware` events of spec 293 are handled as
     today, and `awaiting` is left as it is.
 - AC-4. **One re-run per check per head, bounded.** Given a chain whose every
@@ -352,7 +357,9 @@ The suite carries every criterion, and CI's required `test` check runs it.
     `failed: ["docs"]` and `failedId: 50`, and A.check `test` in `passed`,
     gives `passed` for `test`; with `test` in neither list it records no
     outcome and keeps `awaiting`; with `failed: ["test"]` and
-    `failedId: 42` it gives `failed`.
+    `failedId: 42` it gives `failed`. With `awaiting` set, a fix for
+    `docs` that returns H unchanged emits `verify` and no `rerun_check`, and
+    leaves `fixRerun` as it was.
   - AC-3, superseded: from AC-2's state with `pr.head_sha` set to H′, a
     `pending` event gives `check_rerun_outcome` (`superseded`, sha H) and the
     wait, with `awaiting: null` and `fixes` unchanged.
