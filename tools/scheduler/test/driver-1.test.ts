@@ -1212,6 +1212,80 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
   });
 
+  describe("an unresumable session gets the launch decision (spec 535)", () => {
+    const lim = (key: string, scope: string) => ({ key, scope, resets_at: "2026-10-31T10:00:00.000Z", source: "stated", reason: "x", hit_at: "2026-10-29T02:59:00.000Z", run_id: "x" });
+    const limits = (w: { paths: ReturnType<typeof statePaths> }) => writeFileSync(w.paths.quota, JSON.stringify({ limits: { claude: lim("claude", "weekly"), "claude:fable": lim("claude:fable", "model") } }));
+    const ask = (worktree: string, harness: string, extra: Record<string, unknown> = {}) => ({ harness, model: "claude-fable-5-2", session_id: "asking-session", worktree, ...extra });
+    const answered = (c: Claim, harness: string, extra: Record<string, unknown> = {}): Claim => ({ ...c, state: { ...c.state, stage: "plan" as const, resumeStage: "plan" as const, resumeSession: ask(c.worktree, harness, extra) as never } });
+
+    it("AC-1, AC-3: a fallback run replaces the limited model and is not resumed; one resume-fresh line", async () => {
+      const w = await world({ "openai/gpt-6.3-astra": [plan] }, "2026-10-29T03:00:00Z");
+      limits(w);
+      const claim = answered(w.claim, "pi");
+      await writeClaim(w.paths, claim);
+      await step(w.deps, claim);
+      expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+      expect(w.adapter.resumes).toEqual([undefined]);
+      expect(w.logs.filter((l) => l.kind === "quota-fallback")).toMatchObject([{ from: "claude-fable-5-2", to: "openai/gpt-6.3-astra" }]);
+      expect(w.logs.filter((l) => l.kind === "resume-fresh" && l.reason === "harness changed")).toHaveLength(1);
+    }, 60_000);
+    it("AC-1: without the stage's fallback it waits, marks a limit wait and keeps the session", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      delete w.deps.stages.plan.fallback;
+      limits(w);
+      const claim = answered(w.claim, "pi");
+      await writeClaim(w.paths, claim);
+      const r = await step(w.deps, claim);
+      expect(w.adapter.ran).toEqual([]);
+      expect(w.logs.some((l) => l.kind === "quota-wait" && l.model === "claude-fable-5-2")).toBe(true);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeSession: ask(w.claim.worktree, "pi") });
+      expect((await readClaim(w.paths, 7))?.limit_wait).toBe(true);
+    }, 60_000);
+    it("AC-3: a decision on the session's own harness is still not resumed", async () => {
+      const w = await world({ "claude-opus-5-5": [plan] }, "2026-10-29T03:00:00Z");
+      delete w.deps.stages.plan.fallback;
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { "claude:fable": lim("claude:fable", "model") } }));
+      const claim = answered(w.claim, "pi");
+      await writeClaim(w.paths, claim);
+      await step(w.deps, claim);
+      expect(w.adapter.ran).toEqual(["plan:claude-opus-5-5"]);
+      expect(w.adapter.resumes).toEqual([undefined]);
+    }, 60_000);
+    it("AC-2: an unresumable cut session is not waited on for its own model", async () => {
+      const w = await world({ "openai/gpt-6.3-astra": [plan] }, "2026-10-29T03:00:00Z");
+      limits(w);
+      const claim = answered(w.claim, "pi", { cut_run_id: "cut-1" });
+      await writeClaim(w.paths, claim);
+      await step(w.deps, claim);
+      expect(w.logs.some((l) => l.kind === "resume-fresh" && l.reason === "model limited")).toBe(false);
+      expect(w.logs.some((l) => l.kind === "quota-wait" && String(l.reason).startsWith("cut session"))).toBe(false);
+      expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+    }, 60_000);
+    it("AC-4: a resumable fake session logs no resume-fresh line", async () => {
+      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const claim = answered(w.claim, "fake");
+      await writeClaim(w.paths, claim);
+      await step(w.deps, claim);
+      expect(w.logs.some((l) => l.kind === "resume-fresh")).toBe(false);
+      expect(w.adapter.resumes).toEqual(["asking-session"]);
+    }, 60_000);
+    it("AC-5: the outlook is the launch decision for an unresumable session and has no effect", async () => {
+      const w = await world({}, "2026-10-29T03:00:00Z");
+      limits(w);
+      const bytes = readFileSync(w.paths.quota, "utf8");
+      const logsBefore = w.logs.length;
+      const now = new Date("2026-10-29T03:00:00Z");
+      const c = answered(w.claim, "pi");
+      c.state = { ...c.state, stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-31T12:00:00.000Z" };
+      expect(await launchOutlook(w.deps, c, await readBook(w.paths), now)).toEqual({ kind: "run" });
+      const cut = answered(w.claim, "pi", { cut_run_id: "cut-1" });
+      cut.state = { ...cut.state, stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-31T12:00:00.000Z" };
+      expect(await launchOutlook(w.deps, cut, await readBook(w.paths), now)).toEqual({ kind: "run" });
+      expect(readFileSync(w.paths.quota, "utf8")).toBe(bytes);
+      expect(w.logs.length).toBe(logsBefore);
+    }, 60_000);
+  });
+
   describe("a limit never fails a stage (spec 344 AC-3 to AC-5)", () => {
     const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
     const spent = { attempt: 2, rescues: 1, specRescues: 1, replans: 1, specRevisions: 1, chainFailures: { count: 2, last: "boom" } };
