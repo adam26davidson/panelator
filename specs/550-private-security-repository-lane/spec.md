@@ -18,8 +18,8 @@ setup); [ADR 0051](../../docs/decisions/0051-private-repository-lane-for-exploit
 and [ADR 0030](../../docs/decisions/0030-wider-installation-scope-is-asked-once-and-the-answer-recorded.md)
 (the installation's scope);
 [099-beyond-github-rest-on-the-credential-store](../099-beyond-github-rest-on-the-credential-store/spec.md)
-AC-11 (the scope check);
-[030-beyond-github](../030-beyond-github/spec.md) AC-6 and
+AC-10 and AC-11 (the shim and the scope check; it marks both);
+[030-beyond-github](../030-beyond-github/spec.md) AC-3 (marked) and AC-6 and
 [022-delivery-aws-account](../022-delivery-aws-account/spec.md) AC-7 (a funds
 request and the scheduler's own funds notice); `AGENTS.md`, section
 "Persistent data stores".
@@ -298,7 +298,12 @@ start again (AC-10).
   workflow. A run of a pull request is never cancelled. When ten minutes pass
   and no `ci.yml` run of the pushed commit was listed, the state becomes
   `actions-off` (outstanding: step 2); a later push whose `ci.yml` run is
-  listed returns it to `ready`. The workflow listing and disabling also run
+  listed returns it to `ready`. Without a push too: at each daily check the
+  scheduler, with its own client, reads `GET /repos/<private repo>/actions/permissions`,
+  and when `enabled` is `true` and the workflow listing succeeds with `ci.yml`
+  `active` (after the enabling above), the state returns to `ready`; when
+  `enabled` is `false` it stays `actions-off`. The maintainer who turns
+  Actions on therefore needs no push and no edit of `lane.json`. The workflow listing and disabling also run
   at each daily check of AC-6 once the private `main` exists.
 - AC-10. **Minutes counted, and a refusal is a funds request.** At each daily
   check, and after the ten minutes of AC-9, the scheduler lists the private
@@ -368,7 +373,10 @@ under tools/scheduler/, tools/recovery/ and agents/):
   (the mocked GitHub's `access_tokens` handler in
   `tools/scheduler/test/helpers/mock-github.ts` records the request body).
   Tests that hold an assertion this spec makes false or that gain one:
-  `tools/scheduler/test/contacts.test.ts` (its catalogue-line assertion, AC-5),
+  `tools/scheduler/test/contacts.test.ts` (its catalogue-line assertion, AC-5,
+  and its "bin/gh is byte-identical to HEAD's" assertion, which AC-4 makes
+  false by changing `tools/scheduler/bin/gh`: the test is removed, and the
+  shim's behaviour is asserted in `tools/scheduler/test/token.test.ts`),
   `tools/scheduler/test/scope-decision.test.ts` (it gains AC-5's scope
   cases), `tools/scheduler/test/auth.test.ts` (the mint's
   `repositories`, AC-4), `tools/scheduler/test/token.test.ts` (the shim and
@@ -380,9 +388,10 @@ under tools/scheduler/, tools/recovery/ and agents/):
   `statePaths` and need no change; they pass once the register names the
   keys.
 
-The test of spec 099 AC-11 that reads the catalogue line is the one in
-`tools/scheduler/test/contacts.test.ts` named above; the search for `spec 099`
-and `AC-11` in the tests found no other assertion this spec makes false.
+The test of spec 099 AC-11 that reads the catalogue line, and the
+byte-identical test of spec 099 AC-10, are the ones in
+`tools/scheduler/test/contacts.test.ts` named above; the search for `spec 099`,
+`AC-10` and `AC-11` in the tests found no other assertion this spec makes false.
 
 Interfaces:
 

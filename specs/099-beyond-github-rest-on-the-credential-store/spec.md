@@ -236,7 +236,7 @@ AC-11 says.
   `contacts remove <party>` does what spec 083 AC-2 says; `contacts log` is
   spec 083 AC-4's and is unchanged. No action kind writes
   `contacts/parties.json` (a test greps `src/actions/` for the path).
-- AC-10. **The `gh` shim is unchanged.** `tools/scheduler/bin/gh` differs
+- AC-10. Amended by [550-private-security-repository-lane](../550-private-security-repository-lane/spec.md) AC-4: `tools/scheduler/bin/gh` reads the file `PANELATOR_TOKEN_FILE` names, and `token.json` only when it is unset, so it differs from `main`. **The `gh` shim is unchanged.** `tools/scheduler/bin/gh` differs
   from `main` by nothing; a test asserts `gh issue create -R other/repo` from
   a stage reaches the mocked GitHub as the App's installation token would
   send it (so GitHub, not the shim, answers), and that the stage prompts of
