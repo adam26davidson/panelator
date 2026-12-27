@@ -307,13 +307,13 @@ planned-not-in-point exists on the laptop alone until an activation the maintain
 
 class: rebuilt
   Rebuilt from other data after the recovery: nothing is restored.
-  datasets: scheduler-events-index, scheduler-recovery-hold, git-working-tree,
-    delivery-service-definitions, recovery-offline-kit
+  datasets: scheduler-events-index, scheduler-private-lane-clone, scheduler-private-lane-records,
+    scheduler-recovery-hold, git-working-tree, delivery-service-definitions, recovery-offline-kit
 class: disposable
   Disposable: lost on purpose, and nothing is needed back.
-  datasets: scheduler-run-records, scheduler-service-log, scheduler-worktrees,
-    scheduler-rig-observations, scheduler-hardware-console-evidence, hil-soak-count,
-    hil-cache-transient
+  datasets: scheduler-private-lane-worktrees, scheduler-run-records, scheduler-service-log,
+    scheduler-worktrees, scheduler-rig-observations, scheduler-hardware-console-evidence,
+    hil-soak-count, hil-cache-transient
 class: reissued
   A secret issued again after the recovery, never restored.
   datasets: scheduler-app-token, hil-rig-ca, scheduler-app-key, delivery-service-credentials,

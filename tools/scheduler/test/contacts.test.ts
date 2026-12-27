@@ -4,12 +4,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { agentsDir } from "../src/config.ts";
+import { agentsDir, loadConfig } from "../src/config.ts";
 import { approveParty } from "../src/contacts/approve.ts";
 import { contactsCommand } from "../src/contacts/commands.ts";
 import { checkContact, readParties } from "../src/contacts/gate.ts";
 import { readContactLog } from "../src/contacts/log.ts";
-import { checkInstallationScope } from "../src/contacts/scope.ts";
+import { checkInstallationScope, expectedRepos } from "../src/contacts/scope.ts";
 import { createAppClient } from "../src/github/auth.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { generateKeyPairSync } from "node:crypto";
@@ -68,6 +68,20 @@ describe("installation scope (spec 099 AC-11)", () => {
     const second = await checkInstallationScope(ctx(app([{ id: 7, repository_selection: "selected" }, { id: 8, repository_selection: "selected" }], ["o/r"])));
     expect((second as { reason: string }).reason).toContain("8");
   });
+  it("spec 550 AC-5: with the lane set the two repositories pass, the public one alone passes, a third fails naming it", async () => {
+    const c = (repos: string[], expected?: string[]) => checkInstallationScope({ ...ctx(app([{ id: 7, repository_selection: "selected" }], repos)), expected });
+    const both = ["o/r", "o/r-private"];
+    expect(await c(both, both)).toEqual({ status: "ok" });
+    expect(await c(["o/r"], both)).toEqual({ status: "ok" });
+    const third = await c(["o/r", "o/r-private", "o/third"], both);
+    expect((third as { reason: string }).reason).toContain("o/third");
+    expect((third as { found: { repositories: string[] } }).found.repositories).toEqual(["o/r", "o/r-private", "o/third"]);
+    expect((await c(["o/r-private"], both)).status).toBe("failed");
+  });
+  it("spec 550 AC-5: with the lane unset the private repository fails naming it", async () => {
+    const r = await checkInstallationScope(ctx(app([{ id: 7, repository_selection: "selected" }], ["o/r", "o/r-private"])));
+    expect((r as { reason: string }).reason).toContain("o/r-private");
+  });
   it("calls GET /app/installations and GET /installation/repositories and never GET /app", async () => {
     const k = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
     const seen: string[] = [];
@@ -86,8 +100,12 @@ describe("installation scope (spec 099 AC-11)", () => {
     expect(seen).toContain("GET /installation/repositories");
     expect(seen).not.toContain("GET /app");
   });
-  it("the github-app-key entry names the scope", () => {
-    expect(readFileSync(join(agentsDir, "credentials.yaml"), "utf8")).toContain("installed on adam26davidson/panelator only (repository_selection: selected)");
+  it("the github-app-key entry names exactly the repositories of the committed configuration (spec 550 AC-5)", () => {
+    const cfg = loadConfig(join(agentsDir, "scheduler.yaml"));
+    const names = expectedRepos(cfg).join(" and ");
+    const text = readFileSync(join(agentsDir, "credentials.yaml"), "utf8");
+    expect(text).toContain(`installed on ${names} only (repository_selection: selected); each token a stage run gets reaches one of them`);
+    expect(text).not.toContain("installed on adam26davidson/panelator only");
   });
 });
 
@@ -98,14 +116,10 @@ describe("the gh shim is unchanged (spec 099 AC-10)", () => {
     const down = join(root, "down");
     mkdirSync(down);
     writeFileSync(join(down, "gh"), '#!/bin/sh\necho "TOKEN=$GH_TOKEN"\necho "ARGV=$*"\n', { mode: 0o755 });
-    const r = spawnSync(join(here, "..", "bin", "gh"), ["issue", "create", "-R", "other/repo", "--title", "t"], { env: { ...process.env, PANELATOR_STATE_DIR: paths.root, PATH: `${join(here, "..", "bin")}:${down}:${process.env.PATH}` }, encoding: "utf8" });
+    const r = spawnSync(join(here, "..", "bin", "gh"), ["issue", "create", "-R", "other/repo", "--title", "t"], { env: { ...process.env, PANELATOR_STATE_DIR: paths.root, PANELATOR_TOKEN_FILE: "", PATH: `${join(here, "..", "bin")}:${down}:${process.env.PATH}` }, encoding: "utf8" });
     expect(r.stdout).toContain("TOKEN=TOK123");
     expect(r.stdout).toContain("ARGV=issue create -R other/repo --title t");
     expect(r.status).toBe(0);
-  });
-  it("bin/gh is byte-identical to HEAD's", () => {
-    const head = spawnSync("git", ["show", "origin/main:tools/scheduler/bin/gh"], { cwd: here, encoding: "utf8" });
-    if (head.status === 0) expect(readFileSync(join(here, "..", "bin", "gh"), "utf8")).toBe(head.stdout);
   });
 });
 

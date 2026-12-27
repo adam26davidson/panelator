@@ -4,7 +4,8 @@
 set -eu
 self="$(cd "$(dirname "$0")" && pwd)/gh"
 state="${PANELATOR_STATE_DIR:?PANELATOR_STATE_DIR is not set}"
-token_file="$state/token.json"
+# spec 550 AC-4: the file PANELATOR_TOKEN_FILE names (the stage's own lane); token.json only when it is unset
+token_file="${PANELATOR_TOKEN_FILE:-$state/token.json}"
 GH_TOKEN=""
 if [ -r "$token_file" ]; then
   GH_TOKEN=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' "$token_file") || GH_TOKEN=""

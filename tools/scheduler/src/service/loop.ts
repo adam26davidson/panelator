@@ -11,6 +11,8 @@ import { headroomHeldNow, quotaParams, quotaSummary, readBook, reportQuotaDrift,
 import { appendFindings, onFindingsQueued } from "../state/findings.ts";
 import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
+import { laneTick, refreshLaneIfReady } from "../lanes/private.ts";
+import type { LaneCtx } from "../lanes/private.ts";
 import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
@@ -113,6 +115,8 @@ export interface SchedulerDeps extends DriverDeps {
   scanChildren?: () => Promise<unknown>;
   /** Spec 022: the delivery-system AWS step of a tick; absent means no step (a context without a config is "AWS off"). */
   aws?: AwsContext;
+  /** Spec 550 AC-6 to AC-10: the private lane's context; absent means there is no private lane. */
+  privateLane?: LaneCtx;
   /** Spec 051 AC-3: the maintainer console's pusher and the view the tick fills for the snapshot (titles, classes, next picks); absent means the console is off. */
   console?: { pusher: ConsolePusher; view: { issues: Map<number, { title: string; class: string }>; next: number[] } };
   /** Spec 324 AC-3: the console's check, handed to the standing run for the charter reflection's input. */
@@ -844,9 +848,11 @@ export class Scheduler {
     return true;
   }
 
+  #laneChecked = false;
   async #refreshToken(): Promise<void> {
     const d = this.#deps;
     await d.refreshToken?.().catch((e) => d.log({ kind: "error", error: `token refresh: ${(e as Error).message}` }));
+    if (d.privateLane) await refreshLaneIfReady(d.privateLane).catch((e) => d.log({ kind: "error", error: `lane token refresh: ${(e as Error).message}` }));
   }
 
   async #expire(claim: Claim, lastActivityAt: string, downtimeMs: number, now: Date): Promise<void> {
@@ -1364,6 +1370,8 @@ export class Scheduler {
       await this.#flushNotices();
       const token = await readToken(d.paths).catch(() => null);
       if (token && new Date(token.expires_at).getTime() - d.now().getTime() < TOKEN_REFRESH_MARGIN_MS) await this.#refreshToken();
+      // Spec 550 AC-4: the lane token has the same margin refresh while the lane is ready.
+      if (d.privateLane) await refreshLaneIfReady(d.privateLane).catch((e) => d.log({ kind: "error", error: `lane token refresh: ${(e as Error).message}` }));
       steps.enter("fetch");
       let mainMoved = false;
       let fresh = false;
@@ -1643,6 +1651,16 @@ export class Scheduler {
         this.#advanceRestart();
         await d.consoleAutoDeploy.tick({ stopping: () => this.#stopping, restartPhase: this.#restart.phase }).catch((e) => info.errors.push(`console deploy: ${(e as Error).message}`));
         this.#deployHolds();
+      }
+
+      steps.enter("lane");
+      // Spec 550: the private lane's check, post-push listing, minutes and token; it never throws and starts no chain.
+      if (d.privateLane) {
+        d.privateLane.freshHead = fresh;
+        // The first tick after the service starts checks the lane, whatever the last check's age.
+        // It stays forced until a check observes a state (AC-6: a network error or 5xx retries at the next tick).
+        const { pending } = await laneTick(d.privateLane, { force: !this.#laneChecked });
+        this.#laneChecked = !pending;
       }
 
       steps.enter("firmware");
