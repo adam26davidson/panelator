@@ -109,4 +109,58 @@ describe('spec 549 AC-7, AC-8: identity, privacy and failure',()=>{
   const w=await world({drafts:['X','Y']});await w.run();
   expect((await readAdvisoryLedger(w.paths)).map(r=>r.id)).toEqual(['X','Y']);expect(w.sent[0]!.text.split('\n')[0]).toContain('2 listed');
  });
+
+describe('spec 555 AC-5, AC-12: late rows, merged and ended entries, bounded and waiting sentences',()=>{
+ const text=(w:Awaited<ReturnType<typeof world>>)=>w.sent[w.sent.length-1]!.text;
+ it('lists an unchanged late public row daily with the late marker before (changed)',async()=>{
+  const w=await world({rows:[row('A',{state:'public',issue:7,at:'2026-12-20T00:00:00Z'})]});
+  await w.run();expect(text(w)).toContain('| issue #7 (late by 4 days) (changed)');
+  w.setNow('2026-12-28T09:05:00Z');await w.run();
+  expect(w.sent).toHaveLength(2);expect(text(w)).toContain('| issue #7 (late by 5 days)');expect(text(w)).not.toContain('(changed)');
+ });
+ it('a merged row is listed every day, changed once, and never late; an ended row once with its suffix',async()=>{
+  const w=await world({rows:[row('A',{state:'public',issue:7,at:'2026-12-20T00:00:00Z'})]});
+  await w.run();
+  const {appendFile}=await import('node:fs/promises');
+  await appendFile(w.paths.advisoryLedger,JSON.stringify(row('A',{state:'merged',issue:7,pr:9,merged_at:'2026-12-26T00:00:00Z',by:'fix-follow',at:'2026-12-26T01:00:00Z'}))+'\n');
+  w.setNow('2026-12-28T09:05:00Z');await w.run();expect(text(w)).toContain('merged, its fix is on the public main (1)');expect(text(w)).toContain('| pr #9 (changed)');expect(text(w)).not.toContain('late by');
+  w.setNow('2026-12-29T09:05:00Z');await w.run();expect(text(w)).toContain('| pr #9');expect(text(w)).not.toContain('(changed)');
+  await appendFile(w.paths.advisoryLedger,JSON.stringify(row('A',{state:'ended',end:'published',pr:9,by:'fix-follow',at:'2026-12-29T10:00:00Z'}))+'\n');
+  w.setNow('2026-12-30T09:05:00Z');await w.run();expect(text(w)).toContain('| published after pr #9 (changed)');
+  w.setNow('2026-12-31T09:05:00Z');await w.run();expect(w.sent).toHaveLength(4);
+ });
+ it('the ended suffixes',()=>{
+  const l=(r:AdvisoryRow)=>renderNotice(listedRows([r],null,null),null);
+  expect(l(row('A',{state:'ended',end:'closed',pr:3}))).toContain('| closed after pr #3');
+  expect(l(row('A',{state:'ended',end:'closed'}))).toContain('| closed, main already holds the fix');
+  expect(l(row('A',{state:'ended',end:'outside',pr:3}))).toContain('| ended outside the pipeline');
+ });
+ it('a bounded public row is listed every day before its target, with the decide sentence; an unbounded one is not',async()=>{
+  const ret=(id:string,n:number)=>row(id,{state:'new',reason:`the public issue #${n} was closed without a merged fix`,at:'2026-12-25T00:00:00Z'});
+  const pub=(id:string,n:number)=>row(id,{state:'public',issue:n,severity:'low',at:'2026-12-25T00:00:00Z'});
+  // A: two returns and a closed third issue (bounded); B: two returns and an open third issue; C: a closed issue, no returns.
+  const all=[pub('A',10),ret('A',10),pub('A',11),ret('A',11),pub('A',12),pub('B',20),ret('B',20),pub('B',21),ret('B',21),pub('B',22),pub('C',30)];
+  const w=await world({drafts:['A','B','C']});await writeFile(w.paths.advisoryLedger,all.map(r=>JSON.stringify(r)+'\n').join(''));
+  const issues:Record<number,'open'|'closed'>={12:'closed',22:'open',30:'closed'};
+  const reads:number[]=[];
+  Object.assign(w.gh,{
+   issue:vi.fn(async(n:number)=>{reads.push(n);return {number:n,author:'bot',state:issues[n]!,labels:[],closedAt:null,pullRequests:[]};}),
+   pullRequest:vi.fn(),pullRequestAddedFiles:vi.fn(async()=>[]),fileAtRef:vi.fn(async()=>null),listComments:vi.fn(async()=>[]),listIssues:vi.fn(async()=>[]),
+  });
+  const run=()=>advisoryNotice({paths:w.paths,gh:w.gh as never,notifier:w.notifier,now:()=>new Date(day),log:w.log,botLogin:'bot'});
+  let day='2026-12-27T09:05:00Z';await run();
+  day='2026-12-28T09:05:00Z';await run();
+  expect(reads.sort()).toEqual([12,12,22,22]);
+  const text=()=>w.sent[w.sent.length-1]!.text;
+  expect(text()).toContain('please decide how this flaw is fixed. Who: you.');expect(text()).toContain('- A [low]');expect(text()).not.toContain('- B [low]');expect(text()).not.toContain('- C [low]');
+  day='2026-12-29T09:05:00Z';await run();expect(text()).toContain('- A [low]');expect(text()).not.toContain('late by');
+ });
+ it('the waiting sentence appears only while no private line exists',async()=>{
+  const w=await world({rows:[row('A',{state:'waiting',issue:undefined})]});
+  await w.run();expect(text(w)).toContain('does not run until the private chain takes its first advisory.');
+  const {appendFile}=await import('node:fs/promises');
+  await appendFile(w.paths.advisoryLedger,JSON.stringify(row('P',{state:'private',issue:undefined}))+'\n');
+  w.setNow('2026-12-28T09:05:00Z');await w.run();expect(text(w)).not.toContain('does not run until');
+ });
+});
 });

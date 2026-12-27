@@ -90,4 +90,14 @@ describe('spec 552 AC-8: the rows of the check',()=>{
   expect((await readAdvisoryHistory(paths)).map(r=>[r.id,r.state])).toEqual([['A','new'],['B','new'],['A','waiting']]);
   expect((await readAdvisoryLedger(paths)).map(r=>[r.id,r.state])).toEqual([['A','waiting'],['B','new']]);
  });
+ it('spec 555 AC-1: a fix-follow row with pr, merged_at and end is read; a wrong type is skipped; a transition runs from the given states',async()=>{
+  const paths=await setup(),log=vi.fn();
+  await writeFile(paths.advisoryLedger,lines([row('A',{state:'public',issue:3}),row('B',{state:'public',issue:4})])+JSON.stringify({...row('C'),pr:'7'})+'\n'+JSON.stringify({...row('D'),end:'gone'})+'\n'+JSON.stringify({...row('E'),merged_at:'x'})+'\n');
+  expect((await readAdvisoryLedger(paths,log)).map(r=>r.id)).toEqual(['A','B']);expect(log).toHaveBeenCalledTimes(3);
+  expect(await appendAdvisoryTransition(paths,row('A',{state:'merged',by:'fix-follow',pr:9,merged_at:'2026-12-02T00:00:00Z'}))).toBe(false);
+  expect(await appendAdvisoryTransition(paths,row('A',{state:'merged',by:'fix-follow',pr:9,merged_at:'2026-12-02T00:00:00Z'}),log,['public'])).toBe(true);
+  expect(await appendAdvisoryTransition(paths,row('A',{state:'ended',by:'fix-follow',pr:9,end:'published'}),log,['public'])).toBe(false);
+  expect(await appendAdvisoryTransition(paths,row('A',{state:'ended',by:'fix-follow',pr:9,end:'published'}),log,['merged'])).toBe(true);
+  expect((await readAdvisoryLedger(paths)).find(r=>r.id==='A')).toMatchObject({state:'ended',end:'published',pr:9});
+ });
 });

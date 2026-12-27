@@ -1,4 +1,6 @@
 export interface PullRequestInfo {
+  /** Spec 555 AC-2: GitHub's `merged_at`, or null. */
+  merged_at: string | null;
   number: number;
   head_sha: string;
   /** I1: the branch the PR merges into and the branch it comes from. */

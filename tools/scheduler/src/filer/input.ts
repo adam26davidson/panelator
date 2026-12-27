@@ -32,6 +32,10 @@ export const PR_CHECKS=20,REOFFER_LIMIT=2;
 export const isRestingDiscard=(t:TriageEntry|undefined):t is TriageEntry=>!!t&&t.outcome==='discard'&&t.rests_on_pr!==undefined&&!t.rests_on_pr_state;
 export const CAPABILITY_MARKER='<!-- panelator-capability:security-advisories -->';
 export const CAPABILITY_TITLE='The GitHub App cannot create draft security advisories';
+/** Spec 555 AC-10: the capability issue of a refused publication, beside the filer's. */
+export const PUBLISH_CAPABILITY_MARKER='<!-- panelator-capability:security-advisory-publish -->';
+export const PUBLISH_CAPABILITY_TITLE='The GitHub App cannot publish security advisories';
+export const isPublishCapabilityIssue=(i:{author:string;title:string;body:string},botLogin:string)=>i.author===botLogin&&i.title===PUBLISH_CAPABILITY_TITLE&&i.body.includes(PUBLISH_CAPABILITY_MARKER);
 /** Carried by the scheduler's closing comment, so a close that failed after commenting does not comment twice. */
 export const CAPABILITY_CLOSED_MARKER='<!-- panelator-capability-closed -->';
 /** The capability issue is the bot's issue with the fixed title and the marker; model-written text cannot carry the marker (spec 014 AC-6). */
