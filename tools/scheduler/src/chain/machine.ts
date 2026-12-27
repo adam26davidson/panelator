@@ -1561,7 +1561,7 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
   const s = marked
     ? note(next, `question #${id} asked to change a protected statement: its answer is recorded in the document that holds the statement, and the spec PR that records it may edit a top design in full`)
     : next;
-  if (asking === "spec") return resume(s, "spec", {}, s.specMode === "decide" ? "write" : undefined);
+  if (asking === "spec") return resume(s, "spec", {}, s.specMode === "decide" ? (s.track === "spec" && s.noChange?.withdrawal && s.noChange.withdrawal.pr === null ? "withdraw" : "write") : undefined);
   // A capability answer is not a decision unless it changes a protected statement (spec 121 AC-3): the asking stage
   // runs again with it, and nothing is recorded.
   if (!recordable) return resume(s, asking);

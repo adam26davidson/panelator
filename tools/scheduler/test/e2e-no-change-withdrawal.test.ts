@@ -53,7 +53,10 @@ describe("end to end: a claim whose only gap is planned work on main (spec 541)"
     expect(String(specRuns[1].input.history)).toContain("THIS IS A WITHDRAWAL pull request");
     expect(String(specRuns[1].input.history)).toContain("no-change check: the claim holds, but main still plans the work");
     // The review is told what the pull request is.
-    expect(String(runsOf(w, "review")[0].input.history)).toContain("THIS IS A WITHDRAWAL pull request");
+    const reviewHistory = String(runsOf(w, "review")[0].input.history);
+    expect(reviewHistory).toContain("THIS IS A WITHDRAWAL pull request");
+    expect(reviewHistory).toContain("Events overtook the work.");
+    expect(reviewHistory).toContain(REASON);
     // The second check names the withdrawal and the first reasoning.
     const second = runsOf(w, "no-change-check")[1].input as unknown as Record<string, unknown>;
     expect(String(second.no_change_claim)).toContain("the check after a withdrawal");

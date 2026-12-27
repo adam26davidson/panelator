@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { initialChainState, transition } from "../src/chain/machine.ts";
-import { noChangeComment } from "../src/chain/no-change.ts";
+import { noChangeCheck, noChangeComment } from "../src/chain/no-change.ts";
 import type { ChainEvent, ChainState } from "../src/chain/types.ts";
 import type { NoChangeClaim } from "../src/types.ts";
 
@@ -21,6 +21,12 @@ function withdrawing(by: "spec" | "plan") {
   const claimed = transition(s0, ok(by, noChange)).state;
   return { s0, step: transition(claimed, check("withdraw", "design a.md still plans slug x")) };
 }
+
+const afterMerge = (by: "spec" | "plan") => {
+  const { step } = withdrawing(by);
+  const b = transition(step.state, { type: "stage_ok", stage: "spec", result: { verdict: "withdrawn", pr_number: 8, head_sha: sha }, scope: { ok: true } });
+  return transition({ ...b.state, stage: "merge" }, { type: "merge_result", status: "merged", specGate: { ok: true } }).state;
+};
 
 describe("a first check that returns withdraw (AC-2)", () => {
   for (const by of ["spec", "plan"] as const) {
@@ -71,11 +77,6 @@ describe("the withdrawn result and its merge (AC-3, AC-6)", () => {
 });
 
 describe("the check after the withdrawal (AC-6)", () => {
-  const afterMerge = (by: "spec" | "plan") => {
-    const { step } = withdrawing(by);
-    const b = transition(step.state, { type: "stage_ok", stage: "spec", result: { verdict: "withdrawn", pr_number: 8, head_sha: sha }, scope: { ok: true } });
-    return transition({ ...b.state, stage: "merge" }, { type: "merge_result", status: "merged", specGate: { ok: true } }).state;
-  };
   it("confirm closes the issue in spec 393's order, with the withdrawal line in the comment", () => {
     for (const by of ["spec", "plan"] as const) {
       const c = transition(afterMerge(by), check("confirm", "gone from main"));
@@ -125,5 +126,18 @@ describe("bounds (AC-7)", () => {
       s = next.state;
     }
     expect(abandoned).toBe(true);
+  });
+  it("a claim after the refusal fails by spec 393 AC-3 check 1", async () => {
+    for (const verdict of ["refuse", "withdraw"] as const) {
+      const r = transition(afterMerge("spec"), check(verdict, "still planned"));
+      const reads = { openPrsFrom: async () => [], fileOnMain: async () => true, mergedIntoMain: async () => true };
+      expect(await noChangeCheck(r.state, claim, { title: "t", body: "b" }, reads)).toBe("result: no_change after the check refused it");
+    }
+  });
+  it("a question sent back to decide mode keeps the withdrawal: the answer resumes in withdraw mode", () => {
+    const { step } = withdrawing("spec");
+    const asked = { ...step.state, stage: "question-check" as const, question: { kind: "technical" as const, question: "Which?", options: [{ label: "a", cost: "c" }, { label: "b", cost: "d" }], recommendation: "a" }, askingStage: "spec" as const };
+    const decided = transition(asked, { type: "stage_ok", stage: "question-check", result: { verdict: "decide_yourself", reasoning: "r" } });
+    expect(decided.state).toMatchObject({ specMode: "decide", noChange: { withdrawal: { pr: null } } });
   });
 });

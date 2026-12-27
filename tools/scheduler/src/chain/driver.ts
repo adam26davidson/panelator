@@ -2590,7 +2590,8 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
   const state = claim.state;
   const failed = (reason: string): ChainEvent => ({ type: "stage_failed", stage: "spec", reason });
   // Spec 541 AC-3: the mode and the verdict agree before any other check.
-  const withdrawing = state.specMode === "withdraw";
+  // A question sent back to decide mode replaces specMode, so a pending withdrawal counts as the mode too.
+  const withdrawing = state.specMode === "withdraw" || withdrawalPending(state);
   if (r.verdict === "withdrawn" && !withdrawing) return failed("result: withdrawn outside withdraw mode");
   if (withdrawing && r.verdict !== "withdrawn" && r.verdict !== "question") return failed(`result: ${r.verdict} in withdraw mode`);
   if (r.verdict === "no_change") return noChangeEvent(deps, claim, "spec", r.no_change!, r);

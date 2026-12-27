@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
-import { APPROVE, CHARTER, PARENT, repoFiles, runsOf } from "./helpers/e2e-chain.ts";
+import { APPROVE, CHARTER, ask, PARENT, repoFiles, runsOf } from "./helpers/e2e-chain.ts";
 
 // Spec 541 AC-3, AC-4: the driver's checks on the withdrawn result and the withdrawal scope.
 
@@ -78,5 +78,47 @@ describe("the driver's checks on a withdrawal (spec 541)", () => {
     });
     await w.tick();
     expect(runsOf(w, "spec")[2].input.history).toContain("result: pr mismatch");
+  }, 180_000);
+
+  it("a withdrawn result whose pull request body fails the spec body rules is a failed run with the rule's reason", async () => {
+    let w!: ChainWorld;
+    w = await chainWorld({
+      files: files(), issueBody: "Build the part x.",
+      results: {
+        spec: [claim, (run: StageRun) => {
+          const sha = w.push(run, { [DESIGN]: design(y) }, "withdraw x");
+          w.openPr(run, 12, sha, "Closes #7");
+          return { verdict: "withdrawn", pr_number: 12, head_sha: sha, findings: [] };
+        }, claim],
+        "no-change-check": [withdraw],
+      },
+    });
+    await w.tick();
+    const history = String(runsOf(w, "spec")[2].input.history);
+    expect(history).toMatch(/Refs #7|closing keyword|body/i);
+    expect(history).not.toContain("pr mismatch");
+  }, 180_000);
+
+  it("a withdrawn result is accepted in decide mode while the withdrawal is pending", async () => {
+    let w!: ChainWorld;
+    w = await chainWorld({
+      files: files(), issueBody: "Build the part x.",
+      results: {
+        spec: [claim,
+          { verdict: "question", question: ask("other", "Does a sentence name the child?"), findings: [] },
+          (run: StageRun) => {
+            const sha = w.push(run, { [DESIGN]: design(y) }, "withdraw x");
+            w.openPr(run, 12, sha, "Refs #7");
+            return { verdict: "withdrawn", pr_number: 12, head_sha: sha, findings: [] };
+          }],
+        "no-change-check": [withdraw],
+        review: [],
+      },
+    });
+    await w.tick();
+    const spec = runsOf(w, "spec");
+    expect(spec[2].input.mode).toBe("decide");
+    expect(String(spec[2].input.history ?? "")).not.toContain("outside withdraw mode");
+    expect(w.adapter.ran).toContain("review");
   }, 180_000);
 });
