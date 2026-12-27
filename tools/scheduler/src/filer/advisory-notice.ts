@@ -16,9 +16,12 @@ const RESERVE=ENVELOPE.length+200;
 export const TITLE_MAX=100,PATHS_SHOWN=3;
 
 export interface StateEntry {words:string;next:string;waits:boolean}
-/** AC-6: the entry of each state this spec defines. A sibling that sets another state adds its entry. */
+/** Spec 549 AC-6 and spec 552 AC-11: the entry of each state defined so far. A sibling that sets another state adds its entry. */
 export const STATE_ENTRIES:Partial<Record<AdvisoryState,StateEntry>>={
- new:{words:'new, not yet judged',waits:true,next:'No fix path is built yet: the disclosure check of docs/designs/security-fix-paths.md section 4 will judge it. Who: the scheduler, once that check is built; nothing is asked of you.'},
+ new:{words:'new, not yet judged',waits:true,next:'The disclosure check judges it, at most 10 advisories a day, most severe first. Who: the scheduler; nothing is asked of you.'},
+ duplicate:{words:'duplicate, closed in favour of an older advisory',waits:false,next:'None: the older advisory named on the line carries the fix. Who: nobody; nothing is asked of you.'},
+ public:{words:'public, judged safe to disclose',waits:false,next:'The ordinary chain fixes it from the public issue named on the line. Who: the pipeline; nothing is asked of you.'},
+ waiting:{words:'waiting, judged exploitable or in doubt',waits:true,next:'The private fix path is not live yet (docs/designs/security-fix-paths.md sections 5 to 7); it is listed here every day with its severity and proposed fix until the private chain takes it. Who: the scheduler\'s private chain, once built; nothing is asked of you.'},
 };
 const entryOf=(s:AdvisoryState):StateEntry=>STATE_ENTRIES[s]??{words:s,next:'not defined yet',waits:false};
 
@@ -48,7 +51,10 @@ const sevRank=(s:string)=>ADVISORY_SEVERITIES.indexOf(s as never);
 const oneLine=(t:string)=>t.replace(/\s+/g,' ').trim();
 const cut=(t:string,n:number)=>{const c=Array.from(oneLine(t));return c.length>n?c.slice(0,n).join(''):c.join('');};
 const pathsText=(p:string[])=>p.length===0?'none stated':p.slice(0,PATHS_SHOWN).join(', ')+(p.length>PATHS_SHOWN?` +${p.length-PATHS_SHOWN} more`:'');
-const lineOf=(l:Listed)=>`- ${l.row.id} [${l.row.severity}] ${cut(l.row.title,TITLE_MAX)} | paths: ${pathsText(l.row.paths)}${l.changed?' (changed)':''}${l.gone?' (no longer a draft on GitHub)':''}`;
+export const FIX_SHOWN=120;
+/** Spec 552 AC-11: what follows the paths on the line of a state that carries one. */
+const suffixOf=(r:AdvisoryRow)=>r.state==='duplicate'&&r.duplicate_of?` | duplicate of ${r.duplicate_of}`:r.state==='public'&&r.issue!==undefined?` | issue #${r.issue}`:r.state==='waiting'?` | fix: ${cut(r.proposed_fix??'none stated',FIX_SHOWN)}`:'';
+const lineOf=(l:Listed)=>`- ${l.row.id} [${l.row.severity}] ${cut(l.row.title,TITLE_MAX)} | paths: ${pathsText(l.row.paths)}${suffixOf(l.row)}${l.changed?' (changed)':''}${l.gone?' (no longer a draft on GitHub)':''}`;
 
 /** AC-6: the text, whole advisory lines left out from the end until it fits `max` UTF-16 units. */
 export function renderNotice(listed:Listed[],last:NoticeState|null,max:number=MESSAGE_MAX-RESERVE):string {

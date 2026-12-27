@@ -59,6 +59,8 @@ No other file is created or modified.
 
 ## 5. Verification
 
+> Amended by [554-saved-patch-apply-keep-cr](../554-saved-patch-apply-keep-cr/spec.md) AC-1: a saved patch applies with `git am --keep-cr`, which keeps the carriage returns of CRLF lines.
+
 `pnpm install --frozen-lockfile` then `pnpm test` from the repository root
 pass in the worktree, and `pnpm -F @panelator/scheduler typecheck` is
 clean. A saved patch applies with `git am` onto the base it was taken

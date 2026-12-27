@@ -63,11 +63,23 @@ describe('spec 549 AC-6: what the notice says',()=>{
   expect(renderNotice(listedRows(rows,null,null),null)).not.toContain('no longer a draft');
  });
  it('groups by state in the table order, a state with no entry is named and listed only when changed',()=>{
-  const rows=[row('P',{state:'public'}),row('D',{state:'duplicate'}),row('N')];
+  const rows=[row('P',{state:'public'}),row('D',{state:'private'}),row('N')];
   const last={day:'2026-12-26',sent_at:'2026-12-26T09:00:00Z',states:{P:'public',D:'new',N:'new'}};
   const listed=listedRows(rows,last,null);expect(listed.map(l=>l.row.id).sort()).toEqual(['D','N']);
-  const t=renderNotice(listed,last);expect(t.indexOf('new, not yet judged (1)')).toBeLessThan(t.indexOf('duplicate (1)'));expect(t).toContain('Next step: not defined yet');
+  const t=renderNotice(listed,last);expect(t.indexOf('new, not yet judged (1)')).toBeLessThan(t.indexOf('private (1)'));expect(t).toContain('Next step: not defined yet');
   expect(t.split('\n')[0]).toBe('Security advisories: 2 listed, 1 changed since 2026-12-26.');
+ });
+ it('spec 552 AC-11: the four entries, the suffixes after the paths and the daily listing of waiting',()=>{
+  const rows=[row('W',{state:'waiting',proposed_fix:'Line one\n  and two '+'x'.repeat(200)}),row('P',{state:'public',issue:77}),row('D',{state:'duplicate',duplicate_of:'GHSA-old'}),row('N')];
+  const last={day:'2026-12-26',sent_at:'2026-12-26T09:00:00Z',states:{W:'waiting',P:'public',D:'duplicate',N:'new'}};
+  const listed=listedRows(rows,last,null);expect(listed.map(l=>l.row.id).sort()).toEqual(['N','W']);
+  const t=renderNotice(listedRows(rows,null,new Set(['W'])),null);
+  for(const k of ['new','duplicate','public','waiting'] as const){expect(t).toContain(STATE_ENTRIES[k]!.words);expect(t).toContain(STATE_ENTRIES[k]!.next);}
+  expect(t).toContain('- P [high] Title P | paths: a.ts | issue #77 (changed)');
+  expect(t).toContain('- D [high] Title D | paths: a.ts | duplicate of GHSA-old (changed) (no longer a draft on GitHub)');
+  const w=t.split('\n').find(l=>l.startsWith('- W'))!;expect(w).toMatch(/\| paths: a\.ts \| fix: Line one and two x+ \(changed\)$/);
+  expect(w.split(' | fix: ')[1]!.replace(' (changed)','').length).toBe(120);
+  expect(STATE_ENTRIES.waiting!.waits).toBe(true);expect(STATE_ENTRIES.public!.waits).toBe(false);expect(STATE_ENTRIES.duplicate!.waits).toBe(false);
  });
  it('counts UTF-16 units, cutting whole lines, even with astral characters',()=>{
   const rows=Array.from({length:60},(_,i)=>row('G'+i,{title:'😀'.repeat(100),paths:['ü/'.repeat(50)]}));
