@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { ABANDONED_LABEL, CLAIM_LABEL, initialChainState } from "../chain/machine.ts";
 import { appendPrivateChainRow, readAdvisoryLedger, type AdvisoryRow, type AdvisorySeverity } from "../filer/advisory-ledger.ts";
+import { createIssueRecorded } from "../events/filed.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
 import { readClaim, listClaims, writeClaim, type Claim } from "../state/claims.ts";
@@ -159,7 +160,8 @@ export async function privateIntake(ctx: IntakeCtx): Promise<{ taken: string | n
   let number = open.find((i) => i.author === ctx.botLogin && i.body.includes(marker))?.number;
   if (number === undefined) {
     await ctx.gh.ensureLabels(PRIVATE_LABELS);
-    number = await ctx.gh.createIssue(`Security fix: ${neutraliseMarkers(row.title)}`, await privateIssueBody(ctx.lane.paths, row), PRIVATE_LABELS);
+    // Spec 026 AC-2: recorded beside it, in the lane's event store (AC-11: nothing of a private fix in the public one).
+    number = await createIssueRecorded(ctx.gh, ctx.records, { title: `Security fix: ${neutraliseMarkers(row.title)}`, body: await privateIssueBody(ctx.lane.paths, row), labels: PRIVATE_LABELS, by: ctx.botLogin, class: "class:bug", marker });
   }
   await claimPrivate(ctx, number, row, false);
   ctx.log({ kind: "private-intake", advisory: row.id, issue: number });
