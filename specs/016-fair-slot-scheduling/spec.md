@@ -99,7 +99,7 @@ not paused, not running. The *turn* is the kind of the last grant the
 process made, `chain` or `standing`; it starts as `chain`, so after a
 restart a due standing agent is granted first.
 
-- AC-1. **An answered question resumes first.** Given `slots: 1`, a claim on
+- AC-1. Amended by [558-private-fix-chain](../558-private-fix-chain/spec.md) AC-6: a ready stage of the private lane takes a free running slot before an answered resume. **An answered question resumes first.** Given `slots: 1`, a claim on
   disk that may start, and a paused issue P whose question the maintainer
   has answered, when a tick runs, then P is resumed into the running slot on
   that tick and the claim is not started; given P's chain later ends, then
@@ -117,7 +117,7 @@ restart a due standing agent is granted first.
   spec 009 AC-4). Given held is then 2 and the shortlist is non-empty, then
   no issue is claimed. Given the `waiting` claim's time passes while P's
   chain runs, then it starts only once P's chain has ended.
-- AC-3. **An answered resume still needs a running slot.** Given `slots: 1`
+- AC-3. Amended by [558-private-fix-chain](../558-private-fix-chain/spec.md) AC-6: a ready stage of the private lane is started before the answered resume. **An answered resume still needs a running slot.** Given `slots: 1`
   and a chain running in the process, when a tick runs with an answered
   paused issue, then P is not resumed and its record is kept; it is resumed
   on the first tick after the running chain ends, before any claim on disk,
