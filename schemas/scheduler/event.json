@@ -55,7 +55,8 @@
             "quota.deferred",
             "quota.drift",
             "quota.probe",
-            "advisory.merged"
+            "advisory.merged",
+            "check.rerun"
           ]
         },
         "issue": {

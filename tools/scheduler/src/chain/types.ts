@@ -142,6 +142,10 @@ export interface ChainState {
   pendingFixInput: string | null;
   /** Spec 516: the pull request's head a check failure in `pendingFixInput` was read on; null or absent for any other input. */
   pendingFixHead?: string | null;
+  /** Spec 566 AC-1: the failed required check (name and run id) the check-failure input in `pendingFixInput` was read from; null for a HIL failure or no run id. */
+  pendingFixCheck?: { check: string; id: number } | null;
+  /** Spec 566 AC-2: the re-run asked after a fix returned `head` unchanged; `checks` are those spent on `head`, `awaiting` the one whose result is unread. */
+  fixRerun?: { head: string; checks: string[]; awaiting: { check: string; id: number } | null } | null;
   postponedUntil: string | null;
   resumeStage: AgentStageName | null;
   /**
@@ -407,6 +411,8 @@ export type Action =
   | { type: "rerun_checks"; sha: string }
   /** Spec 060: re-request one failed check run, and the block and resume of a chain waiting on main. */
   | { type: "rerun_check"; id: number }
+  /** Spec 566 AC-5: the outcome of a re-run asked after an unchanged fix, recorded as a `check.rerun` event. */
+  | { type: "check_rerun_outcome"; check: string; sha: string; outcome: "passed" | "failed" | "not_run" | "superseded" }
   | { type: "retest_main"; check: string; sha: string; run_id?: number }
   | { type: "block"; condition: BlockCondition; /** Spec 229 AC-2: the fix verdict's cause, recorded on block.started. */ cause?: string }
   | { type: "rebase_push" }
