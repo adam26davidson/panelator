@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -549,6 +549,101 @@ describe("renew_credential (spec 099 AC-13)", () => {
   });
 });
 
+describe("renew_credential reports its status (spec 569)", () => {
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const withEnv = async <T,>(env: Record<string, string>, fn: () => Promise<T>): Promise<T> => {
+    const old = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, env);
+    try { return await fn(); } finally { for (const [k, v] of Object.entries(old)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+  };
+  const renewing = (t: Awaited<ReturnType<typeof setup>>, entry: Record<string, unknown>) => { t.ctx.credentials!.catalogue = { "fake-token": { ...t.entry, ...entry } as typeof t.entry }; };
+  const hung = async (t: Awaited<ReturnType<typeof setup>>, fn: () => Promise<void>) => {
+    const pidFile = join(t.root, "pid");
+    process.env.FAKECMD_PIDFILE = pidFile;
+    try { await fn(); const pid = Number(readFileSync(pidFile, "utf8")); await expect.poll(() => alive(pid), { timeout: 3_000 }).toBe(false); }
+    finally {
+      delete process.env.FAKECMD_PIDFILE;
+      if (existsSync(pidFile)) { const pid = Number(readFileSync(pidFile, "utf8")); if (pid && alive(pid)) process.kill(pid, "SIGKILL"); }
+      await rm(t.root, { recursive: true, force: true });
+    }
+  };
+  const expiry = async (t: Awaited<ReturnType<typeof setup>>) => (await t.store.readIndex())["fake-token"]?.expires_at ?? null;
+
+  it("success: applied, no failure", async () => {
+    const t = await setup();
+    const row = await t.renew();
+    expect(row).toMatchObject({ status: "applied", reason: "a rotated secret cannot be un-rotated" });
+    expect(t.failures).toEqual([]);
+  });
+  it("failure: the last output line with the exit code", async () => {
+    const t = await setup();
+    const row = await withEnv({ FAKECMD_RENEW_FAIL: "1" }, () => t.renew());
+    expect(row).toMatchObject({ status: "failed", reason: "renew command failed (exit 1): renew failed" });
+    expect(t.failures).toEqual(["fake-token: renew command failed (exit 1): renew failed"]);
+  });
+  it("a leaked secret is redacted", async () => {
+    const t = await setup();
+    renewing(t, { renew: { command: "fakecmd --leak" } });
+    const row = await t.renew();
+    expect(row).toMatchObject({ status: "failed", reason: "renew command failed (exit 2): <secret>" });
+    expect(JSON.stringify([row, t.failures])).not.toContain("S3CRET");
+    expect(t.failures).toEqual(["fake-token: renew command failed (exit 2): <secret>"]);
+  });
+  it("a long line is cut at 200 characters", async () => {
+    const t = await setup();
+    renewing(t, { renew: { command: `fakecmd ${"x".repeat(300)}` } });
+    const row = await withEnv({ FAKECMD_EXIT: "3" }, () => t.renew());
+    const reason = `renew command failed (exit 3): args: ${"x".repeat(194)}`;
+    expect(row).toMatchObject({ status: "failed", reason });
+    expect(t.failures).toEqual([`fake-token: ${reason}`]);
+  });
+  it("a spawn failure names the spawn error", async () => {
+    const t = await setup();
+    renewing(t, { renew: { command: "nosuchcmd-569 --renew" } });
+    const row = await t.renew();
+    expect(row).toMatchObject({ status: "failed", reason: "renew command failed: spawn nosuchcmd-569 ENOENT" });
+    expect(t.failures).toEqual(["fake-token: renew command failed: spawn nosuchcmd-569 ENOENT"]);
+  });
+  it("a missing secret fails before anything is spawned", async () => {
+    const t = await setup();
+    renewing(t, { renew: { command: "fakecmd --hang" } });
+    t.ctx.credentials!.timeoutsMs = { renew: 2_000 };
+    const pidFile = join(t.root, "pid");
+    await rm(join(t.root, "store", "fake-token.cred"));
+    try {
+      const row = await withEnv({ FAKECMD_PIDFILE: pidFile }, () => t.renew());
+      expect(row.status).toBe("failed");
+      expect(row.reason).toMatch(/^cannot read credential fake-token:/);
+      expect(t.failures).toEqual([`fake-token: ${row.reason}`]);
+      expect(existsSync(pidFile)).toBe(false);
+    } finally { await rm(t.root, { recursive: true, force: true }); }
+  }, 25_000);
+  it("a renew timeout is named, redacted and leaves no process", async () => {
+    const t = await setup();
+    renewing(t, { renew: { command: "fakecmd --hang" } });
+    t.ctx.credentials!.timeoutsMs = { renew: 2_000 };
+    const before = await expiry(t);
+    await hung(t, async () => {
+      const row = await t.renew();
+      expect(row).toMatchObject({ status: "failed", reason: "renew command timed out after 2 s: hanging <secret>" });
+      expect(t.failures).toEqual(["fake-token: renew command timed out after 2 s: hanging <secret>"]);
+      expect(await expiry(t)).toBe(before);
+    });
+  }, 25_000);
+  it("a probe timeout leaves the expiry and the applied row", async () => {
+    const t = await setup();
+    renewing(t, { expiry: { probe: "fakecmd --hang" } });
+    t.ctx.credentials!.timeoutsMs = { probe: 2_000 };
+    const before = await expiry(t);
+    await hung(t, async () => {
+      const row = await t.renew();
+      expect(row).toMatchObject({ status: "applied", reason: "a rotated secret cannot be un-rotated" });
+      expect(await expiry(t)).toBe(before);
+      expect(t.failures).toEqual([]);
+    });
+  }, 25_000);
+});
+
 describe("renew_credential after a check (spec 185 AC-5)", () => {
   it("does not record the expiry after a failed or skipped check, and notifies once", async () => {
     const f = await setup();
@@ -620,6 +715,16 @@ describe("command check (spec 185 AC-1 to AC-3)", () => {
   });
 });
 
+describe("the shim's result (spec 569 AC-3)", () => {
+  it("says timedOut: false for a run that exits by itself", async () => {
+    const t = await setup();
+    try {
+      const run = await runThroughShim(t.entry, ["fakecmd", "--renew"], { ...t.probe.shim!, runDir: join(t.root, "run"), redact: (s) => s.replaceAll(SECRET, "<secret>") });
+      expect(run).toEqual({ code: 0, output: "renewed", timedOut: false });
+    } finally { await rm(t.root, { recursive: true, force: true }); }
+  });
+});
+
 describe("the shim's timeout (spec 185 AC-1 steps 3 and 4)", () => {
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
   it("kills the wrapped command that hangs and settles with its redacted output", async () => {
@@ -635,7 +740,7 @@ describe("the shim's timeout (spec 185 AC-1 steps 3 and 4)", () => {
       const result = await Promise.race([run, new Promise<"pending">((r) => (deadline = setTimeout(() => r("pending"), 15_000)))]);
       expect(existsSync(pidFile)).toBe(true);
       pid = Number(readFileSync(pidFile, "utf8"));
-      expect(result).toEqual({ code: null, output: "hanging <secret>" });
+      expect(result).toEqual({ code: null, output: "hanging <secret>", timedOut: true });
       await expect.poll(() => alive(pid), { timeout: 3_000 }).toBe(false);
     } finally {
       clearTimeout(deadline);
