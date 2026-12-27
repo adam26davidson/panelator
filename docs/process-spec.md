@@ -104,10 +104,19 @@ so validation happens **before** anything becomes an issue.
    and whatever the maintainer decides is recorded as an ADR in
    `docs/decisions/`. The in-flight task that surfaced the flaw continues as
    specced unless the flaw blocks it.
-4. **Security findings** are classified separately and routed to GitHub private
-   vulnerability reporting plus a Telegram alert. Never the public tracker.
-   Fixes go through the sensitive-path review (section 5), and findings from
-   that review go to the fix loop (spec 006).
+4. **Security findings** are classified separately. The filer never files
+   one on the public tracker: it records each as a draft repository security
+   advisory, reported to the maintainer in one private daily notice. An
+   independent disclosure check then judges each advisory, after merging
+   duplicates (design tree R8.Q5; maintainer answer, question #8005139165).
+   One that nothing running today can be attacked through becomes an ordinary
+   public issue whose text describes the change and not the attack; its fix
+   goes through the normal chain and gets the security review only where its
+   diff touches a sensitive path (section 5), as for any issue, because its
+   content is public once judged safe. Every other finding stays off the public
+   tracker until its fix has merged, and its fix goes through the sensitive-path
+   review (section 5) whatever its diff touches. Findings from that review go to
+   the fix loop (spec 006).
 
 ### 4.3 Issue authority
 

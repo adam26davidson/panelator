@@ -10,7 +10,8 @@ import {validate} from '../schema/validate.ts';
 import {entriesFor,type DriverDeps} from '../chain/driver.ts';
 import type {StandingDefinition,StageDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
-import {runStage,type StageOutcome} from '../runner/run.ts';
+import {runStage as runStageImpl,type StageOutcome} from '../runner/run.ts';
+import {readRunningToday,buildDisclosureInput,applyDisclosureResult,applyFailedDisclosure,idleDisclosure,nothingToJudge,summaryOf,type DisclosureInput} from '../filer/disclosure-check.ts';
 import {retryDecision,afterFallback,promptTooLong,costBoundReached,harnessForModel,rateLimited} from '../runner/retry.ts';
 import {PriorityHold} from '../runner/run.ts';
 import type {PriorityAdmission} from '../service/pipeline-priority.ts';
@@ -39,6 +40,8 @@ import type {MetricDefinition} from '../metrics/definitions.ts';
 import type {AwsContext} from '../aws/context.ts';
 import {REPAIR_MAX_TURNS,repairPrompt} from '../runner/repair-prompt.ts';
 const exec=promisify(execFile);
+/** Spec 552 AC-3: thrown inside a run whose input has nothing to judge after the drafts were listed; the run ends ok, as the early idle case does. */
+class IdleDisclosure extends Error {}
 export interface StandingDeps extends DriverDeps {/** Spec 370 AC-3: the pipeline-priority coordinator; without it nothing is held. */pipelinePriority?:PipelinePriority;aws?:AwsContext;parameters:ParameterStore;botLogin:string;metrics?:Record<string,MetricDefinition>;registry?:Record<string,StandingDefinition>;/** Whether startTelegram found credentials, including before the channel attaches. */scopeTelegramConfigured?:boolean;/** Spec 324 AC-3: `console check` against the configured console; absent means no check. */consoleCheck?:()=>Promise<CheckResult>}
 /** The end of the agent's latest successful run: its state record, else its latest `ok` agent.run event (a failed pair of attempts leaves `last_run` failed). */
 function lastSuccess(d:StandingDeps,def:StandingDefinition,state:AgentState):string|null {
@@ -62,7 +65,16 @@ export function standingOutlook(def:StandingDefinition,book:Book,params:QuotaPar
  if(dec.kind==='wait')return {kind:'wait',until:dec.until,plan:Boolean(dec.defer||dec.openai)};
  return dec.kind==='run'?{kind:'run'}:null;
 }
+/** Spec 552 AC-3: a disclosure check with nothing to judge starts no harness, makes no GitHub call and takes no quota launch; the run is recorded `ok`. */
+async function finishIdleDisclosure(d:StandingDeps,def:StandingDefinition,state:AgentState):Promise<void> {
+ const now=d.now(),attempt=state.failures+1,runId=`standing-${def.name}-${attempt}-${now.getTime()}`,summary=nothingToJudge();
+ await record(d.paths,'agent.run',now,{outcome:'ok',summary,events_received:state.pending_events.length,actions:0,findings:0,attempt},{agent:def.name,run_id:runId});
+ const next=def.trigger.schedule?new Date(now.getTime()+parseDuration(String((await d.parameters.read(`schedule.${def.name}`)).value))).toISOString():null;
+ await updateAgentState(d.paths,def.name,cur=>{const n={...cur,last_run:{at:now.toISOString(),run_id:runId,outcome:'ok'},summary,next_run:next,failures:0,failed_runs:0,pending_events:[]};delete n.postponed_until;delete n.limit_wait;delete n.outage;delete n.running;return n;});
+}
 async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:AgentState,decided:{what:string|null}):Promise<void> {
+ const disclosure=def.input==='disclosure-check-input';
+ if(disclosure&&await idleDisclosure(d.paths,d.now(),d.log).catch(()=>false)){await finishIdleDisclosure(d,def,state);return;}
  const received=state.pending_events;
  const now=d.now(),attempt=state.failures+1,runId=`standing-${def.name}-${attempt}-${now.getTime()}`;
  // Spec 013 AC-7 to AC-9: the quota book decides whether the agent starts now and on which model; a wait starts no run.
@@ -95,6 +107,10 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   await updateAgentState(d.paths,def.name,s=>({...s,reflection:fixed}));
  }
  let worktree=d.repoDir,created=false;
+ // Spec 552: the disclosure check's input, the ids it judges, whether a harness ran, and the raw failure reason (kept out of every event).
+ let disclosureCtx:DisclosureInput|null=null,judgeIds:string[]=[],started=false,rawError='';
+ const runStage:typeof runStageImpl=async(...a)=>{const r=await runStageImpl(...a);started=true;return r;};
+ const secure=<T extends object>(f:T):T=>disclosure?{...f,security:true}:f;
  let summary='',outcome='failed',error='standing run failed',actionCount=0,findingCount=0;
  // Spec 045 AC-1: the outage cause label of a transient attempt; `judged` marks an error thrown for the run's own judgement, already classified.
  let transient:string|null=null,judged=false;
@@ -116,7 +132,12 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    await exec('git',['worktree','add','--detach',worktree,'origin/main'],{cwd:d.repoDir});created=true;
   }
   const reflectionInput=reflective?await buildReflectionInput({paths:d.paths,gh:d.gh,botLogin:d.botLogin,parameters:d.parameters,metrics:d.metrics??{},agentsDir:d.agentsDir,reflectionAgents:Object.values(d.registry??{[def.name]:def}).filter(x=>x.output==='reflection-result').map(x=>x.name),now:d.now,log:d.log,console:d.cfg.console?{url:d.cfg.console.url,clientId:d.cfg.console.github_client_id,check:d.consoleCheck}:undefined},def,runId,new Date(reflection!.period_from),worktree):null;
-  const input=reflectionInput??(def.output==='filer-result'?await buildFilerInput(filer):def.input==='audit-input'?await buildAuditInput(d.paths,state.last_run?.at??null,now,d.log):def.input==='credential-check-input'&&d.checkContext&&d.catalogue?await buildCredentialCheckInput({paths:d.paths,catalogue:d.catalogue,probe:d.checkContext,warnDays:d.cfg.credentials.warn_days,scope:d.scope??(async()=>({status:'failed' as const,reason:'no scope check wired'})),judge:r=>judgeScope(r,{paths:d.paths,repo:d.cfg.repo,telegram:d.telegram??null,telegramConfigured:d.scopeTelegramConfigured??Boolean(d.cfg.telegram),notifier:d.notifier,gh:d.gh,now:d.now,log:d.log}),now},received,state.last_run?.at??null):def.input==='infra-health-input'?await buildInfraHealthInput({paths:d.paths,pollIntervalS:d.cfg.poll_interval_s,freeSpace:d.freeSpace,log:d.log,aws:d.aws},received,state.last_run?.at??null,now):null);
+  const input=reflectionInput??(def.output==='filer-result'?await buildFilerInput(filer):def.input==='audit-input'?await buildAuditInput(d.paths,state.last_run?.at??null,now,d.log):def.input==='credential-check-input'&&d.checkContext&&d.catalogue?await buildCredentialCheckInput({paths:d.paths,catalogue:d.catalogue,probe:d.checkContext,warnDays:d.cfg.credentials.warn_days,scope:d.scope??(async()=>({status:'failed' as const,reason:'no scope check wired'})),judge:r=>judgeScope(r,{paths:d.paths,repo:d.cfg.repo,telegram:d.telegram??null,telegramConfigured:d.scopeTelegramConfigured??Boolean(d.cfg.telegram),notifier:d.notifier,gh:d.gh,now:d.now,log:d.log}),now},received,state.last_run?.at??null):def.input==='infra-health-input'?await buildInfraHealthInput({paths:d.paths,pollIntervalS:d.cfg.poll_interval_s,freeSpace:d.freeSpace,log:d.log,aws:d.aws},received,state.last_run?.at??null,now):disclosure?await (async()=>{
+   const runningToday=await readRunningToday(join(worktree,'agents','running-today.yaml'));
+   const built=await buildDisclosureInput({paths:d.paths,gh:d.gh,now:d.now,log:d.log,runningToday});
+   if(built===null||built.judge.length===0)throw new IdleDisclosure();
+   disclosureCtx=built;judgeIds=built.judge.map(j=>j.id);return built;
+  })():null);
   const parameters=await d.parameters.all();
   const inputCheck=validate(def.input,input??{events:received,since:state.last_run?.at??null,parameters});
   if(!inputCheck.ok)throw new Error(`standing input: ${inputCheck.errors.join('; ')}`);
@@ -187,9 +208,10 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   if(result.outcome!=='ok'||!result.result){judged=true;throw new Error(result.reason??result.resultErrors.join('; '));}
   const body=result.result as {summary:string;actions?:{kind:string;args:Record<string,unknown>;why:string}[];findings?:unknown[]};
   if(def.output==='filer-result')await applyFilerResult(filer,runId,input as Awaited<ReturnType<typeof buildFilerInput>>,body as FilerResult);
+  if(disclosure)body.summary=summaryOf(await applyDisclosureResult({paths:d.paths,gh:d.gh,botLogin:d.botLogin,classes:filer.classes,priorityLabel:d.cfg.labels.priority,now:d.now,log:d.log},disclosureCtx!,body as unknown as {verdicts:unknown[]}));
   const renewFailures:{name:string;reason:string}[]=[];
   const applyDirect=async()=>{
-   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:d.now().toISOString()},body.findings??[]);
+   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:d.now().toISOString()},(body.findings??[]).map(f=>secure(f as object)));
    const lines:string[]=[];
    for(const action of body.actions??[]){
     const row=await applyAction(ctx,{...action,agent:def.name,run_id:runId},def.actions);
@@ -235,22 +257,29 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   summary=body.summary;outcome='ok';
   await writeFile(join(d.paths.runs,result.runId,'summary.json'),JSON.stringify({summary}));
  }catch(e){
+  if(e instanceof IdleDisclosure){summary=nothingToJudge();outcome='ok';}
+  else{
   if(e instanceof PriorityHold){
    // Spec 370 AC-6: held before its child started: nothing was consumed, so the agent's record is as it was.
    d.log({kind:'priority-hold',agent:def.name,reason:e.reason});
    await updateAgentState(d.paths,def.name,s=>{const next={...s};if(state.postponed_until!==undefined)next.postponed_until=state.postponed_until;if(state.limit_wait!==undefined)next.limit_wait=state.limit_wait;if(state.reflection===undefined)delete next.reflection;return next;});
    return;
   }
-  error=(e as Error).message;
+  error=(e as Error).message;rawError=error;
   // Spec 045 AC-1: an error thrown around the run is transient when it names the network; a judged failure never reaches the classifier again.
   if(postponedUntil===null&&transient===null&&!judged)transient=transientCause(e);
+  // Spec 552 AC-10: a failed check's own reason may echo what it read; events, notices and findings carry only this.
+  if(disclosure&&postponedUntil===null&&transient===null)error='the disclosure check run failed';
   if(postponedUntil!==null)d.log({kind:'standing-postponed',agent:def.name,error});
   else if(transient===null)d.log({kind:'standing-error',agent:def.name,error});
+  }
  }
  finally{
   if(created)await removeWorktree(d.repoDir,worktree).catch(e=>d.log({kind:'error',error:String(e)}));
   await updateAgentState(d.paths,def.name,s=>{const next={...s};delete next.running;return next;});
  }
+ // Spec 552 AC-9: a harness started and the run failed for good (not postponed, not transient): what it was to judge is in doubt, so private.
+ if(disclosure&&started&&outcome!=='ok'&&postponedUntil===null&&transient===null&&judgeIds.length>0)await applyFailedDisclosure({paths:d.paths,now:d.now,log:d.log},judgeIds,rawError||error).catch(()=>d.log({kind:'advisory-ledger-unwritten',id:null,state:'waiting',after_issue:false}));
  // Spec 026 AC-2: every attempt that ran is recorded, the first failed one before the scheduler waits for the retry.
  await record(d.paths,'agent.run',d.now(),{outcome,summary:summary||error,events_received:received.length,actions:actionCount,findings:findingCount,attempt,...(outcome==='failed'?{error}:{})},{agent:def.name,run_id:runId});
  // Spec 013 AC-7: a quota postponement is not a failure: the count, pending events and schedule stay as they are.
@@ -274,7 +303,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    d.log({kind:'standing-outage-alarm',agent:def.name,since,failures:count,cause});
    // Spec 311 AC-2: a harness that could not authenticate is a login to check, not a network to wait out.
    const auth=cause===HARNESS_AUTH;
-   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at.toISOString()},[{what:`${auth?'harness login failure':'network outage'} blocks standing agent ${def.name}`,where:`agents/standing/${def.name}.md`,evidence:`${count} transient failures since ${since} (${cause}); last: ${last}`,noticed_how:'standing run transient error'}],{exclude:def.name});
+   await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at.toISOString()},[{what:`${auth?'harness login failure':'network outage'} blocks standing agent ${def.name}`,where:`agents/standing/${def.name}.md`,evidence:`${count} transient failures since ${since} (${cause}); last: ${last}`,noticed_how:'standing run transient error'}].map(secure),{exclude:def.name});
    await d.notifier.notify({issue:0,gate:'infra',label:`${def.name}:outage`,text:auth
     ?`Standing agent ${def.name} has failed ${count} times since ${since}; its last run could not authenticate the Claude harness (${cause}). The scheduler's own check did not find that the login has ended, so it is not paused and keeps retrying. To check the login, run \`claude auth status\` on the laptop as the user the scheduler runs as. Last error: ${last}`
     :`Standing agent ${def.name} has failed on a transient network error ${count} times since ${since} (${cause}); it keeps retrying. Last error: ${last}`});
@@ -308,7 +337,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
    :tooLongBytes===null
    ?{what:`standing agent ${def.name} failed twice: ${failureCause(error,transient)}`,evidence:error,noticed_how:'standing run retry exhausted',text:`Standing agent ${def.name} failed twice: ${error}`,key:`failed:${failureCause(error,transient)}`}
    :{what:`standing agent ${def.name} failed without retry: prompt too long`,evidence:`${error}; input_bytes ${tooLongBytes}`,noticed_how:'standing run prompt too long',text:`Standing agent ${def.name} failed without retry: prompt too long (input ${tooLongBytes} bytes): ${error}`,key:'failed:prompt too long'};
-  await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at},[{what:report.what,where:`agents/standing/${def.name}.md`,evidence:report.evidence,noticed_how:report.noticed_how}],{exclude:def.name});
+  await appendFindings(d.paths,{issue:0,stage:def.name,run_id:runId,timestamp:at},[{what:report.what,where:`agents/standing/${def.name}.md`,evidence:report.evidence,noticed_how:report.noticed_how}].map(secure),{exclude:def.name});
   await filer.notify(report.text,report.key);
  }
  // Spec 102 AC-6: a run that ends ok clears the failure and outage conditions, so the next failure notifies at once; the filer's own `<name>:<ref>` notices are not touched.

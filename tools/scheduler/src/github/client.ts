@@ -395,6 +395,10 @@ export class GitHubClient {
     const rows=await this.octokit.paginate('GET /repos/{owner}/{repo}/security-advisories',{...this.base,state:'draft',per_page:100});
     return rows.map(r=>({ghsa_id:r.ghsa_id,summary:r.summary??'',severity:r.severity??null,description:r.description??null,created_at:r.created_at??null}));
   }
+  /** Spec 552 AC-5: closes a draft repository security advisory. Never retried by the client. */
+  async closeDraftSecurityAdvisory(id:string):Promise<void> {
+    await this.octokit.request('PATCH /repos/{owner}/{repo}/security-advisories/{ghsa_id}',{...this.base,ghsa_id:id,state:'closed',request:{retries:0}});
+  }
   async findDraftSecurityAdvisory(marker:string):Promise<string|null> {
     const rows=await this.listDraftSecurityAdvisories();
     return rows.find(r=>r.description?.includes(marker))?.ghsa_id??null;
