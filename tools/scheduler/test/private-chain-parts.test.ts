@@ -77,3 +77,27 @@ describe('spec 558 AC-13: notice',()=>{
   expect(t).toContain('The private chain specifies, builds, reviews and tests the fix');
  });
 });
+
+import {laneDriverDeps,LANE_RECORD_KEYS,inFlightWhat} from '../src/lanes/chain-deps.ts';
+import {lanes} from '../src/lanes/lane.ts';
+import {Octokit} from 'octokit';
+describe('spec 558 AC-3: laneDriverDeps',()=>{
+ const paths=statePaths('/s');
+ const cfg={repo:'o/r',private_lane:{repo:'o/sec',actions_minutes:1,usd_per_minute:1,funds_request_usd:1}};
+ const [pub,priv]=lanes(cfg,paths,'/clone');
+ const deps={cfg,paths,repoDir:'/clone',gh:{} as never,fetchOrigin:async()=>{}} as never;
+ it('differs from the public deps in exactly the fourteen keys',()=>{
+  const d=laneDriverDeps(deps,priv!,new Octokit());
+  expect(d.cfg.repo).toBe('o/sec');expect(d.repoDir).toBe(paths.privateLaneClone);expect(d.tokenFile).toBe(paths.privateLaneToken);
+  expect(d.gh.repo).toBe('sec');expect(d.gh.owner).toBe('o');
+  const diff=Object.keys(paths).filter(k=>(d.paths as never)[k]!==(paths as never)[k]).sort();
+  expect(diff).toEqual([...LANE_RECORD_KEYS,'worktrees'].sort());
+  expect(diff).toHaveLength(14);
+  expect(d.paths.worktrees).toBe(paths.privateLaneWorktrees);
+  for(const k of LANE_RECORD_KEYS)expect((d.paths as never)[k] as string).toContain(paths.privateLaneRecords);
+ });
+ it('leaves the public deps unchanged and keys the quota book by lane',()=>{
+  expect(laneDriverDeps(deps,pub!,new Octokit())).toBe(deps);
+  expect(inFlightWhat('private',7)).toBe('private:7');expect(inFlightWhat(undefined,7)).toBe('issue:7');
+ });
+});

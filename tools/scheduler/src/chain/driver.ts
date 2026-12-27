@@ -162,6 +162,9 @@ export interface DriverDeps {
   buildSpace?: BuildSpace;
   /** Spec 100: the host monitor; absent means no downtime is known. */
   host?: import("../service/host.ts").HostMonitor;
+  /** Spec 558 AC-3: the lane this chain runs in (absent: public) and the token file its stages are handed (absent: the public one). */
+  lane?: "public" | "private";
+  tokenFile?: string;
 }
 
 export type StepStatus = "continue" | "waiting" | "ended";
@@ -2034,7 +2037,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       try {
        out = await runStage(
         {
-          paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
+          paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}), configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
         },
         cont ? freshRequest(request, cont) : request,
@@ -2259,7 +2262,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     let rep: StageOutcome;
     try {
       rep = await runStage(
-        { paths: deps.paths, adapter: deps.adapterFor(refused.usage.harness), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
+        { paths: deps.paths, adapter: deps.adapterFor(refused.usage.harness), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}), configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
           gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log },
         { def: { ...def, bounds: { ...def.bounds, max_turns: Math.min(def.bounds.max_turns, REPAIR_MAX_TURNS) } }, input, issue: claim.issue, attempt, worktree: claim.worktree, profile,
           model: refused.usage.model, harness: refused.usage.harness, runId: repairId, credentials: entriesFor(deps.catalogue, profile?.credentials),
