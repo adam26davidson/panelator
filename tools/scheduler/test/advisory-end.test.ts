@@ -82,6 +82,13 @@ describe('spec 555 AC-2: a public fix that merges',()=>{
   const done=await world([row('A')],{...base,issues:{...base.issues,22:{state:'closed',prs:[8]}},prs:[...base.prs!,pr(8,{head_ref:'issue-22',merged_at:'2026-12-02T09:00:00Z'})],bodies:[kid(21,'closed'),kid(22,'closed')]});
   await done.run();expect(await done.merged('A')).toMatchObject({pr:8});
  });
+ it('a no-change close whose named PR cannot be read for a reason other than 404 leaves the row public and closes nothing',async()=>{
+  const head='### Closed by the scheduler: this issue needs no change\n';
+  const x=await world([row('A')],{issues:{10:{state:'closed',prs:[]}},prs:[pr(5)],comments:{10:[{author:BOT,body:head+'\n**Merged pull requests:** #5'}]}});
+  x.gh.pullRequest.mockRejectedValue(Object.assign(new Error('SECRET'),{status:502}));
+  await x.run();expect((await x.cur('A')).state).toBe('public');expect(x.writes).toEqual([]);
+  expect(x.log).toHaveBeenCalledWith(expect.objectContaining({kind:'advisory-follow-failed',id:'A',status:502}));expect(JSON.stringify(x.log.mock.calls)).not.toContain('SECRET');
+ });
  it('a no-change close names merged PRs (followed) or none (the draft is closed, ended without pr)',async()=>{
   const head='### Closed by the scheduler: this issue needs no change\n';
   const x=await world([row('A')],{issues:{10:{state:'closed',prs:[]}},prs:[pr(5)],comments:{10:[{author:BOT,body:head+'\n**Merged pull requests:** #5'}]}});
@@ -199,9 +206,18 @@ describe('spec 555 AC-4, AC-11, AC-13: the late report, the measurement and what
   expect(evs).toHaveLength(1);expect(evs[0].payload).toEqual({severity:'high',path:'public',target_hours:72,hours:36,within_target:true});
   expect(evs[0].issue).toBeUndefined();expect(JSON.stringify(evs[0])).not.toMatch(/Secret|"A"|GHSA/);
  });
- it('a follow run over rows in every state writes nothing to GitHub but the allowed calls',async()=>{
-  const all=[row('N',{state:'new',issue:undefined}),row('D',{state:'duplicate',issue:undefined}),row('P'),row('W',{state:'waiting',issue:undefined}),row('M',{state:'merged',pr:5,merged_at:'2026-12-02T00:00:00Z'}),row('E',{state:'ended'})];
-  const x=await world(all,{issues:{10:{state:'open',prs:[]}},prs:[pr(5)]});await x.run();
-  expect(x.writes.every(w=>/^(close|publish):/.test(w)||w==='createIssue')).toBe(true);
+ it('a follow run over rows in every state makes only reads and the allowed writes; any other client call fails the test',async()=>{
+  const all=[row('N',{state:'new',issue:undefined}),row('D',{state:'duplicate',issue:undefined}),row('P'),row('W',{state:'waiting',issue:undefined}),row('V',{state:'private',issue:undefined}),row('L',{state:'landing',issue:undefined}),row('M',{state:'merged',pr:5,merged_at:'2026-12-02T00:00:00Z'}),row('E',{state:'ended'})];
+  const x=await world(all,{issues:{10:{state:'open',prs:[]}},prs:[pr(5)]});
+  const READS=new Set(['issue','pullRequest','pullRequestSummary','pullRequestAddedFiles','fileAtRef','listComments','listIssues','listOpenIssuesByAuthor','listDraftSecurityAdvisories']);
+  const WRITES=new Set(['createIssue','comment','closeIssue','closeDraftSecurityAdvisory','publishSecurityAdvisory']);
+  const seen:string[]=[],stray:string[]=[];
+  const spy=new Proxy(x.gh as Record<string,unknown>,{get:(t,k)=>{const n=String(k);if(!READS.has(n)&&!WRITES.has(n)){stray.push(n);return undefined;}seen.push(n);return t[n];}});
+  await advisoryFollow({paths:x.paths,gh:spy as never,notifier:x.notifier,now:()=>new Date('2026-12-03T10:00:00Z'),log:x.log,botLogin:BOT,classes:['class:bug'],startCommit:'d'.repeat(40),isAncestor:async()=>true,consoleCommit:async()=>null});
+  expect(stray).toEqual([]);
+  expect(x.writes.every(w=>/^(close|publish):(M)$/.test(w)||w==='createIssue')).toBe(true);
+  expect(x.writes.filter(w=>/^(close|publish):/.test(w))).toEqual(['close:M']);
+  for(const id of ['N','D','W','V','L','P','E'])expect(x.writes).not.toContain('close:'+id);
+  expect(seen).not.toContain('comment');
  });
 });

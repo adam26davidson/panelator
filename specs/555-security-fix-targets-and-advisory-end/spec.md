@@ -280,11 +280,14 @@ client, a mocked notifier and a mocked deployment reader, as in
   has not merged is never published.
 - AC-8. **The follow state, a classified store.** The file
   `findings/advisory-follow.json` under the state directory, the state path
-  `advisoryFollow`, holds `{ followed_at, reported, measured, publish }`:
+  `advisoryFollow`, holds `{ followed_at, reported, measured, publish }` and an
+  optional fifth map `bounded`:
   `followed_at` the time of the last follow run's GitHub reads (or `null`);
   `reported` and `measured` maps from an advisory id to the time it was
   reported late (AC-4) or measured (AC-11); `publish` a map from an id whose
-  publication was refused to `{ attempts, last_at }`. It is written whole and
+  publication was refused to `{ attempts, last_at }`; `bounded` a map from the
+  id of a held row (AC-2 (c), AC-12) to the number of its closed public issue,
+  which the daily notice reads to list the row. It is written whole and
   atomically after each change. A missing file is the empty state; a file
   that does not parse or does not have this shape is logged as
   `advisory-follow-state-unreadable`, and the step does nothing on that tick
@@ -295,7 +298,7 @@ client, a mocked notifier and a mocked deployment reader, as in
   validation (each file read back, sizes compared, every JSONL line parses)
   and its restore (files copied back while the scheduler is stopped). The
   file is a small rewritten file of the kind of `findings/advisory-notice.json`
-  there, and holds advisory ids and times only. The store register
+  there, and holds advisory ids, issue numbers and times only. The store register
   `tools/recovery/stores.yaml` gains the line
   `advisoryFollow: scheduler-findings` under `scheduler-state-paths`, so the
   owner declares it and it is not left to the dataset's `findings` rule; the

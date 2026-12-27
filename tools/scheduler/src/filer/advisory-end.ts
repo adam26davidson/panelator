@@ -128,7 +128,8 @@ async function noChange(run:Run,n:number):Promise<Fix|'none'|null> {
  const line=c.body.match(/\*\*Merged pull requests:\*\*([^\n]*)/)?.[1]??'';
  const fixes:Fix[]=[];
  for(const m of line.matchAll(/#(\d+)/g)) {
-  try{const p=await run.pr(Number(m[1]));if(p.merged&&p.merged_at)fixes.push({pr:p.number,merged_at:p.merged_at});}catch{/* not a pull request of this repository */}
+  // Only a 404 means the number is not a pull request of this repository; any other failure propagates and leaves the row as it is.
+  try{const p=await run.pr(Number(m[1]));if(p.merged&&p.merged_at)fixes.push({pr:p.number,merged_at:p.merged_at});}catch(e){if(statusOf(e)!==404)throw e;}
  }
  return latest(fixes)??'none';
 }
