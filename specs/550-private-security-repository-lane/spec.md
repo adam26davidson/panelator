@@ -8,7 +8,7 @@ section 5. Specs derived from that design need no maintainer approval
 AC-10 (through AC-4 here) and AC-11 (through AC-5 here),
 [030-beyond-github](../030-beyond-github/spec.md) AC-3 (through AC-4 here) and
 [281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md)
-AC-5 (the reply to a narrowed answer, through AC-5 here), each marked in this
+AC-4 (the question's first line and fix) and AC-5 (the reply to a narrowed answer), both through AC-5 here, each marked in this
 spec's PRs. Specs 099, 030 and 281 are built (issues #257, #39 and #574
 are closed); the marks are plain and this spec's build carries out the
 amendments.
@@ -214,7 +214,20 @@ start again (AC-10).
     `private-fix-chain`, which writes there, may reclassify it in its own
     spec with its reasons.
   No value is `undecided`, and the suite's store checks (spec 448) pass with
-  the new keys.
+  the new keys. **The runbook follows the catalog** *(agent's call, answering
+  the plan stage)*: the committed `tools/recovery/runbook.txt` is the render
+  of `renderRunbook` over the catalog (spec 483 AC-8), and its section "WHAT
+  YOU HAVE AFTER A RECOVERY, WITH NO RECOVERY POINT" lists every dataset by
+  its coverage class, so the implementation regenerates the file from the
+  changed catalog and commits it: `scheduler-private-lane-clone` and
+  `scheduler-private-lane-records` (exclusion `rebuildable`) join the list of
+  class `rebuilt`, and `scheduler-private-lane-worktrees` (exclusion
+  `disposable`) the list of class `disposable`. The file is never edited by
+  hand, and `tools/recovery/test/runbook-files.test.ts`, which compares it
+  with the render, needs no change; it passes once the file is regenerated.
+  The other datasets of AC-3 already exist, so no other list of the runbook
+  changes, and `tools/recovery/activation.txt`, rendered from the custody
+  register and not from the catalog, does not change.
 - AC-4. **One repository per token.** `AppClient.installationToken(repo?)`
   mints, when given `owner/name`, a token whose request to
   `POST /app/installations/{id}/access_tokens` carries `repositories:
@@ -266,14 +279,41 @@ start again (AC-10).
   public one alone, which are the two lists AC-5 finds `ok`, so the reply
   never tells the maintainer that the App reaches the public repository only
   while it may reach the private one too; `ScopeResult` keeps its shape. The
-  other replies of spec 281 AC-5 are unchanged. Tests: with the lane set, the two repositories pass, the
+  other replies of spec 281 AC-5 are unchanged. **Every judgement knows the
+  expected repositories** *(agent's call, answering the plan stage)*:
+  `JudgeDeps` of `tools/scheduler/src/contacts/scope-decision.ts` gains
+  `expected?: string[]`, `[repo]` when absent (so the existing callers in
+  the tests type-check unchanged), and `questionText` and
+  `formatScopeAuthLine` take the list, `[repo]` when absent,
+  so that the scope question tells the maintainer to narrow the installation
+  to the expected repositories (`SCOPE_FIX` of the list) and never to remove
+  the private repository. Each caller passes the list it gave
+  `checkInstallationScope`: the start-up judgement and the `--check-auth`
+  line in `tools/scheduler/bin/scheduler.ts`, the recheck after an answer in
+  `tools/scheduler/src/telegram/answers.ts`, and the credential-check
+  pre-run's `judgeScope` in `tools/scheduler/src/standing/run.ts`, which today
+  passes `repo: d.cfg.repo` alone and builds the expected list from `d.cfg`
+  as the others do, so a scope change first found by the daily credential
+  check asks the same question as one found at start-up. With one expected
+  repository every text is as today: the question's first line `contact-scope:
+  the App installation reaches more than <repo>` and the line `installation
+  scope ok (<repo> only)`. With two, the first line reads `contact-scope: the
+  App installation reaches more than <repo> and <private_lane.repo>` and the
+  `ok` line `installation scope ok (no repository but <repo> and
+  <private_lane.repo>)`. Tests: with the lane set, the two repositories pass, the
   public one alone passes, and a third fails naming it; with the lane unset,
   the private repository listed fails naming it; the catalogue line names
   exactly the repositories of the committed `agents/scheduler.yaml`; in
   `tools/scheduler/test/scope-decision.test.ts`, a narrowed answer whose
   recheck is `ok` gets `The installation reaches o/r only.` with the lane
   unset, as its existing case asserts, and `The installation reaches no
-  repository but o/r and o/r-private.` (the test's names) with the lane set.
+  repository but o/r and o/r-private.` (the test's names) with the lane set;
+  with the lane set, the question's first line and its fix name both
+  repositories and `formatScopeAuthLine` of `ok` gives the two-repository
+  line, while the existing cases with one expected repository stay as they
+  are; and a test under tools/scheduler/test/ runs the credential check
+  through `runStandingAgent` with the lane set and a failed scope, and
+  asserts that the question it sends names both repositories in its fix.
 - AC-6. **Readiness.** `checkLane(ctx)` asks, with the scheduler's own client,
   `GET /repos/<private repo>` and, when that succeeds, mints a token for the
   private repository, and sets the lane's state in `privateLaneState`:
@@ -410,7 +450,10 @@ under tools/scheduler/, tools/recovery/ and agents/):
   the lane's tick step (AC-6, AC-9, AC-10) and the tick-time refresh of both
   token files (AC-4).
 - `tools/scheduler/src/contacts/scope.ts` and `tools/scheduler/src/contacts/scope-decision.ts`:
-  the expected repositories and `SCOPE_FIX` (AC-5).
+  the expected repositories, `SCOPE_FIX`, `JudgeDeps.expected`,
+  `questionText` and `formatScopeAuthLine` (AC-5).
+- `tools/scheduler/src/standing/run.ts`: the credential-check pre-run passes
+  the expected repositories to `judgeScope` (AC-5).
 - `tools/scheduler/src/telegram/answers.ts`: the reply to a narrowed answer
   whose recheck is `ok`, naming both repositories when the lane is set
   (AC-5).
@@ -421,6 +464,9 @@ under tools/scheduler/, tools/recovery/ and agents/):
 - `agents/standing/credential-check.md`: the quoted baseline line (AC-5).
 - `tools/recovery/catalog.yaml` and `tools/recovery/stores.yaml`: the
   classification of AC-3.
+- `tools/recovery/runbook.txt`: regenerated from the changed catalog, its
+  `rebuilt` and `disposable` coverage lists gaining the three new datasets
+  (AC-3).
 - `tools/scheduler/test/`: the tests of AC-1 to AC-11 and their helpers
   (the mocked GitHub's `access_tokens` handler in
   `tools/scheduler/test/helpers/mock-github.ts` records the request body).
@@ -430,8 +476,11 @@ under tools/scheduler/, tools/recovery/ and agents/):
   false by changing `tools/scheduler/bin/gh`: the test is removed, and the
   shim's behaviour is asserted in `tools/scheduler/test/token.test.ts`),
   `tools/scheduler/test/scope-decision.test.ts` (it gains AC-5's scope
-  cases and the narrowed reply with the lane set; its case asserting
-  `The installation reaches o/r only.` stays as it is, with the lane unset), `tools/scheduler/test/auth.test.ts` (the mint's
+  cases, the narrowed reply, the question's first line and fix and the
+  `--check-auth` line with the lane set; its cases asserting
+  `The installation reaches o/r only.`, `contact-scope: the App installation
+  reaches more than o/r` and `installation scope ok (o/r only)` stay as they
+  are, with one expected repository), `tools/scheduler/test/auth.test.ts` (the mint's
   `repositories`, AC-4), `tools/scheduler/test/token.test.ts` (the shim and
   helper reading `PANELATOR_TOKEN_FILE`, AC-4) and
   `tools/scheduler/test/config.test.ts` (the committed block, AC-1).
@@ -443,15 +492,26 @@ under tools/scheduler/, tools/recovery/ and agents/):
   constant and needs no change either. The store checks of
   tools/recovery/test/governance.test.ts compare the register with
   `statePaths` and need no change; they pass once the register names the
-  keys.
+  keys. tools/recovery/test/runbook-files.test.ts compares the committed
+  `tools/recovery/runbook.txt` with its render and needs no change; it
+  passes once the file is regenerated (AC-3).
 
 The test of spec 099 AC-11 that reads the catalogue line, and the
 byte-identical test of spec 099 AC-10, are the ones in
 `tools/scheduler/test/contacts.test.ts` named above; the search for `spec 099`,
 `AC-10` and `AC-11` in the tests found no other assertion this spec makes false.
 The search for the narrowed reply's text (`installation reaches`) found only
-the case of `tools/scheduler/test/scope-decision.test.ts` named above, and the
-search for `CHECKPOINT_PATHS` only the two checkpoint tests named above.
+the case of `tools/scheduler/test/scope-decision.test.ts` named above; the
+searches for `reaches more than`, `scope ok (` and `judgeScope` found the
+cases of that file named above and the call in
+tools/scheduler/test/credentials.test.ts, which passes no `expected` and
+needs no change; the search for `CHECKPOINT_PATHS` found only the two
+checkpoint tests named above; and the search for `runbook.txt` found
+tools/recovery/test/runbook-files.test.ts and
+tools/recovery/test/runbook-inactive.test.ts, which needs no change: it
+forbids naming the file under tools/scheduler/src, tools/scheduler/bin and
+agents, and no file this spec has the implementation change there names
+it.
 
 Interfaces:
 
@@ -470,8 +530,9 @@ Interfaces:
   AC-2 and AC-4 to AC-11 in the tests the plan adds under
   `tools/scheduler/test/` and those it changes; AC-3 in
   `tools/recovery/test/catalog.test.ts`, the store checks of
-  `tools/recovery/test/governance.test.ts` and the checkpoint-list check of
-  `tools/recovery/test/checkpoint-paths.test.ts`.
+  `tools/recovery/test/governance.test.ts`, the checkpoint-list check of
+  `tools/recovery/test/checkpoint-paths.test.ts` and the runbook check of
+  `tools/recovery/test/runbook-files.test.ts`.
 - The review checks by reading: the committed `agents/scheduler.yaml` has the
   `private_lane` block with `repo: adam26davidson/panelator-security` alone
   (AC-1); `agents/credentials.yaml` and `agents/standing/credential-check.md`

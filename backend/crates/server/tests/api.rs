@@ -6,8 +6,8 @@ mod common;
 use std::time::Duration;
 
 use common::{
-    Player, board, board_id, fixture, fixture_json, get, next_binary, reconnect, request,
-    send_json, start, start_with,
+    Player, board, board_id, disconnected, eventually, fixture, fixture_json, get, next_binary,
+    reconnect, request, send_json, start, start_with,
 };
 use panelator_backend::catalogue::Catalogue;
 use serde_json::{Value, json};
@@ -52,11 +52,10 @@ async fn boards_routes(pool: PgPool) {
     let one = get(a, &format!("/api/v0/boards/{id}")).await;
     assert_eq!((one.status, &one.body), (200, kitchen));
     drop(ws);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(
-        get(a, &format!("/api/v0/boards/{id}")).await.body["connected"],
-        false
-    );
+    eventually("the board to read as not connected", || async {
+        get(a, &format!("/api/v0/boards/{id}")).await.body["connected"] == false
+    })
+    .await;
 
     let missing = get(a, &format!("/api/v0/boards/{}", uuid::Uuid::new_v4())).await;
     assert_eq!(
@@ -446,11 +445,11 @@ async fn the_milestone_path(pool: PgPool) {
 
     // Disconnect, reconnect: the push again.
     drop(ws);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    disconnected(&backend.relay, &player.key).await;
     let mut ws = reconnect(a, &backend.relay, &player, 64, 32).await;
     assert_eq!(next_binary(&mut ws, WAIT).await, Some(push));
     drop(ws);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    disconnected(&backend.relay, &player.key).await;
 
     // Applied while away: arrives on the next hello.
     let mut evening = one_placement();
@@ -967,7 +966,7 @@ async fn a_config_with_u0000_is_applied_pushed_and_sent_again(pool: PgPool) {
 
         // Reconnecting is sent the same config.
         drop(ws);
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        disconnected(&backend.relay, &player.key).await;
         ws = reconnect(a, &backend.relay, &player, 64, 32).await;
         assert_eq!(next_binary(&mut ws, WAIT).await, Some(expected));
 
