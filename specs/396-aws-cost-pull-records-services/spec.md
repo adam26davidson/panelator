@@ -91,7 +91,7 @@ empty object. A fixture of that shape is:
   are unchanged: the month's period, `MONTHLY`, `UnblendedCost` and the filter
   on the configured `account_id`. Given an answer with no `NextPageToken`,
   then the pull makes exactly one `ce` call, as before.
-- AC-2. **The total is the sum of the groups.** Given the grouped answer, then
+- AC-2. Amended by [543-aws-negative-month-and-failed-record-write](../543-aws-negative-month-and-failed-record-write/spec.md) AC-1: a sum below zero gives `actual_usd` 0. **The total is the sum of the groups.** Given the grouped answer, then
   the pull's actual cost is the sum of `Metrics.UnblendedCost.Amount` over
   every group of every `ResultsByTime` entry of every page (AC-3), and
   `actual_usd` is that sum rounded to the cent as it is today. `Total` is not
