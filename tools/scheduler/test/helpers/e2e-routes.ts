@@ -520,7 +520,7 @@ export async function chainWorld(opts: {
       return git(run.worktree, "rev-parse", "HEAD").trim();
     },
     /** A stage opening PR `n` from the worktree's branch at `sha`. */
-    openPr(run: StageRun, n: number, sha: string, body = "Closes #7"): void {
+    openPr(run: StageRun, n: number, sha: string, body = `Closes #${run.issue}`): void {
       const head = git(run.worktree, "rev-parse", "--abbrev-ref", "HEAD").trim();
       prs.set(n, { number: n, head, sha, body, state: "open", merged: false, author: BOT });
     },
