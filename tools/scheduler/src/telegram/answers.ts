@@ -17,7 +17,7 @@ import { saveJson } from "./poller.ts";
 import { REQUEST_BUTTONS } from "../chain/question.ts";
 import { fitMessage, readAlertIds } from "../notify/telegram.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
-import type { ScopeResult } from "../contacts/scope.ts";
+import { expectedRepos, type ScopeResult } from "../contacts/scope.ts";
 import {
   BUTTON_KEEP30,
   BUTTON_NARROWED,
@@ -316,7 +316,7 @@ export class TelegramAnswers {
           /message is not modified/i.test(e.description))) throw e;
       }
     };
-    const judgeDeps = { paths: d.paths, repo: d.cfg.repo, telegram: channel, telegramConfigured: true, notifier: d.notifier, gh: d.gh, now: () => d.now(), log: d.log };
+    const judgeDeps = { paths: d.paths, repo: d.cfg.repo, expected: expectedRepos(d.cfg), telegram: channel, telegramConfigured: true, notifier: d.notifier, gh: d.gh, now: () => d.now(), log: d.log };
     if (parsed.kind === "narrowed") {
       const result: ScopeResult = d.scope
         ? await d.scope().catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }))
@@ -327,7 +327,7 @@ export class TelegramAnswers {
       }
       await judgeScope(result, judgeDeps);
       if (result.status === "ok") {
-        await reply(`The installation reaches ${d.cfg.repo} only.`);
+        await reply(d.cfg.private_lane ? `The installation reaches no repository but ${d.cfg.repo} and ${d.cfg.private_lane.repo}.` : `The installation reaches ${d.cfg.repo} only.`);
         await chosen(label);
       } else if (result.found) await reply("The scope changed; see the new question.");
       else await reply(`Could not check: ${result.reason}`);

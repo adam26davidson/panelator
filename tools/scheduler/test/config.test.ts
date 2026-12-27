@@ -282,3 +282,25 @@ describe("firmware.paths equals the HIL workflow's filter (spec 291 AC-2)", () =
     for (const g of ["tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"]) expect(msgs).toContain(g);
   });
 });
+
+describe("spec 550 AC-1: private_lane", () => {
+  const load = (extra: string) => {
+    const p = join(mkdtempSync(join(tmpdir(), "cfg-")), "s.yaml");
+    writeFileSync(p, "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\n" + extra);
+    return loadConfig(p);
+  };
+  it("is undefined without the block, takes the defaults and the overrides", () => {
+    expect(load("").private_lane).toBeUndefined();
+    expect(load("private_lane: { repo: a/c }\n").private_lane).toEqual({ repo: "a/c", actions_minutes: 2000, usd_per_minute: 0.008, funds_request_usd: 25 });
+    expect(load("private_lane: { repo: a/c, actions_minutes: 3000, usd_per_minute: 0.01, funds_request_usd: 10 }\n").private_lane).toEqual({ repo: "a/c", actions_minutes: 3000, usd_per_minute: 0.01, funds_request_usd: 10 });
+  });
+  it("throws for a repo that is not owner/name, not the maintainer's, or the public one in any case", () => {
+    expect(() => load("private_lane: { repo: c }\n")).toThrow();
+    expect(() => load("private_lane: { repo: x/c }\n")).toThrow();
+    expect(() => load("private_lane: { repo: a/B }\n")).toThrow();
+  });
+  it("the committed configuration sets the repository alone", () => {
+    const raw = parse(readFileSync(defaultConfigPath, "utf8")) as { private_lane: unknown };
+    expect(raw.private_lane).toEqual({ repo: "adam26davidson/panelator-security" });
+  });
+});
