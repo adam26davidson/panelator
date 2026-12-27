@@ -241,7 +241,7 @@ AC-11 says.
   a stage reaches the mocked GitHub as the App's installation token would
   send it (so GitHub, not the shim, answers), and that the stage prompts of
   AC-14 say what a `404` on another repository means.
-- AC-11. Amended by [281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md) AC-3: a failed check is asked about once per distinct scope, as a question the maintainer answers, and not again until the scope changes or a recorded term ends, and a check that could not run is notified under the label `contact-scope-unchecked`. **The installation's scope is verified.** `checkInstallationScope(ctx)`
+- AC-11. Amended by [550-private-security-repository-lane](../550-private-security-repository-lane/spec.md) AC-5: with `private_lane.repo` set, the check also accepts that repository in the list, its absence is no failure, and the fix text and the catalogue line name both repositories. Amended by [281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md) AC-3: a failed check is asked about once per distinct scope, as a question the maintainer answers, and not again until the scope changes or a recorded term ends, and a check that could not run is notified under the label `contact-scope-unchecked`. **The installation's scope is verified.** `checkInstallationScope(ctx)`
   in `src/contacts/scope.ts` calls `GET /app/installations` with the App JWT
   (through `createAppClient`'s octokit) and `GET /installation/repositories`
   with the installation token, and returns `ok` when there is exactly one

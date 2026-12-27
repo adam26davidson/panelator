@@ -502,20 +502,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
     repository, the private chain, the targets and the end of an advisory to its siblings.
   after: specs/549-security-advisory-ledger-and-daily-notice/spec.md
   class: class:tooling
-- planned: private-security-repository-lane
-  title: The scheduler gains a private lane: a private repository it mirrors main to, with tokens scoped to one repository per stage run
-  brief: Section 5 of this design and ADR 0051. A setting in `agents/scheduler.yaml` names the private
-    repository `adam26davidson/panelator-security`; unset, nothing changes. The scheduler gains a lane
-    (repository, clone, worktrees and state records) that the chain can be run against, mints every
-    stage run's token for that run's one repository, expects exactly the two repositories in the
-    installation scope check (ADR 0014, ADR 0030) and in `agents/credentials.yaml`, checks that the
-    private repository exists, is private and is reachable before using it and daily, reports a lane
-    that is not ready once per change with the outstanding setup step of section 9, never pushes to a
-    repository found public, sets the private `main` to the public head on demand, disables every
-    workflow there but `ci.yml` and cancels the runs its `main` pushes start. It measures the Actions
-    minutes one fix uses against the plan's allowance and says what happens when they run out. It
-    starts no chain: intake, the chain and the landing are its siblings'.
-  class: class:tooling
+- `specs/550-private-security-repository-lane/spec.md` (issue #1683)
 - planned: private-fix-chain
   title: An exploitable or doubtful security finding is specified, built, reviewed and tested by the chain in the private lane, ahead of ordinary work
   brief: Section 6 of this design. With the lane ready, the scheduler files a private issue for the
@@ -531,7 +518,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
     place the scheduler writes outside its host and shows that none carries a private fix's text in
     public. A fix that is abandoned frees the lane and returns its row to `waiting`. It leaves pushing
     anything to the public repository to `private-fix-landing`.
-  after: security-disclosure-check-and-public-fix, private-security-repository-lane
+  after: security-disclosure-check-and-public-fix, specs/550-private-security-repository-lane/spec.md
   class: class:tooling
 - planned: private-fix-landing
   title: An approved private fix lands on the public main as one commit that merges as soon as the required test check passes
