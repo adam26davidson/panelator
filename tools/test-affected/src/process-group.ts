@@ -119,17 +119,32 @@ export class GroupRunner {
       });
       if (child.pid !== undefined) this.pgid = child.pid;
       if (capture) {
-        const add = (cur: string, d: Buffer): string => (cur.length > MAX_CAPTURE ? cur : cur + d.toString("utf8"));
+        const out: Buffer[] = [];
+        const err: Buffer[] = [];
+        let outBytes = 0;
+        let errBytes = 0;
+        const text = (): void => {
+          stdout = Buffer.concat(out).toString("utf8");
+          stderr = Buffer.concat(err).toString("utf8");
+        };
+        const over = (): void => {
+          this.signalGroup("SIGKILL");
+          text();
+          done({ status: null, stdout: "", stderr, error: new Error("output over 64 MiB") });
+        };
         child.stdout?.on("data", (d: Buffer) => {
-          stdout = add(stdout, d);
-          if (stdout.length > MAX_CAPTURE) {
-            this.signalGroup("SIGKILL");
-            done({ status: null, stdout: "", stderr, error: new Error("output over 64 MiB") });
-          }
+          if (outBytes > MAX_CAPTURE) return;
+          out.push(d);
+          outBytes += d.length;
+          if (outBytes > MAX_CAPTURE) over();
         });
         child.stderr?.on("data", (d: Buffer) => {
-          stderr = add(stderr, d);
+          if (errBytes > MAX_CAPTURE) return;
+          err.push(d);
+          errBytes += d.length;
+          if (errBytes > MAX_CAPTURE) over();
         });
+        child.on("close", () => text());
       }
       child.on("error", (error) => done({ status: null, stdout, stderr, error }));
       // 'close' waits for the output pipes, 'exit' alone suffices when nothing is captured.
