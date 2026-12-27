@@ -216,6 +216,8 @@ describe("spec 431 AC-9: traversal", () => {
     const rec: FsPair = { lstat: realFs.lstat, opendir: (p) => (p === root ? failing(["keys", "data"], "EIO", closed) : realFs.opendir(p)) };
     const r = alpha(root, rec);
     expect(r.datasets.get("data")?.files).toBe(1);
+    expect(r.datasets.get("secret")).toMatchObject({ directories: 1 });
+    expect(r.entries).toBe(3);
     expect(r.unreadableEntries).toBe(1);
     expect(r.unreadableDirs).toEqual([[]]);
     expect(closed.n).toBe(1);

@@ -108,6 +108,18 @@ describe("spec 567: an unreadable directory marks its dataset incomplete", () =>
     expect(doc.gaps.filter((g: any) => g.code === "entry-unreadable").map((g: any) => g.dataset).sort()).toEqual(["deep", "pr", "seen"]);
     for (const g of doc.gaps) expect(GAP_CODES).toContain(g.code);
   });
+  it("keeps the state of a dataset strictly below with an entry", () => {
+    const r = tempDir();
+    build(r, { "pr/inner/y/f": "1" });
+    const c = catalogFile([dataset("pr", [["alpha", "pr"]]), dataset("seen", [["alpha", "pr/inner/y"]])]);
+    const partial = { readSync: (() => { let i = 0; return () => { if (i++ === 0) return { name: "inner" }; throw err("EIO"); }; })(), closeSync: () => {} };
+    const res = run(["--root", `alpha=${r}`, "--catalog", c], { fs: { lstat: realFs.lstat, opendir: (p) => (p.endsWith("/pr") ? partial : realFs.opendir(p)) } });
+    expect(res.code).toBe(1);
+    const seen = json(res.out).roots[0].datasets.find((d: any) => d.id === "seen");
+    expect(seen.state).toBe("local-copy-only");
+    expect(seen.complete).toBe(false);
+    expect(seen.reasons).toContain("entry-unreadable");
+  });
   it("gives a dataset below with an entry its normal state", () => {
     const r = tempDir();
     build(r, { "pr/f": "1" });
