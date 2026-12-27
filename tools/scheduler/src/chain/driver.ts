@@ -1434,15 +1434,29 @@ export type Outlook = { kind: "run" } | { kind: "wait"; until: string; plan: boo
 export async function launchOutlook(deps: DriverDeps, claim: Claim, book: Book, now: Date): Promise<Outlook | null> {
   const stage = claim.state.resumeStage;
   if (!stage) return null;
-  let state = claim.state;
+  return outlookForStage(deps, claim, claim.state, stage, book, now);
+}
+
+/** Spec 544: what a cut session does at the launch step of `stage`. Side-effect free; `stage` is explicit because the launch step's `resumeStage` is already cleared. */
+type CutVerdict = { kind: "none" } | { kind: "wait"; blk: Limit } | { kind: "fresh" } | { kind: "other"; blk: Limit };
+async function cutSessionVerdict(deps: DriverDeps, claim: Claim, state: ChainState, stage: AgentStageName, book: Book, now: Date): Promise<CutVerdict> {
+  if (!(state.resumeSession?.cut_run_id && !state.conversation && !sessionUnresumable(deps, state, stage))) return { kind: "none" };
+  const cut = state.resumeSession;
+  const blk = blocking(book, deps.adapterFor(cut.harness).quotaHarness ?? cut.harness, cut.model, now);
+  if (!blk) return { kind: "none" };
+  if (blk.key !== "claude") return { kind: "other", blk };
+  const fresh = await outlookForStage(deps, claim, { ...state, resumeSession: null, resumeStage: stage }, stage, book, now);
+  return fresh?.kind === "run" ? { kind: "fresh" } : { kind: "wait", blk };
+}
+
+async function outlookForStage(deps: DriverDeps, claim: Claim, startState: ChainState, stage: AgentStageName, book: Book, now: Date): Promise<Outlook | null> {
+  let state = startState;
   const what = `issue:${claim.issue}`;
   const waitOn = (blk: Limit | null): Outlook => (blk ? { kind: "wait", until: blk.resets_at, plan: false } : { kind: "run" });
-  if (state.resumeSession?.cut_run_id && !state.conversation && !sessionUnresumable(deps, state, stage)) {
-    const cut = state.resumeSession;
-    const blk = blocking(book, deps.adapterFor(cut.harness).quotaHarness ?? cut.harness, cut.model, now);
-    if (blk && blk.key === "claude") return { kind: "wait", until: blk.resets_at, plan: false };
-    if (blk) state = { ...state, resumeSession: null };
-  }
+  const verdict = await cutSessionVerdict(deps, claim, state, stage, book, now);
+  if (verdict.kind === "wait") return { kind: "wait", until: verdict.blk.resets_at, plan: false };
+  if (verdict.kind === "fresh") return { kind: "run" };
+  if (verdict.kind === "other") state = { ...state, resumeSession: null };
   const basis = launchBasis(deps, state, stage, what);
   const { primaryModel, primaryHarness, tier, pinned } = basis;
   const owed = owedInvocation(claim, stage, state.attempt, claim.state.pr?.head_sha ?? "").owed;
@@ -1524,15 +1538,19 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     if (early) return holdNow(early);
   }
   // Spec 260 AC-6: a session a usage limit cut is resumed after the reset, unless the book still blocks its model.
-  if (state.resumeSession?.cut_run_id && !state.conversation && !sessionUnresumable(deps, state, stage)) {
+  {
     const cut = state.resumeSession;
-    const blk = blocking(await readBook(deps.paths), deps.adapterFor(cut.harness).quotaHarness ?? cut.harness, cut.model, deps.now());
-    if (blk && blk.key === "claude") {
+    const verdict = await cutSessionVerdict(deps, claim, state, stage, await readBook(deps.paths), deps.now());
+    if (verdict.kind === "wait" && cut) {
+      const blk = verdict.blk;
       deps.log({ kind: "quota-wait", issue: claim.issue, stage, model: cut.model, key: blk.key, until: blk.resets_at, reason: `cut session waits for ${blk.key} (${blk.scope}) until ${blk.resets_at}` });
       await record(deps.paths, "quota.deferred", deps.now(), { key: blk.key, scope: blk.scope, resets_at: blk.resets_at, stage, model: cut.model, cause: "limit" }, { issue: claim.issue });
       return { type: "stage_failed", stage, reason: `quota: cut session waits for ${blk.key} until ${blk.resets_at}`, postpone: true, until: blk.resets_at, quota: true };
     }
-    if (blk) {
+    if (verdict.kind === "fresh") {
+      state.resumeSession = null;
+      deps.log({ kind: "resume-fresh", issue: claim.issue, reason: "fallback free" });
+    } else if (verdict.kind === "other") {
       state.resumeSession = null;
       deps.log({ kind: "resume-fresh", issue: claim.issue, reason: "model limited" });
     }

@@ -525,7 +525,7 @@ describe("driver: quota (spec 013)", () => {
     }, 60_000);
 
     it("waits with the cut session kept when the book blocks under key claude, and records the wait (AC-6, AC-9)", async () => {
-      const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
+      const w = await withoutPlanFallback({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
       await observeRun(w.paths, { run_id: "x", issue: 9, stage: "plan", attempt: 1, outcome: "failed", harness: "claude", model: "claude-opus-5-5", cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: "2026-10-29T02:59:00Z", ended_at: "2026-10-29T02:59:30Z", events_path: "" },
         { outcome: "failed", reason: SESSION, apiErrorStatus: 429, finalText: null }, new Date("2026-10-29T03:00:00Z"));
       const c = at(w.claim, { stage: "plan", resumeSession: cutSession(w.claim.worktree) });
@@ -541,6 +541,53 @@ describe("driver: quota (spec 013)", () => {
       const ev = quotaEvents(w.paths);
       expect(ev.find((e) => e.kind === "quota.deferred")).toMatchObject({ issue: 7, payload: { key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", stage: "plan", cause: "limit" } });
       expect(ev.find((e) => e.kind === "chain.transition" && e.payload.to === "waiting")?.payload).toMatchObject({ quota: true });
+    }, 60_000);
+
+    const openaiLimit = (resets: string) => ({ key: "pi:openai", scope: "unknown", resets_at: resets, source: "stated", reason: "stated", hit_at: "2026-10-29T02:59:00.000Z", run_id: "y" });
+    async function freeFallbackWorld() {
+      const w = await world({ "openai/gpt-6.3-astra": [plan] }, "2026-10-29T03:00:00Z");
+      await observeRun(w.paths, { run_id: "x", issue: 9, stage: "plan", attempt: 1, outcome: "failed", harness: "claude", model: "claude-opus-5-5", cost_usd: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0, wall_seconds: 1, started_at: "2026-10-29T02:59:00Z", ended_at: "2026-10-29T02:59:30Z", events_path: "" },
+        { outcome: "failed", reason: SESSION, apiErrorStatus: 429, finalText: null }, new Date("2026-10-29T03:00:00Z"));
+      return w;
+    }
+
+    it("a Claude-blocked cut session gives way to a free fallback, and the outlook follows (spec 544 AC-1, AC-2)", async () => {
+      const w = await freeFallbackWorld();
+      const c = at(w.claim, { stage: "waiting", resumeStage: "plan", resumeSession: cutSession(w.claim.worktree) });
+      await writeClaim(w.paths, c);
+      const bookBytes = readFileSync(w.paths.quota, "utf8");
+      const evBefore = quotaEvents(w.paths).length;
+      expect(await launchOutlook(w.deps, c, await readBook(w.paths), w.deps.now())).toEqual({ kind: "run" });
+      expect(readFileSync(w.paths.quota, "utf8")).toBe(bookBytes);
+      expect(quotaEvents(w.paths)).toHaveLength(evBefore);
+      const r = await step(w.deps, at(c, { stage: "plan", resumeStage: null }));
+      expect(w.logs.filter((l) => l.kind === "resume-fresh")).toEqual([{ kind: "resume-fresh", issue: 7, reason: "fallback free" }]);
+      expect(w.logs.find((l) => l.kind === "quota-fallback")).toMatchObject({ issue: 7 });
+      expect(w.logs.filter((l) => l.kind === "quota-wait")).toEqual([]);
+      expect(w.adapter.ran).toEqual(["plan:openai/gpt-6.3-astra"]);
+      expect(w.adapter.resumes).toEqual([undefined]);
+      expect(quotaEvents(w.paths).filter((e) => e.kind === "quota.deferred")).toEqual([]);
+      expect(r.claim.state.resumeSession ?? null).toBeNull();
+    }, 60_000);
+
+    it("the incident: a cut session waits while the fallback is limited and runs on it once it lapses (spec 544 AC-3)", async () => {
+      const w = await world({ "claude-fable-5-2": [SESSION], "openai/gpt-6.3-astra": [plan] }, "2026-10-29T02:58:53Z");
+      writeFileSync(w.paths.quota, JSON.stringify({ limits: { "pi:openai": openaiLimit("2026-10-29T03:01:53.000Z") } }));
+      const c = at(w.claim, { stage: "plan" });
+      await writeClaim(w.paths, c);
+      let r = await step(w.deps, c);
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2"]);
+      expect(r.claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-29T07:10:00.000Z" });
+      expect(r.claim.state.resumeSession).toBeTruthy();
+      expect(r.claim.limit_wait).toBe(true);
+      expect(await launchOutlook(w.deps, r.claim, await readBook(w.paths), new Date("2026-10-29T03:00:53Z"))).toEqual({ kind: "wait", until: "2026-10-29T07:10:00.000Z", plan: false });
+      w.setNow("2026-10-29T03:02:53Z");
+      expect(await launchOutlook(w.deps, r.claim, await readBook(w.paths), w.deps.now())).toEqual({ kind: "run" });
+      r = await step(w.deps, at(r.claim, { postponedUntil: "2026-10-29T03:02:53.000Z" }));
+      for (let i = 0; i < 3 && w.adapter.ran.length < 2; i++) r = await step(w.deps, r.claim);
+      expect(w.adapter.ran).toEqual(["plan:claude-fable-5-2", "plan:openai/gpt-6.3-astra"]);
+      expect(w.logs).toContainEqual({ kind: "resume-fresh", issue: 7, reason: "fallback free" });
+      expect(r.claim.state.resumeSession ?? null).toBeNull();
     }, 60_000);
 
     it("drops the cut session under a model-scope limit and launches fresh on the fallback model (AC-6)", async () => {
