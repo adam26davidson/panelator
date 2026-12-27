@@ -41,6 +41,8 @@ export interface RunnerContext {
   cataloguePath?: string;
   /** Author and committer identity for stage commits (the App's bot user); supplied by plan 3. */
   gitIdentity?: { name: string; email: string };
+  /** Spec 550 AC-4: the token file the run's gh and git read; `paths.token` when unset (the public lane). */
+  tokenFile?: string;
   /** Spec 013 AC-8: `quota.session_window`; the default when unset. */
   sessionWindowMs?: number;
   openaiReader?: import('../quota/openai-reader.ts').OpenAIReader;
@@ -271,7 +273,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
       spawned = await spawnBounded({
         argv: cmd.argv,
         stdin: cmd.stdin,
-        env: { ...cmd.env, ...stageEnv(ctx.binDir, ctx.paths.root, ctx.gitIdentity, { actor: req.def.name, runId }, shimDir), PANELATOR_WORKTREE: req.worktree },
+        env: { ...cmd.env, ...stageEnv(ctx.binDir, ctx.paths.root, ctx.gitIdentity, { actor: req.def.name, runId }, shimDir, ctx.tokenFile ?? ctx.paths.token), PANELATOR_WORKTREE: req.worktree },
         cwd: req.worktree,
         timeoutMs: req.def.bounds.timeout_min * 60_000,
         scope: { enabled: ctx.systemdScope, unitName: `panelator-stage-${runId}`, systemdRunBin: ctx.systemdRunBin, runtimeMaxSec: req.def.bounds.timeout_min * 60 + 600 },

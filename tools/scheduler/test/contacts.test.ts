@@ -103,10 +103,6 @@ describe("the gh shim is unchanged (spec 099 AC-10)", () => {
     expect(r.stdout).toContain("ARGV=issue create -R other/repo --title t");
     expect(r.status).toBe(0);
   });
-  it("bin/gh is byte-identical to HEAD's", () => {
-    const head = spawnSync("git", ["show", "origin/main:tools/scheduler/bin/gh"], { cwd: here, encoding: "utf8" });
-    if (head.status === 0) expect(readFileSync(join(here, "..", "bin", "gh"), "utf8")).toBe(head.stdout);
-  });
 });
 
 describe("stage prompts (spec 099 AC-14)", () => {

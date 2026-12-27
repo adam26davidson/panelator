@@ -16,10 +16,12 @@ export function cargoEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
 }
 
 /** Environment every stage gets so gh and git authenticate as the App without seeing the token (spec section 12). */
-export function stageEnv(binDir: string, stateDir: string, identity?: { name: string; email: string }, run?: { actor: string; runId: string }, shimDir?: string | null): Record<string, string> {
+export function stageEnv(binDir: string, stateDir: string, identity?: { name: string; email: string }, run?: { actor: string; runId: string }, shimDir?: string | null, tokenFile?: string): Record<string, string> {
   const env: Record<string, string> = {
     PATH: `${shimDir ? shimDir + ":" : ""}${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
     PANELATOR_STATE_DIR: stateDir,
+    // Spec 550 AC-4: the one token file this run reads; a private-lane run is never pointed at the public token.
+    PANELATOR_TOKEN_FILE: tokenFile ?? join(stateDir, "token.json"),
     // an empty credential.helper first clears every helper collected from system/global
     // config (URL-scoped ones included), so the App helper is the only one git asks
     GIT_CONFIG_COUNT: "2",
@@ -28,7 +30,7 @@ export function stageEnv(binDir: string, stateDir: string, identity?: { name: st
     GIT_CONFIG_KEY_1: "credential.helper",
     GIT_CONFIG_VALUE_1: join(binDir, "git-credential-panelator.ts"),
     // No SSH route to a remote and no ambient token from the scheduler's own environment;
-    // the gh shim re-exports GH_TOKEN from token.json, so gh still authenticates as the App.
+    // the gh shim re-exports GH_TOKEN from the token file, so gh still authenticates as the App.
     GIT_SSH_COMMAND: "/bin/false",
     SSH_AUTH_SOCK: "",
     GH_TOKEN: "",

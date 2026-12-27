@@ -1,6 +1,8 @@
 # Read once at service start (spec section 14). Everything else is fetched from main at runtime.
 repo: adam26davidson/panelator
 maintainer: adam26davidson
+# Spec 550: the private repository the scheduler keeps a second lane against (security-fix-paths design, section 5).
+private_lane: { repo: adam26davidson/panelator-security }
 app:
   id: 5343912
   installation_id: 172040609
