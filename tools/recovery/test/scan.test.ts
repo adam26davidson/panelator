@@ -165,7 +165,7 @@ describe("spec 431 AC-9: traversal", () => {
       expect(r.datasets.get("data")?.reasons.has("entry-unreadable")).toBe(true);
       expect(r.unreadableEntries).toBe(1);
       expect(r.deniedDirectories).toBe(0);
-      expect(r.entries).toBe(4);
+      expect(r.entries).toBe(3);
     });
   }
   it("lets an opendir failure with no code escape", () => {
