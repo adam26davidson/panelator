@@ -75,7 +75,7 @@ describe("spec 537: the fix input and the machine (AC-3 to AC-5)", () => {
 describe("spec 537: through the driver (AC-2)", () => {
   it("sends an implement result whose body closes another issue to the fix stage", async () => {
     let pushed = "";
-    const env = await setup(() => ({ implement: [(run: StageRun) => { pushed = commitIn(run.worktree, { "a.txt": "a\n" }, "implement"); git(run.worktree, "push", "-q", "-u", "origin", "issue-7"); return impl(pushed); }] }),
+    const env = await setup(() => ({ implement: [(run: StageRun) => { pushed = commitIn(run.worktree, { "a.txt": "done\n" }, "implement"); git(run.worktree, "push", "-q", "-u", "origin", "issue-7"); return impl(pushed); }] }),
       (sha) => ghRoutes(sha, { prs: { 9: { headRef: "issue-7", head: () => pushed, body: "Closes #7\n\nThis also fixes #3" } } }));
     const c = at(env.claim, { stage: "implement", plan: plan as never });
     await writeClaim(env.paths, c);
