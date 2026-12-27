@@ -154,7 +154,7 @@ added globs*. A glob without `*` names one file from the repository's root:
 `Cargo.toml` is the root manifest only. Firmware PR, the HIL check and the
 board are as spec 070 section 3 defines them.
 
-- AC-1. **The filter is the sixteen globs** (amending spec 106 AC-8).
+- AC-1. Amended by [564-harness-tests-are-not-firmware-paths](../564-harness-tests-are-not-firmware-paths/spec.md) AC-1: the filter holds twenty-one globs, with `tools/hil/**` replaced by six globs naming the harness's files outside its tests under `tools/hil/test/`. **The filter is the sixteen globs** (amending spec 106 AC-8).
   `.github/workflows/hil.yml`'s `on.pull_request.paths` and `on.push.paths`
   each hold exactly the sixteen globs, in the order above, written out in
   both places (no YAML anchor). A comment above the first list says what the
@@ -166,7 +166,7 @@ board are as spec 070 section 3 defines them.
   (`tools/hil/test/workflows.test.ts`, "has the four triggers with their
   paths") asserts the sixteen globs in this order for both triggers and
   keeps its other assertions.
-- AC-2. **The deployed list is the sixteen globs** (amending spec 291 AC-1,
+- AC-2. Amended by [564-harness-tests-are-not-firmware-paths](../564-harness-tests-are-not-firmware-paths/spec.md) AC-2: the deployed list holds the same twenty-one globs. **The deployed list is the sixteen globs** (amending spec 291 AC-1,
   which gave five). `agents/scheduler.yaml`'s `firmware.paths` holds the
   sixteen globs in the filter's order. The block's other keys keep their
   values, and the key keeps a comment saying that the list is the workflow's
@@ -174,7 +174,7 @@ board are as spec 070 section 3 defines them.
   ("holds for the files on disk", `tools/scheduler/test/config.test.ts`) is
   not changed and passes on the two files; it is what fails when only one of
   them is changed.
-- AC-3. **Each source makes a firmware PR, and what is left out does not**
+- AC-3. Amended by [564-harness-tests-are-not-firmware-paths](../564-harness-tests-are-not-firmware-paths/spec.md) AC-3: the test gains five harness sources and three files under `tools/hil/test/`, which make no firmware PR. **Each source makes a firmware PR, and what is left out does not**
   (amending spec 291 AC-3, which named five globs and had
   `backend/Cargo.toml` among the paths that make no firmware PR). Given the
   deployed list, then `isFirmwarePr` holds for a file list holding only one
@@ -197,7 +197,7 @@ board are as spec 070 section 3 defines them.
   exist. The test is the one spec 291 AC-3 added in
   `tools/scheduler/test/firmware.test.ts`, with its title no longer saying
   five.
-- AC-4. **While the board is held, work on the added sources waits as
+- AC-4. Amended by [564-harness-tests-are-not-firmware-paths](../564-harness-tests-are-not-firmware-paths/spec.md) AC-5: `tools/hil/src/` and `tools/hil/screens/` replace `tools/hil/` whole, and a spec naming only a file under `tools/hil/test/` or that directory is not covered. **While the board is held, work on the added sources waits as
   firmware work does** (amending spec 291 AC-5, which had a spec naming only
   `backend/Cargo.toml` not covered). Given `board.json` is `bricked` or
   `absent` and the deployed list, then spec 070 AC-5's skip covers an issue
@@ -213,7 +213,7 @@ board are as spec 070 section 3 defines them.
   is held to its HIL check as spec 291 AC-4 says of a harness-only PR, and
   blocks with the `board` condition while the board is held; the gate's code
   and spec 291 AC-4's test are unchanged.
-- AC-5. **The documents say what the list is** (amending spec 291 AC-6).
+- AC-5. Amended by [564-harness-tests-are-not-firmware-paths](../564-harness-tests-are-not-firmware-paths/spec.md) AC-6: both READMEs give the twenty-one globs and say that the harness's tests under `tools/hil/test/` are not listed. **The documents say what the list is** (amending spec 291 AC-6).
   `tools/README.md`'s paragraph on the `firmware` block gives the deployed
   value as the sixteen globs, keeps that it equals the workflow's filter and
   that spec 291 AC-2's test fails when they differ, and says the rule: the
