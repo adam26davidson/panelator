@@ -1471,6 +1471,7 @@ describe("buildConsoleState: blocked (spec 282 AC-2)", () => {
     const { base } = await consoleCtx();
     const s = await buildConsoleState(base);
     expect(s.blocked).toEqual([]);
+    expect(s.waiting).toEqual([]);
     expect(validate("console-state", s)).toEqual({ ok: true });
   });
 
@@ -1518,6 +1519,20 @@ describe("buildConsoleState: blocked (spec 282 AC-2)", () => {
     expect(validate("console-state", s)).toEqual({ ok: true });
     const cut = fitSnapshot({ ...s, actions: Array.from({ length: 50 }, (_, i) => ({ id: i, pad: "x".repeat(100) })) }, 2000);
     expect(cut.waiting).toEqual(s.waiting);
+  });
+
+  it("gives whole waiting entries with titles from the issues map (spec 538 AC-1)", async () => {
+    const { base, paths } = await consoleCtx();
+    await writeBlockedRecord(paths, { ...rec(9, "2026-11-22T08:00:00Z", { kind: "issues", issues: [7, 3], main_sha: sha }), ended: { at: "2026-11-23T00:00:00Z", main_sha: sha, by: "abandoned", abandoned: [3] } });
+    const { pr: _pr, ...wait } = rec(6, "2026-11-22T06:00:00Z", { kind: "issues", issues: [2], main_sha: sha });
+    await writeBlockedRecord(paths, wait);
+    const titles = new Map([[6, "Six"], [9, "Nine"], [7, "Seven"], [3, "Three"], [2, "Two"]].map(([n, t]) => [n as number, { title: t as string, class: "tooling" }]));
+    const s = await buildConsoleState({ ...base, issues: () => titles });
+    expect(s.waiting).toEqual([
+      { issue: 6, title: "Six", track: "spec", since: "2026-11-22T06:00:00Z", waits_for: [{ issue: 2, title: "Two" }] },
+      { issue: 9, title: "Nine", track: "spec", since: "2026-11-22T08:00:00Z", waits_for: [{ issue: 7, title: "Seven" }, { issue: 3, title: "Three" }], pr: 109, ended_at: "2026-11-23T00:00:00Z", abandoned: [3] },
+    ]);
+    expect(validate("console-state", s)).toEqual({ ok: true });
   });
 
   it("is [] when a record cannot be read", async () => {
