@@ -841,6 +841,14 @@ describe("chain: spec stage and spec track (AC-4, AC-19, AC-21, AC-22)", () => {
     const design = transition(at("merge", { track: "design", pr: pr9 }), merged({ ok: true }));
     expect(design.state).toMatchObject({ prMerged: true });
   });
+  it("a spec merge records the merged pull request's number in mergedPrs, which the private-number gate reads (spec 558 AC-9)", () => {
+    const merged = (specGate: object) => ({ type: "merge_result" as const, status: "merged" as const, specGate } as ChainEvent);
+    const pass = transition(at("merge", { track: "spec", pr: pr8 }), merged({ ok: true }));
+    expect(pass.state.mergedPrs).toEqual([pr8.number]);
+    expect(pass.state.pr).toBeNull();
+    const again = transition(at("merge", { track: "design", pr: pr9, mergedPrs: [pr8.number] }), merged({ ok: true }));
+    expect(again.state.mergedPrs).toEqual([pr8.number, pr9.number]);
+  });
   it("an issue-track merge and a merge_result that is not merged leave prMerged as it was (spec 493 AC-1)", () => {
     const done = transition(at("merge", { track: "issue", pr: pr3 }), { type: "merge_result", status: "merged", specGate: { ok: true } } as ChainEvent);
     expect(done.state).toMatchObject({ stage: "done", prMerged: false });

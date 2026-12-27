@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { validate } from "../schema/validate.ts";
 import { record } from "../events/store.ts";
 import type { AgentStageName } from "../types.ts";
-import type { StatePaths } from "./paths.ts";
+import { statePaths, type StatePaths } from "./paths.ts";
 
 export interface FindingEnvelope {
   issue: number;
@@ -41,7 +41,7 @@ export async function appendFindings(p: StatePaths, envIn: FindingEnvelope, find
     const offset=await stat(p.findingsQueue).then(s=>s.size).catch(e=>{if((e as NodeJS.ErrnoException).code==='ENOENT')return 0;throw e;});
     await (opts.emit ?? listeners.get(p.root))?.(queued,offset,opts.exclude);
     await appendFile(p.findingsQueue, lines);
-    for (const line of lines.split("\n").filter(Boolean)) await record(p, "finding.queued", env.timestamp, JSON.parse(line), { issue: env.issue, run_id: env.run_id });
+    for (const line of lines.split("\n").filter(Boolean)) await record(priv ? statePaths(p.privateLaneRecords) : p, "finding.queued", env.timestamp, JSON.parse(line), { issue: env.issue, run_id: env.run_id });
   });
   return { queued, rejected };
 }

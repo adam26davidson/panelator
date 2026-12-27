@@ -417,6 +417,14 @@
         "prMerged": {
           "type": "boolean"
         },
+        "mergedPrs": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
         "history": {
           "type": "array",
           "maxItems": 20,

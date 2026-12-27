@@ -2443,7 +2443,7 @@ async function privateLaneRefusal(deps: DriverDeps, claim: Claim, stage: "spec" 
       if (existsSync(join(claim.worktree, dir, "README.md")) && !existsSync(join(claim.worktree, dir, "spec.md"))) return "a private fix is one spec: write one spec";
     }
   }
-  const numbers = [...new Set([claim.issue, state.pr?.number, state.parkedPr?.number, r.pr_number, ...state.heldWork.map((h) => h.pr)].filter((n): n is number => typeof n === "number"))];
+  const numbers = [...new Set([claim.issue, state.pr?.number, state.parkedPr?.number, r.pr_number, ...(state.mergedPrs ?? []), ...state.heldWork.map((h) => h.pr)].filter((n): n is number => typeof n === "number"))];
   const text = await privateBranchText(claim.worktree);
   const found = privateNumbers({ ...text, numbers });
   if (found.length === 0) return null;

@@ -11,6 +11,7 @@ import { PriorityHold, freshRequest, lastJsonObject, runStage, type RunnerContex
 import type { HoldReason, PriorityAdmission } from "../src/service/pipeline-priority.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import type { StageDefinition } from "../src/types.ts";
+import { loadStageDefinitions } from "../src/stages/definition.ts";
 import { FRESH_WITH_ANSWER_NOTE } from "../src/stages/prompt.ts";
 import { readBook } from "../src/quota/book.ts";
 import { agentsDir } from "../src/config.ts";
@@ -111,6 +112,23 @@ describe("runStage", () => {
       const p = await promptOf(true, reply);
       expect(p.startsWith(head)).toBe(true);expect(p).toContain("the advisory `GHSA-aaaa-bbbb-cccc`");expect(p).not.toContain("{{advisory_id}}");
       expect(await promptOf(false, reply)).not.toContain(head);
+    }
+  });
+  it("spec 558 AC-8: every one of the eight stages' prompt opens with the private-lane block for a private claim and has none for a public one", async () => {
+    const defs = loadStageDefinitions(`${agentsDir}/stages`);
+    const head = "## Private lane: read this first";
+    expect(Object.keys(defs).sort()).toEqual(["design", "fix", "implement", "no-change-check", "plan", "question-check", "review", "spec"]);
+    for (const [name, def] of Object.entries(defs)) {
+      for (const priv of [true, false]) {
+        const { paths, ctx, req } = setup({ result: goodPlan });
+        await ensureStateDirs(paths);
+        req.def = { ...def, bounds: { ...def.bounds, timeout_min: 1 } };
+        if (priv) req.privateLane = { advisoryId: "GHSA-aaaa-bbbb-cccc" };
+        const out = await runStage(ctx, req);
+        const prompt = readFileSync(join(paths.runs, out.runId, "prompt.md"), "utf8");
+        expect(prompt.startsWith(head), `${name} private`).toBe(priv);
+        if (!priv) expect(prompt, `${name} public`).not.toContain(head);
+      }
     }
   });
   it("tells a fresh run that carries an answer that it is no conversation turn; a run without one, a resume and a turn are not told (issue #467)", async () => {

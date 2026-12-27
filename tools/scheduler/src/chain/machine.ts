@@ -1957,7 +1957,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
         if (event.status === "merged") {
           const gate = event.specGate ?? { ok: false as const, gate: "spec-present" as const, reason: "the post-merge spec gates did not run" };
           // Spec 113 AC-2: what merged supersedes the closed PRs' work on its branch.
-          const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)), droppedWork: state.droppedWork.filter((d) => d.branch !== branchOf(state)) };
+          const merged: ChainState = { ...state, ...(state.pr ? { mergedPrs: [...new Set([...(state.mergedPrs ?? []), state.pr.number])] } : {}), closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)), droppedWork: state.droppedWork.filter((d) => d.branch !== branchOf(state)) };
           // Spec 493 AC-1: the one place prMerged becomes true, so every branch of specMerged and designMerged carries it.
           if (state.track === "spec" && state.noChange?.withdrawal && state.noChange.withdrawal.pr === null && state.pr) return withdrawalMerged({ ...merged, prMerged: true });
           if (state.track === "spec") return specMerged({ ...merged, prMerged: true }, gate);

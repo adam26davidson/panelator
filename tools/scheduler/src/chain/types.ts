@@ -177,6 +177,8 @@ export interface ChainState {
   waits: number;
   /** Spec 493 AC-1: a spec or design pull request of this issue has merged; set at that merge, never cleared, part of the escalation ledger. */
   prMerged?: boolean;
+  /** Spec 558 AC-9: numbers of this chain's pull requests that merged; the private-number gate still finds them after the state resets. */
+  mergedPrs?: number[];
   history: string[];
   /** The current run is a rescue (AC-1): a failure escalates at once; any stage_ok clears it. */
   rescueRun: boolean;

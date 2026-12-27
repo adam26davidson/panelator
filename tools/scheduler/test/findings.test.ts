@@ -22,6 +22,22 @@ describe("appendFindings (AC-28)", () => {
     expect(rejected).toEqual(["7-implement-1-x-1.json"]);
     expect(JSON.parse(readFileSync(join(p.findingsRejected, rejected[0]), "utf8"))).toMatchObject({ envelope: env, errors: expect.any(Array) });
   });
+  it("spec 558 AC-11: a private finding is forced to security, issue 0 and lane private, and its finding.queued event is in the lane's store only", async () => {
+    const p = statePaths(mkdtempSync(join(tmpdir(), "f-")));
+    await ensureStateDirs(p);
+    const lane = statePaths(p.privateLaneRecords);
+    const secret = { ...good, evidence: "SECRET-CANARY exploit detail", security: false };
+    const r = await appendFindings(p, { ...env, lane: "private" }, [secret]);
+    expect(r.queued).toBe(1);
+    const line = JSON.parse(readFileSync(p.findingsQueue, "utf8").trim());
+    expect(line).toMatchObject({ issue: 0, lane: "private", finding: { security: true } });
+    const eventsIn = (d: string) => { try { return readdirSync(d).map((f) => readFileSync(join(d, f), "utf8")).join(""); } catch { return ""; } };
+    expect(eventsIn(p.events)).not.toContain("finding.queued");
+    expect(eventsIn(p.events)).not.toContain("SECRET-CANARY");
+    expect(eventsIn(lane.events)).toContain("finding.queued");
+    await appendFindings(p, env, [good]);
+    expect(eventsIn(p.events)).toContain("finding.queued");
+  });
   it("keeps stops_pipeline on a queued record and rejects a wrong type (spec 063 AC-1)", async () => {
     const p = statePaths(mkdtempSync(join(tmpdir(), "f-")));
     await ensureStateDirs(p);
