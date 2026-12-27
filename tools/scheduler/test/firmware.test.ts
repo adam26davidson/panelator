@@ -13,6 +13,7 @@ import { validate } from "../src/schema/validate.ts";
 import { isFirmwarePr, specNamesFirmware } from "../src/firmware/paths.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
+import { recordEvent } from "../src/events/store.ts";
 import { hilResult, hilRun } from "./helpers/hil.ts";
 import { mockGitHub, pageLink, type Route } from "./helpers/mock-github.ts";
 
@@ -394,6 +395,23 @@ describe("a soak's count is the largest one read for its image (spec 255 AC-5, A
     const e = await readHilReads(p);
     expect(e[0]).toMatchObject({ before_sha: "b".repeat(40), before_resets: 3 });
     expect(e[1]).toMatchObject({ before_sha: null, before_resets: null });
+  });
+  it("records before in the hil.result event and refuses a wrongly shaped before (spec 561 AC-2, AC-3)", async () => {
+    const p = await world();
+    const before = { firmware_sha: "c".repeat(40), resets: 3 };
+    await takeResult(p, at, hilRun(41, "pass", { before }), { sha: "a".repeat(40), pr: null });
+    await takeResult(p, at, hilRun(42, "pass"), { sha: "a".repeat(40), pr: null });
+    const evs = readdirSync(p.events).flatMap((f) => readFileSync(`${p.events}/${f}`, "utf8").trim().split("\n").map((l) => JSON.parse(l))).filter((e) => e.kind === "hil.result");
+    expect(evs).toHaveLength(2);
+    const { log: _l, ...plain } = hilResult("pass");
+    expect(evs[0].payload).toEqual({ ...plain, before });
+    expect(evs[1].payload).toEqual(plain);
+    expect("before" in evs[1].payload).toBe(false);
+    const rec = (b: unknown) => recordEvent(p, { at: at.toISOString(), kind: "hil.result", payload: { ...plain, before: b } } as never);
+    await expect(rec({ firmware_sha: null })).rejects.toThrow("invalid hil.result event");
+    await expect(rec({ firmware_sha: null, resets: "3" })).rejects.toThrow("invalid hil.result event");
+    await expect(rec({ firmware_sha: null, resets: null, extra: 1 })).rejects.toThrow("invalid hil.result event");
+    await expect(rec({ firmware_sha: null, resets: null })).resolves.toMatchObject({ kind: "hil.result" });
   });
   it("validates a rig result with cause and link, writes its entry and the event payload, and leaves the board ok (spec 276 AC-6, AC-8)", async () => {
     const link = { samples: 12, bytes_sent: 9000, bytes_retrans: 800, rtt_ms_max: 640, host: "wifi" as const, rssi: -68 };
