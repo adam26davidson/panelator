@@ -220,14 +220,16 @@ describe("AC-5 replacements", () => {
 });
 
 describe("AC-8 sensitive input", () => {
-  it("holds no canary, no date and no key for hostile or unreadable registers", () => {
-    const sources: RegisterInput[] = [
+  const makeSources = (): RegisterInput[] => {
+    return [
       { ok: true, value: canaryRegister() }, loadRegister(writeRegisterDir("a: [unclosed\n  - CANARY")), loadRegister(writeRegisterDir({ schema: "other", version: 1 })),
       loadRegister(writeRegisterDir({ schema: "panelator-hardware-register", version: 2 })), loadRegister(emptyDir()), loadRegister(`${emptyDir()}/nope`),
       loadRegister(canaryNamedDir(canaryRegister())), loadRegister(canaryNamedDir("unreadable")), loadRegister(canaryNamedDir("missing")),
       loadRegister(canaryNamedDir({ schema: "other", version: 1 })), loadRegister(canaryNamedDir("a: [unclosed")),
     ];
-    for (const src of sources) {
+  };
+  it("holds no canary, no date and no key for hostile or unreadable registers", () => {
+    for (const src of makeSources()) {
       const s = summarizeV3({ now: NOW, record: recordFor(), register: projectRegisterV3(src, recordFor(), NOW, RULE) });
       const text = JSON.stringify(s);
       for (const c of CAN) {
@@ -237,6 +239,24 @@ describe("AC-8 sensitive input", () => {
       expect(text).not.toContain("panelator-test-hwcheck");
       expect(text).not.toMatch(/due_on|resolution|next/);
       expect(readSummaryV3(JSON.parse(text)).ok).toBe(true);
+      expect(JSON.stringify([s.actions, s.units, s.order])).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     }
+  });
+  it("projects no canary, no key and no date but order.current.observed_on", () => {
+    const sources = makeSources();
+    sources.forEach((src, i) => {
+      const p = projectRegisterV3(src, recordFor(), NOW, RULE);
+      const text = JSON.stringify(p);
+      for (const c of CAN) {
+        expect(text).not.toContain(c);
+        expect(text).not.toContain(safeCanary(c));
+      }
+      expect(text).not.toContain("panelator-test-hwcheck");
+      expect(text).not.toMatch(/"next"|resolution|extra\d|"id"|due_on/);
+      const value: any = p.ok ? p.value : null;
+      const observed = value?.order?.current?.observed_on ?? null;
+      expect(text.match(/\d{4}-\d{2}-\d{2}/g) ?? []).toEqual(observed === null ? [] : [observed]);
+      if (i === 0) expect(observed).toBe("2026-12-20");
+    });
   });
 });
