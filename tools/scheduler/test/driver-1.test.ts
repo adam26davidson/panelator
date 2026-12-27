@@ -2468,8 +2468,8 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
       expect(s.history.some((h) => h.includes("failed:"))).toBe(false);
     }, 60_000);
 
-    it("leaves an issue-track fix's description alone", async () => {
-      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "issue-7", head: sha, body: "Fixes #3" } } }));
+    it("leaves an issue-track fix's description alone when it closes only its own issue (spec 537)", async () => {
+      const env = await setup((sha) => ({ fix: [{ head_sha: sha, addressed: [] }] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "issue-7", head: sha, body: "Closes #7" } } }));
       const c = at(env.claim, { stage: "fix", track: "issue", plan: plan as never, pr: { number: 12, head_sha: "0".repeat(40) }, fixes: 0, pendingFixInput: "Review requested changes" });
       await writeClaim(env.paths, c);
       const s = (await step(env.deps, c)).claim.state;

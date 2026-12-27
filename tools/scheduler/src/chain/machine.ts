@@ -719,6 +719,11 @@ export function descriptionFixText(pr: number, reason: string): string {
   return `The description of pull request #${pr} fails the scheduler's check: ${reason}. Edit the description to correct this, also when this run makes no commit, and change no file for this item. The description of a spec or design pull request holds no closing keyword (\`close\`, \`fix\`, \`resolve\` and their other forms) directly before an issue reference, because GitHub would close that issue when this pull request merges; reword such a sentence so that the keyword no longer stands before the reference.`;
 }
 
+/** Spec 537 AC-4: what a fix is told when the scheduler's check of an implementation PR's description failed. */
+export function issueDescriptionFixText(pr: number, issue: number, reason: string): string {
+  return `The description of pull request #${pr} fails the scheduler's check: ${reason}. Edit the description to correct this, also when this run makes no commit, and change no file for this item. The description of an implementation pull request may hold a closing keyword (\`close\`, \`fix\`, \`resolve\` and their other forms) directly before a reference to its own issue, #${issue}, and before no other issue reference, because GitHub would close that issue when this pull request merges; reword such a sentence so that the keyword no longer stands before the reference.`;
+}
+
 /** Spec 353 AC-6: what a fix that applies an owed spec change is told; the driver adds it to the other fix inputs. */
 export function specChangeFixText(owed: NonNullable<ChainState["specChange"]>): string {
   return `The spec of this issue was revised to answer the objection below; the revision is merged and the plan updated for it. Bring pull request #${owed.pr} to both the revised spec and the plan. Undo a change to a file the plan no longer lists. When the head already meets both, change nothing and return it.\n\n${owed.objection}`;
@@ -801,7 +806,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
       if (event.result.escalation) return ask(state, event.stage, event.result.escalation, event.head);
       const result = event.result as ImplementResult | { head_sha: string; out_of_scope?: { cause: string; paths: string[] } };
       if (event.stage === "fix" && state.conflictPending && result.head_sha === state.pr?.head_sha) return conflictUnresolved(state, result.head_sha);
-      const badBody = event.stage === "fix" && event.body && !event.body.ok ? event.body.reason : null;
+      const badBody = event.body && !event.body.ok ? event.body.reason : null;
       if (badBody !== null && "out_of_scope" in result && result.out_of_scope !== undefined) {
         // Spec 389 AC-3: the verdict is not honoured while the description fails; honouring it would block with no fix result left to check.
         state = note(state, "out_of_scope ignored: the pull request's description fails its check");
@@ -843,8 +848,8 @@ function stageOk(state: ChainState, event: StageOk): Step {
         // Spec 521 AC-2: a result the gate passes settles the owed scope fix.
         ...(scope.ok ? { scopeFixOwed: null } : {}),
       };
-      const bodyText = badBody !== null && pr ? descriptionFixText(pr.number, badBody) : null;
-      const described = badBody !== null && pr ? note(done, `fix: the description of PR #${pr.number} fails its check: ${badBody}`) : done;
+      const bodyText = badBody !== null && pr ? (state.track === "issue" ? issueDescriptionFixText(pr.number, state.issue, badBody) : descriptionFixText(pr.number, badBody)) : null;
+      const described = badBody !== null && pr ? note(done, `${event.stage}: the description of PR #${pr.number} fails its check: ${badBody}`) : done;
       if (!scope.ok) {
         const text = `Diff touches files outside the plan's file scope:\n${violationList(scope.violations)}`;
         const noted = note(described, text);

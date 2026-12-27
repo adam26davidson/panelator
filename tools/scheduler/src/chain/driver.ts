@@ -175,9 +175,25 @@ export const DESIGN_VIEWPORTS = "mobile 390x844, tablet 820x1180, desktop 1440x9
 /** AC-21: a spec PR body must not close any issue, by number, by owner/repo#N or by URL (D8). */
 export const CLOSING_KEYWORD = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+(#\d+|[\w.-]+\/[\w.-]+#\d+|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/i;
 
-/** Spec 389 AC-1: the rules a spec or design PR's body must pass, in order; each failure has a stage-failure reason and a fix-input sentence. */
-export function prBodyFailures(track: "spec" | "design", issue: number, body: string): { reason: string; sentence: string }[] {
+/** Spec 389 AC-1, spec 537 AC-1: the rules a PR's body must pass, in order; each failure has a stage-failure reason and a fix-input sentence. */
+export function prBodyFailures(track: "spec" | "design" | "issue", issue: number, body: string, repo?: string): { reason: string; sentence: string }[] {
   const out: { reason: string; sentence: string }[] = [];
+  if (track === "issue") {
+    const re = new RegExp(CLOSING_KEYWORD.source, CLOSING_KEYWORD.flags.includes("g") ? CLOSING_KEYWORD.flags : `${CLOSING_KEYWORD.flags}g`);
+    const own = (ref: string): boolean => {
+      const short = /^#(\d+)$/.exec(ref);
+      if (short) return Number(short[1]) === issue;
+      if (repo === undefined) return false;
+      const qualified = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(ref) ?? /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)$/.exec(ref);
+      return qualified !== null && qualified[1]!.toLowerCase() === repo.toLowerCase() && Number(qualified[2]) === issue;
+    };
+    for (const m of body.matchAll(re)) {
+      if (own(m[3]!)) continue;
+      out.push({ reason: "result: implementation PR body closes another issue", sentence: `it holds a closing keyword before another issue's reference: \`${m[0].replace(/\s+/g, " ")}\`` });
+      break;
+    }
+    return out;
+  }
   if (track === "design" && !body.startsWith(`Refs #${issue}`)) {
     out.push({ reason: `result: invalid: design PR body does not start with Refs #${issue}`, sentence: `it does not start with \`Refs #${issue}\`` });
   }
@@ -2450,14 +2466,20 @@ async function codeEvent(
     const extra = [...(stage === "fix" && state.recordAnswer ? [DECISIONS] : []), ...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issueBody, claim.state))];
     scope = scopeGate(diff, state.plan, parseSpec(specText), sensitiveGlobs, extra);
   }
-  if (stage === "implement") return { type: "stage_ok", stage, result: result as ImplementOutcome, scope };
+  // Spec 537 AC-2: an implementation PR's description closes no issue but its own, judged on the body `prBound` already read.
+  let issueBody537: { ok: true } | { ok: false; reason: string } | undefined;
+  if (state.track === "issue") {
+    const failures = prBodyFailures("issue", claim.issue, bound.body, deps.cfg.repo);
+    issueBody537 = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };
+  }
+  if (stage === "implement") return { type: "stage_ok", stage, result: result as ImplementOutcome, scope, ...(issueBody537 ? { body: issueBody537 } : {}) };
   const fix = result as FixOutcome;
   if (movedTo !== null) {
     await moveSpecLine(deps, claim, issueBody, linePath!, movedTo);
     issueBody = withSpecPath(issueBody, movedTo);
   }
   // Spec 389 AC-2: a spec or design PR's description is checked after every fix, on the body `prBound` already read.
-  let body: { ok: true } | { ok: false; reason: string } | undefined;
+  let body: { ok: true } | { ok: false; reason: string } | undefined = issueBody537;
   if (state.track === "spec" || state.track === "design") {
     const failures = prBodyFailures(state.track, claim.issue, bound.body);
     body = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };
