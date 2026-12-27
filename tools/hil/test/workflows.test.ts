@@ -10,6 +10,10 @@ const root = resolve(import.meta.dirname, "../../..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 const yaml = (p: string) => parse(read(p)) as any;
 
+const leakPrefixes = ["ci-origin-", "ci-work-", "ci-out-", "hil-env-", "extra-ca-"];
+const tmpNames = (prefixes: string[]) => readdirSync(tmpdir()).filter((n) => prefixes.some((p) => n.startsWith(p))).sort();
+const tmpNamesAtLoad = tmpNames(leakPrefixes);
+
 describe("the image file and the one build script (AC-1)", () => {
   it("holds one line: tag and digest", () => {
     const text = read("firmware/idf-image.txt");
@@ -449,6 +453,17 @@ describe("ci.yml (AC-7; spec 244 AC-2 to AC-10; spec 250)", () => {
       expect(r.status).not.toBe(0);
       expect(r.output).toBe("");
     });
+
+    it("leaves no repository and no output file behind, whatever the call does (spec 560 AC-1)", () => {
+      const ci = ["ci-origin-", "ci-work-", "ci-out-"];
+      const before = tmpNames(ci);
+      expect(decide(docsBase, edit("specs/001-x/spec.md")).output).toBe("docs_only=true");
+      expect(tmpNames(ci)).toEqual(before);
+      expect(() => decide(docsBase, () => { throw new Error("spec 560 change failed"); })).toThrow("spec 560 change failed");
+      expect(tmpNames(ci)).toEqual(before);
+      expect(decide(docsBase, edit("specs/001-x/spec.md"), "pull_request", "0123456789abcdef0123456789abcdef01234567").status).not.toBe(0);
+      expect(tmpNames(ci)).toEqual(before);
+    });
   });
 
   describe("the suite's parts (spec 244 AC-3, AC-4)", () => {
@@ -795,5 +810,12 @@ describe("build.sh refuses a bad PANELATOR_EXTRA_CA_FILE before any build (spec 
     expect(r.sdkconfig).toContain("CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE=y");
     expect(r.sdkconfig).toContain('CONFIG_MBEDTLS_CUSTOM_CERTIFICATE_BUNDLE_PATH="/work/firmware/build/extra-ca.pem"');
     expect(r.sdkconfig).not.toContain("CERTIFICATE_BUNDLE_DEFAULT");
+  });
+});
+
+describe("the file leaves no temporary directory behind (spec 560 AC-3)", () => {
+  it("holds no new ci-origin-, ci-work-, ci-out-, hil-env- or extra-ca- entry in tmpdir()", () => {
+    const left = tmpNames(leakPrefixes).filter((n) => !tmpNamesAtLoad.includes(n));
+    expect(left, `left in ${tmpdir()}: ${left.join(", ")}`).toEqual([]);
   });
 });
