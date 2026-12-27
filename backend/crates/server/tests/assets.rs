@@ -1166,10 +1166,10 @@ async fn an_image_config_with_u0000_resolves_pushes_and_reads_back(pool: PgPool)
 
 /// Two placements: the first shows `first`, the second `second`, side by side.
 fn two_pictures(first: &str, second: &str) -> Value {
-    let mut s = screen_json(16, 16, first, None);
+    let mut s = screen_json(32, 16, first, None);
     let mut p = s["config"]["placements"][0].clone();
     p["id"] = json!("pic2");
-    p["x"] = json!(20);
+    p["x"] = json!(32);
     p["config"]["image"] = json!({ "asset": second });
     s["config"]["placements"].as_array_mut().unwrap().push(p);
     s
@@ -1281,6 +1281,7 @@ async fn a_read_that_hangs_inside_the_turn_is_given_up_after_its_limit(pool: PgP
     let originals = store.keys();
     let path = format!("/api/v0/boards/{b}/screens");
     let s = send_json(a, "POST", &path, &two_pictures(&y, &x)).await;
+    assert_eq!(s.status, 201, "{}", s.body);
     let sid = s.body["id"].as_str().unwrap().to_owned();
     let frames = |id: &str| format!("/api/v0/boards/{b}/assets/{id}/frames?width=32&height=16");
     store.hold_reads_of(&kx);
