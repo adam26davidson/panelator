@@ -22,6 +22,8 @@ import { readBefore, restoreLastGood, type Hardware } from "./restore.ts";
 import { closeBefore, openBack, openNew, readCount, reported, writeCount } from "./soak-count.ts";
 import { consoleMarker, cutLog, emptyBoard, restoredLine, restoreFailedLine, RESTORE_LOG_LIMIT, tailCut, type BoardFields, type HilResult, type Kind, type Outcome, type LinkSummary, type TestResult } from "./result.ts";
 import type { SerialSession } from "./serial.ts";
+import { downloadModeNote, REPEAT_NOTE } from "./download-mode.ts";
+import { HOLD_LINES, RELEASE_LINES } from "./boot-hold.ts";
 import { suite, type HilTest } from "./suite/index.ts";
 
 /** What the run knows when it stops before it can say more. */
@@ -406,7 +408,10 @@ async function flashing(
       };
       const holdBoot = async (ms: number): Promise<void> => {
         if (!current.holdBoot) throw new Error("the serial reader cannot hold the BOOT button");
+        // Log-only markers of what the reader's lines do (spec 528 AC-5); they are no console lines.
+        log.add(`--- hil: BOOT hold: ${HOLD_LINES} for ${ms} ms ---`);
         await current.holdBoot(ms);
+        log.add(`--- hil: BOOT release: ${RELEASE_LINES} ---`);
       };
       const writeLine = async (line: string): Promise<void> => {
         if (!current.write) throw new Error("the serial reader cannot write to the board");
@@ -420,6 +425,7 @@ async function flashing(
       board = live;
       for (const test of deps.tests ?? suite) {
         partial.current = test.name;
+        const repeatsBefore = live.repeatedResets;
         const [outcome, ms] = await timed(deps.clock, async () => {
           try {
             return await test.run(live);
@@ -429,10 +435,15 @@ async function flashing(
         });
         partial.current = "";
         const t: TestResult = { name: test.name, status: outcome.status, duration_ms: ms };
-        if ("message" in outcome && outcome.message !== undefined) t.message = outcome.message;
+        let message = "message" in outcome ? outcome.message : undefined;
+        // What the console showed, and a reset the harness repeated (spec 528 AC-3).
+        const mode = outcome.status === "fail" ? downloadModeNote(live.lines()) : null;
+        if (mode !== null) message = message === undefined || message === "" ? mode : `${message}; ${mode}`;
+        if (live.repeatedResets > repeatsBefore) message = message === undefined || message === "" ? REPEAT_NOTE : `${message}; ${REPEAT_NOTE}`;
+        if (message !== undefined) t.message = message;
         if (outcome.status === "fail" && outcome.cause !== undefined) t.cause = outcome.cause;
         tests.push(t);
-        if (outcome.status === "fail" && outcome.noBanner) noBoot = outcome.message;
+        if (outcome.status === "fail" && outcome.noBanner) noBoot = message ?? outcome.message;
       }
       for (const l of live.lines()) banner = banner ?? parseBanner(l);
       partial.board = boardFrom(reported(deps.cache, lastStatus(live.lines())), banner?.sha ?? null);

@@ -191,7 +191,7 @@ into `waiting` for a quota carries `quota: true`, from which a new metric
   relaunched at the next tick under spec 190, retried on a fallback, failed
   or ok), then nothing is kept by this criterion and the existing rules for
   `resumeSession` apply.
-- AC-6. Amended by [300-read-only-stages-have-no-shell](../300-read-only-stages-have-no-shell/spec.md) AC-7: a review's cut-resume prompt also carries one line naming the file that holds the pull request's diff. **It is resumed after the reset.** Given a claim whose
+- AC-6. Amended by [535-unresumable-session-gets-launch-decision](../535-unresumable-session-gets-launch-decision/spec.md) AC-2: a cut session whose harness is not the harness its run would start on takes none of the three cases below and launches through the launch decision, with the session kept. Amended by [300-read-only-stages-have-no-shell](../300-read-only-stages-have-no-shell/spec.md) AC-7: a review's cut-resume prompt also carries one line naming the file that holds the pull request's diff. **It is resumed after the reset.** Given a claim whose
   `resumeSession` has `cut_run_id`, when the stage next starts:
   - if the book blocks the session's model with a limit of key `claude`
     (session or weekly), then no run starts and the stage waits to that
