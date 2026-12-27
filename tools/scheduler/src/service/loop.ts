@@ -1370,7 +1370,7 @@ export class Scheduler {
       });
       if(d.registry && hasSubscriber(d.registry,'ci_failure_main'))try {
         const sha=execFileSync('git',['rev-parse','origin/main'],{cwd:d.repoDir,encoding:'utf8'}).trim();
-        await watchMainChecks(d.gh,d.paths,d.registry,sha,mainWatchedChecks(d.cfg),d.now());
+        await watchMainChecks(d.gh,d.paths,d.registry,sha,mainWatchedChecks(d.cfg),d.now(),(rec)=>d.serviceLog.write(rec));
       }catch(e){info.errors.push(`main checks: ${(e as Error).message}`);}
       steps.enter("sweep");
       await pruneUsage(d.paths, d.now()).catch((e) => info.errors.push(`prune: ${(e as Error).message}`));
