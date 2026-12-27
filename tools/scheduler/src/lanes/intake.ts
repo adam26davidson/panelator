@@ -3,6 +3,7 @@ import type {GitHubClient} from '../github/client.ts';
 import {neutraliseMarkers} from '../github/markers.ts';
 import {initialChainState, CLAIM_LABEL} from '../chain/machine.ts';
 import {readAdvisoryLedger, appendPrivateChainRow, type AdvisoryRow} from '../filer/advisory-ledger.ts';
+import {createIssueRecorded} from '../events/filed.ts';
 import {readJsonLines} from '../state/jsonl.ts';
 import {writeClaim, type Claim} from '../state/claims.ts';
 import {readLedger} from '../state/ledger.ts';
@@ -78,7 +79,7 @@ export async function privateIntake(ctx:IntakeCtx):Promise<{taken:string|null}> 
    const finding=row.ref?triage.find(t=>t.ref===row.ref&&t.finding)?.finding:undefined;
    const labels=['class:bug','validated'];
    for(const l of labels)await ctx.gh.ensureLabel(l);
-   issue=await ctx.gh.createIssue(`Security fix: ${row.title}`,issueBody(row,finding),labels);
+   issue=await createIssueRecorded(ctx.gh,ctx.lanePaths,{title:`Security fix: ${row.title}`,body:issueBody(row,finding),labels,by:'private-chain',class:'bug',marker});
   }
  }
  const wt=await ctx.ensureWorktree(issue);
