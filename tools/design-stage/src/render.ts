@@ -147,14 +147,55 @@ export async function render(opts: RenderOptions): Promise<RenderedScreen[]> {
         }
         results.push(result);
       }
-    } finally {
-      await browser.close();
+    } catch (e) {
+      // A closing failure of a browser that has gone must not replace the failure in flight.
+      await browser.close().catch(() => undefined);
+      throw e;
     }
+    await browser.close();
     return results;
   } finally {
     server?.close();
     rmSync(build, { recursive: true, force: true });
   }
+}
+
+/** Chromium's own process died, not the story: a crashed renderer or a browser that is gone. */
+export class RendererCrashError extends Error {
+  readonly process: "renderer" | "browser";
+  readonly story: string;
+  readonly viewport: string;
+
+  constructor(process: "renderer" | "browser", story: string, viewport: string, detail: string) {
+    const head =
+      process === "renderer"
+        ? `Chromium's renderer process crashed while rendering story ${story} at viewport ${viewport}`
+        : `Chromium's browser process exited while rendering story ${story} at viewport ${viewport}`;
+    super(
+      `${head}; this is not an error in the story. Playwright reported: ${detail}. ` +
+        "When the crash repeats it is a state of the host: see `coredumpctl list chrome-headless-shell` and spec 540.",
+    );
+    this.name = "RendererCrashError";
+    this.process = process;
+    this.story = story;
+    this.viewport = viewport;
+  }
+}
+
+export interface RenderFailureContext {
+  story: string;
+  viewport: string;
+  pageCrashed: boolean;
+  browserConnected: boolean;
+}
+
+/** Names a crash of Chromium as one; returns every other failure unchanged. */
+export function renderFailure(error: unknown, ctx: RenderFailureContext): unknown {
+  const detail = error instanceof Error ? error.message : String(error);
+  if (!ctx.browserConnected) return new RendererCrashError("browser", ctx.story, ctx.viewport, detail);
+  if (ctx.pageCrashed || (error instanceof Error && error.message.includes("Target crashed")))
+    return new RendererCrashError("renderer", ctx.story, ctx.viewport, detail);
+  return error;
 }
 
 async function shoot(
@@ -168,28 +209,50 @@ async function shoot(
     viewport: { width: vp.width, height: vp.height },
     deviceScaleFactor: vp.deviceScaleFactor,
   });
+  let failed = false;
   try {
     const page = await context.newPage();
     const errors: string[] = [];
+    let crashed = false;
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto(`http://127.0.0.1:${port}/iframe.html?id=${encodeURIComponent(id)}&viewMode=story`, {
-      waitUntil: "networkidle",
+    page.on("crash", () => {
+      crashed = true;
     });
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    await page.waitForFunction(() => [...document.images].every((i) => i.complete));
-    const overlay = await page.evaluate(() => document.body.classList.contains("sb-show-errordisplay"));
-    if (overlay || errors.length) {
-      const detail =
-        errors[0] ??
-        (await page
-          .locator("#error-message")
-          .textContent()
-          .catch(() => "story error"));
-      throw new Error(`story ${id} threw: ${detail}`);
+    try {
+      await page.goto(`http://127.0.0.1:${port}/iframe.html?id=${encodeURIComponent(id)}&viewMode=story`, {
+        waitUntil: "networkidle",
+      });
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.waitForFunction(() => [...document.images].every((i) => i.complete));
+      const overlay = await page.evaluate(() => document.body.classList.contains("sb-show-errordisplay"));
+      if (overlay || errors.length) {
+        const detail =
+          errors[0] ??
+          (await page
+            .locator("#error-message")
+            .textContent()
+            .catch((e: unknown) => {
+              // A crash must not be swallowed as a story error.
+              if (crashed || !browser.isConnected() || (e instanceof Error && e.message.includes("Target crashed")))
+                throw e;
+              return "story error";
+            }));
+        throw new Error(`story ${id} threw: ${detail}`);
+      }
+      const png = await page.screenshot({ fullPage: true, type: "png" });
+      return writePngText(png, "panelator-render", JSON.stringify({ viewport: vp.name, story: id, commit: sha }));
+    } catch (e) {
+      failed = true;
+      throw renderFailure(e, {
+        story: id,
+        viewport: vp.name,
+        pageCrashed: crashed,
+        browserConnected: browser.isConnected(),
+      });
     }
-    const png = await page.screenshot({ fullPage: true, type: "png" });
-    return writePngText(png, "panelator-render", JSON.stringify({ viewport: vp.name, story: id, commit: sha }));
   } finally {
-    await context.close();
+    // A failure of closing must not replace the failure in flight.
+    if (failed) await context.close().catch(() => undefined);
+    else await context.close();
   }
 }
