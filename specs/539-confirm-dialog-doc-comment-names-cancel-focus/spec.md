@@ -4,7 +4,8 @@ Status: written 2026-12-27 for issue #1631. A comment-only fix inside the
 part that specs 241 and 379 cover; it marks no other spec, since spec 379's
 text already says what the comment is to say (its section 4, the entry for
 `web/src/shared/ui/confirm-dialog/`). Specs 241 and 379 are built (issues
-#445 and #914 closed).
+#445 and #914 closed). Revised 2026-12-27: section 6's `Screens: none`
+stands on its own line, so the reason is not read as screen names.
 Class: debt. Domain: web-ui (no sensitive path; section 4).
 Parent: docs/designs/product-v0-build.md
 Derives from: [spec 241](../241-web-login-and-boards/spec.md) AC-12 and
@@ -83,9 +84,11 @@ asserts the focus that the comment describes (the field with a field,
 
 ## 6. UI design
 
-Screens: none. The change is a source comment; every page, state and
-viewport of the web app, the dialog with and without a field included, is
-drawn and behaves as it does on `main`.
+Screens: none
+
+The change is a source comment: every page, state and viewport of the web
+app, the dialog with and without a field included, is drawn and behaves as
+it does on `main`. No `design/` is needed and the spec gets no design stage.
 
 ## 7. Open decisions
 
