@@ -486,23 +486,7 @@ section 7; it covers private fixes from the day section 7 sets that state.
 - `specs/549-security-advisory-ledger-and-daily-notice/spec.md` (issue #1681)
 - `specs/552-security-disclosure-check-and-public-fix/spec.md` (issue #1682)
 - `specs/550-private-security-repository-lane/spec.md` (issue #1683)
-- planned: private-fix-chain
-  title: An exploitable or doubtful security finding is specified, built, reviewed and tested by the chain in the private lane, ahead of ordinary work
-  brief: Section 6 of this design. With the lane ready, the scheduler files a private issue for the
-    most severe, oldest `waiting` advisory (the row becomes `private`) and runs the existing chain on
-    it in the private repository, one fix at a time, its ready stages taking the next free slot before
-    any public issue. The stages, gates, reviews and bounds are the public chain's, with the security
-    review on every private fix and the `test` check from Actions in the private repository; the
-    spec's pull request merges into the private `main`, and the implementation's is left approved for
-    the landing. Private stages are told the finding is confidential and commit text that describes
-    the change, names the advisory's id and no private issue or pull request number; reserved spec and
-    ADR numbers are held for both lanes; a private stage's `findings` are queued as security findings;
-    questions go to the private issue and the notification channel only; and the spec lists every
-    place the scheduler writes outside its host and shows that none carries a private fix's text in
-    public. A fix that is abandoned frees the lane and returns its row to `waiting`. It leaves pushing
-    anything to the public repository to `private-fix-landing`.
-  after: specs/552-security-disclosure-check-and-public-fix/spec.md, specs/550-private-security-repository-lane/spec.md
-  class: class:tooling
+- `specs/558-private-fix-chain/spec.md` (issue #1684)
 - planned: private-fix-landing
   title: An approved private fix lands on the public main as one commit that merges as soon as the required test check passes
   brief: Section 7 of this design. When a private fix's implementation pull request has both reviews'
@@ -519,6 +503,6 @@ section 7; it covers private fixes from the day section 7 sets that state.
     `pr` (the public pull request's number) and `merged_at`, the line before it being in state
     `landing`, as `specs/555-security-fix-targets-and-advisory-end/spec.md` AC-1 gives the row. It
     leaves the targets and the end of the advisory to that spec.
-  after: private-fix-chain
+  after: specs/558-private-fix-chain/spec.md
   class: class:tooling
 - `specs/555-security-fix-targets-and-advisory-end/spec.md` (issue #1686)
