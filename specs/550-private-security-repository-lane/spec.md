@@ -137,10 +137,10 @@ start again (AC-10).
   `actions_minutes` 2000, `usd_per_minute` 0.008 and `funds_request_usd` 25
   when absent; `loadConfig` throws when `repo` is not `owner/name`, when its
   owner is not `maintainer`, or when it equals `repo` (case-insensitively).
-  Given no block, `cfg.private_lane` is undefined, and nothing of AC-2 to
-  AC-11 happens: no request names the private repository, no file under
-  `lanes/` is written, no second token is minted and the scope check expects
-  `repo` alone, as today. The committed `agents/scheduler.yaml` sets
+  Given no block, `cfg.private_lane` is undefined and there is no private
+  lane: nothing of AC-6 to AC-11 happens, no request names a private
+  repository, no file under `lanes/` is written, only `token.json` is minted
+  (scoped as AC-4 says), and the scope check expects `repo` alone, as today. The committed `agents/scheduler.yaml` sets
   `private_lane: { repo: adam26davidson/panelator-security }` and nothing
   else in the block, with a comment naming this spec.
 - AC-2. **The lanes.** `statePaths(root)` gains the keys `privateLaneToken`
@@ -338,7 +338,7 @@ start again (AC-10).
 Files the implementation changes or adds (the sensitive paths among them are
 under tools/scheduler/, tools/recovery/ and agents/):
 
-- `tools/scheduler/src/lanes/` (new): `lane.ts` with `lanes`, `ensureLaneClone`,
+- `tools/scheduler/src/lanes/` (new): `tools/scheduler/src/lanes/lane.ts` with `lanes`, `ensureLaneClone`,
   `checkLane`, `laneReady`, `pushMain`, the after-push step of AC-9 and the
   minutes count of AC-10, in as many files as the plan chooses.
 - `tools/scheduler/src/config.ts`: the `private_lane` block (AC-1).
