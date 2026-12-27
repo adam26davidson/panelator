@@ -120,7 +120,7 @@ recovering without a person.
 
 Every file above is under tools/scheduler/, a sensitive path, so the
 implementation gets the security review. No existing assertion changes: the
-searches for `watchMainChecks` and `mainChecks` across `tools/` find the two
+searches for `watchMainChecks` and `mainChecks` across tools/ find the two
 `watchMainChecks` tests in the standing test file, the spec 036 and spec 220
 tick tests in the loop test file and the spec 366 AC-4 tests in
 tools/scheduler/test/infra-health-input.test.ts, and each of them writes a
