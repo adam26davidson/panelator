@@ -15,6 +15,9 @@ import { git } from "./helpers/repo-pair.ts";
 import { fileDesignChildren } from "../src/children/scan.ts";
 import { loadDesignTree } from "../src/gates/design-tree.ts";
 import { BOT, PARENT, CHARTER, specOf, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, SEND, agents, expectSettled, inputsOf, runsOf, pausedRecord, rev, asksAfterPushing, kinds, serviceRecords, recordWorlds, connectTelegram, ESCALATE } from "./helpers/e2e-chain.ts";
+import { FAKE_RIG_TEXT } from "./helpers/rig.ts";
+import { RIG_RESUME_LEAD } from "../src/stages/rig-evidence.ts";
+const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
 recordWorlds("e2e-3");
@@ -592,7 +595,7 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       expect(paused).toMatchObject({ phase: "paused", asking_stage: "fix" });
       const asking = paused.session!.session_id;
       const before = paused.state;
-      await reply(w, "Use option one");
+      await reply(w, "Use option one for the rig");
       await w.tick();
       expect(kinds(w, "stage-host-refused")).toEqual([expect.objectContaining({ issue: 7, stage: "fix", cause: "ENOSPC" })]);
       const claim = (await listClaims(w.paths))[0];
@@ -606,7 +609,7 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       const fixes = runsOf(w, "fix");
       expect(fixes).toHaveLength(3);
       expect(fixes[2].resume?.sessionId).toBe(asking);
-      expect(promptOf(w, "fix")).toMatch(/^Question #\d+: Use option one\n\n(?:Rig evidence[^\n]*\n\n)?Continue fix in work mode\./);
+      expect(promptOf(w, "fix")).toMatch(new RegExp(`^Question #\\d+: Use option one for the rig\n\n${escapeRe(RIG_RESUME_LEAD)} ${escapeRe(FAKE_RIG_TEXT)}\n\nContinue fix in work mode\\.`));
       expect(kinds(w, "stage-host-refused")).toHaveLength(1);
       expect(w.onMain("docs/decisions/0001-x.md")).toContain("maintainer answer");
       expect(w.mergeRequests).toEqual([9]);
@@ -629,7 +632,7 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       const c = clock(w);
       await w.tick();
       const asking = pausedRecord(w).session!.session_id;
-      await reply(w, "done");
+      await reply(w, "done with the rig");
       await w.tick();
       const claim = (await listClaims(w.paths))[0];
       expect(claim.state).toMatchObject({ stage: "waiting", resumeStage: "plan", attempt: 1 });
@@ -641,7 +644,7 @@ describe("end to end: the retry of a refused or postponed resume keeps the askin
       const plans = runsOf(w, "plan");
       expect(plans).toHaveLength(3);
       expect(plans[2].resume?.sessionId).toBe(asking);
-      expect(promptOf(w, "plan")).toMatch(/^Question #\d+: done\n\n(?:Rig evidence[^\n]*\n\n)?Continue plan in work mode\./);
+      expect(promptOf(w, "plan")).toMatch(new RegExp(`^Question #\\d+: done with the rig\n\n${escapeRe(RIG_RESUME_LEAD)} ${escapeRe(FAKE_RIG_TEXT)}\n\nContinue plan in work mode\\.`));
       expect(kinds(w, "stage").filter((l) => l.stage === "plan").map((l) => [l.attempt, l.outcome])).toEqual([[1, "ok"], [1, "failed"], [1, "ok"]]);
       expect(w.mergeRequests).toEqual([9]);
     } finally {
