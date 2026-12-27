@@ -3,7 +3,7 @@ import {mkdtemp,appendFile,readFile,writeFile,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {statePaths,ensureStateDirs} from '../src/state/paths.ts';
-import {readAdvisoryLedger,appendAdvisoryRow,appendAdvisoryRows,pathsOfWhere,backfillAdvisories,type AdvisoryRow} from '../src/filer/advisory-ledger.ts';
+import {readAdvisoryLedger,appendAdvisoryRow,appendAdvisoryRows,appendAdvisoryTransition,readAdvisoryHistory,pathsOfWhere,backfillAdvisories,type AdvisoryRow} from '../src/filer/advisory-ledger.ts';
 
 const row=(id:string,o:Partial<AdvisoryRow>={}):AdvisoryRow=>({id,ref:'1',title:'T '+id,severity:'high',paths:['a.ts'],created_at:'2026-12-01T00:00:00Z',state:'new',at:'2026-12-01T00:00:00Z',by:'filer',...o});
 async function setup(){const paths=statePaths(await mkdtemp(join(tmpdir(),'panelator-test-adv-')));await ensureStateDirs(paths);return paths;}
@@ -71,5 +71,23 @@ describe('spec 549 AC-4: the backfill',()=>{
   const r=await backfillAdvisories({paths,gh,now:()=>new Date(),log});
   expect(r).toEqual({drafts:null,added:0});expect(log).toHaveBeenCalledWith({kind:'advisory-backfill-failed',status:502});
   expect(await readAdvisoryLedger(paths)).toEqual([]);
+ });
+});
+
+describe('spec 552 AC-8: the rows of the check',()=>{
+ it('reads by disclosure-check and each optional field, and skips a wrong type',async()=>{
+  const paths=await setup(),log=vi.fn();
+  await writeFile(paths.advisoryLedger,lines([row('A',{by:'disclosure-check',state:'duplicate',duplicate_of:'B'}),row('C',{by:'disclosure-check',state:'public',issue:7}),row('D',{by:'disclosure-check',state:'waiting',proposed_fix:'do it'})])
+   +[{duplicate_of:''},{duplicate_of:3},{issue:0},{issue:'7'},{issue:1.5},{proposed_fix:4}].map((o,i)=>JSON.stringify({...row('X'+i),...o})+'\n').join(''));
+  expect((await readAdvisoryLedger(paths,log)).map(r=>r.id)).toEqual(['A','C','D']);
+  expect(log.mock.calls.filter(c=>c[0].kind==='advisory-ledger-line-skipped')).toHaveLength(6);
+ });
+ it('history keeps every valid line; a transition is written only from a current new row',async()=>{
+  const paths=await setup();await writeFile(paths.advisoryLedger,lines([row('A'),row('B')]));
+  expect(await appendAdvisoryTransition(paths,row('A',{state:'waiting',by:'disclosure-check',proposed_fix:'x'}))).toBe(true);
+  expect(await appendAdvisoryTransition(paths,row('A',{state:'public',by:'disclosure-check',issue:3}))).toBe(false);
+  expect(await appendAdvisoryTransition(paths,row('Z',{state:'waiting',by:'disclosure-check'}))).toBe(false);
+  expect((await readAdvisoryHistory(paths)).map(r=>[r.id,r.state])).toEqual([['A','new'],['B','new'],['A','waiting']]);
+  expect((await readAdvisoryLedger(paths)).map(r=>[r.id,r.state])).toEqual([['A','waiting'],['B','new']]);
  });
 });

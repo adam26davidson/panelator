@@ -140,7 +140,7 @@ export function scripted(results: Record<string, Scripted[]>): Adapter & { ran: 
 }
 
 export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:(path:string)=>Promise<FreeSpace>=AMPLE_SPACE) {
-  const pair=repoPair({'README.md':'standing fixture'}),paths=statePaths(join(pair.root,'state'));await ensureStateDirs(paths);worldPaths.push(paths);
+  const pair=repoPair({'README.md':'standing fixture','agents/running-today.yaml':readFileSync(join(agentsDir,'running-today.yaml'),'utf8')}),paths=statePaths(join(pair.root,'state'));await ensureStateDirs(paths);worldPaths.push(paths);
   const registry=loadRegistry(join(agentsDir,'standing'),EVENT_NAMES,registryActionsCheck(join(agentsDir,'actions.yaml')));
   registry.operator={...registry['action-audit'],name:'operator',trigger:{schedule:'1h'},actions:['set_parameter','rerun_workflow'],input:'audit-input'};
   const cfg={...loadConfig(defaultConfigPath),firmware:undefined as Config["firmware"],repo:'o/r',required_checks:['test'],slots:1};
@@ -148,6 +148,8 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
   let now=new Date('2026-10-01T00:00:00Z');await initializeAgents(paths,registry,parameters,now);
   // The infra health agent (spec 064) is due every six hours and would take the one slot these worlds script; tests that run it unpause it.
   await writeAgentState(paths,'infra-health',{...(await readAgentState(paths,'infra-health'))!,paused:true,paused_by:'maintainer'});
+  // Likewise the disclosure check (spec 552), due every six hours; its tests unpause it.
+  await writeAgentState(paths,'disclosure-check',{...(await readAgentState(paths,'disclosure-check'))!,paused:true,paused_by:'maintainer'});
   // Likewise the credential check (spec 099), due daily.
   await writeAgentState(paths,'credential-check',{...(await readAgentState(paths,'credential-check'))!,paused:true,paused_by:'maintainer'});
   const issues:{number:number;title:string;body:string;user:{login:string};labels:{name:string}[];created_at:string}[]=[];
@@ -156,6 +158,8 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
   /** `failCreateAt`: the Nth issue creation after it is set answers 500 (spec 028's crash tests). */
   const hooks={failCreateAt:0,creates:0};
   let nextNumber=100,nextAdvisory=1;
+  /** Spec 552: the draft advisories the listing serves, and the ids the check closed. */
+  const advisories:{ghsa_id:string;summary:string;severity:string|null;description:string|null;created_at:string}[]=[],closedAdvisories:string[]=[];
   const routes:Route[]=[
     {method:'GET',path:/^\/repos\/o\/r\/issues$/,reply:()=>({body:issues})},
     {method:'GET',path:/^\/repos\/o\/r\/issues\/comments\/(\d+)$/,reply:m=>({body:{id:Number(m[1]),node_id:'C_'+m[1],user:{login:'adam26davidson'},body:'',created_at:'2026-10-20T00:00:00Z'}})},
@@ -172,7 +176,8 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
     {method:'PATCH',path:/^\/repos\/o\/r\/issues\/(\d+)$/,reply:(m,b)=>{const i=issues.findIndex(i=>i.number===Number(m[1]));if(i<0)return {body:{}};if(typeof (b as {body?:string}).body==='string'){issues[i]!.body=(b as {body:string}).body;return {body:{}};}closed.set(issues[i]!.number,issues[i]!);issues.splice(i,1);return {body:{}};}},
     {method:'GET',path:/^\/repos\/o\/r\/issues\/(\d+)$/,reply:m=>{const n=Number(m[1]);const i=issues.find(i=>i.number===n)??closed.get(n);if(!i)return {status:404,body:{message:'Not Found'}};return {body:{...i,number:n,state:closed.has(n)?'closed':'open',closed_at:closed.has(n)?now.toISOString():null}};}},
     {method:'POST',path:/^\/repos\/o\/r\/actions\/runs\/\d+\/(rerun|cancel)$/,reply:()=>({status:202,body:{}})},
-    {method:'GET',path:/^\/repos\/o\/r\/security-advisories$/,reply:()=>({body:[]})},
+    {method:'GET',path:/^\/repos\/o\/r\/security-advisories$/,reply:()=>({body:advisories})},
+    {method:'PATCH',path:/^\/repos\/o\/r\/security-advisories\/([^/]+)$/,reply:m=>{closedAdvisories.push(m[1]!);const i=advisories.findIndex(a=>a.ghsa_id===m[1]);if(i>=0)advisories.splice(i,1);return {body:{}};}},
     {method:'POST',path:/^\/repos\/o\/r\/security-advisories$/,reply:()=>({status:201,body:{ghsa_id:`GHSA-fixture-${nextAdvisory++}`}})},
     {method:'GET',path:/^\/repos\/o\/r\/commits\/[^/]+\/check-runs$/,reply:()=>({body:{total_count:1,check_runs:[{id:1,name:'test',status:'completed',conclusion:'success'}]}})},
   ];
@@ -181,7 +186,7 @@ export async function standingWorld(results:Record<string,Scripted[]>,freeSpace:
   let probeCause:string|null=null;deps.probeHost=async()=>probeCause;
   let harnessCause:string|null=null;const harnessProbes={count:0};deps.probeHarness=async()=>{harnessProbes.count++;return harnessCause;};
   const scheduler=new Scheduler(deps);
-  return {pair,paths,registry,parameters,deps,scheduler,adapter,mock,gh,issues,closed,hooks,comments,notifications,clears,clearFails,setNow:(value:Date)=>{now=value;},/** Spec 100: what the host probe reports from now on (null: the host can work). */setProbe:(cause:string|null)=>{probeCause=cause;},/** Spec 118: what the harness probe reports from now on (null: a run can authenticate). */setHarness:(cause:string|null)=>{harnessCause=cause;},harnessProbes};
+  return {advisories,closedAdvisories,pair,paths,registry,parameters,deps,scheduler,adapter,mock,gh,issues,closed,hooks,comments,notifications,clears,clearFails,setNow:(value:Date)=>{now=value;},/** Spec 100: what the host probe reports from now on (null: the host can work). */setProbe:(cause:string|null)=>{probeCause=cause;},/** Spec 118: what the harness probe reports from now on (null: a run can authenticate). */setHarness:(cause:string|null)=>{harnessCause=cause;},harnessProbes};
 }
 
 export interface MockPr { number: number; head: string; sha: string; body: string; state: "open" | "closed"; merged: boolean; /** Spec 297: who opened it (a hand-made PR is the maintainer's unless said) and whether its head is in another repository. */ author?: string; fork?: boolean; /** Spec 393: the title a pull request summary reports. */ title?: string; /** Spec 486 AC-8: the squash commit on main. */ mergeCommit?: string }
@@ -426,6 +431,8 @@ export async function chainWorld(opts: {
   await writeAgentState(paths,'findings-filer',{...(await readAgentState(paths,'findings-filer'))!,paused:true,paused_by:'maintainer'});
   // The infra health agent (spec 064) wakes on the alarms these worlds raise; it keeps its events and does not run.
   await writeAgentState(paths,'infra-health',{...(await readAgentState(paths,'infra-health'))!,paused:true,paused_by:'maintainer'});
+  // The disclosure check (spec 552), due every six hours, would take the one slot these worlds script.
+  await writeAgentState(paths,'disclosure-check',{...(await readAgentState(paths,'disclosure-check'))!,paused:true,paused_by:'maintainer'});
   const deps: SchedulerDeps = {
     openaiReader: async () => ({ ok: false, reason: 'spawn' }),
     cfg, paths, registry, parameters, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r"),

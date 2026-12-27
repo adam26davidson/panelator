@@ -19,6 +19,11 @@ describe("piAdapter.buildCommand (AC-19)", () => {
       expect(cmd.argv).not.toContain(r.prompt);
     }
   });
+  it('gives a profile-less standing run the read-only tools and a profile-less work stage none (spec 552 AC-2)',()=>{
+    const standing=piAdapter.buildCommand({...run,stage:'disclosure-check' as never,profile:null}).argv;
+    expect(standing[standing.indexOf('--tools')+1]).toBe('read,grep,find');
+    for(const stage of ['implement','fix','spec','design'] as const)expect(piAdapter.buildCommand({...run,stage,profile:null}).argv).not.toContain('--tools');
+  });
   it('uses --session, not the interactive resume picker, and removes write tools',()=>{
     const {argv}=piAdapter.buildCommand({...run,resume:{sessionId:'old-session'},conversation:true});
     expect(argv).not.toContain('--session-id');expect(argv).not.toContain('--resume');expect(argv[argv.indexOf('--session')+1]).toBe('old-session');expect(argv[argv.indexOf('--tools')+1]).toBe('read');

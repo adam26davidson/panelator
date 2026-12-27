@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "disclosure-check-input.json",
+  "type": "object",
+  "required": ["day_limit", "judge", "open", "running_today"],
+  "additionalProperties": false,
+  "properties": {
+    "day_limit": { "type": "integer", "minimum": 1 },
+    "judge": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "severity", "created_at", "description", "ref", "paths", "finding", "filer_reason"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string" },
+          "severity": { "enum": ["low", "medium", "high", "critical"] },
+          "created_at": { "type": "string" },
+          "description": { "type": ["string", "null"] },
+          "ref": { "type": ["string", "null"] },
+          "paths": { "type": "array", "items": { "type": "string" } },
+          "finding": { "type": ["object", "null"] },
+          "filer_reason": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "open": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "severity", "state", "created_at", "description"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string" },
+          "severity": { "enum": ["low", "medium", "high", "critical"] },
+          "state": { "type": "string" },
+          "created_at": { "type": "string" },
+          "description": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "running_today": { "$ref": "running-today.json" }
+  }
+}
