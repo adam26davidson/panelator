@@ -378,7 +378,7 @@ records as chain stages.
   (process-spec 4.2 step 3). A `decide_yourself` from the check comes back
   to the spec stage as today. The filer never sends a question itself and is
   never the asking stage.
-- AC-22. Amended by [549-security-advisory-ledger-and-daily-notice](../549-security-advisory-ledger-and-daily-notice/spec.md) AC-3: a created advisory sends no notification of its own; it is reported in the daily advisory notice. **Security findings never reach the public tracker.** Given a
+- AC-22. Amended by [549-security-advisory-ledger-and-daily-notice](../549-security-advisory-ledger-and-daily-notice/spec.md) AC-3: a created advisory sends no notification of its own; it is reported in the daily advisory notice. Amended by [552-security-disclosure-check-and-public-fix](../552-security-disclosure-check-and-public-fix/spec.md) AC-6: the filer still creates no issue for a security record, and the scheduler files a public issue only for an advisory the independent disclosure check judges `safe`, so the rule holds for every finding not judged safe. **Security findings never reach the public tracker.** Given a
   `security` decision, or a queue record with `security: true` for which the
   filer chose `file`, then no issue is created: the scheduler creates a draft
   repository security advisory through the App (permission "repository
