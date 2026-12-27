@@ -1,4 +1,9 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { listBlocked } from "../src/state/blocked.ts";
+import { statePaths } from "../src/state/paths.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type Holder } from "../src/chain/numbers.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import type { Claim } from "../src/state/claims.ts";
@@ -96,6 +101,24 @@ describe("holders of paused and blocked chains (spec 251 AC-1)", () => {
   it("throws when a record cannot be read", async () => {
     await expect(holders(mk([], [], { listPaused: async () => { throw new Error("eio"); } }), 9)).rejects.toThrow("eio");
     await expect(holders(mk([], [], { listBlocked: async () => { throw new Error("eio"); } }), 9)).rejects.toThrow("eio");
+  });
+});
+
+describe("holders with the real listBlocked (spec 251 AC-1)", () => {
+  const real = (paths: ReturnType<typeof statePaths>) => ({
+    repoDir: "r", paths, gh: { openPullRequestsAddedFiles: async () => [] }, authors: ["app[bot]"], listClaims: async () => [],
+    listPaused: async () => [], listBlocked, mainFiles: async () => ["specs/064-a/spec.md"],
+  });
+  it("reads a missing blocked directory as empty and throws when it cannot be listed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "panelator-test-numbers-"));
+    try {
+      const paths = statePaths(root);
+      expect(await holders(real(paths), 9)).toEqual([h("spec", 64, "specs/064-a")]);
+      await writeFile(paths.blocked, "not a directory");
+      await expect(holders(real(paths), 9)).rejects.toMatchObject({ code: "ENOTDIR" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 
