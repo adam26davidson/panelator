@@ -347,18 +347,27 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
   it("plan.md hands its questions to the spec stage", () => {
     expect(read("plan")).not.toMatch(/for the maintainer/);
   });
-  it("fix.md says the head is the pull request's pushed rebase (spec 149 AC-6)", () => {
+  it("fix.md names the push `git push origin HEAD` (spec 523 AC-4, replacing spec 149 AC-6)", () => {
     const t = readFileSync(join(agentsDir, "stages", "fix.md"), "utf8");
     const para = [
       "The worktree is on the pull request's head. When `main` had moved, the",
       "scheduler rebased the branch onto `origin/main` and pushed that rebase",
       "to the pull request before this run, so the head you start from is",
-      "already on the remote branch: commit on it and push with a plain `git",
-      "push`. Never force-push. If your push is still rejected, the branch moved",
-      "while you worked: push nothing, return the head you have, and say so in",
+      "already on the remote branch: commit on it and push with",
+      "`git push origin HEAD`, which pushes it to the branch of the same name",
+      "on origin whatever upstream the local branch has. Never force-push. A",
+      "push that git refuses before it reaches origin (a message about the",
+      "upstream or `push.default`) is not a rejection: push again with that",
+      "command. If your push is still rejected, the branch moved while you",
+      "worked: push nothing, return the head you have, and say so in",
       "`findings`.",
     ].join("\n");
     expect(t).toContain(`\n\n${para}\n\nAddress each item`);
+    expect(t).not.toContain("push with a plain");
+  });
+  it("implement.md pushes with `git push -u origin HEAD` (spec 523 AC-5)", () => {
+    const t = readFileSync(join(agentsDir, "stages", "implement.md"), "utf8");
+    expect(t).toContain("Then push the branch with `git push -u origin HEAD` and open a pull request with `gh pr create`\nwhose body starts with \"Closes #<issue>\".");
   });
   it("fix.md has the run bring the pull request's description up to date (spec 222 AC-7)", () => {
     const t = readFileSync(join(agentsDir, "stages", "fix.md"), "utf8").replace(/\s+/g, " ");

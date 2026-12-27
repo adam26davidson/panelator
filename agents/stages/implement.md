@@ -72,7 +72,7 @@ the repo root
 once, in the foreground, before you finish, and again only after a change made because it failed;
 while you work, run the single test files you change. When it fails only in a file that passes
 when run alone with `pnpm exec vitest run <file>`, report both outputs, record the failure as a
-finding, and do not run it again for that file. Then push the branch and open a pull request with `gh pr create`
+finding, and do not run it again for that file. Then push the branch with `git push -u origin HEAD` and open a pull request with `gh pr create`
 whose body starts with "Closes #<issue>". The description reports only commands this run
 actually ran, each with the output it observed, quoted rather than paraphrased where a
 criterion asks for output; a check the plan or spec names which the run did not make is stated
