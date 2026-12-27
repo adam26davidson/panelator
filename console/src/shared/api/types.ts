@@ -100,6 +100,19 @@ export interface Blocked {
   /** Set once the block has ended and the chain waits for a slot. */
   ended_at?: string;
 }
+/** A chain that waits for other issues (spec 538 AC-1). */
+export interface Waiting {
+  issue: number;
+  title: string;
+  track: string;
+  since: string;
+  waits_for: { issue: number; title: string }[];
+  pr?: number;
+  /** Set once the wait has ended and the chain plans again when a slot is free. */
+  ended_at?: string;
+  /** With `ended_at`: the issues closed as abandoned. */
+  abandoned?: number[];
+}
 export interface ConsoleState {
   generated_at: string;
   /** owner/name of the repository, for links to issues and pull requests. */
@@ -122,6 +135,8 @@ export interface ConsoleState {
   changes: ChangeEntry[];
   /** Oldest block first; absent in a snapshot from before spec 282. */
   blocked?: Blocked[];
+  /** Chains waiting for other issues, oldest first; absent in a snapshot from before spec 538. */
+  waiting?: Waiting[];
   /** The hardware evidence of spec 446 (schemas/scheduler/hardware-console-evidence.json); read defensively by pages/hardware, never trusted. */
   hardware?: { read: unknown; evidence: unknown };
   /** The recovery console document of spec 476 (schemas/scheduler/recovery-console.json); read defensively by pages/recovery, never trusted. */

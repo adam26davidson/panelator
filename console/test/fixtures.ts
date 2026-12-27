@@ -1,4 +1,4 @@
-import type { Blocked, ConsoleState, Metric } from "../src/shared/api/types.ts";
+import type { Blocked, ConsoleState, Metric, Waiting } from "../src/shared/api/types.ts";
 import recoveryDocuments from "./recovery-documents.json" with { type: "json" };
 
 export const NOW = Date.parse("2026-11-22T10:45:00Z");
@@ -427,6 +427,83 @@ export const blockedEndedIdle: ConsoleState = {
 };
 /** Spec 314 AC-2: the list is there and empty. */
 export const blockedNone: ConsoleState = { ...snapshot, blocked: [] };
+
+/* ------------------------------------------------------------------ chains waiting for issues (spec 538) */
+
+const longTitle = (word: string) => `${word} `.repeat(30).trim().slice(0, 120);
+const waitA: Waiting = {
+  issue: 122,
+  title: "Preview widgets at panel size",
+  track: "design",
+  since: at(1392),
+  waits_for: [{ issue: 86, title: "Read the panel dimensions from the device" }],
+};
+const waitB: Waiting = {
+  issue: 124,
+  title: "Show the next reminder time",
+  track: "issue",
+  pr: 201,
+  since: at(151),
+  waits_for: [{ issue: 99, title: "Telegram reminders respect quiet hours" }],
+};
+const waitC: Waiting = {
+  issue: 127,
+  title: "Group widgets by room",
+  track: "spec",
+  since: at(53),
+  waits_for: [
+    { issue: 106, title: "Name a room when adding a panel" },
+    { issue: 89, title: "" },
+    { issue: 113, title: "Move a panel between rooms" },
+  ],
+};
+const waitLong: Waiting = {
+  issue: 132,
+  title: "Show which widgets are out of date when the panel reconnects",
+  track: "issue",
+  since: at(64),
+  waits_for: [114, 119, 116, 125].map((n, i) => ({
+    issue: n,
+    title: longTitle(["alpha", "bravo", "charlie", "delta"][i]),
+  })),
+};
+const waitFive: Waiting[] = [
+  waitA,
+  waitB,
+  waitLong,
+  waitC,
+  {
+    issue: 129,
+    title: "Compare weekly merge times",
+    track: "design",
+    since: at(13),
+    waits_for: [{ issue: 93, title: "Weekly metrics" }],
+  },
+];
+/** Spec 538 AC-2, AC-4: one with a PR, one without, one waiting for several issues with an empty title among them. */
+export const waitingThree: ConsoleState = { ...snapshot, waiting: [waitA, waitB, waitC] };
+/** Spec 538 AC-6: more than three. */
+export const waitingFive: ConsoleState = { ...snapshot, waiting: waitFive };
+/** Spec 538 AC-5: nothing running, an ended wait, one ended by abandonment, an empty title that still waits. */
+export const waitingEndedIdle: ConsoleState = {
+  ...snapshot,
+  current: [],
+  waiting: [
+    { ...waitA, ended_at: at(6) },
+    { ...waitC, ended_at: at(3), abandoned: [106, 89] },
+    { ...waitB, title: "", since: at(17) },
+  ],
+};
+/** Spec 538 AC-7: four long titles in one of the first three chains, and blocked entries beside. */
+export const waitingLongBlocked: ConsoleState = {
+  ...snapshot,
+  blocked: [checkBlock, pathsBlock, boardBlock],
+  waiting: [waitA, waitLong, waitC],
+};
+/** Spec 538 AC-6: both sections long, to test independent choices. */
+export const waitingAndBlockedFive: ConsoleState = { ...blockedFive, waiting: waitFive };
+/** Spec 538 AC-3: the list is there and empty. */
+export const waitingNone: ConsoleState = { ...snapshot, waiting: [] };
 
 /* ------------------------------------------------------------------ hardware evidence (spec 446 AC-16)
    The documents follow schemas/scheduler/hardware-console-evidence.json. Every value is invented. */

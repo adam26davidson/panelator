@@ -694,6 +694,16 @@ describe("console schemas (spec 051)", () => {
     expect(validate("console-state", { ...snap, blocked: [{ ...entry, ended_at: "t" }] }).ok).toBe(true);
     expect(validate("console-state", { ...snap, blocked: [{ ...entry, extra: 1 }] }).ok).toBe(false);
     expect(validate("console-state", { ...snap, blocked: [{ ...entry, kind: "other" }] }).ok).toBe(false);
+    // Spec 538 AC-1: `waiting` is optional and strict.
+    const w = { issue: 1, title: "", track: "issue", since: "t", waits_for: [{ issue: 2, title: "" }] };
+    expect(validate("console-state", { ...snap, waiting: [] }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, waiting: [{ ...w, pr: 3, ended_at: "t", abandoned: [2] }] }).ok).toBe(true);
+    expect(validate("console-state", { ...snap, waiting: [{ ...w, extra: 1 }] }).ok).toBe(false);
+    expect(validate("console-state", { ...snap, waiting: [{ ...w, waits_for: [] }] }).ok).toBe(false);
+    expect(validate("console-state", { ...snap, waiting: [{ ...w, waits_for: [{ issue: 2, title: "", x: 1 }] }] }).ok).toBe(false);
+    expect(validate("console-state", { ...snap, waiting: [{ ...w, abandoned: [] }] }).ok).toBe(false);
+    const { waits_for: _w, ...noWaits } = w;
+    expect(validate("console-state", { ...snap, waiting: [noWaits] }).ok).toBe(false);
   });
   it("accepts a snapshot with trimmed, rejects an unknown key inside it (spec 219 AC-2)", () => {
     const snap = { generated_at: "t", repo: "a/b", tick_s: 45, questions: [], current: [], next_tick_at: null, up_next: [], tiles: { merged_per_week: null, issue_to_merge_days: null, rework_per_merge: null, aws: { actual_usd: null, forecast_usd: null, cap_usd: null } }, metrics: null, actions: [], agents: [], parameters: [], changes: [] };
