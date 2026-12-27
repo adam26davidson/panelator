@@ -3,6 +3,9 @@
 Status: accepted 2026-12-23 (agent's call).
 Issue: #987.
 Implemented by: [spec 393](../../specs/393-no-change-result-closes-an-overtaken-issue/spec.md).
+Amended by: [ADR 0055](0055-no-change-claim-withdraws-planned-work.md), for
+the consequence on withdrawing a planned bullet or spec that is still on
+`main`.
 
 ## Context
 
