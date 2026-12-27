@@ -305,7 +305,7 @@ export async function diffFilesAgainstBase(worktree: string, base = "origin/main
   return [...new Set([...committed, ...dirty])].sort();
 }
 
-/** Spec 005: the commits reachable from `head` and not from `base`, as a `git am`-able mailbox, as the bytes git wrote; empty when there are none. */
+/** Spec 005: the commits reachable from `head` and not from `base`, as a mailbox applied with `git am --keep-cr` (plain `git am` drops the CR of CRLF lines), as the bytes git wrote; empty when there are none. */
 export async function commitsPatch(worktree: string, base: string, head = "HEAD"): Promise<Buffer> {
   return gitBytes(worktree, "format-patch", "--stdout", `${base}..${head}`);
 }

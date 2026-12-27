@@ -754,6 +754,9 @@ async function heldWorkText(deps: DriverDeps, claim: Claim): Promise<string | un
   ].join("\n");
 }
 
+/** Spec 554: said wherever a saved commits patch is named; `git am` without `--keep-cr` drops the CR of CRLF lines. */
+export const KEEP_CR_APPLY = "Apply the patch with `git am --keep-cr`: plain `git am` drops the carriage return of every CRLF line.";
+
 /** Spec 284 AC-3: with no PR bound and no hold kept, the closed PR's pointer (spec 113), then the work the stale-branch cleanup dropped on this branch, newest first. */
 function unheldWorkText(claim: Claim): string | undefined {
   const s = claim.state;
@@ -763,7 +766,7 @@ function unheldWorkText(claim: Claim): string | undefined {
   if (!dropped.length) return pointer;
   const lines = dropped.map((d) => {
     const closed = d.prs.length ? ` It closed PR ${d.prs.map((n) => `#${n}`).join(", ")} from it; the commits stay on origin at ${d.prs.map((n) => `refs/pull/${n}/head`).join(", ")}.` : "";
-    const patch = d.patch ? ` Its commits are saved as a patch at ${d.patch} on this machine.` : " No patch of it was saved.";
+    const patch = d.patch ? ` Its commits are saved as a patch at ${d.patch} on this machine. ${KEEP_CR_APPLY}` : " No patch of it was saved.";
     return `An earlier run left ${d.branch} at ${d.head} on origin, and the scheduler's cleanup dropped it on ${d.at}.${closed}${patch}`;
   });
   const closing = branchOf(s) === `issue-${s.issue}`
@@ -783,7 +786,8 @@ function closedWorkPointer(claim: Claim): string | undefined {
   const tail = c.branch === `issue-${s.issue}`
     ? "This chain's plan is new; read the earlier work as reference where the plan covers the same ground."
     : "Read the work and continue from it instead of writing it again.";
-  return `The earlier chain's PR #${c.pr} (${c.branch} at ${c.head}${when}) is not restored on this branch. ${patch} and stay on origin at refs/pull/${c.pr}/head. ${tail}`;
+  const apply = c.patch ? ` ${KEEP_CR_APPLY}` : "";
+  return `The earlier chain's PR #${c.pr} (${c.branch} at ${c.head}${when}) is not restored on this branch. ${patch} and stay on origin at refs/pull/${c.pr}/head.${apply} ${tail}`;
 }
 
 /** Spec 101 AC-4: put before the next fix's input when the previous fix for a failed check returned the head unchanged without a verdict. */
