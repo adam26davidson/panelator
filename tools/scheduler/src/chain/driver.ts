@@ -1384,10 +1384,21 @@ function stageDefinition(deps: DriverDeps, state: ChainState, stage: AgentStageN
     : deps.stages[stage];
 }
 
+/** Spec 535: a resume session the run the launch step would start does not resume (its harness is not that run's) is unresumable. */
+function sessionUnresumable(deps: DriverDeps, state: ChainState, stage: AgentStageName): boolean {
+  const rs = state.resumeSession;
+  if (!rs) return false;
+  const h: Harness = state.rescueRun ? harnessForModel(deps.cfg.rescue_model) : stageDefinition(deps, state, stage).harness;
+  return !(rs.harness === h || rs.harness === deps.adapterFor(h).harness);
+}
+
 /** The model, harness, tier and launch request of a stage's first run, as the launch step and the outlook (spec 386 AC-2) both take them. */
 function launchBasis(deps: DriverDeps, state: ChainState, stage: AgentStageName, what: string) {
   const def = stageDefinition(deps, state, stage);
-  const sameHarness = (h: Harness): boolean => !!state.resumeSession && (state.resumeSession.harness === h || state.resumeSession.harness === deps.adapterFor(h).harness);
+  const unresumable = sessionUnresumable(deps, state, stage);
+  /** A session the launch step resumes: it keeps its model and takes no launch decision (spec 013 section 4). */
+  const pinned = !!state.resumeSession && !unresumable;
+  const sameHarness = (h: Harness): boolean => pinned && (state.resumeSession!.harness === h || state.resumeSession!.harness === deps.adapterFor(h).harness);
   const resumedModel = !state.rescueRun && state.resumeSession && sameHarness(def.harness) ? state.resumeSession.model : null;
   const primaryModel = state.rescueRun ? deps.cfg.rescue_model : resumedModel ?? def.model;
   const primaryHarness = state.rescueRun ? harnessForModel(primaryModel) : def.harness;
@@ -1398,7 +1409,7 @@ function launchBasis(deps: DriverDeps, state: ChainState, stage: AgentStageName,
     // Spec 306 AC-4: after a wrong-kind fallback (issue #467) a deferral waits for the window's end.
     noSessionRoute: state.fallbackWrongKind,
   };
-  return { def, sameHarness, resumedModel, primaryModel, primaryHarness, tier, request };
+  return { def, sameHarness, pinned, unresumable, resumedModel, primaryModel, primaryHarness, tier, request };
 }
 
 /** Spec 386 AC-2: what the launch step of a waiting claim's resume stage would decide now, with no effect. `null`: no opinion. */
@@ -1409,14 +1420,14 @@ export async function launchOutlook(deps: DriverDeps, claim: Claim, book: Book, 
   let state = claim.state;
   const what = `issue:${claim.issue}`;
   const waitOn = (blk: Limit | null): Outlook => (blk ? { kind: "wait", until: blk.resets_at, plan: false } : { kind: "run" });
-  if (state.resumeSession?.cut_run_id && !state.conversation) {
+  if (state.resumeSession?.cut_run_id && !state.conversation && !sessionUnresumable(deps, state, stage)) {
     const cut = state.resumeSession;
     const blk = blocking(book, deps.adapterFor(cut.harness).quotaHarness ?? cut.harness, cut.model, now);
     if (blk && blk.key === "claude") return { kind: "wait", until: blk.resets_at, plan: false };
     if (blk) state = { ...state, resumeSession: null };
   }
   const basis = launchBasis(deps, state, stage, what);
-  const { primaryModel, primaryHarness, tier } = basis;
+  const { primaryModel, primaryHarness, tier, pinned } = basis;
   const owed = owedInvocation(claim, stage, state.attempt, claim.state.pr?.head_sha ?? "").owed;
   if (owed && (owed.kind === "fallback" || owed.kind === "rescue-fallback")) {
     if (owed.harness === "pi" && owed.model.startsWith("openai/")) {
@@ -1425,7 +1436,7 @@ export async function launchOutlook(deps: DriverDeps, claim: Claim, book: Book, 
     }
     return waitOn(blocking(book, owed.harness, owed.model, now));
   }
-  if (state.conversation || state.resumeSession) return waitOn(blocking(book, primaryHarness, primaryModel, now));
+  if (state.conversation || pinned) return waitOn(blocking(book, primaryHarness, primaryModel, now));
   const d = peekDecision(book, basis.request, await quotaParams(deps.parameters), now);
   if (d.kind === "wait") return { kind: "wait", until: d.until, plan: !!(d.defer || d.openai) };
   if (d.kind !== "run") return null;
@@ -1446,7 +1457,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 029 AC-3: a fix on the design PR runs on the design stage's model, in the same worktree.
   const def = stageDefinition(deps, state, stage);
   if(state.conversation&&state.decideInput!==null)throw new Error('conversation turn in decide mode');
-  if(state.resumeSession&&state.resumeSession.harness!==def.harness)deps.log({kind:'resume-fresh',issue:claim.issue,reason:'harness changed'});
+  if(sessionUnresumable(deps,state,stage))deps.log({kind:'resume-fresh',issue:claim.issue,reason:'harness changed'});
   const sensitiveGlobs = readSensitiveGlobs(deps.agentsDir);
 
   // Spec 015 AC-10: a run that finished before the step threw is checked again, not run again.
@@ -1496,7 +1507,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     if (early) return holdNow(early);
   }
   // Spec 260 AC-6: a session a usage limit cut is resumed after the reset, unless the book still blocks its model.
-  if (state.resumeSession?.cut_run_id && !state.conversation) {
+  if (state.resumeSession?.cut_run_id && !state.conversation && !sessionUnresumable(deps, state, stage)) {
     const cut = state.resumeSession;
     const blk = blocking(await readBook(deps.paths), deps.adapterFor(cut.harness).quotaHarness ?? cut.harness, cut.model, deps.now());
     if (blk && blk.key === "claude") {
@@ -1512,7 +1523,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   // Spec 013 section 4, issue #1033: the session's model is the one the asking session ran on (a quota fallback's, when
   // the question was asked there), not the stage's. Resumed on the stage's model, a session asked on the fallback met
   // the stage model's limit on every tick, and no launch decision ever moved it.
-  const { sameHarness, resumedModel, primaryModel, primaryHarness, tier, request: launchReq } = launchBasis(deps, state, stage, what);
+  const { sameHarness, pinned, resumedModel, primaryModel, primaryHarness, tier, request: launchReq } = launchBasis(deps, state, stage, what);
   let firstRun: { model: string; harness: Harness } | null = null;
   /** Spec 306: the window plan moved the first run to its session route. */
   let planMoved = false;
@@ -1544,12 +1555,12 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     }
     if (await fallbackHeld(owed.model, owed.harness)) return holdNow("reserved-headroom");
     firstRun = { model: owed.model, harness: owed.harness as Harness };
-  } else if ((state.conversation || state.resumeSession) && priorityCtx) {
+  } else if ((state.conversation || pinned) && priorityCtx) {
     const model = state.resumeSession?.model ?? def.model;
     const gate = await admitPinnedRun(deps.paths, { what, stage, tier, harness: state.resumeSession?.harness ?? def.harness, model, priority: priorityCtx }, model, quota, deps.now(), deps.log);
     if (gate.kind === "hold") { logHeadroom(gate); return holdNow("reserved-headroom"); }
     decided.what = what;
-  } else if (!state.conversation && !state.resumeSession) {
+  } else if (!state.conversation && !pinned) {
     // A rescue is "one more attempt on the strongest available model" (design section 4; ADR 0003 amendment
     // 2026-11-17): it takes the model-limit fallback, never the stage's own fallback.
     const launch = priorityCtx ? await planLaunch(deps.paths, { ...launchReq, priority: priorityCtx }, quota, deps.now(), deps.log, openai) : await planLaunch(deps.paths, launchReq, quota, deps.now(), deps.log, openai);

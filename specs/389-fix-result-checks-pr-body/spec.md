@@ -191,7 +191,7 @@ what to repair.
   but the match of AC-1, which can hold only a keyword and an issue
   reference.
 
-- AC-5. **The implementation track is as it was.** Given `codeEvent` judging
+- AC-5. Amended by [537-implementation-pr-closes-only-its-issue](../537-implementation-pr-closes-only-its-issue/spec.md) AC-2: the driver now judges an implement or issue-track fix result's description for a closing keyword before another issue's reference, and still not its first line. **The implementation track is as it was.** Given `codeEvent` judging
   an implement result, or a fix result on a claim whose track is `issue`
   (an ordinary implementation PR or a correction PR), then the event carries
   no `body`, the driver judges nothing in the description, and the
@@ -205,13 +205,13 @@ what to repair.
     meant to hold, so the rule of the other two tracks cannot be applied to
     it as it stands.
 
-- AC-6. **A description that passes changes nothing.** Given a fix result on
+- AC-6. Amended by [537-implementation-pr-closes-only-its-issue](../537-implementation-pr-closes-only-its-issue/spec.md) AC-5: an implement result and an issue-track fix result now carry `body` too, and one that passes changes nothing. **A description that passes changes nothing.** Given a fix result on
   the spec or design track whose PR body passes, then the event carries
   `body: { ok: true }` and the machine's transition is the one of today for
   the same event without `body`. An event without `body` (the
   implementation track, an escalation) is handled as today.
 
-- AC-7. **Tests.** Given the tests under `tools/scheduler/test/`, then
+- AC-7. Amended by [537-implementation-pr-closes-only-its-issue](../537-implementation-pr-closes-only-its-issue/spec.md) AC-7: the issue-track fix test's body `Fixes #3` names another issue and now goes back to the fix stage, so that test closes only its claim's own issue. **Tests.** Given the tests under `tools/scheduler/test/`, then
   `pnpm test` runs tests that assert each of these:
   - the function of AC-1: for the spec track, `Refs #7` and `The spec` pass
     and `Refs #7\n\nResolves #490's review finding` fails with the match
