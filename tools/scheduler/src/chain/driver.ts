@@ -22,7 +22,7 @@ import { boardCheckName, boardRunsReason } from "./board-runs.ts";
 import { boardEvent, boardEvidenceParagraph, dropBoardRef } from "./board-wait.ts";
 import { approveParty } from "../contacts/approve.ts";
 import { mentionAccounts } from "../contacts/mentions.ts";
-import { actOnAnswer, approvedAnswer, doneAnswer } from "./question.ts";
+import { actOnAnswer, approvedAnswer, doneAnswer, refusedAnswer } from "./question.ts";
 import type { RequestOutcome } from "../state/questions.ts";
 import { implementationProfiles, readSensitiveGlobs, resolveProfile } from "../profiles/resolve.ts";
 import { afterFallback, harnessForModel, rateLimited, retryDecision } from "../runner/retry.ts";
@@ -94,6 +94,7 @@ export async function applyRequestAnswer(deps: Pick<DriverDeps, "cfg" | "paths" 
   const request = rec.question.request as ({ type: string } & Record<string, unknown>) | undefined;
   const act = actOnAnswer(request, answer);
   if (!request || act.outcome === null) return { answer };
+  if (act.action === "refuse_condition") return { answer: withReply(refusedAnswer(String(request.party)), answer), outcome: "text" };
   if (act.action === "approve_party") {
     const party = String(request.party);
     const channel = String(request.channel);
