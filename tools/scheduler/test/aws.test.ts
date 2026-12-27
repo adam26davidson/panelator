@@ -1,7 +1,7 @@
 import { rateLimited } from "../src/notify/rate-limit.ts";
 import type { Notification } from "../src/notify/types.ts";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -306,6 +306,78 @@ describe("the daily pull (spec 022 AC-4)", () => {
     expect(field).toMatchObject({ actual_usd: 86 });
     expect(JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"))).toMatchObject({ month: "2026-12", days_elapsed: 1, days_in_month: 31 });
     expect(labels(w).filter((l) => l === "aws-cap-80")).toHaveLength(2);
+  });
+});
+
+describe("a negative month and a failed pull after its call (spec 543)", () => {
+  it("records a negative sum as 0 with the signed breakdown (AC-1)", async () => {
+    const w = await awsWorld({ start: "2026-11-10T12:00:00Z", cap: 100 });
+    await writeLedger(w.ctx.paths, { reservations: [{ id: "R", what: "the console", expected_monthly_usd: 3, why: "charter: a console the maintainer can reach", by: "spec-e", at: "2026-11-01T00:00:00Z", released_at: null }] });
+    w.setPages([[["Amazon CloudFront", -1.5], ["AWS Cost Explorer", 0.3]]]);
+    const r = await pull(w.ctx);
+    expect(r.ok).toBe(true);
+    const rec = JSON.parse(readFileSync(w.ctx.paths.awsCost, "utf8"));
+    expect(rec).toMatchObject({ actual_usd: 0, forecast_usd: 2, by_service: [{ service: "AWS Cost Explorer", usd: 0.3 }, { service: "Amazon CloudFront", usd: -1.5 }] });
+    expect(validate("aws-cost", rec).ok).toBe(true);
+    expect(w.events("aws.cost").map((e) => e.payload)).toEqual([rec]);
+    expect(w.logs.some((l) => l.kind === "aws-pull-failed")).toBe(false);
+    expect((await readNotices(w.ctx.paths, "2026-11")).pull_failures ?? null).toBeNull();
+    advance(w, HOUR);
+    await awsTick(w.ctx);
+    expect(ceCalls(w)).toHaveLength(1);
+  });
+
+  it("gives +0, not -0, for a sum just below zero (AC-1)", async () => {
+    const w = await awsWorld();
+    w.setPages([[["A", 0.3], ["B", -0.304]]]);
+    const r = await pull(w.ctx);
+    expect(r.ok && Object.is(r.cost.actual_usd, 0)).toBe(true);
+  });
+
+  it("counts a failed write of the record like a failed call (AC-2)", async () => {
+    const w = await awsWorld();
+    w.setCost(20);
+    await awsTick(w.ctx);
+    const before = readFileSync(w.ctx.paths.awsCost, "utf8");
+    mkdirSync(`${w.ctx.paths.awsCost}.tmp`);
+    advance(w, 25 * HOUR);
+    await expect(awsTick(w.ctx)).resolves.toBeDefined();
+    expect(ceCalls(w)).toHaveLength(2);
+    expect(readFileSync(w.ctx.paths.awsCost, "utf8")).toBe(before);
+    const failed = () => w.logs.filter((l) => l.kind === "aws-pull-failed");
+    expect(failed()).toHaveLength(1);
+    expect(failed()[0].failures_today).toBe(1);
+    expect(w.events("aws.cost")).toHaveLength(1);
+    expect((await readNotices(w.ctx.paths, "2026-11")).pull_failures).toMatchObject({ count: 1 });
+    advance(w, 30 * 60_000);
+    await awsTick(w.ctx);
+    expect(ceCalls(w)).toHaveLength(2);
+    for (let i = 0; i < 8; i++) { advance(w, HOUR + 1); await awsTick(w.ctx); }
+    expect(Math.max(...failed().map((l) => Number(l.failures_today)))).toBe(6);
+    expect(failed()).toHaveLength(6);
+    expect(readFileSync(w.ctx.paths.awsCost, "utf8")).toBe(before);
+    rmSync(`${w.ctx.paths.awsCost}.tmp`, { recursive: true });
+    advance(w, 24 * HOUR);
+    await awsTick(w.ctx);
+    expect(readFileSync(w.ctx.paths.awsCost, "utf8")).not.toBe(before);
+    expect(w.events("aws.cost").length).toBeGreaterThan(0);
+  });
+
+  it("counts a failed read of the ledger inside the pull (AC-2)", async () => {
+    const w = await awsWorld();
+    w.setCost(20);
+    await awsTick(w.ctx);
+    const before = readFileSync(w.ctx.paths.awsCost, "utf8");
+    writeFileSync(w.ctx.paths.awsLedger, "not json");
+    advance(w, 25 * HOUR);
+    const r = await pull(w.ctx);
+    expect(r.ok).toBe(false);
+    expect(ceCalls(w)).toHaveLength(2);
+    expect(readFileSync(w.ctx.paths.awsCost, "utf8")).toBe(before);
+    const failed = w.logs.filter((l) => l.kind === "aws-pull-failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0].failures_today).toBe(1);
+    expect(w.events("aws.cost")).toHaveLength(1);
   });
 });
 

@@ -84,7 +84,9 @@ export async function fetchCost(ctx: AwsContext): Promise<{ actual: number; by_s
 
 /** The cost record for a pulled cost at the context's time. */
 async function figures(ctx: AwsContext, pulled: { actual: number; by_service: { service: string; usd: number }[] }, cap: number): Promise<AwsCost> {
-  const { actual, by_service } = pulled;
+  const { by_service } = pulled;
+  // Spec 543 AC-1: a month whose credits outweigh its usage counts as 0, never below.
+  const actual = Math.max(0, pulled.actual);
   const now = ctx.now();
   const dim = daysInMonth(now);
   const elapsed = now.getUTCDate();
@@ -101,9 +103,12 @@ export async function pull(ctx: AwsContext): Promise<{ ok: true; cost: AwsCost }
   if (!id.on) return { ok: false, reason: id.reason ?? "aws is off" };
   const now = ctx.now();
   let notices = await readNotices(ctx.paths, monthOf(now));
-  let pulled: Awaited<ReturnType<typeof fetchCost>>;
+  let cost: AwsCost;
   try {
-    pulled = await fetchCost(ctx);
+    const pulled = await fetchCost(ctx);
+    const cap = await readCap(ctx);
+    cost = await figures(ctx, pulled, cap);
+    await writeCost(ctx.paths, cost);
   } catch (e) {
     const day = now.toISOString().slice(0, 10);
     const prev = notices.pull_failures;
@@ -112,9 +117,6 @@ export async function pull(ctx: AwsContext): Promise<{ ok: true; cost: AwsCost }
     ctx.log({ kind: "aws-pull-failed", error: (e as Error).message, failures_today: notices.pull_failures!.count });
     return { ok: false, reason: (e as Error).message };
   }
-  const cap = await readCap(ctx);
-  const cost = await figures(ctx, pulled, cap);
-  await writeCost(ctx.paths, cost);
   await record(ctx.paths, "aws.cost", now, { ...cost });
   notices = { ...notices, pull_failures: null };
   await judge(ctx, cost, notices, { pulled: true });
