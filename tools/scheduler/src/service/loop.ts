@@ -24,7 +24,7 @@ import { StateFileError } from "../state/json-file.ts";
 import {parseDuration} from '../standing/registry.ts';
 import {runStandingAgent,standingOutlook,type StandingDeps} from '../standing/run.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
-import {CAPABILITY_CLOSED_MARKER,filerBacklog,hasCapabilityClosedComment,isCapabilityIssue,readJsonLines as readFilerLines,type TriageEntry} from '../filer/input.ts';
+import {CAPABILITY_CLOSED_MARKER,filerBacklog,hasCapabilityClosedComment,isCapabilityIssue,isPublishCapabilityIssue,readJsonLines as readFilerLines,type TriageEntry} from '../filer/input.ts';
 import type {StandingDefinition} from '../types.ts';
 import type {ParameterStore} from '../parameters/store.ts';
 import {hasSubscriber,watchMainChecks} from '../standing/events.ts';
@@ -55,6 +55,7 @@ import { pruneUsage } from "../state/runs.ts";
 import { checkPlainFiles } from "../credentials/plain-files.ts";
 import { hardwareConsoleEvidence, HARDWARE_EVIDENCE_INTERVAL_MS } from "../hardware/console-evidence.ts";
 import { advisoryNotice as runAdvisoryNotice } from "../filer/advisory-notice.ts";
+import { advisoryFollow as runAdvisoryFollow, type FollowDeps } from "../filer/advisory-end.ts";
 import { hardwareReminders, REMINDER_INTERVAL_MS, type ChildStarter } from "../hardware/reminders.ts";
 import { expiryEvents } from "../credentials/check.ts";
 import type { CredentialEntry } from "../credentials/catalogue.ts";
@@ -100,6 +101,8 @@ export interface SchedulerDeps extends DriverDeps {
   hardwareReminders?: { start: ChildStarter; node: string; env: Record<string, string> };
   /** Spec 549 AC-5: the daily advisory notice's hour (UTC); absent means no step. */
   advisoryNotice?: { hourUtc: number };
+  /** Spec 555 AC-9: the advisory follow step; absent means no step. */
+  advisoryFollow?: Pick<FollowDeps, "startCommit" | "isAncestor" | "consoleCommit">;
   /** Spec 446 AC-5: the evidence reader's child starter, node and environment; absent (or no `console` block) means no step. */
   hardwareConsoleEvidence?: { start: ChildStarter; node: string; env: Record<string, string> };
   /** Spec 099 AC-3: the index reader of the hourly `credential_expiry` step. */
@@ -940,6 +943,8 @@ export class Scheduler {
 
   /** Open bot issues raised by the findings filer for a missing App permission (spec 014 AC-8), refreshed each tick. */
   #capabilityIssues = new Set<number>();
+  /** Spec 555 AC-10: the open capability issues of a refused publication, a subset of `#capabilityIssues`. */
+  #publishCapabilityIssues = new Set<number>();
   /**
    * Spec 303 AC-1: the closing path is only for the question a capability issue's first stage asks before the chain has
    * produced anything: an unmarked capability question from the spec stage with no pull request and no answer not yet
@@ -974,7 +979,9 @@ export class Scheduler {
     }
     // The closing comment carries a marker, so a close that failed after commenting does not comment again.
     if (!hasCapabilityClosedComment(await d.gh.listComments(rec.issue), d.botLogin))
-      await d.gh.comment(rec.issue, `Answered: the scheduler closes this capability issue and retries the held security findings now. If the advisory still fails, they are held again under a new issue.\n\n${CAPABILITY_CLOSED_MARKER}`);
+      await d.gh.comment(rec.issue, this.#publishCapabilityIssues.has(rec.issue)
+        ? `Answered: the scheduler closes this capability issue and publishes the advisories that wait for it at its next follow run. If publishing still fails, a new issue is filed.\n\n${CAPABILITY_CLOSED_MARKER}`
+        : `Answered: the scheduler closes this capability issue and retries the held security findings now. If the advisory still fails, they are held again under a new issue.\n\n${CAPABILITY_CLOSED_MARKER}`);
     await d.gh.closeIssue(rec.issue, "");
     await d.gh.removeLabel(rec.issue, NEEDS_DECISION_LABEL);
     // Emitted once the issue is closed, so the filer woken by capability_answered sees it closed and releases the held refs.
@@ -1457,6 +1464,14 @@ export class Scheduler {
           .catch((e) => d.serviceLog.write({ kind: "advisory-notice-failed", error: (e as Error).message }));
       }
 
+      // Spec 555 AC-9: the advisory follow step after the notice, only when supplied; it never throws.
+      if (d.advisoryFollow) {
+        await runAdvisoryFollow({
+          paths: d.paths, gh: d.gh, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec), botLogin: d.botLogin,
+          classes: [...d.cfg.labels.feature_classes, ...d.cfg.labels.debt_classes], ...d.advisoryFollow,
+        }).catch((e) => d.serviceLog.write({ kind: "advisory-follow-failed", error: (e as Error).message }));
+      }
+
       // Spec 446 AC-5: the hardware evidence of the console, on the first tick and then at most every ten minutes; the step never throws and gates nothing.
       if (d.cfg.console && d.hardwareConsoleEvidence && (this.#hardwareEvidenceAt === null || d.now().getTime() - this.#hardwareEvidenceAt >= HARDWARE_EVIDENCE_INTERVAL_MS)) {
         this.#hardwareEvidenceAt = d.now().getTime();
@@ -1601,7 +1616,8 @@ export class Scheduler {
       const pausedPass = async (labelled: boolean): Promise<void> => {
         if (!paused.length || !pausedOpen) return;
         const open = new Set(issues!.map((i) => i.number));
-        this.#capabilityIssues = new Set(issues!.filter((i) => isCapabilityIssue(i, d.botLogin)).map((i) => i.number));
+        this.#publishCapabilityIssues = new Set(issues!.filter((i) => isPublishCapabilityIssue(i, d.botLogin)).map((i) => i.number));
+        this.#capabilityIssues = new Set([...issues!.filter((i) => isCapabilityIssue(i, d.botLogin)).map((i) => i.number), ...this.#publishCapabilityIssues]);
         for (const rec of paused.filter((r) => this.#priority.isLabelled(r.issue) === labelled)) {
           if (this.#active.has(rec.issue) || this.#stopping || this.#restart.draining) continue;
           try {

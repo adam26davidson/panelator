@@ -64,6 +64,7 @@ import {holdExit} from '../src/recovery/hold.ts';
 import {openIndex} from '../src/events/index.ts';
 import {exitAfterOutput} from '../src/service/exit-after-output.ts';
 import {ADVISORY_NOTICE_HOUR_UTC} from '../src/filer/advisory-notice.ts';
+import {readDeployRecord} from '../src/console/source.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -389,6 +390,12 @@ const stopTokenRefresh = app.startTokenRefresh(paths, cfg.repo);
 let stopLaneRefresh = (): void => {};
 const stopRefresh = (): void => { stopTokenRefresh(); stopLaneRefresh(); };
 const gh = new GitHubClient(app.octokit, cfg.repo);
+// Spec 555 AC-6: the commit this process started from, read once, before any fast-forward.
+let startCommit: string | null = null;
+try { startCommit = execFileSync("git", ["-C", repoRoot, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null; } catch { startCommit = null; }
+const gitIsAncestor = async (commit: string, of: string): Promise<boolean> => {
+  try { execFileSync("git", ["-C", repoRoot, "merge-base", "--is-ancestor", commit, of], { stdio: "ignore" }); return true; } catch { return false; }
+};
 
 const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) => serviceLog.write(rec) });
 // The lock never outlives the process, whatever path ends it.
@@ -491,7 +498,7 @@ const scheduler: Scheduler = new Scheduler({
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
   refreshToken: () => app.refreshTokenFile(paths, cfg.repo).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
-  aws: awsContext, advisoryNotice: { hourUtc: ADVISORY_NOTICE_HOUR_UTC }, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, hardwareConsoleEvidence: { start: startReminderChild, node: process.execPath, env: Object.fromEntries((['PATH', 'HOME', 'PANELATOR_HIL_PORT', 'GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT'] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
+  aws: awsContext, advisoryNotice: { hourUtc: ADVISORY_NOTICE_HOUR_UTC }, advisoryFollow: { startCommit, isAncestor: gitIsAncestor, consoleCommit: async () => (await readDeployRecord(paths.consoleDeploy))?.commit ?? null }, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, hardwareConsoleEvidence: { start: startReminderChild, node: process.execPath, env: Object.fromEntries((['PATH', 'HOME', 'PANELATOR_HIL_PORT', 'GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT'] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
   host, probeHost: hostProbe, probeHarness: harnessProbe,
   quotaProbe: () => startQuotaProbe({ paths, adapter: adapterFor("claude"), parameters, log: (rec) => serviceLog.write(rec), now: () => new Date() }),
