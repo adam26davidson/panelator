@@ -172,8 +172,10 @@ mode" when the last download banner among them has no line containing
      receives is the message with these additions.
 
   Unit tests in `tools/hil/test/run.test.ts` cover a run in which both
-  resets land in download mode. `time-cert-dates` fails with `no boot banner
-  after the reset within <n> s; <download note>; <repeat note>`. The next
+  resets land in download mode. `time-cert-dates` fails with a message that
+  starts with `no boot banner after the reset within <n> s` (the time tests'
+  wrapper then appends its `lines:` and `stub events:` text) and ends with
+  `; <download note>; <repeat note>`. The next
   test that reads the board (`portal-screen`, when its prerequisites passed)
   fails with its own message and `; <download note>`, and has no repeat note.
 
@@ -202,8 +204,9 @@ mode" when the last download banner among them has no line containing
   starts and `--- hil: BOOT release: lines dtr=0 rts=0 ---` after it is
   released. Neither line goes into the board's `lines()`. A unit test in
   `tools/hil/test/run.test.ts` reads both from the log of a run whose
-  `reset-button` holds twice, in that order around the board's `button
-  state=held` lines.
+  `reset-button` holds twice: each hold's two lines (hold, then release) come
+  before the `button state=held` line read after that hold and after the
+  lines read before it.
 
 ## 4. Interfaces and files
 
@@ -234,12 +237,12 @@ The tests that pin the changed files were searched: `rg -n 'reader\.py'`,
 `rg -n 'again: true'`, `rg -n 'holdBoot'` and `rg -n 'board\.reset\|reset!()'`
 over `tools/hil/`. `tools/hil/test/docker.test.ts` asserts the reader's
 order (`ser.open()`, attach line, `if mode == "reset":`), and AC-4 keeps that
-order. `tools/hil/test/provisioning.test.ts`, `tools/hil/test/screens.test.ts`
-and `tools/hil/test/assets.test.ts` build a `LiveBoard` with a `reopen`. They
+order. tools/hil/test/provisioning.test.ts, tools/hil/test/screens.test.ts
+and tools/hil/test/assets.test.ts build a `LiveBoard` with a `reopen`. They
 print no download banner, so AC-2 makes none of their assertions false and
 they need no change. No test asserts the whole text of the run's log, so the
 log lines of AC-5 and of AC-2 1 make no assertion false. No persistent data
-store is added, moved or reclassified. No schema, no `tools/hil/board.json`
+store is added, moved or reclassified. No schema, no tools/hil/board.json
 key and no workflow changes.
 
 ## 5. Verification
