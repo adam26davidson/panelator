@@ -130,7 +130,9 @@ client and a mocked notifier, as in `tools/scheduler/test/filer.test.ts`.
   `advisory-backfill-failed` with the error's status and no message, adds no
   row, and goes on to the notice with the ledger it has.
 - AC-5. **When the notice is due.** The scheduler's tick runs the advisory
-  step once the clock is at or after 09:00 UTC (`ADVISORY_NOTICE_HOUR_UTC`
+  step, only when its dependency `advisoryNotice` is supplied to the loop (absent
+  means no step, as for the hardware reminders; the service's entry point
+  supplies it and a test that builds its own tick dependencies does not), once the clock is at or after 09:00 UTC (`ADVISORY_NOTICE_HOUR_UTC`
   = 9, *(agent's call)*: the hour the maintainer set for the hardware
   reminders) on a UTC day for which the notice state does not record the
   step as done. The notice state is the file
@@ -239,8 +241,12 @@ sensitive paths; the security review applies.
   the Notification type (AC-7).
 - `tools/scheduler/src/notify/recorded.ts`: the recorded event's text is
   record_text when set (AC-7).
-- `tools/scheduler/src/service/loop.ts`: the step in the tick, after the
-  hardware reminders, guarded so it never throws (AC-5, AC-8).
+- `tools/scheduler/src/service/loop.ts`: the optional dependency
+  `advisoryNotice?: { hourUtc: number }` and the step in the tick, after the
+  hardware reminders, run only when that dependency is supplied and guarded
+  so it never throws (AC-5, AC-8).
+- `tools/scheduler/bin/scheduler.ts`: supplies `advisoryNotice` with
+  `ADVISORY_NOTICE_HOUR_UTC` to the loop (AC-5).
 - `tools/scheduler/src/state/paths.ts`: the state paths `advisoryLedger` and
   `advisoryNotice` (AC-1, AC-5, AC-9).
 - `tools/recovery/stores.yaml`: the two register lines (AC-9).
@@ -256,6 +262,11 @@ sensitive paths; the security review applies.
   call, an append failure that does not stop the batch, and no `notify` call
   after a successful advisory while the failure and hold notices stay
   (AC-2, AC-3).
+- `tools/scheduler/test/e2e-8.test.ts`: the AC-22 assertion on the two
+  advisories of refs 4 and 5 keeps its two creation calls and
+  `unmatched` empty; the two notification keys it counted are replaced by
+  no notification from the filer for either advisory, and a ledger of two
+  rows, one for each advisory id (AC-2, AC-3).
 - `tools/scheduler/test/advisory-ledger.test.ts` (new): the current rows, a
   skipped line, the paths of `where`, and the backfill with its sources of ref
   and paths, its idempotence and a failed listing (AC-1, AC-4).
@@ -265,14 +276,19 @@ sensitive paths; the security review applies.
 - `tools/scheduler/test/notify.test.ts`: record_text replaces the recorded
   event's text, and a notice without it is recorded as today (AC-7).
 - `tools/scheduler/test/loop-advisory-notice.test.ts` (new): the tick runs the
-  step once a UTC day after 09:00, and a throwing step does not stop the tick
-  (AC-5, AC-8).
+  step once a UTC day after 09:00 when `advisoryNotice` is supplied and never
+  when it is absent, and a throwing step does not stop the tick (AC-5, AC-8).
 - `tools/scheduler/test/helpers/`: the mocked client's
   listDraftSecurityAdvisories, where a shared helper needs it (AC-4).
 
 The searches for tests that pin the change found these. The success notice of
-spec 008 AC-22 (the text Security advisory followed by the id) is asserted by no test: no test file
-under tools/, agents/ or web/ holds that text. The filer tests that count
+spec 008 AC-22 is pinned by identity, not by its text:
+tools/scheduler/test/e2e-8.test.ts counts the two notification keys after two
+successful advisories, so that test is listed above and changes. No test file
+under tools/, agents/ or web/ holds the notice's text. Because the step runs
+only when `advisoryNotice` is supplied, the tests that build their own tick
+dependencies (for example tools/scheduler/test/e2e-1.test.ts) run no step and
+need no route for the draft listing. The filer tests that count
 `notify` calls (tools/scheduler/test/filer.test.ts, around its "advisory
 failure is consumed privately" test and the held-ref tests) count only
 failure and hold notices, or compare counts across a failing probe, and stay
