@@ -61,6 +61,7 @@ import {formatReport} from '../src/metrics/format.ts';
 import {holdExit} from '../src/recovery/hold.ts';
 import {openIndex} from '../src/events/index.ts';
 import {exitAfterOutput} from '../src/service/exit-after-output.ts';
+import {ADVISORY_NOTICE_HOUR_UTC} from '../src/filer/advisory-notice.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -478,7 +479,7 @@ const scheduler: Scheduler = new Scheduler({
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
   refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
-  aws: awsContext, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, hardwareConsoleEvidence: { start: startReminderChild, node: process.execPath, env: Object.fromEntries((['PATH', 'HOME', 'PANELATOR_HIL_PORT', 'GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT'] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
+  aws: awsContext, advisoryNotice: { hourUtc: ADVISORY_NOTICE_HOUR_UTC }, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, hardwareConsoleEvidence: { start: startReminderChild, node: process.execPath, env: Object.fromEntries((['PATH', 'HOME', 'PANELATOR_HIL_PORT', 'GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT'] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.
   host, probeHost: hostProbe, probeHarness: harnessProbe,
   quotaProbe: () => startQuotaProbe({ paths, adapter: adapterFor("claude"), parameters, log: (rec) => serviceLog.write(rec), now: () => new Date() }),

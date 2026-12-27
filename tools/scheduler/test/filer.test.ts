@@ -1,5 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
-import {mkdtemp,appendFile,readFile,unlink} from 'node:fs/promises';
+import {readAdvisoryLedger,appendAdvisoryRow} from '../src/filer/advisory-ledger.ts';
+import {mkdtemp,appendFile,readFile,unlink,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import type {GitHubClient} from '../src/github/client.ts';
@@ -977,5 +978,48 @@ describe('545: a retry may wait for issues',()=>{
   expect((await buildFilerInput(x.d)).abandoned).toEqual([]);
   const later:FilerDeps={...x.d,now:()=>new Date('2026-11-10T00:00:00Z')};
   expect((await buildFilerInput(later)).abandoned.map(a=>a.ref)).toEqual(['issue:907']);
+ });
+});
+describe('spec 549 AC-2, AC-3: the advisory ledger and no notice per advisory',()=>{
+ const sec={ref:'1',outcome:'security' as const,reason:'private',advisory:{title:'Secret',description:'Details',severity:'critical' as const}};
+ async function secSetup(where='a.ts:3, b.ts'){
+  const s=await setup();s.input.records[0].finding={...finding,where,security:true};return s;
+ }
+ it('a created advisory writes one row and sends no notice',async()=>{
+  const {d,input,gh,notify,paths}=await secSetup();
+  await applyFilerResult(d,'run',input,{summary:'s',decisions:[sec]});
+  expect(notify).not.toHaveBeenCalled();
+  const rows=await readAdvisoryLedger(paths);
+  expect(rows).toEqual([{id:'GHSA-private',ref:'1',title:'Secret',severity:'critical',paths:['a.ts','b.ts'],created_at:'2026-10-27T00:00:00.000Z',state:'new',at:'2026-10-27T00:00:00.000Z',by:'filer'}]);
+  expect(gh.createDraftSecurityAdvisory).toHaveBeenCalledTimes(1);
+ });
+ it('an advisory found again by its marker is recorded, and an id already held gets no second row',async()=>{
+  const {d,input,gh,notify,paths}=await secSetup();
+  gh.findDraftSecurityAdvisory.mockResolvedValue('GHSA-found');
+  await applyFilerResult(d,'run',input,{summary:'s',decisions:[sec]});
+  expect(gh.createDraftSecurityAdvisory).not.toHaveBeenCalled();expect(notify).not.toHaveBeenCalled();
+  expect((await readAdvisoryLedger(paths)).map(r=>r.id)).toEqual(['GHSA-found']);
+  // The same id again for another ref: still one line.
+  const two=await secSetup();await appendAdvisoryRow(two.paths,{id:'GHSA-private',ref:'9',title:'Old',severity:'low',paths:[],created_at:'2026-10-01T00:00:00Z',state:'duplicate',at:'2026-10-02T00:00:00Z',by:'backfill'});
+  await applyFilerResult(two.d,'run',two.input,{summary:'s',decisions:[sec]});
+  expect(await readAdvisoryLedger(two.paths)).toMatchObject([{id:'GHSA-private',ref:'9',state:'duplicate'}]);
+  expect((await readFile(two.paths.advisoryLedger,'utf8')).trim().split('\n')).toHaveLength(1);
+ });
+ it('a confidential record applied as security is recorded too',async()=>{
+  const {d,input,paths,notify}=await secSetup();
+  await applyFilerResult(d,'run',input,{summary:'s',decisions:[{ref:'1',outcome:'file',reason:'v',issue}]});
+  expect(notify).not.toHaveBeenCalled();expect(await readAdvisoryLedger(paths)).toHaveLength(1);
+ });
+ it('a failed advisory writes no row and sends the failure notice as before',async()=>{
+  const {d,input,gh,notify,paths}=await secSetup();gh.createDraftSecurityAdvisory.mockRejectedValueOnce(new Error('403 nope'));
+  await applyFilerResult(d,'run',input,{summary:'s',decisions:[sec]});
+  expect(await readAdvisoryLedger(paths)).toEqual([]);expect(notify).toHaveBeenCalledTimes(1);expect(notify).toHaveBeenCalledWith('advisory failed: 403 nope','1');
+ });
+ it('a ledger that cannot be written is logged by id and the batch goes on',async()=>{
+  const {d,input,paths,notify}=await secSetup();const log=vi.fn();d.log=log;
+  await mkdir(paths.advisoryLedger);
+  await applyFilerResult(d,'run',input,{summary:'s',decisions:[sec]});
+  expect(log).toHaveBeenCalledWith({kind:'advisory-ledger-unwritten',id:'GHSA-private'});
+  const t=await readJsonLines<TriageEntry>(paths.findingsTriage);expect(t[0]).toMatchObject({outcome:'security',advisory:'GHSA-private'});expect(t[0].failed).toBeUndefined();expect(notify).not.toHaveBeenCalled();
  });
 });
