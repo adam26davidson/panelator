@@ -24,7 +24,15 @@ const usage = (over: Partial<UsageRecord>): UsageRecord => ({
 const OK = { outcome: "ok" as const, reason: null, apiErrorStatus: null, finalText: null };
 const cut = (reason: string) => ({ outcome: "failed" as const, reason, apiErrorStatus: 429, finalText: null });
 const claudeWeekly = (h: Harness, now = T0) => observeRun(h.paths, usage({ outcome: "failed" }), cut(WEEKLY), now);
-const openaiBackoff = (h: Harness, now = T0) => observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model: "openai/gpt-6.3-astra" }), cut("rate limited (429)"), now);
+const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+const noRead = async () => ({ ok: false as const, reason: "spawn" as const });
+/** The provider-wide fifteen-minute `pi:openai` backoff: Sol is blocked with Astra until it lapses. */
+const openaiBackoff = async (h: Harness, now = T0) => {
+  await observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model: "openai/gpt-6.3-astra" }), cut(CHATGPT), now, undefined, { reader: noRead });
+  const limit = (await readBook(h.paths)).limits["pi:openai"];
+  expect(limit).toMatchObject({ key: "pi:openai", source: "backoff" });
+  expect(new Date(limit!.resets_at).getTime()).toBe(now.getTime() + 15 * 60_000);
+};
 const openaiWeekly = async (h: Harness, now = T0) => {
   for (const model of ["openai/gpt-6.3-astra", "openai/gpt-6.1-sol"]) await observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model }), cut(WEEKLY), now);
 };
@@ -208,22 +216,28 @@ describe("the model a woken stage runs on (spec 386 AC-4, real driver)", () => {
     await w.wait(WEEKLY_RESET);
     w.setNow(at(14));
     await w.s.tick();
+    await settled(w.s);
     expect(w.adapter.ran).toEqual([]);
+    expect(wakes(w)).toEqual([]);
+    expect(await readClaim(w.paths, 7)).toMatchObject({ limit_wait: true, state: { postponedUntil: WEEKLY_RESET } });
     w.setNow(at(16));
     await w.s.tick();
     await waitFor({ "the plan run started": () => w.adapter.ran.length >= 1 });
     expect(w.adapter.ran[0]).toBe("plan:openai/gpt-6.3-astra");
-    expect(wakes(w)).toMatchObject([{ issue: 7, because: "run" }]);
+    expect(wakes(w)).toMatchObject([{ issue: 7, stage: "plan", was: WEEKLY_RESET, until: at(16).toISOString(), because: "run" }]);
+    expect(wakes(w)).toHaveLength(1);
   }, 60_000);
 
   it("runs on the stage's own model after an ok run on it, with both limits standing before", async () => {
     const w = await world();
     await claudeWeekly(w);
-    await openaiBackoff(w, at(100));
+    await openaiBackoff(w);
     await w.wait(WEEKLY_RESET);
     w.setNow(at(5));
     await w.s.tick();
+    await settled(w.s);
     expect(w.adapter.ran).toEqual([]);
+    expect(wakes(w)).toEqual([]);
     await claudeOk(w, at(6));
     w.setNow(at(7));
     await w.s.tick();
@@ -234,8 +248,6 @@ describe("the model a woken stage runs on (spec 386 AC-4, real driver)", () => {
 
 describe("one launch tries a lapsed backoff first (spec 490 AC-7)", () => {
   const ASTRA = "openai/gpt-6.3-astra";
-  const CHATGPT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
-  const noRead = async () => ({ ok: false as const, reason: "spawn" as const });
   const settle = (from: Date) => new Date(from.getTime() + TRIAL_SETTLE_MS);
   /** The launch step of a stage that runs on an OpenAI model and has no other route; its run stays open until the test ends it. */
   async function world() {
