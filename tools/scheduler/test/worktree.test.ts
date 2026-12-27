@@ -657,3 +657,74 @@ describe("rebaseOntoMain resolves Children appends (spec 201)", () => {
     expect(resolveChildrenAppends(hunk(true).replace("## Children", "## Children list"), "ours")).toBeNull();
   });
 });
+
+describe("a chain's branch never tracks origin/main (spec 523)", () => {
+  const upstream = (cwd: string, b: string) => git(cwd, "rev-parse", "--abbrev-ref", `${b}@{upstream}`).trim();
+  const cfg = (cwd: string, key: string) => { try { return git(cwd, "config", "--get", key).trim(); } catch { return null; } };
+  const noUpstream = (cwd: string, b: string) => {
+    expect(() => upstream(cwd, b)).toThrow();
+    expect(cfg(cwd, `branch.${b}.remote`)).toBeNull();
+    expect(cfg(cwd, `branch.${b}.merge`)).toBeNull();
+  };
+  const commitFile = (cwd: string, name: string) => {
+    writeFileSync(join(cwd, name), `${name}\n`);
+    git(cwd, "add", name);
+    git(cwd, "commit", "-q", "-m", name);
+  };
+
+  it("AC-1: a new issue worktree's branch is at origin/main and has no upstream", async () => {
+    const { repo, worktrees } = repoPair();
+    const w = await ensureWorktree(repo, worktrees, 7);
+    expect(w.created).toBe(true);
+    expect(w.branch).toBe("issue-7");
+    expect(git(w.path, "rev-parse", "issue-7").trim()).toBe(git(repo, "rev-parse", "origin/main").trim());
+    noUpstream(w.path, "issue-7");
+  });
+  it("AC-1: a surviving branch that tracks origin/main loses its upstream when its worktree is made again", async () => {
+    const { repo, worktrees } = repoPair();
+    const first = await ensureWorktree(repo, worktrees, 7);
+    git(repo, "worktree", "remove", "--force", first.path);
+    git(repo, "worktree", "prune");
+    git(repo, "branch", "--set-upstream-to=origin/main", "issue-7");
+    expect(upstream(repo, "issue-7")).toBe("origin/main");
+    const w = await ensureWorktree(repo, worktrees, 7);
+    expect(w.created).toBe(true);
+    expect(git(w.path, "rev-parse", "issue-7").trim()).toBe(git(repo, "rev-parse", "origin/main").trim());
+    noUpstream(w.path, "issue-7");
+  });
+  it("AC-2: checkoutBranch removes an upstream, from the branch itself and from another branch", async () => {
+    const { repo, worktrees } = repoPair();
+    const w = await ensureWorktree(repo, worktrees, 7);
+    const track = () => { git(w.path, "branch", "--set-upstream-to=origin/main", "issue-7"); expect(upstream(w.path, "issue-7")).toBe("origin/main"); };
+    track();
+    await checkoutBranch(w.path, "issue-7", "origin/main");
+    expect(git(w.path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("issue-7");
+    noUpstream(w.path, "issue-7");
+    track();
+    git(w.path, "checkout", "-q", "-b", "other");
+    await checkoutBranch(w.path, "issue-7", "origin/main");
+    expect(git(w.path, "rev-parse", "--abbrev-ref", "HEAD").trim()).toBe("issue-7");
+    expect(git(w.path, "rev-parse", "HEAD").trim()).toBe(git(w.path, "rev-parse", "origin/main").trim());
+    noUpstream(w.path, "issue-7");
+  });
+  it("AC-2: a branch with no upstream stays without one", async () => {
+    const { repo, worktrees } = repoPair();
+    const w = await ensureWorktree(repo, worktrees, 7);
+    noUpstream(w.path, "issue-7");
+    await checkoutBranch(w.path, "issue-7", "origin/main");
+    noUpstream(w.path, "issue-7");
+  });
+  for (const stale of [true, false]) {
+    it(`AC-3: git push origin HEAD reaches issue-7 and not main (${stale ? "upstream origin/main" : "no upstream"})`, async () => {
+      const { repo, worktrees, origin } = repoPair();
+      const w = await ensureWorktree(repo, worktrees, 7);
+      if (stale) git(w.path, "branch", "--set-upstream-to=origin/main", "issue-7");
+      else noUpstream(w.path, "issue-7");
+      const mainBefore = git(origin, "rev-parse", "refs/heads/main").trim();
+      commitFile(w.path, "x.txt");
+      git(w.path, "push", "-q", "origin", "HEAD");
+      expect(git(origin, "rev-parse", "refs/heads/issue-7").trim()).toBe(git(w.path, "rev-parse", "HEAD").trim());
+      expect(git(origin, "rev-parse", "refs/heads/main").trim()).toBe(mainBefore);
+    });
+  }
+});

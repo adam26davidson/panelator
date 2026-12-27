@@ -33,7 +33,8 @@ function at(stage: ChainState["stage"], over: Partial<ChainState> = {}): ChainSt
 const types = (actions: Action[]) => actions.map((a) => a.type);
 
 /** Spec 334 AC-1's guidance, written out here so the test does not follow the code. */
-const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with a plain `git push`. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
+// Spec 523 AC-6: the push is named `git push origin HEAD`, without force.
+const CONFLICT_GUIDANCE_334 = "The scheduler's attempt to bring origin/main in stopped on this conflict and pushed nothing. Resolving it means pushing a new head that contains origin/main: merge origin/main into this branch, resolve the conflicts in the merge commit, and push with `git push origin HEAD`, without force. Do not rebase, whether or not the branch already holds a merge of main: a rebased head does not build on the pull request's head, so a plain push of it is rejected, and a force-push is forbidden. Returning the head you started from does not end the conflict: the conflict fix runs again.";
 
 describe('asking session conversation',()=>{
  it('resumes plan before recording a product answer and records only after settled',()=>{
