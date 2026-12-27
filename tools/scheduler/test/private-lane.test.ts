@@ -264,3 +264,16 @@ describe("spec 550 AC-6 to AC-10: the requests", () => {
     expect(gh.calls.some((c) => c.url.includes("status=completed"))).toBe(true);
   });
 });
+
+describe("spec 550 AC-1: without the setting", () => {
+  it("removes a stale lane token, creates no lane directory and makes no request", async () => {
+    const { buildLaneCtx } = await import("../src/lanes/wire.ts");
+    const paths = statePaths(mkdtempSync(join(tmpdir(), "lane-")));
+    await writeTokenTo(paths.privateLaneToken, { token: "x", expires_at: "2099-01-01T00:00:00Z" });
+    const ctx = await buildLaneCtx({ cfg: { repo: "o/r" }, paths, app: {} as never, notifier: { notify: async () => {} }, repoDir: "/x", binDir: "/b", now: () => new Date(), log: () => {} });
+    expect(ctx).toBeUndefined();
+    expect(existsSync(paths.privateLaneToken)).toBe(false);
+    expect(existsSync(paths.privateLaneClone)).toBe(false);
+    expect(existsSync(paths.privateLaneWorktrees)).toBe(false);
+  });
+});

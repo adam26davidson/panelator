@@ -41,6 +41,8 @@ export interface LaneCtx {
   isAncestor: (ancestor: string, commit: string) => Promise<boolean>;
   /** Makes the private clone ready and verifies its `origin` and push destination; throws when they are wrong. */
   prepare: () => Promise<void>;
+  /** Set by the tick: whether this tick's fetch of the public `main` succeeded. */
+  freshHead?: boolean;
   /** Runs git in the private clone with the lane's credential environment. */
   git: (args: string[]) => Promise<string>;
 }
@@ -332,10 +334,10 @@ export async function recoverActionsOff(ctx: LaneCtx): Promise<void> {
 }
 
 /** Spec 550 AC-6 to AC-10 as one tick step. Never throws: a lane error must not stop the public lane. */
-export async function laneTick(ctx: LaneCtx): Promise<void> {
+export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Promise<void> {
   try {
     const f = await readLane(ctx.paths);
-    const due = !f.checked_at || ctx.now().getTime() - Date.parse(f.checked_at) >= CHECK_EVERY_MS;
+    const due = opts.force || !f.checked_at || ctx.now().getTime() - Date.parse(f.checked_at) >= CHECK_EVERY_MS;
     if (due) {
       const { state } = await checkLane(ctx);
       if (state && !["missing", "public", "issues-off", "unreachable"].includes(state)) {

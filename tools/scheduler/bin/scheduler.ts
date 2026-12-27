@@ -39,6 +39,7 @@ import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import type {TelegramChannel} from '../src/telegram/channel.ts';
 import {contactsCommand,scopeCommand} from '../src/contacts/commands.ts';
 import {formatScopeAuthLine,judgeScope,readScopeRecord} from '../src/contacts/scope-decision.ts';
+import { buildLaneCtx } from '../src/lanes/wire.ts';
 import {checkInstallationScope,expectedRepos,type ScopeResult} from '../src/contacts/scope.ts';
 import {readContactLog} from '../src/contacts/log.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
@@ -471,7 +472,9 @@ const startReminderChild: ChildStarter = (req) =>
     child.on("close", (code) => finish(code === 0 ? { outcome: "ok", stdout: Buffer.concat(chunks).toString("utf8") } : { outcome: "exit-nonzero" }));
   });
 
+const privateLane = await buildLaneCtx({ cfg, paths, app, notifier, repoDir: repoRoot, binDir, now: () => new Date(), log: (rec) => serviceLog.write(rec) });
 const scheduler: Scheduler = new Scheduler({
+  privateLane,
   buildSpace, outside: createOutsideReader({ repoDir: repoRoot, tempDir: tempDir(paths) }), cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
