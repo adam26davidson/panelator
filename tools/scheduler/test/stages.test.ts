@@ -128,7 +128,7 @@ describe("committed stage definitions", () => {
     }
     const t = d.spec.prompt.replace(/\s+/g, " ");
     expect(t.split("- `withdraw`:").length - 1).toBe(1);
-    for (const p of ['{ "verdict": "withdrawn", "pr_number": <n>, "head_sha": "<40 hex>", "findings": [] }', "body starting `Refs #<n>` with no closing keyword", "every file of that spec's directory", "deleting the `after:` line when it named nothing else", "adds no bullet, no spec, no ADR and no other file"]) expect(t).toContain(p);
+    for (const p of ['{ "verdict": "withdrawn", "pr_number": <n>, "head_sha": "<40 hex>", "findings": [] }', "body starting `Refs #<n>` with no closing keyword", "every file of that spec's directory", "deleting the `after:` line when it named nothing else", "adds no bullet, no spec, no ADR and no other file", "a `decide` run carries out the", "returns `withdrawn`, not `revised`"]) expect(t).toContain(p);
   });
   it("define the spec stage as strong tier with the spec profile with a quota fallback (AC-21)", () => {
     const s = loadStageDefinitions(`${agentsDir}/stages`).spec;

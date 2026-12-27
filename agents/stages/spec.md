@@ -135,7 +135,10 @@ tests that pin a change, what may be returned as a question, or the correction t
   the named unit what the review misread and why the unit holds, and return `revised`.
 - `decide`: you asked a question, and the question check returned it with this reasoning:
   {{decide_input}}. It is not a question for the maintainer. Pick an approach, write it
-  into the spec with its reasoning, and return `revised`. Do not ask that question again,
+  into the spec with its reasoning, and return `revised`. While a withdrawal is pending (the history
+  starts `THIS IS A WITHDRAWAL pull request`), there is no spec: a `decide` run carries out the
+  withdrawal as the `withdraw` entry below describes and returns `withdrawn`, not `revised`.
+  Do not ask that question again,
   in any wording. Only a new blocker that your decision does not settle may be escalated:
   set `"new_blocker": true`. The question check then judges it, with the question sent
   back and its reasoning beside it, and returns it to you if it is the same question; a
@@ -529,7 +532,7 @@ Write the JSON result to {{result_path}}, in exactly one of these shapes:
 { "verdict": "question", "question": { "kind": "product" | "technical" | "capability", "question": "...", "options": [{ "label": "...", "cost": "..." }], "recommendation": "..." }, "findings": [] }
 { "verdict": "correction", "spec_path": "specs/NNN-slug/spec.md", "findings": [] } (write mode only, as the correction track above describes)
 { "verdict": "no_change", "no_change": { "ground": "closing_condition" | "on_main", "reason": "...", "issue_quote": "...", "evidence": [{ "path": "...", "shows": "..." }], "merged_prs": [<n>] }, "findings": [] } (in any mode but `withdraw`, as the paragraph on an issue that needs no change describes)
-{ "verdict": "withdrawn", "pr_number": <n>, "head_sha": "<40 hex>", "findings": [] } (`withdraw` mode only, as its entry above describes)
+{ "verdict": "withdrawn", "pr_number": <n>, "head_sha": "<40 hex>", "findings": [] } (`withdraw` mode only, and in `decide` mode while a withdrawal is pending, as its entry above describes)
 `spec_path` equals the issue's `Spec:` line when it has one, unless the spec moved in this PR:
 then it names the new path and the scheduler rewrites the line; never edit the issue body. In a question, `kind` names
 which of the three kinds it is, `options` gives each sensible choice with its cost, and

@@ -140,4 +140,11 @@ describe("bounds (AC-7)", () => {
     const decided = transition(asked, { type: "stage_ok", stage: "question-check", result: { verdict: "decide_yourself", reasoning: "r" } });
     expect(decided.state).toMatchObject({ specMode: "decide", noChange: { withdrawal: { pr: null } } });
   });
+  it("an answer after decide mode on a pending withdrawal resumes the spec stage in withdraw mode", () => {
+    const { step } = withdrawing("spec");
+    const question = { kind: "technical" as const, question: "Which?", options: [{ label: "a", cost: "c" }, { label: "b", cost: "d" }], recommendation: "a" };
+    const paused = { ...step.state, stage: "paused" as const, specMode: "decide" as const, question, askingStage: "spec" as const };
+    const resumed = transition(paused, { type: "answered", answer: "a", questionId: 5 });
+    expect(resumed.state).toMatchObject({ stage: "spec", specMode: "withdraw", noChange: { withdrawal: { pr: null } } });
+  });
 });
