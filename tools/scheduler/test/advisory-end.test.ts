@@ -30,7 +30,7 @@ async function world(rows:AdvisoryRow[],w:W={},now='2026-12-03T10:00:00Z'){
   listOpenIssuesByAuthor:vi.fn(async()=>bodies.filter(b=>b.state==='open').map(b=>({number:b.n,title:b.title??'',author:b.author,body:b.body,labels:[],labelEvents:[],createdAt:'',state:'open' as const,assignees:[]}))),
   createIssue:vi.fn(async(title:string,body:string)=>{writes.push('createIssue');created.push({title,body});const n=900+created.length;bodies.push({n,author:BOT,body,title,state:'open'});return n;}),
   comment:vi.fn(async(n:number)=>{writes.push('comment');return {id:1,created_at:''};}),
-  closeIssue:vi.fn(async(n:number)=>{writes.push('closeIssue');const b=bodies.find(x=>x.n===n);if(b)b.state='closed';}),
+  closeIssue:vi.fn(async(n:number,_c?:string)=>{writes.push('closeIssue');const b=bodies.find(x=>x.n===n);if(b)b.state='closed';}),
   listDraftSecurityAdvisories:vi.fn(async()=>{if(w.drafts instanceof Error)throw w.drafts;return (w.drafts??rows.map(r=>r.id)).map(id=>({ghsa_id:id,summary:'',severity:null,description:null,created_at:null}));}),
   closeDraftSecurityAdvisory:vi.fn(async(id:string)=>{writes.push('close:'+id);}),
   publishSecurityAdvisory:vi.fn(async(id:string)=>{w.publish?.();writes.push('publish:'+id);}),
