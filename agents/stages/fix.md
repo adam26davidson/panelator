@@ -89,9 +89,13 @@ described as done.
 The worktree is on the pull request's head. When `main` had moved, the
 scheduler rebased the branch onto `origin/main` and pushed that rebase
 to the pull request before this run, so the head you start from is
-already on the remote branch: commit on it and push with a plain `git
-push`. Never force-push. If your push is still rejected, the branch moved
-while you worked: push nothing, return the head you have, and say so in
+already on the remote branch: commit on it and push with
+`git push origin HEAD`, which pushes it to the branch of the same name
+on origin whatever upstream the local branch has. Never force-push. A
+push that git refuses before it reaches origin (a message about the
+upstream or `push.default`) is not a rejection: push again with that
+command. If your push is still rejected, the branch moved while you
+worked: push nothing, return the head you have, and say so in
 `findings`.
 
 Address each item, run `pnpm test:affected` from the repo root

@@ -24,12 +24,25 @@ async function gitPath(cwd: string, name: string): Promise<string> {
   return isAbsolute(p) ? p : join(cwd, p);
 }
 
+/** Spec 523: removes the branch's upstream (remote and merge settings); a branch with none is no error. */
+async function clearUpstream(cwd: string, branch: string): Promise<void> {
+  for (const key of ["remote", "merge"]) {
+    try {
+      await git(cwd, "config", "--unset-all", `branch.${branch}.${key}`);
+    } catch (e) {
+      // exit 5: the key is not set
+      if ((e as { code?: number }).code !== 5) throw e;
+    }
+  }
+}
+
 export async function ensureWorktree(repo: string, worktreesDir: string, issue: number, base = "origin/main"): Promise<{ path: string; branch: string; created: boolean }> {
   const branch = `issue-${issue}`;
   const path = join(worktreesDir, branch);
   if (existsSync(join(path, ".git"))) return { path, branch, created: false };
   await mkdir(worktreesDir, { recursive: true });
-  await git(repo, "worktree", "add", "-B", branch, path, base);
+  await git(repo, "worktree", "add", "--no-track", "-B", branch, path, base);
+  await clearUpstream(path, branch);
   return { path, branch, created: true };
 }
 
@@ -316,10 +329,12 @@ export async function discardUncommitted(worktree: string): Promise<void> {
 
 /**
  * Puts the worktree on `branch`, created or reset to `base`; used to start a spec branch or re-enter an issue branch.
- * `--no-track`: a branch cut from origin/main must not have main as its upstream, or a plain push would aim at main.
+ * A branch it puts in place has no upstream, whether new or reset (spec 523): `--no-track` stops git setting one, and an
+ * upstream the branch already had is removed, so main is never its upstream.
  */
 export async function checkoutBranch(worktree: string, branch: string, base: string): Promise<void> {
   await git(worktree, "checkout", "-q", "--no-track", "-B", branch, base);
+  await clearUpstream(worktree, branch);
 }
 
 /** D4: forced, because `spec-N` holds commits that were never merged (closed PRs, abandonment). A missing branch is ignored. */

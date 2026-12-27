@@ -13,7 +13,7 @@ use std::fmt;
 
 pub use decode::{Format, Inspected, inspect, sniff};
 pub use panelator_wire::Fit;
-pub use pool::{Pool, PoolLimits};
+pub use pool::{Pool, PoolLimits, Turn};
 pub use transcode::{Frames, frame_bytes, max_frames_within, transcode};
 
 /// Why a job did not give a result.

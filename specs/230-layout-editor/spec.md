@@ -519,6 +519,10 @@ Used as they are: the generated types of `web/src/shared/api/index.ts`
 
 ## 7. UI design
 
+> Amended by [249-editor-preview-in-board-timezone](../249-editor-preview-in-board-timezone/spec.md) section 7: the editor also shows the line naming the board's timezone beside the `Draft`/`Applied` switch, drawn in that spec's own design (`editor-board-zone`, in `specs/249-editor-preview-in-board-timezone/design/`); this design is not edited.
+
+> Amended by [241-web-login-and-boards](../241-web-login-and-boards/spec.md) section 7: the `boards` screen is drawn again, with the firmware version, last connected, each board's settings link, `Claim a board` and the states `list`, `claimed`, `loading`, `empty` and `failed`, in that spec's own design (`boards`, in `specs/241-web-login-and-boards/design/`), which governs that screen; this design is not edited.
+
 > Amended by [382-web-widget-logs-and-errors](../382-web-widget-logs-and-errors/spec.md) section 7: the editor also has a placement's log panel, the summary and marks of a widget the board stopped, and `Apply` enabled at the status `Applied` while the board reports one, and each entry of the boards list says when the board has stopped a widget, drawn in that spec's own design (`editor-widget-log`, `editor-widget-errors`, `boards-widget-errors`); this design is not edited.
 
 > Amended by [379-web-assets-and-pickers](../379-web-assets-and-pickers/spec.md) section 7: the inspector's form also has the image, font and colour fields and the panel the notes of an image that is loading or failed, drawn in that spec's own design (`image-picker`, `font-picker`, `color-picker`, `editor-image-preview`); this design is not edited.
