@@ -1,4 +1,4 @@
-import fs, { closeSync, createReadStream, openSync, readFileSync, constants } from "node:fs";
+import fs, { closeSync, createReadStream, open as openCb, openSync, readFile as readFileCb, readFileSync, constants } from "node:fs";
 import { open as openNamed, readFile as readFileNamed } from "node:fs/promises";
 import fsp from "node:fs/promises";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -45,6 +45,9 @@ const CALLS: Array<[string, (p: P) => Promise<void>]> = [
   ["fsp.open", async (p) => (await fsp.open(p)).close()],
   ["named readFileSync", async (p) => void readFileSync(p)],
   ["named openSync", async (p) => closeSync(openSync(p, "r"))],
+  ["named readFile", (p) => new Promise<void>((res, rej) => readFileCb(p, (e) => (e ? rej(e) : res())))],
+  ["named open", (p) => new Promise<void>((res, rej) => openCb(p, "r", (e, fd) => (e ? rej(e) : (closeSync(fd), res()))))],
+  ["named open callback only", (p) => new Promise<void>((res, rej) => (openCb as (p: P, cb: (e: Error | null, fd: number) => void) => void)(p, (e, fd) => (e ? rej(e) : (closeSync(fd), res()))))],
   ["named createReadStream", (p) => drain(createReadStream(p))],
   ["named fsp readFile", async (p) => void (await readFileNamed(p))],
   ["named fsp open", async (p) => (await openNamed(p, "r")).close()],
