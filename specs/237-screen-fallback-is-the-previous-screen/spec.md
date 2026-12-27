@@ -104,7 +104,7 @@ demand.
   (`PANELATOR_LIVE_SCENE`) runs, as spec 128 AC-9 has it. The store is not
   read on this path by either task, and the render task opens no file.
 
-- AC-2. Amended by [408-screen-poll-keeps-a-save-made-during-a-fallback](../408-screen-poll-keeps-a-save-made-during-a-fallback/spec.md) AC-1: after the screen that ran before runs again the record is left as it stands, so a `stored` flag the relay task set while the scenes were created is kept. **The running record after a fallback.** Given AC-1 shows the
+- AC-2. Amended by [548-stored-flag-names-the-saved-screen](../548-stored-flag-names-the-saved-screen/spec.md) AC-2: a created push whose screen the record already names running keeps that record's `stored` flag. Amended by [408-screen-poll-keeps-a-save-made-during-a-fallback](../408-screen-poll-keeps-a-save-made-during-a-fallback/spec.md) AC-1: after the screen that ran before runs again the record is left as it stands, so a `stored` flag the relay task set while the scenes were created is kept. **The running record after a fallback.** Given AC-1 shows the
   screen that ran before, then the running screen's SHA-256 and its
   `stored` flag (spec 224 AC-11) stay those of that screen: a screen
   applied with `stored=0` keeps `stored=0`, so a later push of the same
