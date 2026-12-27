@@ -421,10 +421,6 @@ under tools/scheduler/, tools/recovery/ and agents/):
 - `agents/standing/credential-check.md`: the quoted baseline line (AC-5).
 - `tools/recovery/catalog.yaml` and `tools/recovery/stores.yaml`: the
   classification of AC-3.
-- `tools/recovery/runbook.txt`: the committed render of the catalog, which
-  `tools/recovery/test/runbook-files.test.ts` compares with the render of the
-  files, so it lists the three new datasets of AC-3 (regenerated, not
-  hand-written).
 - `tools/scheduler/test/`: the tests of AC-1 to AC-11 and their helpers
   (the mocked GitHub's `access_tokens` handler in
   `tools/scheduler/test/helpers/mock-github.ts` records the request body).
