@@ -52,6 +52,8 @@ pub(crate) struct AssetState {
     pub sending: Option<String>,
     /// The board refused the asset being sent now.
     pub refused: bool,
+    /// The names whose refusal since their last begin has been warned of (spec 530 AC-1).
+    pub warned: HashSet<String>,
 }
 
 /// The work for one applied screen.
@@ -66,6 +68,15 @@ pub(crate) struct Plan {
 }
 
 impl AssetState {
+    /// The begin of `name` on this connection: it is sent, under way and not refused, and its
+    /// next refusal is warned of (spec 530 AC-1).
+    pub fn begin(&mut self, name: &str) {
+        self.sent.insert(name.to_owned());
+        self.sending = Some(name.to_owned());
+        self.refused = false;
+        self.warned.remove(name);
+    }
+
     /// AC-16: what to send for `frames`, leaving out the names in `gave_up`.
     pub fn plan(&self, frames: &[AppliedFrames], gave_up: &HashSet<String>) -> Plan {
         let named: HashSet<&str> = frames.iter().map(|f| f.name.as_str()).collect();

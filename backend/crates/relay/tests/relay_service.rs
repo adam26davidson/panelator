@@ -2464,6 +2464,49 @@ async fn a_refusal_is_not_held_and_the_asset_is_sent_again_with_the_next_push() 
 }
 
 #[tokio::test]
+async fn a_board_that_refuses_an_asset_100_times_keeps_its_connection_and_gets_a_new_begin() {
+    let (store, relay, addr) = claimed_store().await;
+    store.set_frames(3, &[(NAME_A, pattern(1, 501))]);
+    let client = Client::generate();
+    let mut ws = handshake_with(addr, &client, assets_hello(&[])).await;
+    let first = until_push(&mut ws).await;
+    assert!(first.contains(&Seen::Begin(NAME_A.into())), "{first:?}");
+    for i in 0..100 {
+        let result = [
+            AssetOutcome::NoSpace,
+            AssetOutcome::Corrupt,
+            AssetOutcome::Failed,
+        ][i % 3];
+        send(
+            &mut ws,
+            encode(&BoardMessage::AssetResult(AssetResult {
+                name: NAME_A.into(),
+                result,
+            })),
+        )
+        .await;
+    }
+    // A frame of an unknown type is counted once the refusals before it were read.
+    send(&mut ws, b"\xa1\x64type\x69telemetry".to_vec()).await;
+    timeout(Duration::from_secs(10), async {
+        while relay.unknown_frames() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    store.set_frames(4, &[(NAME_A, pattern(1, 501))]);
+    assert!(relay.notify_applied(&client.public));
+    let again = until_push(&mut ws).await;
+    assert_eq!(
+        again.first(),
+        Some(&Seen::Begin(NAME_A.into())),
+        "{again:?}"
+    );
+    assert_eq!(again.last(), Some(&Seen::Push(4)));
+}
+
+#[tokio::test]
 async fn a_refusal_in_the_middle_of_an_asset_survives_a_newer_apply() {
     let (store, gate) = gated();
     let (relay, addr) = start(store.clone(), fast()).await;

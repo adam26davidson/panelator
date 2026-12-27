@@ -1072,10 +1072,7 @@ impl Writer {
                 sha256: base64url(&frames.sha256),
             });
             {
-                let mut st = lock(&state);
-                st.sent.insert(frames.name.clone());
-                st.sending = Some(frames.name.clone());
-                st.refused = false;
+                lock(&state).begin(&frames.name);
             }
             if !self.send_frame(Bytes::from(encode(&begin))).await {
                 return Step::Gone;
@@ -1652,7 +1649,8 @@ async fn finish(
 
 /// Records a board's result for an asset (spec 349 AC-18): one that is not `stored` means the name
 /// is no longer held, and an asset still being sent is flagged so that its chunks end; a result for
-/// a name this connection did not send is ignored.
+/// a name this connection did not send is ignored. The warning is written once for each begin of
+/// the name (spec 530 AC-1).
 fn note_result(
     board: &str,
     state: Option<&Arc<Mutex<AssetState>>>,
@@ -1669,7 +1667,11 @@ fn note_result(
     if st.sending.as_deref() == Some(result.name.as_str()) {
         st.refused = true;
     }
+    let first = st.warned.insert(result.name.clone());
     drop(st);
+    if !first {
+        return;
+    }
     tracing::warn!(
         board,
         asset = %result.name,
@@ -2054,5 +2056,92 @@ mod handshake_tests {
                 assert!(relay.boards().handshakes.is_empty());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod note_result_tests {
+    use super::*;
+    use panelator_wire::AssetResult;
+
+    #[derive(Clone, Default)]
+    struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Buf {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn res(name: &str, result: AssetOutcome) -> AssetResult {
+        AssetResult {
+            name: name.to_owned(),
+            result,
+        }
+    }
+
+    #[test]
+    fn a_refusal_warns_once_for_each_begin() {
+        let buf = Buf::default();
+        let w = buf.clone();
+        let sub = tracing_subscriber::fmt()
+            .with_writer(move || w.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .finish();
+        let state = Arc::new(Mutex::new(AssetState::default()));
+        let lines = || String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        tracing::subscriber::with_default(sub, || {
+            let st = Some(&state);
+            lock(&state).held.insert("a".into(), 10);
+            lock(&state).begin("a");
+            note_result("b1", st, &res("never", AssetOutcome::NoSpace));
+            note_result("b1", st, &res("a", AssetOutcome::Stored));
+            assert_eq!(lines(), "");
+            let outs = [
+                AssetOutcome::NoSpace,
+                AssetOutcome::Corrupt,
+                AssetOutcome::Failed,
+            ];
+            for i in 0..100 {
+                note_result("b1", st, &res("a", outs[i % 3]));
+            }
+            let l = lines();
+            assert_eq!(l.lines().count(), 1, "{l}");
+            assert!(
+                l.contains("WARN")
+                    && l.contains("board=\"b1\"")
+                    && l.contains("result=\"no_space\""),
+                "{l}"
+            );
+            assert!(l.contains("asset=a "), "{l}");
+            assert!(!lock(&state).held.contains_key("a"));
+            assert!(lock(&state).refused);
+            note_result("b1", st, &res("a", AssetOutcome::Stored));
+            note_result("b1", st, &res("a", AssetOutcome::Failed));
+            assert_eq!(lines().lines().count(), 1);
+            lock(&state).begin("a");
+            assert!(!lock(&state).refused);
+            for _ in 0..10 {
+                note_result("b1", st, &res("a", AssetOutcome::Corrupt));
+            }
+            let l = lines();
+            assert_eq!(l.lines().count(), 2, "{l}");
+            let second = l.lines().nth(1).unwrap();
+            assert!(
+                second.contains("asset=a ") && second.contains("result=\"corrupt\""),
+                "{l}"
+            );
+            lock(&state).begin("c");
+            for _ in 0..5 {
+                note_result("b1", st, &res("c", AssetOutcome::Failed));
+            }
+            let l = lines();
+            assert_eq!(l.lines().count(), 3, "{l}");
+            assert!(l.lines().nth(2).unwrap().contains("asset=c "), "{l}");
+        });
     }
 }
