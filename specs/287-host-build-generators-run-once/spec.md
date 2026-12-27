@@ -222,9 +222,11 @@ No sensitive path (per agents/sensitive-paths.txt).
 ## 6. Verification
 
 - `pnpm test` from the repository root (through `pnpm test:affected`, which
-  runs the whole suite for a diff under firmware/) passes, including
-  `firmware/scripts/check-host.sh` with the new step and the tests of AC-3
-  under `ctest`; its output is in the implementation's final message.
+  runs the whole suite for a diff under firmware/) passes, and
+  `firmware/scripts/check-host.sh` passes with the new step and the tests
+  of AC-3 under `ctest`; both outputs are in the implementation's final
+  message. CI runs `check-host.sh` in the `firmware-host` job, part of the
+  required `test` check; `pnpm test` does not run it.
 - The checker fails when it should: the PR description records one
   deliberate break, made locally and reverted, with the checker's output.
   The break lists `${FIXTURE_TABLES_C}` as a second source of `test_codec`.

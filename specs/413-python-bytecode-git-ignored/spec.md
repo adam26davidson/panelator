@@ -34,8 +34,8 @@ What `main` has today:
 - Python scripts live in `firmware/scripts/`, `firmware/scripts/wasm/`,
   `tools/hil/src/` and `hardware/carrier/tools/`.
 - The firmware host build runs its generator and the generator tests with
-  `python -B` (`firmware/test/host/CMakeLists.txt`), so `pnpm test` itself
-  writes no bytecode.
+  `python -B` (`firmware/test/host/CMakeLists.txt`), so
+  `firmware/scripts/check-host.sh` itself writes no bytecode.
 - No bytecode file is tracked.
 
 What goes wrong. A stage that runs `firmware/scripts/gen_fixture_tables.py` or

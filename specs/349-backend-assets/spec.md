@@ -364,7 +364,7 @@ asset transcoded for one width, height and fit; their *name* is AC-2's.
   longer names the asset the relay goes on as for a newer apply, and
   otherwise it closes the connection with 1011 and the board reconnects.
 
-- AC-18. **Results, and boards that know no assets.** Given an
+- AC-18. Amended by [530-relay-warns-once-per-asset-begin](../530-relay-warns-once-per-asset-begin/spec.md) AC-1: the warning for a result that is not `stored` is written once for each `asset_begin` of that name the connection sent, and a repeat writes no log line. **Results, and boards that know no assets.** Given an
   `asset_result` after the handshake, then the connection stays open. Given
   its result is not `stored`, then the name is no longer held, a warning
   names the board, the asset name and the result, and the config push is sent
@@ -579,9 +579,12 @@ The tests that assert 415 and 413 on the JSON routes stay true and stay.
   lints, the licence check and the committed query data.
 - `backend/compose-smoke.sh` in the same check starts the stack with the
   asset volume (AC-21).
-- `pnpm test` checks the schemas, the fixtures and the generated TypeScript
-  (AC-20) and runs the firmware's generator test and host tests with the new
-  fixtures in the index (AC-4).
+- `pnpm test` checks the schemas, the fixtures and the generated
+  TypeScript (AC-20).
+- `firmware/scripts/check-host.sh` runs the firmware's generator test and
+  host tests with the new fixtures in the index (AC-4). CI runs it in the
+  `firmware-host` job, part of the required `test` check; `pnpm test`
+  runs none of these.
 - The review reads the types' documentation against AC-3's contract, the
   READMEs against AC-21, and the log calls of the new code against AC-6 and
   AC-18.
