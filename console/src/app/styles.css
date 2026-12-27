@@ -908,6 +908,9 @@ body {
   .c-block-more button {
     width: auto;
   }
+  .c-dependencies span {
+    padding-block: 6px;
+  }
 }
 @media (min-width: 1200px) {
   .c-blocked li {
@@ -919,6 +922,68 @@ body {
     flex-direction: column;
     align-items: flex-start;
   }
+  .c-wait-row {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 5fr) 224px;
+    gap: var(--space-6);
+    align-items: start;
+  }
+}
+
+/* home: chains waiting for issues (spec 538) */
+.c-issue-waits .c-section-head {
+  justify-content: flex-start;
+  align-items: center;
+  gap: var(--space-2);
+}
+.c-issue-waits h3 {
+  font-size: var(--text-base);
+}
+.c-issue-waits .c-link {
+  min-width: 44px;
+}
+.c-issue-waits .c-link:hover {
+  text-decoration: underline;
+}
+.c-issue-waits :focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.c-wait-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
+  overflow-wrap: anywhere;
+}
+.c-wait-row + .c-wait-row {
+  border-top: 1px solid var(--color-border);
+}
+.c-wait-row:last-child {
+  padding-bottom: 0;
+}
+.c-issue-waits .c-dependencies {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-3);
+  margin-top: var(--space-1);
+  padding: 0 var(--space-3);
+  background: var(--color-surface);
+  border-radius: var(--radius-sm);
+}
+.c-dependencies li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: start;
+}
+.c-dependencies li + li {
+  border-top: 1px solid var(--color-track);
+}
+.c-dependencies span {
+  padding-block: var(--space-3);
+}
+.c-issue-waits .c-wait-ended {
+  margin-top: var(--space-2);
 }
 
 /* charts */

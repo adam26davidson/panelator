@@ -42,6 +42,12 @@ import {
   rcUnavailable,
   rcVerified,
   snapshot,
+  waitingAndBlockedFive,
+  waitingEndedIdle,
+  waitingFive,
+  waitingLongBlocked,
+  waitingNone,
+  waitingThree,
 } from "./fixtures.ts";
 
 // The app's types follow schemas/scheduler/console-state.json; the fixtures every screen test renders must satisfy it.
@@ -54,6 +60,17 @@ describe("fixture snapshots", () => {
   });
   it("with blocked PRs are valid console-state documents (spec 314)", () => {
     for (const s of [blockedThree, blockedFive, blockedEndedIdle, blockedNone])
+      expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+  it("with waiting chains are valid console-state documents (spec 538)", () => {
+    for (const s of [
+      waitingThree,
+      waitingFive,
+      waitingEndedIdle,
+      waitingLongBlocked,
+      waitingAndBlockedFive,
+      waitingNone,
+    ])
       expect(validate("console-state", s)).toEqual({ ok: true });
   });
   it("every hardware evidence case is a valid console-state document (spec 446 AC-16)", () => {

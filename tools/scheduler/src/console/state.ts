@@ -286,7 +286,15 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
   const stored = await ctx.parameters.all().catch(() => ({}));
   const changes = (await readChanges(ctx.paths)).slice(-50);
   const actions = await ctx.log.list().then((r) => r.slice(-200)).catch(() => []);
-  const blocked = (await listBlocked(ctx.paths).catch(() => [])).sort((a, b) => a.since.localeCompare(b.since) || a.issue - b.issue).flatMap((r) => (r.condition.kind === "issues" || !r.pr ? [] : [{
+  const sortedBlocked = (await listBlocked(ctx.paths).catch(() => [])).sort((a, b) => a.since.localeCompare(b.since) || a.issue - b.issue);
+  // Spec 538 AC-1: the chains that wait for other issues, in the same order as `blocked`.
+  const waiting = sortedBlocked.flatMap((r) => (r.condition.kind !== "issues" ? [] : [{
+    issue: r.issue, title: titles.get(r.issue)?.title ?? "", track: r.state.track, since: r.since,
+    waits_for: r.condition.issues.map((n) => ({ issue: n, title: titles.get(n)?.title ?? "" })),
+    ...(r.pr ? { pr: r.pr.number } : {}), ...(r.ended ? { ended_at: r.ended.at } : {}),
+    ...(r.ended?.by === "abandoned" && r.ended.abandoned?.length ? { abandoned: r.ended.abandoned } : {}),
+  }]));
+  const blocked = sortedBlocked.flatMap((r) => (r.condition.kind === "issues" || !r.pr ? [] : [{
     issue: r.issue, title: titles.get(r.issue)?.title ?? "", track: r.state.track, pr: r.pr.number, since: r.since, kind: r.condition.kind,
     waits_on: r.condition.kind === "main_green" ? r.condition.check : r.condition.kind === "paths" ? r.condition.paths.join(", ") : "test board",
     blocks: r.state.blocked?.blocks ?? 0, ...(r.ended ? { ended_at: r.ended.at } : {}),
@@ -300,6 +308,7 @@ async function buildWith(ctx: ConsoleStateContext, now: Date, db: DatabaseSync |
     next_tick_at: cur.length ? null : new Date(now.getTime() + ctx.cfg.poll_interval_s * 1000).toISOString(),
     up_next: (ctx.upNext?.() ?? []).map((n) => ({ issue: n, title: titles.get(n)?.title ?? "", class: titles.get(n)?.class ?? "" })),
     blocked,
+    waiting,
     tiles: {
       merged_per_week: tile(report, "merged_per_week"), issue_to_merge_days: tile(report, "issue_to_merge_days"), rework_per_merge: tile(report, "rework_per_merge"),
       aws: { actual_usd: cost?.actual_usd ?? null, forecast_usd: cost?.forecast_usd ?? null, cap_usd: cap },
