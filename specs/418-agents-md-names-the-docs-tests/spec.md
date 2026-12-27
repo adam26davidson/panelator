@@ -76,7 +76,7 @@ that fourth test. Whether `test:docs` should run it is a separate question
 
 "Given" states are the files on the implementation PR's branch.
 
-- AC-1. **The sentence names the three tests.** Given `AGENTS.md`, then the
+- AC-1. Amended by [557-docs-tests-cover-every-docs-reader](../557-docs-tests-cover-every-docs-reader/spec.md) AC-2: the sentence names the five tests of `test:docs`, "it runs the design-tree, spec, stages, quota-capacity-replay and text-diffed-files tests, which read those files". **The sentence names the three tests.** Given `AGENTS.md`, then the
   first sentence of the paragraph of spec 167 AC-3 reads, word for word:
 
   > A diff that is documentation only runs `pnpm test:docs` instead of

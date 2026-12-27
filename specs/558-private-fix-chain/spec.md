@@ -178,15 +178,20 @@ The parts:
   environment's token file the lane's (spec 550 AC-4); and `paths` the
   lane's records, `statePaths(privateLaneRecords)`, for the keys `claims`,
   `runs`, `usage`, `patches`, `paused`, `blocked`, `escalations`,
-  `questionsLog`, `events`, `eventsIndex`, `eventsBackfilled`, `mainChecks`,
-  `log` and `worktrees`, and the public lane's paths for every other key (the
+  `questionsLog`, `events`, `eventsIndex`, `eventsBackfilled`, `mainChecks`
+  and `log`, with the key `worktrees` set to the lane's worktrees directory
+  itself (`privateLaneWorktrees`, spec 550 AC-2), never to the `worktrees`
+  the records root would give, so that no worktree is created under the
+  records root and no path of the recovery catalog moves; and the public lane's paths for every other key (the
   quota book, the parameters, the findings queue and triage, the advisory
   ledger, the notifier's and the Telegram channel's state, the host and the
   recovery hold among them). The quota book is shared, as ADR 0051 says: the
   in-flight key of a private stage is `private:<n>`, never `issue:<n>`, so it
   cannot be taken for a public issue's. The public lane's deps are unchanged.
   A test lists the keys of the returned `paths` that differ from the public
-  lane's and asserts they are exactly the fourteen keys above.
+  lane's and asserts they are exactly the fourteen keys above, that `worktrees` is
+  `privateLaneWorktrees` and that the other thirteen lie under
+  `privateLaneRecords`.
 - AC-4. **The same chain, against the private repository.** Given a claim
   under the lane's records root, when the scheduler drives it, then it runs
   `driveChain` of `tools/scheduler/src/chain/driver.ts` with the deps of AC-3:
@@ -384,9 +389,20 @@ The parts:
   - **Retried.** Given a `waiting` row whose reason starts `abandoned:` and
     whose private issue is open without the `abandoned` label, and the lane
     free and ready, then the intake takes that row before every takeable row,
-    runs `pushMain` for the public head, claims the same private issue again
-    (a retried chain, with the earlier work the public chain gives a retried
-    issue) and appends the row `private`.
+    runs `pushMain` for the public head, then, before claiming, removes the
+    `Spec:` line from the private issue's body and takes the issue's claim
+    anew without the carried `prMerged`, so that the spec is written again
+    under a fresh reservation of its number; it then claims the same private
+    issue (a retried chain, with the other earlier work the public chain gives
+    a retried issue) and appends the row `private`. The same applies to a
+    private issue whose spec was merged into the private `main` before it was
+    abandoned: `pushMain` drops that spec from the private `main`, so the
+    retry never rests on a `Spec:` line naming a file the private `main` lacks.
+    While the row waits for the retry, the number of that dropped spec is held
+    by nothing, and the retry takes a number free in both lanes (AC-10). A test
+    abandons a fix after its spec merged, retries it, and asserts the `Spec:`
+    line is gone, `prMerged` is false and the spec is reserved under a number
+    that `holders` reports held.
   - **No change.** When the no-change check confirms the private issue's
     no-change claim, the issue is closed as the public chain closes such an
     issue, the lane is free, and the row becomes `merged` with the reason of
@@ -492,7 +508,7 @@ spec is built:
 | Place | What of a private fix reaches it | Why it is private or carries nothing |
 |---|---|---|
 | The public repository `adam26davidson/panelator` (issues, comments, labels, pull requests, branches, pushes, check re-runs) | Nothing. | The private chain's client is bound to the private repository (AC-3, AC-4); the reason for a held number names `the private lane` alone (AC-10); findings are security findings (AC-11); the only public reads are of the public head's checks (AC-5). The landing is the sibling's. |
-| The public repository's Actions logs | Nothing. | No private branch or commit is pushed there (AC-4); the private repository runs its own `ci.yml` (spec 550). |
+| The public repository's Actions logs | Nothing. | No private branch or commit is pushed there (AC-4); the private repository runs its own workflow, .github/workflows/ci.yml (spec 550). |
 | The private repository `adam26davidson/panelator-security` (issue, comments, branches, pull requests, Actions logs) | The fix's whole text. | Private (design section 2). |
 | Draft security advisories | A private stage's findings, as drafts. | Private; the filer can only draft or discard them (AC-11). |
 | The notification channel | Questions, notices and the daily notice. | Private (AC-12, AC-13). |
