@@ -397,6 +397,9 @@ describe("committed stage prompts (AC-1, AC-14, AC-15, AC-17)", () => {
       expect(before).toContain(phrase);
     }
   });
+  it("spec.md and fix.md tell the stage to write the mark on one line (spec 529 AC-5)", () => {
+    for (const n of ["spec", "fix"]) expect(read(n)).toMatch(/Write\s+the\s+mark\s+on\s+one\s+line,\s+with\s+no\s+line\s+break\s+inside\s+it/);
+  });
   it("fix.md marks a recorded ADR", () => {
     expect(read("fix")).toContain("(maintainer answer, question #");
   });
