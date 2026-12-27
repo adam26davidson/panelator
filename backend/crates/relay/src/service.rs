@@ -2101,13 +2101,20 @@ mod note_result_tests {
             note_result("b1", st, &res("never", AssetOutcome::NoSpace));
             note_result("b1", st, &res("a", AssetOutcome::Stored));
             assert_eq!(lines(), "");
-            let outs = [AssetOutcome::NoSpace, AssetOutcome::Corrupt, AssetOutcome::Failed];
+            let outs = [
+                AssetOutcome::NoSpace,
+                AssetOutcome::Corrupt,
+                AssetOutcome::Failed,
+            ];
             for i in 0..100 {
                 note_result("b1", st, &res("a", outs[i % 3]));
             }
             let l = lines();
             assert_eq!(l.lines().count(), 1, "{l}");
-            assert!(l.contains("WARN") && l.contains("b1") && l.contains("no_space"), "{l}");
+            assert!(
+                l.contains("WARN") && l.contains("b1") && l.contains("no_space"),
+                "{l}"
+            );
             assert!(l.contains("a"), "{l}");
             assert!(!lock(&state).held.contains_key("a"));
             assert!(lock(&state).refused);
