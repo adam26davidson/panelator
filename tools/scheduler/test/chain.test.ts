@@ -3863,6 +3863,7 @@ describe("spec 547: a block ends the merge-refusal episode", () => {
   const cases: Array<[string, (over: Partial<ChainState>) => { state: ChainState; actions: Action[] }]> = [
     ["a spec-track main_green block", (o) => transition(at("verify", { track: "spec", pr: pr8, ...o }), failed())],
     ["an issue-track main_green block", (o) => transition(at("verify", { track: "issue", pr: pr8, checkReruns: { head, checks: ["test"] }, ...o }), failed())],
+    ["a fix's out-of-scope verdict block", (o) => transition(at("fix", { track: "spec", pr: pr8, fixes: 1, rescueRun: false, pendingFixInput: "A required check failed:\ntest\nFAIL x", ...o }), { type: "stage_ok", stage: "fix", scope: { ok: true }, mainSha: sha, outOfScope: { ok: true }, result: { head_sha: head, addressed: [], out_of_scope: { cause: "c", paths: ["tools/scheduler/test/loop.test.ts"] } } } as ChainEvent)],
     ["the firmware workflow block", (o) => transition(at("verify", { pr: pr8, ...o }), { type: "checks", status: "pending", sensitive: false, at: AT, firmware: { block: "workflow", path: ".github/workflows/hil.yml", files: ["firmware/x.c"], main_sha: sha } } as ChainEvent)],
     ["the board block", (o) => transition(at("verify", { pr: pr8, ...o }), { type: "checks", status: "pending", sensitive: false, at: AT, firmware: { block: "board", status: "offline", bricked: false, main_sha: sha } } as ChainEvent)],
     ["blockOnIssues", (o) => blockOnIssues(at("plan", { pr: pr8, ...o }), "plan", { issues: [5], main_sha: sha, reason: "r" })],
