@@ -14,7 +14,7 @@ import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { FAKE_RIG_TEXT, fakeRigReader } from "./helpers/rig.ts";
 import { RIG_NOT_SUPPLIED, RIG_RESUME_LEAD, RIG_UNAVAILABLE } from "../src/stages/rig-evidence.ts";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { renderCutResumePrompt, renderReplyPrompt } from "../src/stages/prompt.ts";
 import { transition } from "../src/chain/machine.ts";
 
