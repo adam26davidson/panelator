@@ -9,7 +9,7 @@ import type { Adapter } from "../adapters/types.ts";
 import type { Config } from "../config.ts";
 import { ROOT, TOP_DESIGNS } from "../gates/design-tree.ts";
 import { splitLinks } from "../children/rank.ts";
-import { designScopeGate, isSensitive, scopeGate, specPresentGate, specScopeGate, uiDesignGate, type ScopeResult } from "../gates/index.ts";
+import { designScopeGate, isSensitive, scopeGate, specPresentGate, specScopeGate, uiDesignGate, withdrawalScopeGate, type ScopeResult } from "../gates/index.ts";
 import type { GitHubClient } from "../github/client.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
 import { noChangeCheck } from "./no-change.ts";
@@ -652,7 +652,46 @@ export async function designTop(worktree: string, parent: string): Promise<strin
 }
 
 /** AC-21, AC-22: the spec PR's scope, judged with the spec's Parent: from the worktree and the parent before (origin/main) and after; the spec's text goes to the gate for the links of spec 039 AC-4. */
+/** Spec 541 AC-3, AC-5: what the run is told about a withdrawal: the claim, the first check's reasoning and the withdrawal scope. */
+function withdrawalText(k: NonNullable<ChainState["noChange"]>): string {
+  return [
+    "THIS IS A WITHDRAWAL pull request (spec 541): it has no spec. It only removes planned work from a design's `## Children`; the issue is closed by a second check of the claim after it merges.",
+    `The no_change claim, made by the ${k.by} stage:\n${JSON.stringify(k.claim, null, 2)}`,
+    `The first check's reasoning, which names the bullets to withdraw:\n${k.withdrawal!.reasoning}`,
+    "The withdrawal scope: files of `docs/designs/`; the `## Children` section of `docs/product-spec.md` or `docs/delivery-system-design.md`; and files deleted from the spec directory of a file bullet recording `(issue #<n>)` that the same diff removes. Never a `Spec:` line, a new spec, bullet or ADR.",
+  ].join("\n\n");
+}
+
+/** Spec 541 AC-3, AC-4: the chain's kept claim is waiting on a withdrawal pull request (the spec stage in mode `withdraw`, and its PR until it merges). */
+export function withdrawalPending(state: Pick<ChainState, "track" | "noChange">): boolean {
+  return state.track === "spec" && !!state.noChange?.withdrawal && state.noChange.withdrawal.pr === null;
+}
+
+/** Spec 541 AC-4: the withdrawal scope, judged on the whole own patch (names and statuses), reporting only on `diff`. */
+async function withdrawalScope(deps: DriverDeps, claim: Claim, diff: string[]): Promise<ScopeResult> {
+  const state = claim.state;
+  const out = await ownNameStatus(claim.worktree, state, "HEAD", "origin/main");
+  const changes: { status: string; path: string }[] = [];
+  for (const line of out.split("\n").filter(Boolean)) {
+    const [st, a, b] = line.split("\t");
+    if (st!.startsWith("R") || st!.startsWith("C")) changes.push({ status: "D", path: a! }, { status: "A", path: b! });
+    else changes.push({ status: st![0]!, path: a! });
+  }
+  // A path the patch has not committed yet (the worktree's own edits) is judged as modified.
+  for (const p of diff) if (!changes.some((c) => c.path === p)) changes.push({ status: "M", path: p });
+  const base = (p: string): string | null => ownBaseText(deps.repoDir, state, p, gitShow) ?? gitShow(deps.repoDir, `origin/main:${p}`);
+  const now = (p: string): string | null => {
+    try {
+      return readFileSync(join(claim.worktree, p), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  return withdrawalScopeGate(claim.issue, changes, base, now, diff);
+}
+
 async function specTrackScope(deps: DriverDeps, claim: Claim, diff: string[], specPath: string | null): Promise<ScopeResult> {
+  if (withdrawalPending(claim.state)) return withdrawalScope(deps, claim, diff);
   if (!specPath) return { ok: false, violations: ["the issue body has no Spec: line naming the spec this PR changes"] };
   const text = await readFile(join(claim.worktree, specPath), "utf8").catch(() => "");
   // Spec 031 AC-9, spec 463: a split has a README.md pointer and no spec.md; the parent is then the parent of the design that gained the children.
@@ -1832,9 +1871,18 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
         lines.push(`#${pr.number} ${pr.title}\n${pr.files.map((f) => `  ${f}`).join("\n") || "  (no changed paths)"}`);
       }
       if (lines.length) input.merged_prs = lines.join("\n\n");
+      // Spec 541 AC-6: the check after a withdrawal also gets the first check's reasoning and the withdrawal pull request.
+      if (k.withdrawal && k.withdrawal.pr !== null) {
+        const w = await deps.gh.pullRequestSummary(k.withdrawal.pr);
+        input.no_change_claim += `\n\nThis is the check after a withdrawal: return confirm or refuse only.\nThe first check's reasoning (main still planned the work):\n${k.withdrawal.reasoning}\n\nThe withdrawal pull request, merged:\n#${w.number} ${w.title}\n${w.files.map((f) => `  ${f}`).join("\n") || "  (no changed paths)"}`;
+      }
     } catch (e) {
       return postponed(`merged pull requests: ${(e as Error).message}`, undefined, false);
     }
+  }
+  // Spec 541 AC-3, AC-5: the withdrawal run, its review and its fixes are told what the pull request is and what it may change.
+  if (state.noChange?.withdrawal && state.noChange.withdrawal.pr === null && (stage === "spec" || stage === "review" || stage === "fix")) {
+    input.history = `${withdrawalText(state.noChange)}${input.history ? `\n\n${input.history}` : ""}`;
   }
   // Spec 307 AC-1, AC-4: the spec run alone gets what its issue cites.
   if (stage === "spec") input.cited_paths = citedPathsText(issue.title, issue.body, claim.worktree);
@@ -2460,7 +2508,7 @@ async function codeEvent(
   }
   // Spec 071 AC-5: a fix result may move the spec.
   const linePath = specPathFromIssueBody(issueBody);
-  const movedTo = stage === "fix" && linePath !== null && "spec_path" in r && r.spec_path !== undefined && r.spec_path !== linePath ? r.spec_path : null;
+  const movedTo = stage === "fix" && !withdrawalPending(state) && linePath !== null && "spec_path" in r && r.spec_path !== undefined && r.spec_path !== linePath ? r.spec_path : null;
   if (movedTo !== null) {
     const bad = await specMoveReason(deps, claim, linePath!, movedTo, prNumber);
     if (bad) return { type: "stage_failed", stage, reason: bad };
@@ -2541,7 +2589,22 @@ async function judgeOutOfScope(deps: DriverDeps, claim: Claim, issueBody: string
 async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: SpecResult, start: string): Promise<ChainEvent> {
   const state = claim.state;
   const failed = (reason: string): ChainEvent => ({ type: "stage_failed", stage: "spec", reason });
+  // Spec 541 AC-3: the mode and the verdict agree before any other check.
+  const withdrawing = state.specMode === "withdraw";
+  if (r.verdict === "withdrawn" && !withdrawing) return failed("result: withdrawn outside withdraw mode");
+  if (withdrawing && r.verdict !== "withdrawn" && r.verdict !== "question") return failed(`result: ${r.verdict} in withdraw mode`);
   if (r.verdict === "no_change") return noChangeEvent(deps, claim, "spec", r.no_change!, r);
+  if (r.verdict === "withdrawn") {
+    const pr = r.pr_number === undefined || r.head_sha === undefined ? null : await prBound(deps, claim, { prNumber: r.pr_number, branch: `spec-${claim.issue}` }, r.head_sha);
+    if (!pr) {
+      if (r.pr_number !== undefined) await dropStrayPr(deps, claim, r.pr_number);
+      return failed("result: pr mismatch");
+    }
+    const bodyFailure = prBodyFailures("spec", claim.issue, pr.body)[0];
+    if (bodyFailure) return failed(bodyFailure.reason);
+    const scope = await withdrawalScope(deps, claim, await ownChangedFiles(claim.worktree, claim.state));
+    return { type: "stage_ok", stage: "spec", result: r, scope };
+  }
   if (r.verdict === "question") return { type: "stage_ok", stage: "spec", result: r, head: await holdWork(deps, claim, "spec") };
   // Spec 200 AC-3: a correction names a landed spec and opens no PR.
   if (r.verdict === "correction") {
@@ -3154,6 +3217,13 @@ async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<Chai
     // The worktree still holds the spec branch here; its diff says whether a design was merged (spec 031 AC-9).
     // Spec 463 AC-4: the design that gained the children, read at the same point from the worktree that holds the spec branch.
     // It is taken before specGateOnMain fetches origin, so the merge base is the one the PR's diff was judged against.
+    // Spec 541 AC-6: a withdrawal's merge is recorded as any spec merge; the post-merge gates give way to the check on the kept claim.
+    if (withdrawalPending(claim.state)) {
+      await deps.fetchOrigin();
+      const { cls, work } = await mergeClass(deps, claim);
+      await recordMergeEvent(deps.paths, { issue: claim.issue, pr: pr.number, cls, work, pr_type: "spec", at: deps.now().toISOString() });
+      return { type: "merge_result", status: "merged", specGate: { ok: true } };
+    }
     const split = claim.state.track !== "spec" ? null : await (async () => {
       try {
         const specPath = specPathFromIssueBody((await fetchIssue(deps, claim.issue)).body);

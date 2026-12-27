@@ -250,7 +250,9 @@ export interface ChainState {
   /** Spec 393 AC-6: the no-change check refused a claim on this chain; kept for the chain's life. */
   noChangeRefused?: boolean;
   /** Spec 393 AC-3: the claim the check judges, who made it, that stage's attempt before it and, for spec, its mode. */
-  noChange?: { claim: NoChangeClaim; by: "spec" | "plan"; attempt: number; mode: SpecMode | null } | null;
+  noChange?: { claim: NoChangeClaim; by: "spec" | "plan"; attempt: number; mode: SpecMode | null;
+    /** Spec 541 AC-2, AC-6: set when the first check returned `withdraw`: its reasoning, and the withdrawal PR once it has merged (null before). */
+    withdrawal?: { reasoning: string; pr: number | null } } | null;
   /** Spec 060 AC-4: the block's condition while blocked; `blocks` counts this issue's blocks and is kept in the ledger. */
   blocked: { on: BlockCondition | null; since: string | null; check: string | null; main_sha: string | null; blocks: number; /** Spec 125 AC-4: the paths of a block that ended by age; the next fix input names them. */ agedPaths?: string[] | null } | null;
   /** Spec 065 AC-1, AC-2: the spec and ADR numbers the scheduler reserved for this chain's next runs; null when none. */
@@ -397,7 +399,7 @@ export type Action =
   /** Spec 393 AC-5: the chain's own branch for the issue is deleted on origin where it exists; local work is not touched. */
   | { type: "delete_remote_branch"; branch: string }
   /** Spec 393 AC-5: the job log record of a verdict on a claim. */
-  | { type: "no_change_log"; by: "spec" | "plan"; ground: NoChangeClaim["ground"]; outcome: "confirmed" | "refused" }
+  | { type: "no_change_log"; by: "spec" | "plan"; ground: NoChangeClaim["ground"]; outcome: "confirmed" | "refused" | "withdraw" }
   /** Spec 341: after an implementation merge, close the issue if the merge did not. */
   | { type: "ensure_closed" }
   | { type: "finding"; stage: AgentStageName; finding: Finding }
