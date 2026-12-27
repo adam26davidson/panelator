@@ -195,6 +195,27 @@ describe("the reader's attach line (spec 494 AC-1 to AC-4)", () => {
     expect(lines[at[0]]).toContain("flush=True");
   });
 
+  it("settles after the pulse and prints the driver's lines before reading commands (spec 528 AC-4)", () => {
+    const src = readFileSync(new URL("../src/reader.py", import.meta.url), "utf8");
+    const lines = src.split("\n");
+    const idx = (pred: (l: string) => boolean, from = 0): number => {
+      const i = lines.findIndex((l, k) => k >= from && pred(l));
+      expect(i).toBeGreaterThanOrEqual(from);
+      return i;
+    };
+    const open = idx((l) => l.startsWith("ser.open()"));
+    const attach = idx((l) => l.includes(ATTACH_LINE), open);
+    const mode = idx((l) => l.startsWith('if mode == "reset":'), attach);
+    const release = idx((l) => l.trim() === "ser.rts = False", mode);
+    const settle = idx((l) => /time\.sleep\(/.test(l), release);
+    expect(Number(/time\.sleep\(([\d.]+)\)/.exec(lines[settle]!)![1])).toBeGreaterThanOrEqual(0.2);
+    const modem = idx((l) => l.includes("TIOCMGET"), settle);
+    const pulse = idx((l) => l.includes("reset pulsed; the driver reports dtr="), modem);
+    expect(lines[pulse]).toContain("flush=True");
+    expect(lines.slice(modem, pulse).join("\n")).toContain('dtr = rts = "?"');
+    idx((l) => l.includes("threading.Thread(target=control"), pulse);
+  });
+
   const rig = (attachSeconds = 120) => {
     const child: any = new EventEmitter();
     child.stdout = new PassThrough();
