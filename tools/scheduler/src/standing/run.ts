@@ -15,7 +15,7 @@ import {retryDecision,afterFallback,promptTooLong,costBoundReached,harnessForMod
 import {PriorityHold} from '../runner/run.ts';
 import type {PriorityAdmission} from '../service/pipeline-priority.ts';
 import type {PipelinePriority} from '../service/pipeline-priority.ts';
-import {modelLimitFallback,planLaunch,refreshOpenAIForLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
+import {modelLimitFallback,peekDecision,planLaunch,type Book,type LaunchRequest,type QuotaParams,refreshOpenAIForLaunch,quotaParams,readBook,releaseInFlight,waitAfterLimit} from '../quota/book.ts';
 import {removeWorktree} from '../runner/worktree.ts';
 import {resolveProfile} from '../profiles/resolve.ts';
 import type {StageInput} from '../stages/prompt.ts';
@@ -52,6 +52,16 @@ export async function runStandingAgent(d:StandingDeps,def:StandingDefinition,sta
  try{await runStandingAgentBody(d,def,state,decided);}
  finally{if(decided.what!==null)await releaseInFlight(d.paths,{what:decided.what,stage:def.name}).catch((e:Error)=>d.log({kind:'quota-release-failed',agent:def.name,error:e.message}));}
 }
+/** Spec 534 AC-2: the launch request of a standing agent's next run, shared by the launch step and the outlook. */
+export function standingLaunchRequest(def:StandingDefinition):LaunchRequest {
+ return {what:`agent:${def.name}`,stage:def.name,tier:def.tier,harness:def.harness,model:def.model,fallback:def.fallback,independent:def.independent};
+}
+/** Spec 534 AC-2: what the agent's launch decision would decide now, on the book given, without any effect. */
+export function standingOutlook(def:StandingDefinition,book:Book,params:QuotaParams,now:Date):{kind:'run'}|{kind:'wait';until:string;plan:boolean}|null {
+ const dec=peekDecision(book,standingLaunchRequest(def),params,now);
+ if(dec.kind==='wait')return {kind:'wait',until:dec.until,plan:Boolean(dec.defer||dec.openai)};
+ return dec.kind==='run'?{kind:'run'}:null;
+}
 async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:AgentState,decided:{what:string|null}):Promise<void> {
  const received=state.pending_events;
  const now=d.now(),attempt=state.failures+1,runId=`standing-${def.name}-${attempt}-${now.getTime()}`;
@@ -61,18 +71,19 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  if(pp&&(pp.standingHeld(def)||(!infra&&pp.mustHold(null)!==null)||(infra&&pp.known()&&pp.mustHold(null)!==null))){d.log({kind:'priority-hold',agent:def.name});return;}
  const quota=await quotaParams(d.parameters),what=`agent:${def.name}`;
  const openai={reader:d.openaiReader,now:d.now,log:d.log};
- const launchReq={what,stage:def.name,tier:def.tier,harness:def.harness,model:def.model,fallback:def.fallback,independent:def.independent};
+ const launchReq=standingLaunchRequest(def);
  const launch=await planLaunch(d.paths,launchReq,quota,now,d.log,openai);
  if(launch.kind==='run')decided.what=what;
  if(launch.kind==='wait') {
   d.log({kind:launch.defer||launch.openai?'quota-defer':'quota-wait',agent:def.name,model:def.model,key:launch.key,until:launch.until,reason:launch.reason,...launch.defer,...launch.openai});
-  await updateAgentState(d.paths,def.name,s=>({...s,postponed_until:launch.until,summary:`waiting on quota: ${launch.reason}`}));
+  await updateAgentState(d.paths,def.name,s=>{const next={...s,postponed_until:launch.until,summary:`waiting on quota: ${launch.reason}`};if(launch.defer||launch.openai)delete next.limit_wait;else next.limit_wait=true;return next;});
   return;
  }
  const moved=launch.model!==def.model?{model:launch.model,harness:launch.harness}:null;
  if(moved)d.log({kind:'quota-fallback',agent:def.name,from:def.model,to:moved.model,key:launch.note?.key,...(launch.note?.cause==='window'?{cause:'window',...launch.note.defer,...launch.note.openai}:{})});
- let postponedUntil:string|null=null;
- const postpone=async(reason:string,at?:string)=>{postponedUntil=at??await waitAfterLimit(d.paths,def.harness,def.model,d.now());throw new Error(`${reason}; postponed until ${postponedUntil}`);};
+ let postponedUntil:string|null=null,limitWait=false;
+ // Spec 534 AC-3: `limitWait` marks a postponement a limit caused; a plan wait and the cost-cap relaunch carry none.
+ const postpone=async(reason:string,at?:string,limit=at===undefined)=>{limitWait=limit;postponedUntil=at??await waitAfterLimit(d.paths,def.harness,def.model,d.now());throw new Error(`${reason}; postponed until ${postponedUntil}`);};
  const filer:FilerDeps={paths:d.paths,gh:d.gh,botLogin:d.botLogin,now:d.now,classes:[...d.cfg.labels.feature_classes,...d.cfg.labels.debt_classes],stopsPipelineLabel:d.cfg.labels.stops_pipeline,readMain:(path)=>buildSelectContext(d.repoDir,d.cfg,new Set(),d.botLogin).readSpec(path),notify:(text,key)=>d.notifier.notify({issue:0,gate:'standing',label:`${def.name}:${key??text}`,text}).then(()=>{}),log:d.log};
  // Spec 028 AC-6: a reflection's period start and plan key are fixed before its first attempt and reused by every later one.
  const reflective=def.output==='reflection-result';
@@ -92,7 +103,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  // Spec 325 AC-4, AC-5: the run that ended on its cost bound; the same work under the same bound is not run again.
  let costStop:{runId:string;costUsd:number|null}|null=null;
  try {
-  await updateAgentState(d.paths,def.name,s=>{const next={...s,running:{run_id:moved?runId+'-fallback':runId,started_at:now.toISOString()}};delete next.postponed_until;return next;});
+  await updateAgentState(d.paths,def.name,s=>{const next={...s,running:{run_id:moved?runId+'-fallback':runId,started_at:now.toISOString()}};delete next.postponed_until;delete next.limit_wait;return next;});
   // Spec 059 AC-3: no run is launched into a full volume; the error is classified below like any thrown around the run.
   if(def.worktree!=='fresh')await checkHostSpace(d.paths,null,{freeSpace:d.freeSpace,log:d.log});
   if(def.worktree==='fresh') {
@@ -141,7 +152,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
     const gate=retry.harness==='pi'&&retry.model.startsWith('openai/')?await planLaunch(d.paths,candidateReq,quota,d.now(),d.log,{...openai,prepared}):null;
     if(gate?.kind==='wait'){
      d.log({kind:gate.defer||gate.openai?'quota-defer':'quota-wait',agent:def.name,model:retry.model,key:gate.key,until:gate.until,reason:gate.reason,...gate.defer,...gate.openai});
-     await postpone(gate.reason,gate.until);
+     await postpone(gate.reason,gate.until,!(gate.defer||gate.openai));
      return;
     }
     if(gate){retry.model=gate.model;retry.harness=gate.harness;}
@@ -153,7 +164,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
     if(afterFallback(def as unknown as StageDefinition,result.judgement).kind==='postpone')await postpone('rate limited (429)');
    } else if(retry.kind==='postpone')await postpone('rate limited (429)');
    // Spec 190 AC-3: over the cost cap, no in-run retry; the next due tick's launch decision moves the agent.
-   else if(retry.kind==='relaunch')await postpone(`rate limited (429); over retry cost cap, relaunching on ${retry.model}`,d.now().toISOString());
+   else if(retry.kind==='relaunch')await postpone(`rate limited (429); over retry cost cap, relaunching on ${retry.model}`,d.now().toISOString(),false);
   }
   // Spec 025 AC-3 to AC-5: one repair turn in the session that did the work, on the first attempt only, so a wake
   // costs at most three runs: the attempt, its repair, and the one fresh retry of spec 008 AC-3.
@@ -227,7 +238,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
   if(e instanceof PriorityHold){
    // Spec 370 AC-6: held before its child started: nothing was consumed, so the agent's record is as it was.
    d.log({kind:'priority-hold',agent:def.name,reason:e.reason});
-   await updateAgentState(d.paths,def.name,s=>{const next={...s};if(state.postponed_until!==undefined)next.postponed_until=state.postponed_until;if(state.reflection===undefined)delete next.reflection;return next;});
+   await updateAgentState(d.paths,def.name,s=>{const next={...s};if(state.postponed_until!==undefined)next.postponed_until=state.postponed_until;if(state.limit_wait!==undefined)next.limit_wait=state.limit_wait;if(state.reflection===undefined)delete next.reflection;return next;});
    return;
   }
   error=(e as Error).message;
@@ -243,7 +254,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
  // Spec 026 AC-2: every attempt that ran is recorded, the first failed one before the scheduler waits for the retry.
  await record(d.paths,'agent.run',d.now(),{outcome,summary:summary||error,events_received:received.length,actions:actionCount,findings:findingCount,attempt,...(outcome==='failed'?{error}:{})},{agent:def.name,run_id:runId});
  // Spec 013 AC-7: a quota postponement is not a failure: the count, pending events and schedule stay as they are.
- if(postponedUntil!==null){const until=postponedUntil;await updateAgentState(d.paths,def.name,s=>({...s,postponed_until:until,summary:error}));return;}
+ if(postponedUntil!==null){const until=postponedUntil,mark=limitWait;await updateAgentState(d.paths,def.name,s=>{const next={...s,postponed_until:until,summary:error};if(mark)next.limit_wait=true;else delete next.limit_wait;return next;});return;}
  // Spec 045 AC-2 to AC-6: a transient failure postpones the agent with backoff and counts nothing until the outage passes its ceiling.
  let keepOutage=false;
  if(transient!==null) {
@@ -280,7 +291,7 @@ async function runStandingAgentBody(d:StandingDeps,def:StandingDefinition,state:
     error=PAST_CEILING+error;keepOutage=true;
    }
   }
-  await updateAgentState(d.paths,def.name,s=>({...s,postponed_until:until,summary:error,outage}));
+  await updateAgentState(d.paths,def.name,s=>{const next={...s,postponed_until:until,summary:error,outage};delete next.limit_wait;return next;});
   if(!keepOutage)return;
  }
  // Spec 045 AC-4: the next real outcome ends the outage.
