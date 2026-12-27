@@ -9,7 +9,7 @@ import { deriveKind, runHil, type RunInput } from "../src/run.ts";
 import { readCount, writeCount, type Count } from "../src/soak-count.ts";
 import { summaryOf } from "../src/check.ts";
 import { suite } from "../src/suite/index.ts";
-import { banner, bootLines, HOST_MS, longConsole, makeBuild, MAIN_SHA, netStatus, networkLines, NET, rig, SHA, spikeSample, status, switchedProbe, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
+import { banner, bootLines, HOST_MS, longConsole, makeBuild, lengthened, MAIN_SHA, netStatus, networkLines, NET, rig, SHA, spikeSample, status, switchedProbe, TIME_RULE_ZONE, timeLine, tzLine } from "./fakes.ts";
 
 const input = (over: Partial<RunInput> = {}): RunInput => ({ kind: "pr", sha: SHA, runId: 9, buildDir: makeBuild(), ...over });
 const BOARD = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0";
@@ -407,14 +407,15 @@ describe("the link of a run, and outcome rig (spec 276 AC-2, AC-6, AC-7)", () =>
   const sampling = (wait: number) => ({
     name: "sampling",
     run: async (board: import("../src/board.ts").Board) => {
+      await board.waitForLine(/^panelator wifi state=up /, board.config.timeouts_s.wifi * 1000);
       board.link.start(8443);
       await board.waitForLine(/(?!)/, wait);
       return caused;
     },
   });
 
-  it("samples once a second from start, and carries the summary with the host and the rssi", async () => {
-    const r = rig([bootLines(SHA)]);
+  it.each([0, 13, 100])("samples once a second from start, and carries the summary with the host and the rssi (%i filler lines)", async (n) => {
+    const r = rig([lengthened(bootLines(SHA), n)]);
     const asked: number[] = [];
     r.deps.network!.probe = probeFor(r, asked);
     r.deps.network!.hostKind = () => "wifi";
@@ -426,11 +427,11 @@ describe("the link of a run, and outcome rig (spec 276 AC-2, AC-6, AC-7)", () =>
     expect(schemaErrors(res)).toBeNull();
   });
 
-  it("samples nothing before relay-connect starts it, and nothing without a rig", async () => {
-    const r = rig([bootLines(SHA)]);
+  it.each([0, 13, 100])("samples nothing before relay-connect starts it, and nothing without a rig (%i filler lines)", async (n) => {
+    const r = rig([lengthened(bootLines(SHA), n)]);
     const asked: number[] = [];
     r.deps.network!.probe = probeFor(r, asked);
-    r.deps.tests = [{ name: "idle", run: async (b) => { await b.waitForLine(/(?!)/, 5000); return { status: "pass" }; } }];
+    r.deps.tests = [{ name: "idle", run: async (b) => { await b.waitForLine(/^panelator wifi state=up /, b.config.timeouts_s.wifi * 1000); await b.waitForLine(/(?!)/, 5000); return { status: "pass" }; } }];
     const res = await runHil(input(), r.deps);
     expect(asked).toEqual([]);
     expect(res.link).toMatchObject({ samples: 0, bytes_sent: 0, bytes_retrans: 0, rtt_ms_max: null, host: "unknown", rssi: -51 });
