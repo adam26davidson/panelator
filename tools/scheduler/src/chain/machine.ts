@@ -231,6 +231,13 @@ function note(state: ChainState, entry: string): ChainState {
   return { ...state, history: [...state.history, clip(entry)].slice(-HISTORY_MAX_ENTRIES) };
 }
 
+/** Spec 547 AC-1, AC-2: a block ends the merge-refusal episode; approvals stay. No refusal, no change. */
+function endRefusalEpisode(state: ChainState): ChainState {
+  const r = state.refusal;
+  if (!r) return state;
+  return { ...note(state, `block: the merge-refusal episode of PR #${r.pr} on head ${r.head_sha} ends; a refusal after the block starts a new one`), refusal: null };
+}
+
 function run(state: ChainState, stage: AgentStageName, extra: Partial<Extract<Action, { type: "run_stage" }>> = {}, patch: Partial<ChainState> = {}): Step {
   const attempt = patch.attempt ?? 1;
   // Spec 169 AC-3: only the timeout rerun's patch carries the count; every other start of a run begins at 0.
@@ -1113,10 +1120,10 @@ function block(state: ChainState, condition: Exclude<BlockCondition, { kind: "bo
     ? ` If main has not changed ${them} after 24 hours of scheduler running time, the chain rebases and verifies again anyway (block ${blocks} of ${MAX_BLOCKS}).`
     : "";
   return {
-    state: {
+    state: endRefusalEpisode({
       ...state, stage: "blocked", pendingFixInput: null, pendingSince: null,
       blocked: { on: condition, since: null, check, main_sha: condition.main_sha, blocks },
-    },
+    }),
     actions: [
       {
         type: "finding", stage: "fix",
@@ -1150,7 +1157,7 @@ export function blockOnIssues(state: ChainState, stage: Stuck, wait: { issues: n
   const next = note(state, `${stage}: waiting for ${names}: ${wait.reason}`);
   const text = `This issue waits for other issues: ${names}. ${wait.reason} The chain holds no slot while it waits and plans this issue again when they are closed (wait ${waits} of ${MAX_WAITS}).`;
   return {
-    state: { ...next, waits, stage: "blocked", blocked: { on: condition, since: null, check: null, main_sha: wait.main_sha, blocks: state.blocked?.blocks ?? 0 } },
+    state: endRefusalEpisode({ ...next, waits, stage: "blocked", blocked: { on: condition, since: null, check: null, main_sha: wait.main_sha, blocks: state.blocked?.blocks ?? 0 } }),
     actions: [{ type: "comment", text: text.replaceAll("@", "(at)") }, { type: "block", condition }],
   };
 }
@@ -1173,7 +1180,7 @@ function firmwareBlock(state: ChainState, stop: NonNullable<Extract<ChainEvent, 
   }
   const condition: BlockCondition = { kind: "board", main_sha: stop.main_sha };
   return {
-    state: { ...s, stage: "blocked", pendingFixInput: null, pendingSince: null, blocked: { on: condition, since: null, check: null, main_sha: stop.main_sha, blocks: s.blocked?.blocks ?? 0 } },
+    state: endRefusalEpisode({ ...s, stage: "blocked", pendingFixInput: null, pendingSince: null, blocked: { on: condition, since: null, check: null, main_sha: stop.main_sha, blocks: s.blocked?.blocks ?? 0 } }),
     actions: [
       { type: "comment", text: `This PR changes firmware and waits for the test board, which is ${stop.status}. The chain keeps the PR on its branch and verifies it again once the board is back.` },
       { type: "block", condition },
@@ -1968,6 +1975,8 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
     case "blocked":
       // Spec 060 AC-8: the loop found the condition true; the PR is rebased and pushed, then verified again. Nothing is counted.
       if (event.type === "unblocked") {
+        // Spec 547 AC-2: a claim saved before the block cleared its refusal resumes without the episode.
+        state = endRefusalEpisode(state);
         // Spec 125 AC-4: a resume by age is noted, and the paths are kept for the next fix run's input.
         const on = state.blocked?.on;
         if (on?.kind === "issues") {
