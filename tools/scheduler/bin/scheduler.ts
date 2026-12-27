@@ -13,7 +13,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { adapterFor } from "../src/adapters/index.ts";
 import { agentsDir, defaultConfigPath, expandHome, loadConfig, repoRoot } from "../src/config.ts";
-import { createAppClient } from "../src/github/auth.ts";
+import { createAppClient, TOKEN_REFRESH_MS } from "../src/github/auth.ts";
+import { refreshLaneIfReady } from "../src/lanes/private.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { notifierChain } from "../src/notify/chain.ts";
 import { fastForwardMain, fetchOrigin } from "../src/service/git.ts";
@@ -384,7 +385,9 @@ if (has("--check-auth")) {
   console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths), expectedRepos(cfg)));
   process.exit(0);
 }
-const stopRefresh = app.startTokenRefresh(paths, cfg.repo);
+const stopTokenRefresh = app.startTokenRefresh(paths, cfg.repo);
+let stopLaneRefresh = (): void => {};
+const stopRefresh = (): void => { stopTokenRefresh(); stopLaneRefresh(); };
 const gh = new GitHubClient(app.octokit, cfg.repo);
 
 const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) => serviceLog.write(rec) });
@@ -473,6 +476,12 @@ const startReminderChild: ChildStarter = (req) =>
   });
 
 const privateLane = await buildLaneCtx({ cfg, paths, app, notifier, repoDir: repoRoot, binDir, now: () => new Date(), log: (rec) => serviceLog.write(rec) });
+// Spec 550 AC-4: the lane token on the same 50-minute timer as token.json, while the lane is ready.
+if (privateLane) {
+  const laneTimer = setInterval(() => { void refreshLaneIfReady(privateLane, { force: true }).catch((e) => serviceLog.write({ kind: "error", error: `lane token refresh: ${(e as Error).message}` })); }, TOKEN_REFRESH_MS);
+  laneTimer.unref();
+  stopLaneRefresh = () => clearInterval(laneTimer);
+}
 const scheduler: Scheduler = new Scheduler({
   privateLane,
   buildSpace, outside: createOutsideReader({ repoDir: repoRoot, tempDir: tempDir(paths) }), cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,

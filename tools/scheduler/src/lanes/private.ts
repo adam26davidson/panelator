@@ -25,6 +25,8 @@ export interface LaneFile {
   minutes_80?: string;
   /** The run GitHub refused to start, kept until a re-run of its failed jobs starts. */
   refused_run?: number;
+  /** The attempt of the refused run whose job was refused; only a job of a later attempt clears `minutes`. */
+  refused_attempt?: number;
 }
 
 export interface LaneCtx {
@@ -273,6 +275,7 @@ const started = (j: { runner_name: string | null; steps: number }): boolean => j
 export async function countMinutes(ctx: LaneCtx): Promise<void> {
   const known = new Set((await ledger(ctx)).map((l) => l.run));
   let refusal: number | null = null;
+  let refusedAttempt = 1;
   for (const r of await ctx.api.completedRuns()) {
     if (known.has(r.id) || !r.completed_at) continue;
     const jobs = await ctx.api.jobs(r.id);
@@ -280,7 +283,10 @@ export async function countMinutes(ctx: LaneCtx): Promise<void> {
     await mkdir(dirname(ctx.paths.privateLaneMinutes), { recursive: true });
     await appendFile(ctx.paths.privateLaneMinutes, JSON.stringify(line) + "\n");
     known.add(r.id);
-    if (jobs.some(refused)) refusal = r.id;
+    if (jobs.some(refused)) {
+      refusal = r.id;
+      refusedAttempt = Math.max(...jobs.filter(refused).map((j) => j.run_attempt));
+    }
   }
   const now = ctx.now();
   const m = now.toISOString().slice(0, 7);
@@ -295,7 +301,7 @@ export async function countMinutes(ctx: LaneCtx): Promise<void> {
   }
   if (refusal !== null) {
     const id = refusal;
-    await updateLane(ctx.paths, (f) => { f.state = "minutes"; f.refused_run = id; });
+    await updateLane(ctx.paths, (f) => { f.state = "minutes"; f.refused_run = id; f.refused_attempt = refusedAttempt; });
     await ctx.app.removeLaneToken(ctx.paths);
     await report(ctx);
   }
@@ -305,14 +311,17 @@ export async function countMinutes(ctx: LaneCtx): Promise<void> {
 export async function retryRefused(ctx: LaneCtx): Promise<void> {
   const f = await readLane(ctx.paths);
   if (f.state !== "minutes" || f.refused_run === undefined) return;
+  const attempt = f.refused_attempt ?? 1;
   const jobs = await ctx.api.jobs(f.refused_run);
-  if (jobs.some(started)) {
-    await updateLane(ctx.paths, (g) => { g.state = "ready"; delete g.refused_run; });
+  // Only a job of a later attempt (the re-run) counts: the run's other jobs started before the minutes ran out.
+  const rerun = jobs.filter((j) => j.run_attempt > attempt);
+  if (rerun.some(started)) {
+    await updateLane(ctx.paths, (g) => { g.state = "ready"; delete g.refused_run; delete g.refused_attempt; });
     await report(ctx);
     return;
   }
   // A re-run already queued shows a job with no conclusion yet: wait for it.
-  if (jobs.length && !jobs.some(refused)) return;
+  if (rerun.length && !rerun.some(refused)) return;
   await ctx.api.rerunFailed(f.refused_run).catch((e) => ctx.log({ kind: "error", error: `private lane re-run: ${(e as Error).message}` }));
 }
 
@@ -334,12 +343,15 @@ export async function recoverActionsOff(ctx: LaneCtx): Promise<void> {
 }
 
 /** Spec 550 AC-6 to AC-10 as one tick step. Never throws: a lane error must not stop the public lane. */
-export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Promise<void> {
+export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Promise<{ pending: boolean }> {
+  let pending = false;
   try {
     const f = await readLane(ctx.paths);
     const due = opts.force || !f.checked_at || ctx.now().getTime() - Date.parse(f.checked_at) >= CHECK_EVERY_MS;
     if (due) {
-      const { state } = await checkLane(ctx);
+      const { state, observed } = await checkLane(ctx);
+      // A check that could not tell (network error, 5xx) is still due at the next tick.
+      pending = observed === null;
       if (state && !["missing", "public", "issues-off", "unreachable"].includes(state)) {
         if ((await ctx.api.mainRef().catch(() => null)) !== null) await reconcileWorkflows(ctx);
         await countMinutes(ctx);
@@ -353,7 +365,16 @@ export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Pr
     else await ctx.app.removeLaneToken(ctx.paths);
   } catch (e) {
     ctx.log({ kind: "error", error: `private lane: ${(e as Error).message}` });
+    pending = Boolean(opts.force);
   }
+  return { pending };
+}
+
+/** Spec 550 AC-4: the lane token's refresh while the lane is `ready`: on the 50-minute timer (`force`), at wake and at the start of a tick (margin). */
+export async function refreshLaneIfReady(ctx: LaneCtx, opts: { force?: boolean } = {}): Promise<void> {
+  if ((await readLane(ctx.paths)).state !== "ready") return;
+  if (opts.force) await ctx.app.refreshLaneToken(ctx.paths, ctx.cfg.repo);
+  else await refreshToken(ctx);
 }
 
 async function refreshToken(ctx: LaneCtx): Promise<void> {

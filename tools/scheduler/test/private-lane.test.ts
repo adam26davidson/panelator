@@ -51,7 +51,7 @@ async function world(over: Partial<{ repo: () => Promise<{ private: boolean; has
   };
   return { ctx, paths, st, notices, cleared, gitCalls, reqs, advance: (ms: number) => { now = new Date(now.getTime() + ms); } };
 }
-const job = (o: Partial<JobInfo> = {}): JobInfo => ({ started_at: "2026-12-27T10:00:00Z", completed_at: "2026-12-27T10:01:00Z", conclusion: "success", runner_name: "r", steps: 3, ...o });
+const job = (o: Partial<JobInfo> = {}): JobInfo => ({ started_at: "2026-12-27T10:00:00Z", completed_at: "2026-12-27T10:01:00Z", conclusion: "success", runner_name: "r", steps: 3, run_attempt: 1, ...o });
 const run = (id: number, o: Partial<RunInfo> = {}): RunInfo => ({ id, path: CI_PATH, event: "push", status: "completed", conclusion: "success", head_sha: "a".repeat(40), completed_at: "2026-12-27T10:05:00Z", ...o });
 
 describe("spec 550 AC-2: the lanes", () => {
@@ -217,13 +217,54 @@ describe("spec 550 AC-10: minutes", () => {
     expect(funds[0]!.text).toContain("secure production-grade product");
     await retryRefused(w.ctx);
     expect(w.st.reruns).toEqual([5]);
-    w.st.jobs[5] = [job({ conclusion: null, steps: 0, runner_name: null, started_at: null, completed_at: null })];
+    w.st.jobs[5] = [job({ conclusion: null, steps: 0, runner_name: null, started_at: null, completed_at: null, run_attempt: 2 })];
     await retryRefused(w.ctx);
     expect(w.st.reruns).toEqual([5]);
-    w.st.jobs[5] = [job()];
+    w.st.jobs[5] = [job({ run_attempt: 2 })];
     await retryRefused(w.ctx);
     expect((await readLane(w.paths)).state).toBe("ready");
     expect(w.notices.at(-1)!.label).toBe("private-lane-ready");
+  });
+});
+
+describe("spec 550 AC-10: a run with a started job and a refused job", () => {
+  it("stays in minutes, asks for the re-run and clears only when a job of the re-run starts", async () => {
+    const w = await world();
+    await checkLane(w.ctx);
+    w.st.completed = [run(77, { conclusion: "failure" })];
+    const refusedJob = { conclusion: "failure", steps: 0, runner_name: null, started_at: null, completed_at: null };
+    w.st.jobs[77] = [job({ runner_name: "GitHub Actions 3", steps: 4 }), job(refusedJob)];
+    await laneTick(w.ctx, { force: true });
+    expect((await readLane(w.paths)).state).toBe("minutes");
+    expect(w.st.reruns).toEqual([77]);
+    expect(w.notices.at(-1)!.label).toBe("private-lane-minutes");
+    w.st.jobs[77] = [job({ runner_name: "GitHub Actions 3", steps: 4 }), job({ ...refusedJob, conclusion: null, run_attempt: 2 })];
+    await retryRefused(w.ctx);
+    expect((await readLane(w.paths)).state).toBe("minutes");
+    w.st.jobs[77] = [job({ runner_name: "GitHub Actions 3", steps: 4 }), job({ run_attempt: 2 })];
+    await retryRefused(w.ctx);
+    expect((await readLane(w.paths)).state).toBe("ready");
+  });
+});
+
+describe("spec 550 AC-6: a forced check that could not tell stays pending", () => {
+  it("laneTick reports pending on a 502 and not once a state is observed", async () => {
+    const w = await world({ repo: async () => { throw err(502); } });
+    expect((await laneTick(w.ctx, { force: true })).pending).toBe(true);
+    w.st.repo = async () => ({ private: true, has_issues: true });
+    expect((await laneTick(w.ctx, { force: true })).pending).toBe(false);
+  });
+});
+
+describe("spec 550 AC-4: the lane token refresh while ready", () => {
+  it("refreshLaneIfReady writes the token on the timer and only when the lane is ready", async () => {
+    const { refreshLaneIfReady } = await import("../src/lanes/private.ts");
+    const w = await world();
+    await refreshLaneIfReady(w.ctx, { force: true });
+    expect(existsSync(w.paths.privateLaneToken)).toBe(false);
+    await checkLane(w.ctx);
+    await refreshLaneIfReady(w.ctx, { force: true });
+    expect(existsSync(w.paths.privateLaneToken)).toBe(true);
   });
 });
 

@@ -4,7 +4,7 @@ import type { Octokit } from "octokit";
 export interface RepoInfo { private: boolean; has_issues: boolean }
 export interface WorkflowInfo { id: number; path: string; state: string }
 export interface RunInfo { id: number; path: string; event: string; status: string; conclusion: string | null; head_sha: string; completed_at: string | null }
-export interface JobInfo { started_at: string | null; completed_at: string | null; conclusion: string | null; runner_name: string | null; steps: number }
+export interface JobInfo { started_at: string | null; completed_at: string | null; conclusion: string | null; runner_name: string | null; steps: number; run_attempt: number }
 
 export interface LaneApi {
   /** `GET /repos/<private>`; throws with the HTTP `status`. */
@@ -76,7 +76,7 @@ export function laneApi(octokit: Octokit, repo: string): LaneApi {
       const rows = await octokit.paginate("GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs", { ...base, run_id: runId, filter: "latest", per_page: 100 });
       return (rows as unknown as Record<string, unknown>[]).map((j) => ({
         started_at: (j.started_at as string | null) ?? null, completed_at: (j.completed_at as string | null) ?? null, conclusion: (j.conclusion as string | null) ?? null,
-        runner_name: (j.runner_name as string | null) ?? null, steps: Array.isArray(j.steps) ? j.steps.length : 0,
+        runner_name: (j.runner_name as string | null) ?? null, steps: Array.isArray(j.steps) ? j.steps.length : 0, run_attempt: Number(j.run_attempt ?? 1),
       }));
     },
     async rerunFailed(runId) {
