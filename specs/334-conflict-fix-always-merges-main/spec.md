@@ -73,7 +73,7 @@ branch and push with a plain `git push`. It says not to rebase, and why.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The guidance asks for a merge on every branch.** Given a chain in a
+- AC-1. Amended by [523-chain-branch-tracks-nothing-stages-push-by-name](../523-chain-branch-tracks-nothing-stages-push-by-name/spec.md) AC-6: the guidance names the push `git push origin HEAD`, without force, in place of a plain `git push`. **The guidance asks for a merge on every branch.** Given a chain in a
   stage where `rebase_conflict` is valid, when the event arrives with a detail
   and the conflict fix is run, then the fix input is
   `origin/main conflicts with this branch:`, the detail on the next line, a
