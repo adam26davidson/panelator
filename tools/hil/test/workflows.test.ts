@@ -503,7 +503,7 @@ describe("hil.yml (AC-8)", () => {
   const wf = yaml(".github/workflows/hil.yml");
   const board = wf.jobs.board;
   it("has the four triggers with their paths", () => {
-    const paths = ["firmware/**", "tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock", "backend/crates/wire/**", "backend/Cargo.toml", "backend/build-relay-stub.sh", "sdk/rust/build-widgets.sh", "sdk/rust/panelator-widget/**", "sdk/conformance/**", "widgets/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"];
+    const paths = ["firmware/**", "tools/hil/src/**", "tools/hil/screens/**", "tools/hil/board.json", "tools/hil/package.json", "tools/hil/rig-ca.pem", "tools/hil/tsconfig.json", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock", "backend/crates/wire/**", "backend/Cargo.toml", "backend/build-relay-stub.sh", "sdk/rust/build-widgets.sh", "sdk/rust/panelator-widget/**", "sdk/conformance/**", "widgets/**", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml"];
     expect(wf.on.pull_request.paths).toEqual(paths);
     expect(wf.on.push.paths).toEqual(paths);
     expect(wf.on.push.branches).toEqual(["main"]);

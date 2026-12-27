@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,11 +43,13 @@ describe("the deployed firmware.paths (spec 291 AC-3, AC-5; spec 394 AC-3, AC-4)
     "backend/crates/wire/src/lib.rs", "backend/Cargo.toml", "backend/build-relay-stub.sh", "sdk/rust/build-widgets.sh",
     "sdk/rust/panelator-widget/src/lib.rs", "sdk/conformance/golden/clock-default/frames.json", "widgets/clock/src/lib.rs",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml",
+    "tools/hil/screens/clock.json", "tools/hil/board.json", "tools/hil/package.json", "tools/hil/rig-ca.pem", "tools/hil/tsconfig.json",
   ];
   const noPr = [
     "tools/scheduler/src/config.ts", ".github/workflows/ci.yml", "backend/crates/api/src/lib.rs", "backend/README.md",
     "backend/crates/server/Cargo.toml", "sdk/rust/test-host/src/main.rs", "sdk/rust/check.sh", "sdk/assemblyscript/package.json",
     "web/Cargo.toml", "pnpm-lock.yaml", "agents/scheduler.yaml",
+    "tools/hil/test/workflows.test.ts", "tools/hil/test/fakes.ts", "tools/hil/test/fixtures/portal-frame.rgb",
   ];
   const noSpec = [
     "tools/scheduler/src/config.ts", ".github/workflows/ci.yml", "backend/crates/api/src/lib.rs", "backend/README.md",
@@ -55,10 +58,21 @@ describe("the deployed firmware.paths (spec 291 AC-3, AC-5; spec 394 AC-3, AC-4)
   it("makes a firmware PR of each source and of nothing left out", () => {
     for (const p of sources) expect(isFirmwarePr([p], paths), p).toBe(true);
     expect(isFirmwarePr(noPr, paths)).toBe(false);
+    expect(isFirmwarePr([".github/workflows/ci.yml", "tools/hil/test/workflows.test.ts"], paths)).toBe(false);
+  });
+  it("covers every harness file outside its tests, and none of its tests (spec 564 AC-4)", () => {
+    const root = join(import.meta.dirname, "..", "..", "..");
+    const files = execFileSync("git", ["ls-files", "-z", "--", "tools/hil"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+    const tests = files.filter((f) => f.startsWith("tools/hil/test/"));
+    const sourcesOfHarness = files.filter((f) => !f.startsWith("tools/hil/test/"));
+    expect(tests.length).toBeGreaterThan(0);
+    expect(sourcesOfHarness.length).toBeGreaterThan(0);
+    for (const f of sourcesOfHarness) expect(isFirmwarePr([f], paths), `${f} needs a glob in both lists`).toBe(true);
+    for (const f of tests) expect(isFirmwarePr([f], paths), `${f} is no firmware path`).toBe(false);
   });
   it("makes a spec naming the sources firmware work, and not the others", () => {
-    for (const p of [...sources, "tools/hil/", "widgets/", "widgets/clock/", "sdk/conformance/"]) expect(specNamesFirmware(spec(p), paths), p).toBe(true);
-    for (const p of noSpec) expect(specNamesFirmware(spec(p), paths), p).toBe(false);
+    for (const p of [...sources, "tools/hil/src/", "tools/hil/screens/", "widgets/", "widgets/clock/", "sdk/conformance/"]) expect(specNamesFirmware(spec(p), paths), p).toBe(true);
+    for (const p of [...noSpec, "tools/hil/test/workflows.test.ts", "tools/hil/test/"]) expect(specNamesFirmware(spec(p), paths), p).toBe(false);
   });
 });
 

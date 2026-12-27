@@ -279,7 +279,7 @@ describe("firmware.paths equals the HIL workflow's filter (spec 291 AC-2)", () =
     writeFileSync(p, "repo: a/b\nmaintainer: a\napp: {bot_login: bot}\nfirmware: {}\n");
     const fw = loadConfig(p).firmware!;
     const msgs = compareHilPaths(fw.paths, wfFile("hil.yml")).join("\n");
-    for (const g of ["tools/hil/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"]) expect(msgs).toContain(g);
+    for (const g of ["tools/hil/src/**", ".github/workflows/hil.yml", "backend/crates/relay/**", "backend/Cargo.lock"]) expect(msgs).toContain(g);
   });
 });
 
