@@ -60,6 +60,7 @@ import {computeMetrics,historyRange,recordSnapshot,weekStart} from '../src/metri
 import {formatReport} from '../src/metrics/format.ts';
 import {holdExit} from '../src/recovery/hold.ts';
 import {openIndex} from '../src/events/index.ts';
+import {exitAfterOutput} from '../src/service/exit-after-output.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -143,7 +144,7 @@ if(args[0]==='events'&&args[1]==='backfill') {
   const {backfillEvents}=await import('../src/events/backfill.ts');
   const counts=await backfillEvents(paths,rec=>serviceLog.write(rec));
   console.log(JSON.stringify(counts,null,2));
-  process.exit(0);
+  await exitAfterOutput(0);
 }
 if(args[0]==='metrics'||(args[0]==='events'&&args[1]==='query')) {
   // Spec 027 AC-6: the maintainer's view; the index opens read-only and only --snapshot records an event.
@@ -165,15 +166,15 @@ if(args[0]==='metrics'||(args[0]==='events'&&args[1]==='query')) {
       if(has('--snapshot'))await recordSnapshot(paths,report);
       console.log(has('--json')?JSON.stringify(report,null,2):formatReport(report));
     } else throw new Error('usage: metrics [--weeks n] [--json] [--snapshot] [--all]|show <name>; events backfill|query "<sql>"');
-    process.exit(0);
-  }catch(e){console.error((e as Error).message);process.exit(1);}
+    await exitAfterOutput(0);
+  }catch(e){console.error((e as Error).message);await exitAfterOutput(1);}
 }
 if(args[0]==='quota') {
   // Spec 013 AC-10: the quota book, with the claims and agents waiting on it.
   const {readBook,quotaSummary}=await import('../src/quota/book.ts');
   const book=await readBook(paths);
   console.log(JSON.stringify({...book,summary:await quotaSummary(paths,new Date())},null,2));
-  process.exit(0);
+  await exitAfterOutput(0);
 }
 if(args[0]==='aws'&&args[1]==='sso-expiry') {
   // Spec 068 AC-2: the SSO session's expiry from the CLI's cache; only expiresAt is read, and no aws is spawned.
@@ -196,7 +197,7 @@ if(args[0]==='console'&&args[1]==='state') {
   // Spec 051 AC-3: the laptop fallback; the snapshot as the console would receive it.
   const {buildConsoleState}=await import('../src/console/state.ts');
   console.log(JSON.stringify(await buildConsoleState({cfg,paths,parameters,log:actionLog,registry,metrics,now:()=>new Date()}),null,2));
-  process.exit(0);
+  await exitAfterOutput(0);
 }
 if(args[0]==='console'&&args[1]==='check') {
   // Spec 129 AC-4: the deployed console, checked from the laptop; the API key is read here and printed nowhere.
