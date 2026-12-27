@@ -150,7 +150,7 @@ marker; a comment by any other account never counts.
 
 **The decision**
 
-- AC-1. **The schema allows the block on `file` and `rewrite` only.** Given
+- AC-1. Amended by [545-filer-retry-waits-for-issues](../545-filer-retry-waits-for-issues/spec.md) AC-1: a retry decision may also carry blocked_by at its top level, and that field is refused on every other outcome. **The schema allows the block on `file` and `rewrite` only.** Given
   `schemas/scheduler/filer-result.json`, then the decision's `issue` object
   gains two optional properties beside `stops_pipeline`: `blocked_by`, an
   array of integers at least 1, `minItems` 1 and `uniqueItems` true, and
@@ -167,7 +167,7 @@ marker; a comment by any other account never counts.
   a block on any outcome other than `file` or `rewrite` with an error, before
   any effect, as it rejects a wrong question kind today. A schema test
   asserts the two accepts and the three rejects.
-- AC-2. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-5: the prompt also says that an issue closed without being built ends the wait. **The prompt shows the shape and the rule.** Given
+- AC-2. Amended by [545-filer-retry-waits-for-issues](../545-filer-retry-waits-for-issues/spec.md) AC-6: the prompt also offers a retry that carries blocked_by, in place of a defer or a rewrite, for an abandoned issue that waits for named open issues. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-5: the prompt also says that an issue closed without being built ends the wait. **The prompt shows the shape and the rule.** Given
   `agents/standing/findings-filer.md`, then its example list has a `file`
   decision whose `issue` carries `"blocked_by":[132]` and a `rewrite` decision
   whose `issue` carries `"blocked_until":"..."` (one sentence), and under the
@@ -253,7 +253,7 @@ marker; a comment by any other account never counts.
 
 **Lifting**
 
-- AC-7. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-4: a number closed with abandoned no longer holds the block, since the scan re-points it to its recorded replacement or drops it as closed without being built. **The children scan lifts a `blocked_by` block whose issues are
+- AC-7. Amended by [545-filer-retry-waits-for-issues](../545-filer-retry-waits-for-issues/spec.md) AC-4: an issue whose latest triage row is a retry carrying blocked_by is judged too, whatever its author and even with a child marker in its body. Amended by [218-filer-block-never-waits-on-a-closed-issue](../218-filer-block-never-waits-on-a-closed-issue/spec.md) AC-4: a number closed with abandoned no longer holds the block, since the scan re-points it to its recorded replacement or drops it as closed without being built. **The children scan lifts a `blocked_by` block whose issues are
   done.** Given `fileDesignChildren` (spec 031 AC-3: the first tick after
   start and every move of `main`) and, in its listing, an open issue
   authored by the bot carrying `blocked` whose comments hold a bot comment
