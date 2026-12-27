@@ -671,3 +671,26 @@ describe("the chain's contact events (spec 475 AC-2)", () => {
     expect(c.events()).toHaveLength(0);
   });
 });
+
+describe("record_text replaces the recorded event's text (spec 549 AC-7)", () => {
+  for (const channel of ["telegram", "queued"] as const) {
+    it(`${channel}: the inner notifier gets the original, the event only the replacement`, async () => {
+      const w = await world475();
+      const inner = { notify: vi.fn(async () => ({ channel }) as NotifyResult) };
+      const r = rec475(inner, w.paths, () => new Date("2026-12-20T00:00:00Z"));
+      const note: Notification = { issue: 0, gate: "security", label: "security-advisories", text: "GHSA-CANARY private title", record_text: "Security advisory notice: 1 advisories listed." };
+      await r.notify(note);
+      expect(inner.notify).toHaveBeenCalledExactlyOnceWith(note, undefined);
+      expect(w.events().map((e) => e.payload)).toEqual([{ channel, kind: "notification", label: "security-advisories", text: "Security advisory notice: 1 advisories listed." }]);
+      expect(JSON.stringify(w.events())).not.toContain("CANARY");
+    });
+  }
+  it("a notice without it is recorded with its own text, and a log-only one records nothing", async () => {
+    const w = await world475();
+    const results: NotifyResult[] = [{ channel: "telegram" }, { channel: "log" }];
+    const r = rec475({ notify: vi.fn(async () => results.shift()) }, w.paths, () => new Date("2026-12-20T00:00:00Z"));
+    await r.notify({ issue: 2, gate: "g", label: "l", text: "plain" });
+    await r.notify({ issue: 2, gate: "g", label: "l", text: "x", record_text: "y" });
+    expect(w.events().map((e) => e.payload)).toEqual([{ channel: "telegram", kind: "notification", issue: 2, label: "l", text: "plain" }]);
+  });
+});

@@ -32,6 +32,8 @@ sources:
       mainChecks: scheduler-work-state
       findingsCursor: scheduler-findings
       findingsTriage: scheduler-findings
+      advisoryLedger: scheduler-findings
+      advisoryNotice: scheduler-findings
       events: scheduler-events
       reflections: scheduler-reflections
       eventsIndex: scheduler-events-index
