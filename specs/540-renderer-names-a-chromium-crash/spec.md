@@ -181,7 +181,7 @@ No path of the implementation is sensitive, and the knip configuration of
 the package already takes its test files as entries, so the two new exports,
 used by the tests, need no change there. The searches for tests that pin the
 change (the file name render.ts, `render(`, `story .* threw`, `Target crashed`, across
-`tools/`, `web/` and `agents/`) find only
+tools/, web/ and agents/) find only
 `tools/design-stage/test/render.test.ts`, whose existing assertions stay
 true; the HIL workflow test names the package's commands and is unaffected,
 since no command changes.
