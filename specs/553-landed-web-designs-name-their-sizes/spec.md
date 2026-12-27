@@ -286,9 +286,10 @@ literal this spec names.
   `--size-claim`).
 - The implement stage runs the new tests before it changes the records,
   the stylesheet and the kit, and reports in the pull request's
-  description that parity, membership (naming 240px, 160px, 200px, 168px,
-  248px and 9px in the app sources, and those and 86px and 78px in the
-  design sources) and the colour assertion (naming spec 230's
+  description that parity, membership (naming a file and one unnamed length
+  from this list: 240px, 160px, 200px, 168px, 248px, 9px, 86px or 78px;
+  the assertion may stop at the first such length and may reach only one
+  of the two sets, so it need not name them all) and the colour assertion (naming spec 230's
   editor-kit.tsx) fail on that tree. This is a claim the review reads; the
   tests on the completed tree are the evidence.
 - The review stage checks by reading: the records' rows and declarations
