@@ -44,6 +44,8 @@ issue to the stage that made it, which then does its ordinary work.
 
 ## 2. Out of scope
 
+> Amended by [541-no-change-claim-withdraws-planned-work](../541-no-change-claim-withdraws-planned-work/spec.md) AC-2: a bullet on `main` that is all that is left of a claim the check would otherwise confirm is withdrawn by a spec PR within the same chain, and the check runs again once it merges.
+
 - The design, implement, fix and review stages. They keep their results; a
   stage among them that finds the work unneeded reports it as it does today.
 - A ground other than the two of AC-1. An issue the stage thinks is of low
@@ -109,7 +111,7 @@ issue to the stage that made it, which then does its ordinary work.
   fix and review results do not accept the verdict. The generated schemas
   under `schemas/scheduler/` carry the shape for the spec and plan results.
 
-- AC-2. **The prompts.** Given `agents/stages/spec.md` and
+- AC-2. Amended by [541-no-change-claim-withdraws-planned-work](../541-no-change-claim-withdraws-planned-work/spec.md) AC-8: the paragraph also says that a bullet on `main` recording the issue is no reason to hold back a claim or to withdraw the bullet first. **The prompts.** Given `agents/stages/spec.md` and
   `agents/stages/plan.md`, when the implementation is done, then each lists
   the `no_change` result among its result shapes and holds one paragraph
   headed `**An issue that needs no change.**` that says:
@@ -159,7 +161,7 @@ issue to the stage that made it, which then does its ordinary work.
   stage's attempt count, and runs the `no-change-check` stage (AC-4). Nothing
   is written on the issue and no branch is changed by the claim alone.
 
-- AC-4. **The check.** Given a claim that passed AC-3, when the
+- AC-4. Amended by [541-no-change-claim-withdraws-planned-work](../541-no-change-claim-withdraws-planned-work/spec.md) AC-1: the check has a third verdict, `withdraw`, for a claim of which condition 4 alone fails, and returns only `confirm` or `refuse` after a withdrawal. **The check.** Given a claim that passed AC-3, when the
   `no-change-check` stage runs, then:
 
   - It is an agent stage defined by `agents/stages/no-change-check.md`, an
@@ -206,7 +208,7 @@ issue to the stage that made it, which then does its ordinary work.
     `the no-change check did not complete: <reason>`. A run postponed for
     quota waits as any stage's run does and is not a failure.
 
-- AC-5. **Confirmed.** Given the check returns `confirm`, when the chain
+- AC-5. Amended by [541-no-change-claim-withdraws-planned-work](../541-no-change-claim-withdraws-planned-work/spec.md) AC-6: after a withdrawal the comment adds a line naming the withdrawal pull request. **Confirmed.** Given the check returns `confirm`, when the chain
   takes the result, then, in this order: the driver deletes on origin the
   chain's branch for this issue where one exists (`spec-<n>` for the spec
   stage's claim); posts the comment below and closes the issue; removes the
@@ -244,7 +246,7 @@ issue to the stage that made it, which then does its ordinary work.
   allowed list), and the comment is kept under GitHub's comment limit in the
   way the abandonment comment is.
 
-- AC-6. **Refused.** Given the check returns `refuse` (or AC-4's second
+- AC-6. Amended by [541-no-change-claim-withdraws-planned-work](../541-no-change-claim-withdraws-planned-work/spec.md) AC-6: a refusal by the check that follows a withdrawal returns the chain to the spec stage in write mode, whichever stage claimed. **Refused.** Given the check returns `refuse` (or AC-4's second
   failed run), when the chain takes the result, then the issue stays open and
   claimed, nothing is written on it, and the chain returns to the stage that
   made the claim: the spec stage runs again in the mode it claimed in, with

@@ -298,10 +298,12 @@ export type ChainEvent =
   | { type: "start" }
   /** C14: a result with an `escalation` need not carry the stage's other fields, and its event carries no `scope` (AC-17). */
   | { type: "stage_ok"; stage: "plan"; result: PlanOutcome; head?: string; wait?: CheckedWait }
-  | { type: "stage_ok"; stage: "implement"; result: ImplementOutcome; scope?: ScopeResult; head?: string }
+  | { type: "stage_ok"; stage: "implement"; result: ImplementOutcome; scope?: ScopeResult; head?: string;
+      /** Spec 537: the driver's check of an implementation PR's description; absent for an escalation. */
+      body?: { ok: true } | { ok: false; reason: string } }
   /** Spec 060: `mainSha` is origin/main before the run; `outOfScope` the driver's judgement of a result's `out_of_scope` verdict. */
   | { type: "stage_ok"; stage: "fix"; result: FixOutcome; scope?: ScopeResult; head?: string; mainSha?: string; outOfScope?: { ok: true } | { ok: false; reason: string };
-      /** Spec 389: the driver's check of a spec or design PR's description after a fix; absent on the issue track and for an escalation. */
+      /** Spec 389: the driver's check of a spec or design PR's description after a fix (spec 537: the issue track's too); absent for an escalation. */
       body?: { ok: true } | { ok: false; reason: string } }
   /**
    * `security`: this run was the security review; `sensitive`: the reviewed diff touches a sensitive path (C5).
