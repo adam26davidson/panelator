@@ -132,6 +132,8 @@ export interface ChainState {
   attempt: number;
   fixes: number;
   scopeViolations: number;
+  /** Spec 521: the input of the scope fix still owed (a head failed the scope gate and no judged head has passed); absent in older claims. */
+  scopeFixOwed?: string | null;
   planFailures: number;
   implementFailures: number;
   sensitive: boolean;

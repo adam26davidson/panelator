@@ -342,4 +342,42 @@ describe("driver: kept commits reach the pull request (spec 355)", () => {
       expect(w.logs.filter((l) => l.kind === "kept-commits-pushed")).toHaveLength(1);
     }, 60_000);
   });
+
+  // Spec 521 AC-7: an owed scope fix that a conflict displaced runs when the conflict is gone.
+  describe("a conflict that is gone runs the owed scope fix (spec 521 AC-7)", () => {
+    const SCOPE = "Diff touches files outside the plan's file scope:\n- other.txt: outside plan file scope";
+    const repair = (box: { started: string }) => (run: StageRun) => {
+      box.started = head(run.worktree);
+      commitIn(run.worktree, { "a.txt": "repaired\n" }, "repair the scope");
+      git(run.worktree, "push", "-q", "origin", "HEAD");
+      return { head_sha: head(run.worktree), addressed: [0] };
+    };
+    const patch = { scopeFixOwed: SCOPE, scopeViolations: 1 } as Partial<ChainState>;
+
+    it("logs the gone conflict on the recorded head and starts one fix run on it", async () => {
+      const box = { started: "" };
+      const w = await scene({ prepare: (_p, wt) => { commitIn(wt, { "feature.txt": "feature\n" }, "feature"); pushBranch(wt); }, patch, fix: [repair(box)] });
+      const first = await step(w.deps, w.c);
+      expect(w.logs).toContainEqual({ kind: "conflict-gone", issue: 7, head: w.P });
+      expect(first.claim.state).toMatchObject({ stage: "fix", conflictPending: false, conflictRounds: 1 });
+      expect(w.adapter.ran).toEqual([]);
+      await step(w.deps, first.claim);
+      expect(w.adapter.ran).toHaveLength(1);
+      expect(box.started).toBe(w.P);
+      expect(inputOf(w.paths, "7-fix-").fix_input!.endsWith(SCOPE)).toBe(true);
+    }, 60_000);
+
+    it("pushes kept commits first and starts the fix run on them", async () => {
+      const box = { started: "" };
+      const w = await scene({ patch, fix: [repair(box)] });
+      const first = await step(w.deps, w.c);
+      expect(w.kinds()).toContain("kept-commits-pushed");
+      expect(w.logs).toContainEqual({ kind: "conflict-gone", issue: 7, head: w.K });
+      expect(first.claim.state).toMatchObject({ stage: "fix", pr: { head_sha: w.K } });
+      expect(w.adapter.ran).toEqual([]);
+      await step(w.deps, first.claim);
+      expect(box.started).toBe(w.K);
+      expect(inputOf(w.paths, "7-fix-").fix_input!.endsWith(SCOPE)).toBe(true);
+    }, 60_000);
+  });
 });
