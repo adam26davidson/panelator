@@ -835,6 +835,7 @@
             "items": { "type": "string" },
             "minItems": 1
           },
+          "before": { "$ref": "hil-result.json#/properties/before" },
           "log": false
         },
         "required": [
