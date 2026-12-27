@@ -10,7 +10,7 @@ need no maintainer approval (delivery-system design section 11). Amends
 AC-2 through AC-6 here (no issue for a security finding now holds for every
 finding not judged `safe`), and
 [549-security-advisory-ledger-and-daily-notice](../549-security-advisory-ledger-and-daily-notice/spec.md)
-AC-1 through AC-2 here (the rows the check writes) and AC-6 through AC-8 here
+AC-1 through AC-8 here (the rows the check writes) and AC-6 through AC-11 here
 (the entries of the states it sets). All four specs are built (their building
 issues are closed), so the marks are plain and this spec's build carries out
 the amendments.
@@ -130,7 +130,16 @@ client, a mocked notifier and the fake harness, as in
   `actions: []`, `trigger: { schedule: 6h }` *(agent's call: the question
   check's independent model and fallback, so the judgement is not the filer's
   model's; a run every six hours judges a new advisory within hours, and a run
-  with nothing to judge costs nothing, AC-3)*. The two schemas
+  with nothing to judge costs nothing, AC-3)*. The pi adapter (`tools/scheduler/src/adapters/pi.ts`) today gives a run
+  with no profile, whose stage is not one of its four read-only stages, no
+  `--tools` flag, so pi starts with bash, edit and write. `buildCommand`
+  changes so that a run with no profile whose stage name is not `implement`,
+  `fix`, `spec` or `design` (so every standing agent) gets the read-only tools
+  `read,grep,find`, as `plan` and `review` do; the run's result still comes
+  back as it does for a standing agent today. A test in
+  `tools/scheduler/test/adapters-pi.test.ts` asserts `--tools read,grep,find`
+  for stage `disclosure-check` with no profile, and that `implement` with no
+  profile still gets no `--tools` flag. The two schemas
   `schemas/scheduler/disclosure-check-input.json` and
   `schemas/scheduler/disclosure-check-result.json` exist, the result schema
   extending `standing-result.json`. The registry loads it with the other seven
@@ -306,6 +315,9 @@ security review applies.
 - `agents/running-today.yaml` (new): the list of what runs today (AC-1).
 - `agents/standing/disclosure-check.md` (new): the standing agent and its
   prompt (AC-2).
+- `tools/scheduler/src/adapters/pi.ts`: a run with no profile and a standing
+  agent's stage gets the read-only tools (AC-2).
+- `tools/scheduler/test/adapters-pi.test.ts`: that command line (AC-2).
 - `agents/parameters.yaml`: only if the parameter definitions need an entry
   for a new standing agent (AC-2); no other change.
 - `schemas/scheduler/running-today.json` (new) (AC-1),
