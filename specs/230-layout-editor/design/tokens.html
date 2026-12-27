@@ -24,6 +24,9 @@
     --size-wide: 1376px; --size-side: 280px; --size-control: 120px;
     /* sizes: added by spec 230 */
     --size-inspector: 384px;
+    /* sizes: named by spec 553 for values this design already drew */
+    --size-screen-select: 240px; --size-placeholder-xl: 160px; --size-placeholder-2xl: 200px;
+    --size-loading-bar: 86px; --size-loading-bar-wide: 78px; --size-handle-offset: 9px;
     --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
     --line: 1px; --line-focus: 2px;
     --bp-tablet: 720px; --bp-desktop: 1200px;
@@ -61,7 +64,7 @@
 <span class="new">new</span>. The implementation adds them to <code>web/src/app/styles.css</code> with these names and
 values (colours in the <code>@theme static</code> block, the size in <code>:root</code> with the Tailwind name
 <code>--spacing-inspector</code>) and nothing else; the stories load them from
-<code>design.css</code> in this directory. The theme is dark only, as spec 112 decided.</p>
+<code>design.css</code> in this directory. The theme is dark only, as spec 112 decided. Spec 553 added six names (<code>--size-screen-select</code>, <code>--size-placeholder-xl</code>, <code>--size-placeholder-2xl</code>, <code>--size-loading-bar</code>, <code>--size-loading-bar-wide</code> and <code>--size-handle-offset</code>) for values the design already drew; no value changed.</p>
 
 <h2>Colour</h2>
 <table>
@@ -135,6 +138,12 @@ its label stays at 8.7:1 anyway, and a sentence beside it says why it is unavail
 <tr><td><code>--size-wide</code></td><td>1376px</td><td>both screens' main column at its widest (spec 115)</td></tr>
 <tr><td><code>--size-side</code></td><td>280px</td><td>the layers column beside the inspector from 720px to 1199px</td></tr>
 <tr><td><code>--size-inspector</code> <span class="new">new</span></td><td>384px</td><td>the column of layers and inspector beside the panel from 1200px; at 1440 it leaves the panel 7 CSS px per LED for 128 LEDs</td></tr>
+<tr><td><code>--size-screen-select</code></td><td>240px</td><td>the editor's <code>Screen</code> selector from 720px; the same length is a loading placeholder's width in the designs of specs 248 and 379 and the top padding of spec 379's plain confirmation from 720px</td></tr>
+<tr><td><code>--size-placeholder-xl</code></td><td>160px</td><td>a loading placeholder of the boards list, and of a board's settings while they load</td></tr>
+<tr><td><code>--size-placeholder-2xl</code></td><td>200px</td><td>a loading placeholder of the editor while it loads, and of the timezone section in spec 248's design</td></tr>
+<tr><td><code>--size-loading-bar</code></td><td>86px</td><td>the height of the editor's loading placeholder under its heading, below 720px</td></tr>
+<tr><td><code>--size-loading-bar-wide</code></td><td>78px</td><td>the height of the same placeholder from 720px</td></tr>
+<tr><td><code>--size-handle-offset</code></td><td>9px</td><td>how far the resize handle's 14px square reaches past the selected placement's corner, written as its negative: half the square and the 2px selection outline</td></tr>
 <tr><td><code>--radius-sm</code>, <code>--radius-md</code></td><td>6px, 12px</td><td>controls and tags; the well, the status bar, message regions, the add list</td></tr>
 <tr><td><code>--line</code>, <code>--line-focus</code></td><td>1px, 2px</td><td>outlines, dividers, unselected placements; the selection outline, the chosen tab's underline, the focus ring</td></tr>
 </table>
