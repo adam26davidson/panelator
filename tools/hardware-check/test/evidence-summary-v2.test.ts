@@ -119,12 +119,12 @@ describe("AC-11 order section", () => {
     expect(f(15)).toMatchObject({ age_days: 15, freshness: "stale" });
     expect(f(0)).toMatchObject({ age_days: 0, freshness: "current" });
   });
-  it("null observed_on is unknown with no issue", () => {
+  it("null observed_on is unknown with no issue (spec 563 AC-1)", () => {
     const s = sum(reg({ order: order({ current: current({ observed_on: null }) }) }));
     expect(ordOf(s).current).toMatchObject({ age_days: null, freshness: "unknown" });
     expect(s.issues).toEqual([]);
   });
-  it("counts a missing, malformed and future day", () => {
+  it("counts a missing, malformed and future day (spec 563 AC-1)", () => {
     const c = current();
     delete (c as any).observed_on;
     expect(issueCount(sum(reg({ order: order({ current: c }) })), "order", "field-missing")).toBe(1);
