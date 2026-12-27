@@ -32,6 +32,9 @@ export function piToolNames(tools: string[]): string[] {
 /** Stages that run read-only on pi: no tool can write their result file, so it comes back in the final text (T1). */
 const READ_ONLY_STAGES: AgentStageName[] = ["plan", "review", "question-check", "no-change-check"];
 
+/** The stages that write the worktree; with no profile they keep pi's default tools. */
+const WORK_STAGES: AgentStageName[] = ["implement", "fix", "spec", "design"];
+
 function buildCommand(run: PiStageRun): Command {
   const argv = ["pi", "--mode", "json", "--model", run.model, ...(run.resume?['--session',run.resume.sessionId]:['--session-id',run.sessionId]), "--approve"];
   if (run.effort) argv.push("--thinking", run.effort);
@@ -43,7 +46,8 @@ function buildCommand(run: PiStageRun): Command {
       tools = tools.filter((t) => !WRITE_TOOLS.includes(t));
       if (!tools.length) tools = READ_ONLY_TOOLS;
     }
-  } else if (readOnly) {
+  } else if (readOnly || !WORK_STAGES.includes(run.stage)) {
+    // Spec 552 AC-2: a run with no profile outside the four work stages (every standing agent) is read-only, never pi's default tools.
     tools = READ_ONLY_TOOLS;
   }
   if (tools.length) argv.push("--tools", tools.join(","));

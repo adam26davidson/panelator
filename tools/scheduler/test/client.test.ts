@@ -22,6 +22,13 @@ function client(routes: Route[]) {
   return { c: new GitHubClient(octokit, "o/r"), gh };
 }
 
+describe('spec 552 AC-5: closeDraftSecurityAdvisory',()=>{
+ it('sends a PATCH with state closed',async()=>{
+  const {c,gh}=client([{method:'PATCH',path:/^\/repos\/o\/r\/security-advisories\/GHSA-aaaa$/,reply:()=>({body:{}})}]);
+  await c.closeDraftSecurityAdvisory('GHSA-aaaa');
+  expect(gh.calls).toHaveLength(1);expect(gh.calls[0].method).toBe('PATCH');expect(gh.calls[0].body).toEqual({state:'closed'});expect(gh.unmatched).toEqual([]);
+ });
+});
 describe('standing agent App writes',()=>{
  it('creates issues and private advisories; reruns and cancels workflow runs',async()=>{
   const {c,gh}=client([

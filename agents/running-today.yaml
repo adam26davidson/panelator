@@ -1,0 +1,71 @@
+# What runs today and can be attacked, and what is in the repository but runs nowhere (spec 552 AC-1).
+# The disclosure check (agents/standing/disclosure-check.md) reads this file: a flaw whose every path lies under a
+# `not_running` entry, and that no `running` entry reaches, may be judged safe to disclose.
+# A spec that deploys or releases something new moves or adds its entry in this file in the same pull request.
+# Until the file names a thing, the check treats a flaw in it as in doubt (private).
+running:
+  - name: scheduler
+    what: The scheduler service and its stage runs on the delivery host.
+    paths: [tools/, agents/, package.json, pnpm-workspace.yaml]
+    reach: Runs as a service on the delivery host; it reads GitHub issues, pull requests and comments and starts agent runs from them.
+  - name: github-app
+    what: The panelator-pipeline GitHub App, its installation token and its private key.
+    paths: [tools/scheduler/src/github/]
+    reach: The installation token acts on the repository through the GitHub API; the private key signs it.
+  - name: credential:github-app-key
+    what: The GitHub App private key the scheduler signs with.
+    paths: [agents/credentials.yaml, tools/scheduler/src/credentials/]
+    reach: A secret held in the delivery host's credential store.
+  - name: credential:telegram-bot
+    what: The Telegram bot token the scheduler notifies through.
+    paths: [agents/credentials.yaml, tools/scheduler/src/credentials/]
+    reach: A secret held in the delivery host's credential store; the bot is reachable through Telegram.
+  - name: credential:aws-sso
+    what: The AWS single sign-on session the scheduler uses for the delivery account.
+    paths: [agents/credentials.yaml, tools/scheduler/src/credentials/]
+    reach: A login session on the delivery host.
+  - name: credential:claude-login
+    what: The Claude command line login the agent runs use.
+    paths: [agents/credentials.yaml, tools/scheduler/src/credentials/]
+    reach: A login session on the delivery host.
+  - name: credential:console-github-oauth
+    what: The GitHub OAuth app of the hosted console.
+    paths: [agents/credentials.yaml, tools/scheduler/src/credentials/]
+    reach: A client secret used by the console's sign-in.
+  - name: workflow:ci.yml
+    what: The CI workflow that builds and tests every pull request and every push to main.
+    paths: [.github/workflows/ci.yml]
+    reach: Triggered by pull requests and pushes on GitHub; it runs the repository's code, including the code of a pull request.
+  - name: workflow:hil.yml
+    what: The hardware-in-the-loop workflow.
+    paths: [.github/workflows/hil.yml]
+    reach: Triggered on GitHub and dispatched by the scheduler; it runs on the delivery host's runner.
+  - name: workflow:yanked.yml
+    what: The workflow that handles a yanked release.
+    paths: [.github/workflows/yanked.yml]
+    reach: Triggered on GitHub.
+  - name: console
+    what: The hosted console, deployed by the scheduler (spec 324) from console/ with its stack console/infra/stack.yaml.
+    paths: [console/]
+    reach: A public web service with GitHub sign-in.
+not_running:
+  - name: backend
+    what: The Rust workspace of the dashboard backend.
+    paths: [backend/]
+    why: No deployment or release of it exists; its code runs only in CI's tests, which the workflow entries cover.
+  - name: web
+    what: The React web app.
+    paths: [web/]
+    why: No deployment or release of it exists; its code runs only in CI's tests, which the workflow entries cover.
+  - name: firmware
+    what: The ESP-IDF firmware.
+    paths: [firmware/]
+    why: No release of it exists (there is no firmware/releases.json); its code runs only in CI's tests, which the workflow entries cover.
+  - name: sdk
+    what: The widget SDKs.
+    paths: [sdk/]
+    why: No deployment or release of it exists; its code runs only in CI's tests, which the workflow entries cover.
+  - name: widgets
+    what: The built-in widgets.
+    paths: [widgets/]
+    why: No deployment or release of it exists; its code runs only in CI's tests, which the workflow entries cover.
