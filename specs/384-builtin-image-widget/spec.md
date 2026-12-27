@@ -327,8 +327,9 @@ the member `image` of the placement's config. *`ImageAsset`* and
   modules it writes, so that the copy finds it. Given a config push whose
   placement names that widget, then the board creates the placement as it
   creates a clock's. `firmware/scripts/test_gen_tables.py` checks that two
-  `--widget` arguments give two rows, each with its manifest's sizes, and
-  its module lists gain `image`. The frame-dump image's row
+  `--widget` arguments give two rows, each with its manifest's namespace,
+  name and version and its module's name and byte length, and its module
+  lists gain `image`. The frame-dump image's row
   `panelator-test` / `spike-image` (spec 376 AC-16) and the spike modules
   are unchanged.
 
@@ -408,6 +409,11 @@ Changed:
 - `firmware/main/CMakeLists.txt`, `firmware/test/host/CMakeLists.txt`,
   `firmware/scripts/build.sh`, `firmware/scripts/gen_tables.py`,
   `firmware/scripts/test_gen_tables.py` (AC-10, AC-11).
+- `firmware/test/host/test_screen_scene.c` (AC-11: the host test
+  `the_clock_and_the_image_widget_are_in_the_table` checks that
+  `pn_builtin_count` is 2 and identifies the clock and image rows; it links
+  `pn_tables`, which the host build generates with the second `--widget`
+  argument).
 - `firmware/test/host/test_widget_host.c` (AC-10: the count of golden lines,
   the conformance line and, if needed, the size of its line buffer).
 - `firmware/README.md`, where it counts and names the scenes of the board's
@@ -432,7 +438,9 @@ each golden frame of the scenes it lists, and the build tests run the real
 `firmware/scripts/build.sh`. A search of every test for the scene list, for `scenes=8`,
 `frames=40`, `toHaveLength(40)` and `conformance: 120`, and for the module
 lists that name `clock` found the five files above and
-`firmware/test/host/test_widget_host.c`. The spec stage also ran the HIL unit
+`firmware/test/host/test_widget_host.c`. A later search of the firmware for
+`pn_builtin_count` found `firmware/test/host/test_screen_scene.c`, which
+AC-11's second row changes. The spec stage also ran the HIL unit
 tests on `main`'s tree with the two names added to board.json (over stand-in
 golden files of six and four frames) and the build script copying
 image.wasm:
