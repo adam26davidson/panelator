@@ -395,9 +395,10 @@ async function namedOutcomes(deps: DriverDeps, cache: ReplyCache, issue: number,
       out.push({ entry: n.entry, read: null, stands: false, reason: "more than ten answers are named" });
       continue;
     }
-    const id = replyToRead(n.entry);
+    // Spec 542: a Telegram entry's record is the scheduler's comment, so every channel reads the logged reply comment.
+    const id = n.entry.reply_comment_id ?? null;
     const read = id === null ? null : await readReply(deps, cache, id);
-    out.push({ entry: n.entry, read, ...replyStands(n.entry, deps.cfg.maintainer, read) });
+    out.push({ entry: n.entry, read, ...replyStands(n.entry, deps.cfg.maintainer, deps.cfg.app.bot_login, read) });
   }
   return out;
 }

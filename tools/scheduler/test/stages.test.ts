@@ -806,6 +806,7 @@ describe("renderPrompt", () => {
     const review = read("review");
     expect(review).toMatch(/`\(asked on #<n>; named in this issue's body\)` is an answer the maintainer gave on another\s+issue, which the scheduler verified because this issue's body names it and the maintainer's reply still stands\s+there; it authorizes only what that answer decides, so the diff must carry that answer out and nothing wider/);
     expect(review).toContain("A `NOT verified` line with a reason in parentheses is no citation.");
+    expect(review).toMatch(/For an answer the maintainer gave on Telegram, what still stands is the scheduler's unedited comment recording it on that\s+issue, and the line's answer is the logged Telegram text\./);
     const qc = read("question-check");
     expect(qc).toMatch(/also holds answers given on another issue that this issue's body names, marked\s+`\(asked on #<n>; named in this issue's body\)`; being named carries the answer and no broader authority[^]*\{\{answered_questions\}\}/);
     expect(qc).toMatch(/also holds reports given on another issue that this issue's body\s+names[^]*being named carries the report and no broader authority[^]*\{\{reported_actions\}\}/);
