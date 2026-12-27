@@ -260,7 +260,7 @@ renames, removes, spawns a process or opens a socket. The scanner takes its two 
   `node:child_process`, `node:net`, `node:tls`, `node:dgram`, `node:http`,
   `node:https`, `node:http2` or `node:worker_threads`, or holds `fetch(`.
 
-AC-9. **Traversal.** Given a named root that is a directory, when the scanner
+AC-9. Amended by [567-recovery-unreadable-directory](../567-recovery-unreadable-directory/spec.md) AC-1: a directory beneath the root whose `opendir`, listing read or close fails with another coded error is not entered, is recorded as `entry-unreadable` and the scan goes on (AC-2 for a listing that fails part way). **Traversal.** Given a named root that is a directory, when the scanner
 walks it, then it visits the entries of a directory in byte order of their
 names, depth first, and for each entry:
 
@@ -327,7 +327,7 @@ The document holds no root path, no name or path of any entry, no link target,
 no user or group, no inode or device number and no text of an error. Two runs
 over an unchanged tree with the same clock print the same bytes.
 
-AC-12. **Coverage states.** Given the eight states of the design (`unknown`,
+AC-12. Amended by [567-recovery-unreadable-directory](../567-recovery-unreadable-directory/spec.md) AC-3: a dataset with no entry whose rule path lies beneath a directory recorded as unreadable is `unknown`, and every such dataset is incomplete. **Coverage states.** Given the eight states of the design (`unknown`,
 `not-present`, `denied`, `excluded`, `rebuildable`, `local-copy-only`,
 `remotely-protected`, `restore-verified`), then the report's `state` is one of
 them, the first that applies:
