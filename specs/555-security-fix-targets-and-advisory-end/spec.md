@@ -9,7 +9,7 @@ AC-1 through AC-1 here (the rows this spec writes) and AC-6 through AC-5 and
 AC-12 here (the late listing, and the entries of `merged` and `ended`), and
 [552-security-disclosure-check-and-public-fix](../552-security-disclosure-check-and-public-fix/spec.md)
 AC-11 through AC-12 here (the `waiting` entry says why its clock does not
-run). Both specs are built (their building issues are closed), so the marks
+run, and a bounded `public` row waits). Both specs are built (their building issues are closed), so the marks
 are plain and this spec's build carries out the amendments.
 Class: tooling. Domain: backend.
 Parent: docs/designs/security-fix-paths.md
@@ -158,8 +158,9 @@ client, a mocked notifier and a mocked deployment reader, as in
   `public` with its closed issue and nothing changes, so a repeated return is
   bounded and no further public issue is filed. The advisory is not ended:
   its draft stays open, its clock runs (AC-3), it is reported late (AC-4) and
-  listed late on the daily notice with the entry text of AC-12 for a bounded
-  row, which asks the maintainer to decide.
+  listed on every daily notice from the one after that close, as a bounded
+  row waits, with the entry text of AC-12 for a bounded row, which asks the
+  maintainer to decide.
   A spec pull request (head branch `spec-<n>`) is never the fixing pull
   request. Given the read fails, then the row is left as it is and logged as
   `advisory-follow-failed` with the id and the status, no message.
@@ -268,7 +269,9 @@ client, a mocked notifier and a mocked deployment reader, as in
     AC-5), in every other case: a public fix, and a private fix of the
     delivery system's own tooling.
   Then the row becomes `ended` with `end` (`published` or `closed`) and `pr`,
-  so the ledger names the merged pull request. Given the call fails with
+  so the ledger names the merged pull request. (The close of AC-2 case (b)
+  whose comment names no merged pull request is the one `ended` row without
+  `pr`; AC-12 gives its line.) Given the call fails with
   anything but a refused publication (AC-10), then the row stays `merged`,
   it is logged as `advisory-end-failed` with the id, the action and the
   status, no message, and the next follow run tries again. Given the draft
@@ -377,12 +380,20 @@ client, a mocked notifier and a mocked deployment reader, as in
     you.`; its lines end `| pr #<n>`.
   - `ended`: words `ended, the advisory is closed or published`; does not
     wait; next step `None: the advisory has ended. Who: nobody; nothing is
-    asked of you.`; its lines end `| published after pr #<n>`, `| closed after
-    pr #<n>` or `| ended outside the pipeline`, by its `end`.
+    asked of you.`; its lines end, by its `end` and `pr`: `| published after
+    pr #<n>` (`published`), `| closed after pr #<n>` (`closed` with `pr`),
+    `| closed, main already holds the fix` (`closed` without `pr`, the close
+    of AC-2 case (b) whose comment names no merged pull request) or `| ended
+    outside the pipeline` (`outside`).
   - `public` whose issue is closed with two returns already in the ledger
-    (AC-2 (c), bounded): its next step gains, at its end, ` Its public issue
-    was closed without a fix repeatedly and no new one is filed: please decide
-    how this flaw is fixed. Who: you.`
+    (AC-2 (c), bounded): unlike any other `public` row (spec 552 AC-11), it
+    waits, so every daily notice lists it from the first one after the third
+    close, whether or not it is late; its next step gains, at its end, ` Its
+    public issue was closed without a fix repeatedly and no new one is filed:
+    please decide how this flaw is fixed. Who: you.` Given a `low` row
+    bounded on day 3 of its 14-day target and unchanged since, then the
+    notices of days 4 to 14 each list it, without the late marker, with that
+    sentence.
   - `waiting`: its next step keeps its text and gains, at its end, ` Its
     target clock does not run until the private chain takes its first
     advisory.` while the ledger has no line in state `private` (AC-3), and
@@ -469,8 +480,9 @@ sensitive paths; the security review applies.
   each new field is read, a wrong type is skipped, and a transition from a
   given state (AC-1).
 - `tools/scheduler/test/advisory-notice.test.ts`: the late marker and the
-  listing of a late row, the `merged` and `ended` entries and suffixes, and
-  the `waiting` sentence before and after a `private` line (AC-5, AC-12).
+  listing of a late row, the `merged` and `ended` entries and suffixes (an
+  `ended` row without `pr` among them), a bounded `public` row listed every
+  day, and the `waiting` sentence before and after a `private` line (AC-5, AC-12).
 - `tools/scheduler/test/client.test.ts`: its `pullRequest` test, which
   compares the whole result with `toEqual`, gains `merged_at`; and
   `publishSecurityAdvisory` sends the PATCH (AC-2, AC-7).
