@@ -73,7 +73,10 @@ once, in the foreground, before you finish, and again only after a change made b
 while you work, run the single test files you change. When it fails only in a file that passes
 when run alone with `pnpm exec vitest run <file>`, report both outputs, record the failure as a
 finding, and do not run it again for that file. Then push the branch with `git push -u origin HEAD` and open a pull request with `gh pr create`
-whose body starts with "Closes #<issue>". The description reports only commands this run
+whose body starts with "Closes #<issue>". Write no closing keyword (`closes`, `fixes`,
+`resolves` and their other forms) before any other issue reference anywhere in the
+description: GitHub closes that issue when the pull request merges, and the scheduler sends
+such a description back to the fix stage. The description reports only commands this run
 actually ran, each with the output it observed, quoted rather than paraphrased where a
 criterion asks for output; a check the plan or spec names which the run did not make is stated
 as not run, never described as done. When the work above names an open pull request from the
