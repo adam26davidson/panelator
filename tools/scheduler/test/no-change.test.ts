@@ -40,11 +40,28 @@ describe("the no_change result (AC-1)", () => {
   it("the other stages' results refuse the verdict", () => {
     for (const name of ["design-result", "implement-result", "fix-result", "review-result"]) expect(validate(name, result()).ok, name).toBe(false);
   });
-  it("the check's result has two verdicts, a non-empty reasoning and no other field (AC-4)", () => {
+  it("the check's result has three verdicts, a non-empty reasoning and no other field (AC-4)", () => {
     expect(validate("no-change-check-result", { verdict: "confirm", reasoning: "r", findings: [] }).ok).toBe(true);
     expect(validate("no-change-check-result", { verdict: "refuse", reasoning: "r" }).ok).toBe(true);
+    expect(validate("no-change-check-result", { verdict: "withdraw", reasoning: "r" }).ok).toBe(true);
+    expect(validate("no-change-check-result", { verdict: "withdraw", reasoning: "" }).ok).toBe(false);
     for (const r of [{ verdict: "send", reasoning: "r" }, { verdict: "confirm", reasoning: "" }, { verdict: "confirm" }, { verdict: "confirm", reasoning: "r", x: 1 }]) {
       expect(validate("no-change-check-result", r).ok).toBe(false);
+    }
+  });
+  it("the withdrawn result has its own strict shape (spec 541 AC-3)", () => {
+    const w = { verdict: "withdrawn", pr_number: 5, head_sha: "a".repeat(40), findings: [] };
+    expect(validate("spec-result", w).ok).toBe(true);
+    for (const r of [{ ...w, spec_path: "specs/001-x/spec.md" }, { ...w, pr_number: 0 }, { ...w, head_sha: "abc" }, { verdict: "withdrawn", head_sha: w.head_sha }, { verdict: "withdrawn", pr_number: 5 }, { ...w, extra: 1 }]) {
+      expect(validate("spec-result", r).ok, JSON.stringify(r)).toBe(false);
+    }
+    expect(validate("plan-result", w).ok).toBe(false);
+  });
+  it("the claim state validates in a claim record, with the withdrawal state (spec 541)", () => {
+    const withdrawal = { reasoning: "a bullet", pr: null };
+    for (const w of [undefined, withdrawal, { ...withdrawal, pr: 7 }]) {
+      const state = { ...at("spec"), specMode: "withdraw", noChange: { claim, by: "spec", attempt: 1, mode: "withdraw", ...(w ? { withdrawal: w } : {}) } };
+      expect(validate("claim", { issue: 9, worktree: "/w", started_at: "2026-12-23T00:00:00Z", last_activity_at: "2026-12-23T00:00:00Z", run_id: null, state }).ok).toBe(true);
     }
   });
   it("the claim state validates in a claim record", () => {
