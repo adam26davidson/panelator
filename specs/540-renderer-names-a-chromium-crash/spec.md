@@ -116,8 +116,11 @@ core dumps.
   - then holds `coredumpctl list chrome-headless-shell` and `spec 540`, as
     where to look when the crash repeats, since a repeated crash is a state
     of the host;
-  - and holds neither `threw` nor `has no story`, the words of spec 029
-    AC-5's two story errors.
+  - and, apart from the carried Playwright message (or the carried story
+    error `story <id> threw: <detail>` when the page crashed after the
+    story check, which is quoted as it is), the text the error adds holds
+    neither `threw` nor `has no story`, the words of spec 029 AC-5's two
+    story errors.
 - AC-2. **The classification.** Given the exported function
   `renderFailure(error: unknown, ctx: { story: string; viewport: string;
   pageCrashed: boolean; browserConnected: boolean }): unknown` in
@@ -177,7 +180,7 @@ core dumps.
 No path of the implementation is sensitive, and the knip configuration of
 the package already takes its test files as entries, so the two new exports,
 used by the tests, need no change there. The searches for tests that pin the
-change (`render.ts`, `render(`, `story .* threw`, `Target crashed`, across
+change (the file name render.ts, `render(`, `story .* threw`, `Target crashed`, across
 `tools/`, `web/` and `agents/`) find only
 `tools/design-stage/test/render.test.ts`, whose existing assertions stay
 true; the HIL workflow test names the package's commands and is unaffected,
