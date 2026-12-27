@@ -16,7 +16,7 @@ import { genCertArgs, serveArgs } from "../src/relay-stub.ts";
 import { runHil } from "../src/run.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import {
-  banner, bootLines, certRetry, closed, config, connected, FakeClock, FakeFlasher, FakeNvs, FakeRelay, FakeSerial, gap, LARGE_TABLE,
+  banner, bootLines, certRetry, closed, config, connected, FakeClock, FakeFlasher, FakeNvs, FakeRelay, FakeSerial, gap, LARGE_TABLE, lengthened,
   longConsole, makeBuild, NET, netFile, netLine, netStatus, network, networkLines, rig, SHA, tasksLine, widgetStatus, wifiUp,
 } from "./fakes.ts";
 
@@ -552,41 +552,50 @@ describe("a degraded link (spec 276 AC-4, AC-5, AC-9)", () => {
 
   describe("relay-reconnect", () => {
     const reconnect = (o: Record<string, TestOutcome>) => o["relay-reconnect"]!;
-    const sigterm = (relay: FakeRelay, clock: FakeClock, at: number[]) => {
-      relay.onSignal = (s, stub) => {
-        if (s === "SIGTERM" && stub === relay.stubs[1]) at.push(clock.t - BASE);
+    // A probe that counts from its first call (the link's first sample), and the SIGTERM's time on the same count.
+    const fromFirst = (retrans: (ms: number) => number) => {
+      const t = { first: undefined as number | undefined, at: [] as number[] };
+      const probe = (clock: FakeClock): LinkProbe => async () => {
+        t.first ??= clock.t;
+        const ms = clock.t - t.first;
+        return { rtt_ms: 5, bytes_sent: ms, bytes_retrans: Math.round(retrans(ms)) };
       };
+      const sigterm = (relay: FakeRelay, clock: FakeClock) => {
+        relay.onSignal = (s, stub) => {
+          if (s === "SIGTERM" && stub === relay.stubs[1]) t.at.push(clock.t - (t.first ?? clock.t));
+        };
+      };
+      return { t, probe, sigterm };
     };
 
     // Time passes between the status lines, so that the harness takes samples.
     const spaced = { traffic: [gap(2000), netStatus(SHA, 20), gap(1000), netStatus(SHA, 25), gap(1000), netStatus(SHA, 30), gap(1000)] };
 
-    it("waits for a settled link before the SIGTERM", async () => {
+    it.each([0, 13, 100])("waits for a settled link before the SIGTERM (%i filler lines)", async (n) => {
       const clock = new FakeClock();
       const relay = new FakeRelay();
-      const at: number[] = [];
-      sigterm(relay, clock, at);
-      // The link retransmits until D and is quiet after; the close comes after a silence.
-      const D = 20_500;
-      const lines = boot({ ...spaced, close: [gap(22_000), closed()] });
-      const probe = probeOf((ms) => ({ retrans: Math.min(ms, D) * 0.1 }));
+      // The link retransmits until D after its first sample and is quiet after; the close comes after a silence.
+      const D = 15_000;
+      const { t, probe, sigterm } = fromFirst((ms) => Math.min(ms, D) * 0.1);
+      sigterm(relay, clock);
+      const lines = lengthened(boot({ ...spaced, close: [gap(22_000), closed()] }), n);
       const outcomes = await run(lines, relay, {}, suite, { probe, clock, cfg: withLink(40) });
       expect(reconnect(outcomes)).toMatchObject({ status: "pass" });
-      expect(at[0]).toBeGreaterThanOrEqual(D + 3000);
-      expect(at[0]).toBeLessThan(D + 6000);
+      expect(t.at[0]).toBeGreaterThanOrEqual(D + 3000);
+      expect(t.at[0]).toBeLessThan(D + 6000);
     });
 
-    it("sends the SIGTERM when the bound is reached, settled or not", async () => {
+    it.each([0, 13, 100])("sends the SIGTERM when the bound is reached, settled or not (%i filler lines)", async (n) => {
       const clock = new FakeClock();
       const relay = new FakeRelay();
-      const at: number[] = [];
-      sigterm(relay, clock, at);
-      const lines = boot({ ...spaced, close: [gap(10_000), closed()] });
-      const outcomes = await run(lines, relay, {}, suite, { probe: slow, clock, cfg: withLink(4) });
+      const { t, probe, sigterm } = fromFirst((ms) => ms * 0.1);
+      sigterm(relay, clock);
+      const lines = lengthened(boot({ ...spaced, close: [gap(10_000), closed()] }), n);
+      const outcomes = await run(lines, relay, {}, suite, { probe, clock, cfg: withLink(4) });
       expect(reconnect(outcomes)).toMatchObject({ status: "pass" });
-      // The traffic ends about 5 s in; the wait lasts the 4 s of the bound.
-      expect(at[0]).toBeGreaterThanOrEqual(9000);
-      expect(at[0]).toBeLessThan(12_000);
+      // The traffic ends about 4 s after the first sample; the wait lasts the 4 s of the bound.
+      expect(t.at[0]).toBeGreaterThanOrEqual(7000);
+      expect(t.at[0]).toBeLessThan(10_000);
     });
 
     it("fails with cause link when no announced close came on a degraded link", async () => {
