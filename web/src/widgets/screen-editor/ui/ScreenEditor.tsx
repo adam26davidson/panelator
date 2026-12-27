@@ -227,48 +227,50 @@ export function ScreenEditor({
       </div>
       <div className="grid gap-8 desktop:grid-cols-[minmax(0,1fr)_var(--size-inspector)] desktop:grid-rows-[auto_1fr]">
         <div className="flex min-w-[0px] flex-col gap-3 desktop:col-start-1 desktop:row-start-1">
-          <div className="flex flex-col gap-3 tablet:grid tablet:grid-cols-[auto_minmax(0,1fr)_auto] tablet:items-center tablet:gap-x-6 tablet:gap-y-2">
-            <Segmented
-              label="Show on the panel"
-              options={["Draft", "Applied"]}
-              value={VIEW_LABEL[view]}
-              disabled={applied ? undefined : "Applied"}
-              onChange={(v) => onView(v === "Draft" ? "draft" : "applied")}
-            />
-            {zone.kind !== "pending" && (
-              <div
-                className={
-                  zone.kind === "unknown" || zone.kind === "unread" ? "tablet:col-span-3 tablet:row-start-2" : ""
-                }
-              >
-                <ZoneLine zone={zone} />
-              </div>
-            )}
-            <div className="tablet:col-start-3 tablet:row-start-1">
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-3 tablet:grid tablet:grid-cols-[auto_minmax(0,1fr)_auto] tablet:items-center tablet:gap-x-6 tablet:gap-y-2">
               <Segmented
-                label="Look"
-                options={["LED look", "Raw pixels"]}
-                value={LOOK_LABEL[ledDisabled ? "raw" : look]}
-                disabled={ledDisabled ? "LED look" : undefined}
-                onChange={(v) => setLook(v === "LED look" ? "led" : "raw")}
+                label="Show on the panel"
+                options={["Draft", "Applied"]}
+                value={VIEW_LABEL[view]}
+                disabled={applied ? undefined : "Applied"}
+                onChange={(v) => onView(v === "Draft" ? "draft" : "applied")}
               />
+              {zone.kind !== "pending" && (
+                <div
+                  className={
+                    zone.kind === "unknown" || zone.kind === "unread" ? "tablet:col-span-3 tablet:row-start-2" : ""
+                  }
+                >
+                  <ZoneLine zone={zone} />
+                </div>
+              )}
+              <div className="tablet:col-start-3 tablet:row-start-1">
+                <Segmented
+                  label="Look"
+                  options={["LED look", "Raw pixels"]}
+                  value={LOOK_LABEL[ledDisabled ? "raw" : look]}
+                  disabled={ledDisabled ? "LED look" : undefined}
+                  onChange={(v) => setLook(v === "LED look" ? "led" : "raw")}
+                />
+              </div>
+              {OVERRUNS === "not-emulated" && (
+                <p data-budget-line="" className="text-sm text-muted tablet:col-span-3">
+                  {BUDGET_COPY}
+                </p>
+              )}
             </div>
-            {OVERRUNS === "not-emulated" && (
-              <p data-budget-line="" className="text-sm text-muted tablet:col-span-3">
-                {BUDGET_COPY}
+            {!applied && (
+              <p className="text-sm text-muted">Applied is unavailable: nothing has been applied to this board yet.</p>
+            )}
+            {view === "applied" && applied && (
+              <p className="text-sm text-muted">
+                <strong className="font-semibold text-text">What the board was last sent</strong>, applied{" "}
+                {time(applied.applied_at)}. Read-only: switch to Draft to edit.
               </p>
             )}
+            {support.reason && <p className="text-sm text-muted">{support.reason}</p>}
           </div>
-          {!applied && (
-            <p className="text-sm text-muted">Applied is unavailable: nothing has been applied to this board yet.</p>
-          )}
-          {view === "applied" && applied && (
-            <p className="text-sm text-muted">
-              <strong className="font-semibold text-text">What the board was last sent</strong>, applied{" "}
-              {time(applied.applied_at)}. Read-only: switch to Draft to edit.
-            </p>
-          )}
-          {support.reason && <p className="text-sm text-muted">{support.reason}</p>}
           {differs && (
             <Message tone="warn" role="alert" title="This screen is for another panel size">
               <p className="text-sm text-muted">
