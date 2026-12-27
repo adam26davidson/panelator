@@ -101,7 +101,7 @@ the board (section 5 gives the reasons and the alternative the issue named).
   it: P's SHA-256 with the flag P had, so a P applied with `stored=0` keeps
   `stored=0` and a later push of it saves it.
 
-- AC-2. **The other two outcomes write the record as before.** Given the
+- AC-2. Amended by [548-stored-flag-names-the-saved-screen](../548-stored-flag-names-the-saved-screen/spec.md) AC-2: after the pushed screen's scene is created the record is left as it stands when it already names the pushed screen running, so a flag the relay task set on those bytes is kept. **The other two outcomes write the record as before.** Given the
   pushed screen's scene is created, when `pn_screen_poll` ends, then the
   shared record is the pushed screen's SHA-256 with `stored=0`, whatever the
   relay task set meanwhile (a flag set meanwhile is that of a screen that
@@ -112,7 +112,7 @@ the board (section 5 gives the reasons and the alternative the issue named).
   mark and the flag are written in one critical section of the lock of spec
   224 AC-15, and no scene is created or destroyed while the lock is held.
 
-- AC-3. **The write is portable and host tested.** The rule of AC-1 and
+- AC-3. Amended by [548-stored-flag-names-the-saved-screen](../548-stored-flag-names-the-saved-screen/spec.md) AC-2: on the pushed outcome `wh_screen_commit` leaves the shared record untouched when it already names the pushed screen running. **The write is portable and host tested.** The rule of AC-1 and
   AC-2 is a portable function in `firmware/components/wasm/`, declared
   beside `wh_screen_fall_back` and named `wh_screen_commit`. It takes the
   shared record, the copy that `wh_screen_fall_back` updated and the
@@ -141,7 +141,7 @@ the board (section 5 gives the reasons and the alternative the issue named).
   is taken, and the creation of both N and P fails: the shared record is
   not running and its flag is 0.
 
-- AC-4. **Nothing else changes.** `pn_screen_set_stored`,
+- AC-4. Amended by [548-stored-flag-names-the-saved-screen](../548-stored-flag-names-the-saved-screen/spec.md) AC-1: `pn_screen_set_stored` takes the saved message's SHA-256 and the relay task's two calls pass it. **Nothing else changes.** `pn_screen_set_stored`,
   `pn_screen_running` and every other function of
   `firmware/main/wasm/pn_screen.c` behave as now, and the relay task's code
   is not changed. Every line, status field, the store's file and the order
