@@ -990,8 +990,9 @@ describe("a reset into the ROM's download mode (spec 528)", () => {
     const text = r.evidence[0]!.split("\n");
     const holds = text.flatMap((l, i) => (l.startsWith("--- hil: BOOT hold: lines dtr=1 rts=0 for ") && l.endsWith(" ms ---") ? [i] : []));
     const releases = text.flatMap((l, i) => (l === "--- hil: BOOT release: lines dtr=0 rts=0 ---" ? [i] : []));
-    expect(holds).toHaveLength(2);
-    expect(releases).toHaveLength(2);
+    // reset-button's two holds come first; portal-screen holds after them.
+    expect(holds.length).toBeGreaterThanOrEqual(2);
+    expect(releases).toHaveLength(holds.length);
     let before = -1;
     for (let k = 0; k < 2; k++) {
       const held = text.findIndex((l, i) => i > releases[k]! && l.startsWith("panelator button state=held"));
