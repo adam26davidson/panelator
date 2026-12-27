@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node tools/test-affected/src/full-suite.ts",
     "test:affected": "node tools/test-affected/src/cli.ts",
-    "test:docs": "vitest run --project tests tools/scheduler/test/design-tree.test.ts tools/scheduler/test/spec.test.ts tools/scheduler/test/stages.test.ts"
+    "test:docs": "vitest run --project tests tools/scheduler/test/design-tree.test.ts tools/scheduler/test/spec.test.ts tools/scheduler/test/stages.test.ts tools/scheduler/test/quota-capacity-replay.test.ts tools/test-affected/test/text-diffed-files.test.ts"
   },
   "devDependencies": {
     "vitest": "^3.2.4"

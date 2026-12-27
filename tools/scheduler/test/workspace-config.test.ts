@@ -319,7 +319,7 @@ describe("a documentation-only diff runs the documentation checks (spec 167)", (
     expect(scripts.test).toBe("node tools/test-affected/src/full-suite.ts");
   });
 
-  it("runs exactly the design-tree, spec and stages checks as test:docs", () => {
+  it("runs exactly the five documentation-reading tests as test:docs", () => {
     const script = scripts["test:docs"] ?? "";
     expect(script.startsWith(PREFIX), script).toBe(true);
     const files = script.slice(PREFIX.length).split(" ");
@@ -327,6 +327,8 @@ describe("a documentation-only diff runs the documentation checks (spec 167)", (
       "tools/scheduler/test/design-tree.test.ts",
       "tools/scheduler/test/spec.test.ts",
       "tools/scheduler/test/stages.test.ts",
+      "tools/scheduler/test/quota-capacity-replay.test.ts",
+      "tools/test-affected/test/text-diffed-files.test.ts",
     ]);
     for (const file of files) expect(existsSync(join(root, file)), file).toBe(true);
     expect(files).not.toContain("tools/scheduler/test/e2e-event-kinds.test.ts");
