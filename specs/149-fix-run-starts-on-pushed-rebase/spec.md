@@ -151,7 +151,7 @@ in spec 015.
   not `result: pr mismatch`); and a fix that returns `after` without a
   verdict is the unchanged head of spec 101 (the machine's `headUnchanged`
   compares against `after`).
-- AC-6. **The fix prompt says where its head comes from.**
+- AC-6. Amended by [523-chain-branch-tracks-nothing-stages-push-by-name](../523-chain-branch-tracks-nothing-stages-push-by-name/spec.md) AC-4: the paragraph names the push `git push origin HEAD` and says a push git refuses before it reaches origin is not a rejection. **The fix prompt says where its head comes from.**
   `agents/stages/fix.md` carries, just before the paragraph that begins
   "Address each item", this paragraph, word for word:
 
