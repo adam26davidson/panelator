@@ -19,6 +19,10 @@ import {
   rcLargest,
   rcMixed,
   snapshot,
+  waitingAndBlockedFive,
+  waitingEndedIdle,
+  waitingFive,
+  waitingLongBlocked,
 } from "./fixtures.ts";
 
 // The built app in a real browser at the design's three viewports (390x844, 820x1180, 1440x900), with the API faked.
@@ -198,6 +202,58 @@ describe.each(VIEWPORTS)("$name ($width px)", ({ width, height }) => {
     expect(await page.locator(".c-current .c-stages").getAttribute("aria-label")).toBe("Stage: question-check");
     await page.close();
   }, 60_000);
+
+  it("places Waiting for issues after Blocked PRs or Up next and before the tiles, keeping the layout rules (spec 538 AC-2, AC-7)", async () => {
+    const cases = [
+      [waitingLongBlocked, 3, ["Running now", "Up next", "Blocked PRs", "Waiting for issues", "Stats"]],
+      [waitingFive, 5, ["Running now", "Up next", "Waiting for issues", "Stats"]],
+      [waitingAndBlockedFive, 5, ["Running now", "Up next", "Blocked PRs", "Waiting for issues", "Stats"]],
+      [waitingEndedIdle, 3, ["Running now", "Up next", "Waiting for issues", "Stats"]],
+    ] as const;
+    for (const [snap, count, order] of cases) {
+      const page = await open(width, height, "/", snap);
+      const check = async (shown: number) => {
+        const got = await page.evaluate(() => {
+          const names = [...document.querySelectorAll(".c-home section")].map((el) => {
+            const id = el.getAttribute("aria-labelledby");
+            return el.getAttribute("aria-label") ?? document.getElementById(id ?? "")?.textContent;
+          });
+          const root = document.querySelector<HTMLElement>(".c-issue-waits") as HTMLElement;
+          return {
+            names,
+            entries: root.querySelectorAll(".c-wait-row").length,
+            text: root.textContent ?? "",
+            wide: document.documentElement.scrollWidth <= window.innerWidth,
+            small: [...root.querySelectorAll<HTMLElement>("*")]
+              .filter((el) => !el.closest("svg") && Number.parseFloat(getComputedStyle(el).fontSize) < 14)
+              .map((el) => el.tagName),
+            targets: [...root.querySelectorAll<HTMLElement>("a, button")]
+              .map((el) => el.getBoundingClientRect())
+              .filter((r) => r.width < 44 || r.height < 44).length,
+            cut: [...root.querySelectorAll<HTMLElement>("*")].filter(
+              (el) => !el.closest("svg") && getComputedStyle(el).overflow !== "visible",
+            ).length,
+          };
+        });
+        expect(got.names).toEqual(order);
+        expect(got.entries).toBe(shown);
+        expect(got).toMatchObject({ wide: true, small: [], cut: 0 });
+        if (width < 720) expect(got.targets).toBe(0);
+        return got;
+      };
+      const short = await check(Math.min(count, 3));
+      if (snap === waitingLongBlocked)
+        for (const w of ["alpha", "bravo", "charlie", "delta"]) expect(short.text).toContain(w);
+      if (count > 3) {
+        await page
+          .locator(".c-issue-waits")
+          .getByRole("button", { name: `Show all ${count}` })
+          .click();
+        await check(count);
+      }
+      await page.close();
+    }
+  }, 120_000);
 
   it("places Blocked PRs after Up next and before the tiles and keeps the layout rules (spec 314 AC-1, AC-6)", async () => {
     for (const [snap, count] of [
