@@ -109,7 +109,7 @@ is not a reduction of the real-conflict budget.
   This is the replacement for spec 006 section 4's unconditional
   not-mergeable-to-verify loop on this non-moving path.
 
-- AC-4. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-5: draft-only recovery bypasses these bounds and inability to make ready raises a capability question instead of a fix. **No-progress merge recovery has a small count bound and a time
+- AC-4. Amended by [547-block-ends-merge-refusal-episode](../547-block-ends-merge-refusal-episode/spec.md) AC-1: entering a block, or resuming from one, ends the episode as a fix does, so a later refusal of the same head starts a new one. Amended by [387-draft-pr-ready-before-merge](../387-draft-pr-ready-before-merge/spec.md) AC-5: draft-only recovery bypasses these bounds and inability to make ready raises a capability question instead of a fix. **No-progress merge recovery has a small count bound and a time
   bound.** Given clean refusal recoveries do not move the same PR head,
   when the second such recovery occurs, then the chain escalates through
   the existing stuck-fix recovery ladder with the refusal details as input,
