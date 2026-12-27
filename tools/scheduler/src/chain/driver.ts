@@ -2480,7 +2480,8 @@ async function codeEvent(
   let body: { ok: true } | { ok: false; reason: string } | undefined;
   if (state.track === "spec" || state.track === "design") {
     const failures = prBodyFailures(state.track, claim.issue, bound.body);
-    body = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };  } else if (state.track === "issue") body = judgeBody();
+    body = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };
+  } else if (state.track === "issue") body = judgeBody();
   const verdict = "out_of_scope" in fix ? fix.out_of_scope : undefined;
   if (!verdict) return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}) };
   return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}), mainSha: mainSha ?? (await originMain(deps)), outOfScope: await judgeOutOfScope(deps, claim, issueBody, r.head_sha, verdict.paths) };
