@@ -8,7 +8,7 @@ import { validate } from "../schema/validate.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { TelegramChannel } from "../telegram/channel.ts";
 import type { Keyboard } from "../telegram/client.ts";
-import { SCOPE_FIX, type ScopeFound, type ScopeResult } from "./scope.ts";
+import { scopeFix, type ScopeFound, type ScopeResult } from "./scope.ts";
 
 /** Spec 281 AC-2: the record of the latest wider-scope question and the maintainer's decision about it. */
 export interface ScopeAsked { found: ScopeFound; at: string; message_id: number | null }
@@ -64,10 +64,10 @@ export const plusDays = (d: Date, n: number): string => utcDate(new Date(d.getTi
 export const termText = (d: Pick<ScopeDecision, "until" | "until_issue">): string => (d.until ? `until ${d.until}` : `until issue #${d.until_issue} closes`);
 
 /** Read-only --check-auth output: the decision explains silence, never changes the verdict. */
-export function formatScopeAuthLine(result: ScopeResult, repo: string, rec: ScopeRecord): string {
-  if (result.status === "ok") return `installation scope ok (${repo} only)`;
+export function formatScopeAuthLine(result: ScopeResult, repo: string, rec: ScopeRecord, expected: readonly string[] = [repo]): string {
+  if (result.status === "ok") return expected.length > 1 ? `installation scope ok (${expected.join(" and ")} only)` : `installation scope ok (${repo} only)`;
   const kept = result.found && rec.decision && sameScope(rec.decision.found, result.found) ? rec.decision : null;
-  return `installation scope FAILED: ${result.reason}; ${kept ? `kept by the maintainer's decision of ${kept.recorded_at} ${termText(kept)}` : SCOPE_FIX}`;
+  return `installation scope FAILED: ${result.reason}; ${kept ? `kept by the maintainer's decision of ${kept.recorded_at} ${termText(kept)}` : scopeFix(expected)}`;
 }
 
 type TermGh = { issue(n: number): Promise<{ state: "open" | "closed" } | null> };
@@ -115,12 +115,12 @@ export function questionKeyboard(found: ScopeFound): Keyboard {
   return { inline_keyboard: [[{ text: BUTTON_NARROWED, callback_data: `scope:narrowed:${k}` }, { text: BUTTON_KEEP30, callback_data: `scope:keep30:${k}` }]] };
 }
 
-export function questionText(repo: string, reason: string, ended: ScopeDecision | null): string {
+export function questionText(repo: string, reason: string, ended: ScopeDecision | null, expected: readonly string[] = [repo]): string {
   return [
-    `contact-scope: the App installation reaches more than ${repo}`,
+    `contact-scope: the App installation reaches more than ${expected.join(" and ")}`,
     ...(ended ? [`The decision recorded ${ended.recorded_at.slice(0, 10)} kept this scope ${ended.until ? `until ${ended.until}` : `until issue #${ended.until_issue} closed`}; that term has ended.`] : []),
     reason,
-    `To narrow it: ${SCOPE_FIX}`,
+    `To narrow it: ${scopeFix(expected)}`,
     "To keep this scope for now: press Keep it for 30 days, reply to this message with `keep until YYYY-MM-DD` or `keep until #<issue>`, or run `panelator-scheduler contacts scope keep --until <date>` (or `--until-issue <n>`) on the host.",
     "This is not asked again while the scope stays as it is and a recorded term holds; the scope check reports the scope as failed until it is narrowed.",
   ].join("\n");
@@ -183,7 +183,7 @@ async function judge(result: ScopeResult, d: JudgeDeps): Promise<Judgement> {
     why = "term-ended";
     ended = rec.decision;
   } else if (!rec.decision && rec.asked && sameScope(rec.asked.found, found)) return { kind: "pending" };
-  const text = fitMessage(questionText(d.repo, result.reason, ended));
+  const text = fitMessage(questionText(d.repo, result.reason, ended, (d.gh as { scopeExpected?: string[] }).scopeExpected ?? [d.repo]));
   let messageId: number | null = null;
   try {
     if (d.telegramConfigured) {

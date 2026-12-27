@@ -4,12 +4,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { agentsDir } from "../src/config.ts";
+import { agentsDir, loadConfig } from "../src/config.ts";
 import { approveParty } from "../src/contacts/approve.ts";
 import { contactsCommand } from "../src/contacts/commands.ts";
 import { checkContact, readParties } from "../src/contacts/gate.ts";
 import { readContactLog } from "../src/contacts/log.ts";
-import { checkInstallationScope } from "../src/contacts/scope.ts";
+import { checkInstallationScope, expectedRepos, scopeFix } from "../src/contacts/scope.ts";
 import { createAppClient } from "../src/github/auth.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { generateKeyPairSync } from "node:crypto";
@@ -86,8 +86,27 @@ describe("installation scope (spec 099 AC-11)", () => {
     expect(seen).toContain("GET /installation/repositories");
     expect(seen).not.toContain("GET /app");
   });
-  it("the github-app-key entry names the scope", () => {
-    expect(readFileSync(join(agentsDir, "credentials.yaml"), "utf8")).toContain("installed on adam26davidson/panelator only (repository_selection: selected)");
+  it("the github-app-key entry names exactly the repositories of the committed config (spec 550 AC-5)", () => {
+    const cfg = loadConfig(join(agentsDir, "scheduler.yaml"));
+    expect(cfg.private_lane?.repo).toBe("adam26davidson/panelator-security");
+    const line = `installed on ${expectedRepos(cfg).join(" and ")} only (repository_selection: selected); each token a stage run gets reaches one of them`;
+    expect(readFileSync(join(agentsDir, "credentials.yaml"), "utf8")).toContain(line);
+    expect(readFileSync(join(agentsDir, "standing", "credential-check.md"), "utf8").replace(/\s+/g, " ")).toContain(line);
+    expect(readFileSync(join(agentsDir, "credentials.yaml"), "utf8")).not.toContain("panelator only");
+  });
+  it("spec 550 AC-5: with the lane set the two repositories pass, the public one alone passes, a third fails naming it; with it unset the private one fails", async () => {
+    const run = (repos: string[], expected?: string[]) => checkInstallationScope({ app: app([{ id: 7, repository_selection: "selected" }], repos), installationId: 7, repo: "o/r", ...(expected ? { expected } : {}) });
+    const both = ["o/r", "o/r-private"];
+    expect(await run(both, both)).toEqual({ status: "ok" });
+    expect(await run(["o/r"], both)).toEqual({ status: "ok" });
+    const third = await run(["o/other", "o/r", "o/r-private"], both);
+    expect(third).toMatchObject({ status: "failed", found: { repositories: ["o/other", "o/r", "o/r-private"] } });
+    expect((third as { reason: string }).reason).toContain("o/other");
+    expect((third as { reason: string }).reason).not.toContain("o/r-private");
+    const unset = await run(both);
+    expect((unset as { reason: string }).reason).toContain("o/r-private");
+    expect(await run(["o/r-private"], both)).toMatchObject({ status: "failed" });
+    expect(scopeFix(both)).toBe("open the App's installation settings and set Only select repositories to o/r and o/r-private");
   });
 });
 

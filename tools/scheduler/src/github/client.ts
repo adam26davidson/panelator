@@ -25,6 +25,8 @@ export class GitHubClient {
   readonly octokit: Octokit;
   readonly owner: string;
   readonly repo: string;
+  /** Spec 550 AC-5: the repositories the installation is expected to reach, carried to the scope judgement, whose caller passes this client; unset means `[repo]`. */
+  scopeExpected?: string[];
 
   /** Waits before each re-list when the issue count disagrees with the server total (spec 014 AC-7). */
   readonly settleDelaysMs: number[];

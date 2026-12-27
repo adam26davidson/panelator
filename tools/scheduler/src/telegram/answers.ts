@@ -327,7 +327,7 @@ export class TelegramAnswers {
       }
       await judgeScope(result, judgeDeps);
       if (result.status === "ok") {
-        await reply(`The installation reaches ${d.cfg.repo} only.`);
+        await reply(d.cfg.private_lane ? `The installation reaches no repository but ${d.cfg.repo} and ${d.cfg.private_lane.repo}.` : `The installation reaches ${d.cfg.repo} only.`);
         await chosen(label);
       } else if (result.found) await reply("The scope changed; see the new question.");
       else await reply(`Could not check: ${result.reason}`);

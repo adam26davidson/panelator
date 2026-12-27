@@ -39,7 +39,7 @@ import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import type {TelegramChannel} from '../src/telegram/channel.ts';
 import {contactsCommand,scopeCommand} from '../src/contacts/commands.ts';
 import {formatScopeAuthLine,judgeScope,readScopeRecord} from '../src/contacts/scope-decision.ts';
-import {checkInstallationScope,type ScopeResult} from '../src/contacts/scope.ts';
+import {checkInstallationScope,expectedRepos,type ScopeResult} from '../src/contacts/scope.ts';
 import {readContactLog} from '../src/contacts/log.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
 import {setParameterModeCommand} from '../src/parameters/command.ts';
@@ -376,15 +376,16 @@ if (servicePath) {
   token = await app.refreshTokenFile(paths);
   botLogin = await app.botLogin();
 }
-const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
+const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
 if (scope.status === "failed") serviceLog.write({ kind: "contact-scope", reason: scope.reason });
 if (has("--check-auth")) {
   console.log(`bot ${botLogin}, token expires ${token.expires_at}`);
-  console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths)));
+  console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths), expectedRepos(cfg)));
   process.exit(0);
 }
 const stopRefresh = app.startTokenRefresh(paths);
 const gh = new GitHubClient(app.octokit, cfg.repo);
+gh.scopeExpected = expectedRepos(cfg);
 
 const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) => serviceLog.write(rec) });
 // The lock never outlives the process, whatever path ends it.
@@ -473,7 +474,7 @@ const startReminderChild: ChildStarter = (req) =>
 
 const scheduler: Scheduler = new Scheduler({
   buildSpace, outside: createOutsideReader({ repoDir: repoRoot, tempDir: tempDir(paths) }), cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
-  stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
+  stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
   unitActive: (unit) => systemdUnitActive(unit, { enabled: cfg.systemd.scope }),
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),

@@ -255,13 +255,13 @@ describe("contacts scope commands (spec 281 AC-6)", () => {
 });
 
 describe("the maintainer answers in the chat (spec 281 AC-5)", () => {
-  const world = async (scopeNow: () => Promise<any> = async () => failed()) => {
+  const world = async (scopeNow: () => Promise<any> = async () => failed(), cfg: object = { repo: "o/r" }) => {
     const paths = await mk();
     const server = await fakeTelegram();
     const channel = telegramChannel(new TelegramClient("SECRET", 42, server.url));
     const log: Record<string, unknown>[] = [];
     const notifier = { notify: async () => ({ channel: "telegram" as const }) };
-    const d = { paths, telegram: channel, cfg: { repo: "o/r" }, now: () => NOW, log: (r: Record<string, unknown>) => log.push(r), scope: scopeNow, notifier, gh: { issue: async () => ({ state: "open" }) } };
+    const d = { paths, telegram: channel, cfg, now: () => NOW, log: (r: Record<string, unknown>) => log.push(r), scope: scopeNow, notifier, gh: { issue: async () => ({ state: "open" }) } };
     const answers = new TelegramAnswers(d as never, () => {});
     await writeScopeRecord(paths, { asked: { found: F, at: NOW.toISOString(), message_id: 50 }, decision: null });
     const cb = (id: number, data: string) => ({ update_id: id, callback_query: { id: `c${id}`, data, message: { message_id: 50, date: 1, chat: { id: 42 } } } });
@@ -411,6 +411,13 @@ describe("the maintainer answers in the chat (spec 281 AC-5)", () => {
       expect(w.last()).toBe("That question is about an earlier scope; nothing was recorded.");
       expect(await readScopeRecord(w.paths)).toEqual(newer);
       expect(w.server.edits).toHaveLength(0);
+    } finally { await w.server.close(); }
+  });
+  it("spec 550 AC-5: a narrowed answer with the private lane set says the installation reaches no repository but the two", async () => {
+    const w = await world(async () => ({ status: "ok" }), { repo: "o/r", private_lane: { repo: "o/r-private" } });
+    try {
+      await w.answers.handle(w.cb(1, `scope:narrowed:${scopeKey(F)}`) as never);
+      expect(w.last()).toBe("The installation reaches no repository but o/r and o/r-private.");
     } finally { await w.server.close(); }
   });
   it("clears the record on a narrowed answer when the scope is ok, and handles the update once", async () => {
