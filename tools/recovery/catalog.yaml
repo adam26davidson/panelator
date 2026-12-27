@@ -233,6 +233,8 @@ datasets:
         path: quota.json
       - root: scheduler-state
         path: cost-corrections.json
+      - root: scheduler-state
+        path: lanes/private/actions-minutes.jsonl
     treatment: protect
     snapshot: file-copy
     frequency: hourly
@@ -277,6 +279,8 @@ datasets:
         path: plain-files-reminder.json
       - root: scheduler-state
         path: hardware/reminders.json
+      - root: scheduler-state
+        path: lanes/private/lane.json
     treatment: protect
     snapshot: writer-checkpoint
     frequency: hourly
@@ -363,9 +367,59 @@ datasets:
     match:
       - root: scheduler-state
         path: token.json
+      - root: scheduler-state
+        path: lanes/private/token.json
     treatment: exclude
     exclusion: secret-reissue
     reason: The installation token is short-lived and is minted again from the application key.
+  - id: scheduler-private-lane-clone
+    owner: scheduler
+    source_of_truth: github
+    privacy: private
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: lanes/private/repo
+    treatment: exclude
+    exclusion: rebuildable
+    reason: The clone is fetched again from the private repository and the scheduler's own clone, and a copy elsewhere would carry unlanded security fixes outside the places the security-fix-paths design's section 2 counts as private.
+  - id: scheduler-private-lane-worktrees
+    owner: scheduler
+    source_of_truth: local
+    privacy: private
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: lanes/private/worktrees
+    treatment: exclude
+    exclusion: disposable
+    reason: Working copies of the private lane's branches, whose work is pushed to the private repository; a copy elsewhere would carry it outside the private places.
+  - id: scheduler-private-lane-records
+    owner: scheduler
+    source_of_truth: github
+    privacy: private
+    depends_on: []
+    growth: churn
+    unique_work: none
+    measure: full
+    producers:
+      - tools/scheduler/src/state/paths.ts
+    match:
+      - root: scheduler-state
+        path: lanes/private/state
+    treatment: exclude
+    exclusion: rebuildable
+    reason: The private chain's records are rebuilt from the private repository's issues and pull requests, and a copy would carry a finding's text outside the private places. The sibling private-fix-chain, which writes there, may reclassify it in its own spec with its reasons.
   - id: scheduler-run-records
     owner: scheduler
     source_of_truth: local

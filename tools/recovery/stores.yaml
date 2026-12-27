@@ -67,6 +67,12 @@ sources:
       costCorrections: scheduler-spend
       mergeWatch: scheduler-work-state
       recoveryHold: scheduler-recovery-hold
+      privateLaneToken: scheduler-app-token
+      privateLaneState: scheduler-work-state
+      privateLaneMinutes: scheduler-spend
+      privateLaneClone: scheduler-private-lane-clone
+      privateLaneWorktrees: scheduler-private-lane-worktrees
+      privateLaneRecords: scheduler-private-lane-records
 classifications:
   scheduler-events:
     privacy: internal
@@ -119,6 +125,18 @@ classifications:
     privacy: secret
     treatment: exclude
     exclusion: secret-reissue
+  scheduler-private-lane-clone:
+    privacy: private
+    treatment: exclude
+    exclusion: rebuildable
+  scheduler-private-lane-worktrees:
+    privacy: private
+    treatment: exclude
+    exclusion: disposable
+  scheduler-private-lane-records:
+    privacy: private
+    treatment: exclude
+    exclusion: rebuildable
   scheduler-run-records:
     privacy: internal
     treatment: exclude
