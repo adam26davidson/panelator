@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    Answer, Player, board, board_id, connect_holding, next_message, request, request_as, send_json,
-    start_all,
+    Answer, Player, board, board_id, connect_holding, eventually, next_message, request,
+    request_as, send_json, start_all,
 };
 use panelator_assets::{AssetStore, Fault, FileStore, MemoryStore, Op};
 use panelator_relay::service::RelayConfig;
@@ -125,6 +125,18 @@ async fn raw(addr: SocketAddr, path: &str) -> (u16, Vec<u8>, String) {
             .to_vec(),
         cache,
     )
+}
+
+struct Waiting<'a>(&'a str, &'a std::cell::Cell<usize>);
+impl std::fmt::Display for Waiting<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the old frames' file {} to be deleted (2 files left; last saw {})",
+            self.0,
+            self.1.get()
+        )
+    }
 }
 
 async fn files_in(dir: &std::path::Path) -> usize {
@@ -631,12 +643,12 @@ async fn the_whole_path_of_a_gif(pool: PgPool) {
         panic!("a drop");
     };
     assert_eq!(drop.names, vec![begin.name.clone()]);
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(
-        files_in(storage.path()).await,
-        2,
-        "the old frames' file is deleted"
-    );
+    let seen = std::cell::Cell::new(usize::MAX);
+    eventually(Waiting(&begin.name, &seen), || async {
+        seen.set(files_in(storage.path()).await);
+        seen.get() == 2
+    })
+    .await;
 
     // The account is deleted: the storage directory holds no file.
     let r = request(a, "DELETE", "/api/v0/account", &[], None).await;
