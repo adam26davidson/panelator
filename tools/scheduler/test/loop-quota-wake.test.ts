@@ -7,7 +7,8 @@ import { initialChainState } from "../src/chain/machine.ts";
 import { DEFAULT_QUOTA_PARAMS, TRIAL_SETTLE_MS, observeRun, planLaunch, readBook } from "../src/quota/book.ts";
 import { listClaims, readClaim, removeClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import type { UsageRecord } from "../src/state/runs.ts";
-import { ghRoutes, plan, scriptedAdapter } from "./helpers/driver-harness.ts";
+import type { Adapter } from "../src/adapters/types.ts";
+import { events, ghRoutes, plan, script } from "./helpers/driver-harness.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { dns, issue, routes, serviceRecords, setup, settled, waitFor, type Harness } from "./helpers/loop-harness.ts";
 
@@ -186,49 +187,113 @@ describe("a rescue's limit wait (spec 386 AC-4)", () => {
   }, 30_000);
 });
 
-describe("the model a woken stage runs on (spec 386 AC-4, real driver)", () => {
-  async function world() {
+describe("the model a woken stage runs on (spec 386 AC-4, review stage, real driver)", () => {
+  const OPUS = "claude-opus-5-5";
+  const SOL = "openai/gpt-6.1-sol";
+  const CHATGPT_LIMIT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
+  const noRead = async () => ({ ok: false as const, reason: "spawn" as const });
+  const approve = { verdict: "approve", findings_on_pr: [], declined_to_judge: [] };
+  /** Each model answers from its own list: a string is a 429 with that message, any other value a result. The pi harness records its limits under `pi`, the others under `claude`. */
+  function reviewAdapter(answers: Record<string, unknown[]>) {
+    const ran: string[] = [];
+    let last: unknown;
+    const base: Adapter & { ran: string[] } = {
+      harness: "fake", ran,
+      buildCommand: (run) => {
+        ran.push(`${run.stage}:${run.model}`);
+        last = answers[run.model]?.shift();
+        const argv = [process.execPath, script, events, run.resultPath, typeof last === "string" ? "2" : "0", "0"];
+        if (typeof last !== "string" && last !== undefined) argv.push(JSON.stringify(last));
+        return { argv, env: {} };
+      },
+      judge: (_e, exit) => exit === 2 ? { outcome: "failed", reason: String(last), apiErrorStatus: 429, finalText: null } : { outcome: "ok", reason: null, apiErrorStatus: null, finalText: "x" },
+      usage: () => ({ cost_usd: 0.5, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 0 }),
+    };
+    return { base, ran, adapterFor: (harness: string): Adapter => ({ ...base, quotaHarness: harness === "pi" ? "pi" : "claude" }) };
+  }
+  const solBackoff = (h: Harness, now = T0) => observeRun(h.paths, usage({ outcome: "failed", harness: "pi", model: SOL, stage: "review" }), cut(CHATGPT_LIMIT), now, undefined, { reader: noRead });
+  const opusOk = (h: Harness, now: Date) => observeRun(h.paths, usage({ model: OPUS, stage: "review", issue: 98 }), OK, now);
+
+  /** The review stage with its own definition, a runnable review claim of issue 7 and a scripted adapter; nothing writes a waiting claim. */
+  async function world(answers: Record<string, unknown[]>) {
     const h = await setup(routes([]), 1, driveChain);
     const wt = await ensureWorktree(h.pair.repo, h.pair.worktrees, 7);
     const sha = git(wt.path, "rev-parse", "HEAD").trim();
-    h.gh.routes.unshift(...ghRoutes(sha, { checks: [{ id: 1, name: "test", status: "in_progress", conclusion: null }] }).filter((r) => !String(r.path).includes("graphql")));
-    const adapter = scriptedAdapter({ plan: [plan] });
-    h.deps.adapterFor = () => adapter;
+    h.gh.routes.unshift(...ghRoutes(sha).filter((r) => !String(r.path).includes("graphql")));
+    const a = reviewAdapter(answers);
+    h.deps.adapterFor = a.adapterFor;
     h.deps.freeSpace = async () => ({ bytes: 20 * 2 ** 30, inodes: 1e6 });
-    const wait = async (until: string) => {
-      await writeClaim(h.paths, { issue: 7, state: { ...initialChainState(7), stage: "waiting", resumeStage: "plan", postponedUntil: until }, worktree: wt.path, started_at: T0.toISOString(), last_activity_at: T0.toISOString(), run_id: null, limit_wait: true });
+    expect(h.deps.stages.review).toMatchObject({ model: OPUS, fallback: SOL });
+    const start = async () => {
+      await writeClaim(h.paths, { issue: 7, state: { ...initialChainState(7), stage: "review", plan: plan as never, pr: { number: 9, head_sha: sha } }, worktree: wt.path, started_at: T0.toISOString(), last_activity_at: T0.toISOString(), run_id: null });
+      h.setNow(T0);
+      await h.s.tick();
+      await settled(h.s);
     };
-    return { ...h, adapter, wait };
+    return { ...h, adapter: a, start };
+  }
+  type World = Awaited<ReturnType<typeof world>>;
+
+  /** The cut fallback run: the weekly limit stands, Sol's run meets ChatGPT's limit. */
+  async function cutFallback() {
+    const w = await world({ [SOL]: [CHATGPT_LIMIT, approve], [OPUS]: [approve] });
+    await claudeWeekly(w);
+    await w.start();
+    expect(w.adapter.ran).toEqual([`review:${SOL}`]);
+    return w;
+  }
+  /** The launch decision that found both models blocked: the weekly limit and Sol's backoff stand. */
+  async function blockedLaunch() {
+    const w = await world({ [SOL]: [approve], [OPUS]: [approve] });
+    await claudeWeekly(w);
+    await solBackoff(w);
+    await w.start();
+    expect(w.adapter.ran).toEqual([]);
+    return w;
+  }
+  const shapes: [string, () => Promise<World>][] = [["a cut fallback run", cutFallback], ["a launch that found both models blocked", blockedLaunch]];
+
+  async function expectLimitWait(w: World) {
+    const book = await readBook(w.paths);
+    expect(book.limits.claude).toMatchObject({ scope: "weekly", source: "stated", resets_at: WEEKLY_RESET });
+    expect(book.limits["pi:openai"]).toMatchObject({ source: "backoff", resets_at: at(15).toISOString() });
+    expect(await readClaim(w.paths, 7)).toMatchObject({ limit_wait: true, state: { stage: "waiting", resumeStage: "review", postponedUntil: WEEKLY_RESET } });
+    expect(wakes(w)).toEqual([]);
   }
 
-  it("runs on the fallback once its backoff lapsed, and not before (cut fallback under a weekly limit)", async () => {
-    const w = await world();
-    await claudeWeekly(w);
-    await openaiBackoff(w);
-    await w.wait(WEEKLY_RESET);
+  it.each(shapes)("%s makes a limit wait to the weekly reset that runs on the fallback once the backoff lapsed, and not before", async (_n, make) => {
+    const w = await make();
+    await expectLimitWait(w);
+    const before = [...w.adapter.ran];
     w.setNow(at(14));
     await w.s.tick();
-    expect(w.adapter.ran).toEqual([]);
+    await settled(w.s);
+    expect(w.adapter.ran).toEqual(before);
+    expect(wakes(w)).toEqual([]);
+    expect((await readClaim(w.paths, 7))?.state.postponedUntil).toBe(WEEKLY_RESET);
     w.setNow(at(16));
     await w.s.tick();
-    await waitFor({ "the plan run started": () => w.adapter.ran.length >= 1 });
-    expect(w.adapter.ran[0]).toBe("plan:openai/gpt-6.3-astra");
-    expect(wakes(w)).toMatchObject([{ issue: 7, because: "run" }]);
+    await waitFor({ "a review run started after the wake": () => w.adapter.ran.length > before.length });
+    expect(w.adapter.ran.slice(before.length)[0]).toBe(`review:${SOL}`);
+    expect(wakes(w)).toMatchObject([{ issue: 7, stage: "review", was: WEEKLY_RESET, until: at(16).toISOString(), because: "run" }]);
+    await settled(w.s);
   }, 60_000);
 
-  it("runs on the stage's own model after an ok run on it, with both limits standing before", async () => {
-    const w = await world();
-    await claudeWeekly(w);
-    await openaiBackoff(w, at(100));
-    await w.wait(WEEKLY_RESET);
+  it.each(shapes)("%s: an ok run on the stage's own model wakes the claim, which runs on it, with both limits standing before", async (_n, make) => {
+    const w = await make();
+    await expectLimitWait(w);
+    const before = [...w.adapter.ran];
     w.setNow(at(5));
     await w.s.tick();
-    expect(w.adapter.ran).toEqual([]);
-    await claudeOk(w, at(6));
+    await settled(w.s);
+    expect(w.adapter.ran).toEqual(before);
+    await opusOk(w, at(6));
     w.setNow(at(7));
     await w.s.tick();
-    await waitFor({ "the plan run started": () => w.adapter.ran.length >= 1 });
-    expect(w.adapter.ran[0]).toBe("plan:claude-fable-5-2");
+    await waitFor({ "a review run started after the wake": () => w.adapter.ran.length > before.length });
+    expect(w.adapter.ran.slice(before.length)[0]).toBe(`review:${OPUS}`);
+    expect(wakes(w)).toMatchObject([{ issue: 7, stage: "review", because: "run" }]);
+    await settled(w.s);
   }, 60_000);
 });
 
