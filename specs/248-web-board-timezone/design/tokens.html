@@ -25,6 +25,8 @@
     --size-form: 440px; --size-dialog: 520px;
     /* sizes: added by spec 248 */
     --size-listbox: 296px;
+    /* sizes: named by spec 553 for values this design already drew */
+    --size-zone-choice: 248px; --size-button-placeholder: 168px;
     --radius-sm: 6px; --radius-md: 12px; --radius-lg: 20px;
     --line: 1px; --line-focus: 2px;
     --bp-tablet: 720px; --bp-desktop: 1200px;
@@ -57,7 +59,7 @@ the app as <code>web/src/app/styles.css</code>, every name and value unchanged. 
 <span class="new">new</span>: the picker's list height. The active option's highlight needs no new colour: it is the
 existing <code>--color-accent-soft</code> with a 4px <code>--color-accent</code> bar. The implementation adds
 <code>--size-listbox</code> to <code>web/src/app/styles.css</code> with the same name and value, as the utility
-<code>max-h-listbox</code>. The stories load it from <code>design.css</code>.</p>
+<code>max-h-listbox</code>. The stories load it from <code>design.css</code>. Spec 553 added two names (<code>--size-zone-choice</code> and <code>--size-button-placeholder</code>) for values the design already drew; no value changed.</p>
 
 <h2>Colour</h2>
 <table>
@@ -105,11 +107,13 @@ existing <code>--color-accent-soft</code> with a 4px <code>--color-accent</code>
   <tr><td><code>--size-tap</code></td><td>44px</td><td>the least height of the input, the chevron (44 × 44), the buttons; options are 48px</td></tr>
   <tr><td><code>--size-reading</code></td><td>680px</td><td>the settings page's column, which holds the section</td></tr>
   <tr><td><code>--size-listbox</code> <span class="new">new</span></td><td>296px</td><td>the open list's greatest height: six 48px options and its 4px padding top and bottom; more options scroll inside it</td></tr>
+  <tr><td><code>--size-zone-choice</code></td><td>248px</td><td>the choice box (<code>Once saved, the clock shows</code>) from 720px</td></tr>
+  <tr><td><code>--size-button-placeholder</code></td><td>168px</td><td>the loading placeholder of the section's button from 720px</td></tr>
   <tr><td><code>--space-1</code> … <code>--space-6</code></td><td>4px … 24px</td><td>the list's gap under the input (4px), option padding (12px), the section's gaps (8px, 16px)</td></tr>
   <tr><td><code>--radius-sm</code> / <code>--radius-md</code></td><td>6px / 12px</td><td>the input, buttons / the list, the choice box, messages</td></tr>
   <tr><td><code>--line</code> / <code>--line-focus</code></td><td>1px / 2px</td><td>edges / a refused input's edge, the focus ring</td></tr>
 </table>
-<p>The choice box is 248px wide from 720px (a fixed width of the component, not a token).</p>
+<p>The choice box is 248px wide from 720px: spec 553 named the width <code>--size-zone-choice</code>; the markup keeps the literal, which equals it.</p>
 <ul class="demo-list" aria-label="The list at its tallest, the first option active">
   <li class="active">America/New_York <span>UTC−05:00</span></li>
   <li>Africa/Abidjan <span>UTC</span></li>

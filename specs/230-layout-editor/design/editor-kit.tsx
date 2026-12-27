@@ -301,14 +301,14 @@ export function LedPanel({
                 <div
                   key={p.id}
                   aria-hidden="true"
-                  className="pointer-events-none absolute border-(length:--line) border-dashed border-placement shadow-[0_0_0_1px_#000000]"
+                  className="pointer-events-none absolute border-(length:--line) border-dashed border-placement shadow-[0_0_0_1px_var(--color-panel-off)]"
                   style={{ left: p.x * scale, top: p.y * scale, width: p.width * scale, height: p.height * scale }}
                 />
               ))}
           {outlines && sel && (
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute border-(length:--line-focus) border-select shadow-[0_0_0_1px_#000000,inset_0_0_0_1px_#000000]"
+              className="pointer-events-none absolute border-(length:--line-focus) border-select shadow-[0_0_0_1px_var(--color-panel-off),inset_0_0_0_1px_var(--color-panel-off)]"
               style={{ left: sel.x * scale, top: sel.y * scale, width: sel.width * scale, height: sel.height * scale }}
             >
               {sel.preview !== "unknown" && (
