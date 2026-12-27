@@ -222,7 +222,7 @@ asserts the notification text `renewal failed:`, and
 tools/scheduler/src/standing/run.ts and tools/scheduler/src/credentials/check.ts
 are unchanged.
 
-Spec 099's `spec.md` gets the mark of section 5 (AC-7).
+Spec 099's file specs/099-beyond-github-rest-on-the-credential-store/spec.md gets the mark of section 5 (AC-7).
 
 ## 5. Marks on earlier specs
 
@@ -235,8 +235,8 @@ Spec 099's `spec.md` gets the mark of section 5 (AC-7).
   `tools/scheduler/test/credentials.test.ts`), so CI's required `test`
   check carries them.
 - The implement stage runs the new `describe` of AC-6 on `main` before the
-  change and reports in the pull request's description that items 3, 4, 7
-  and 8 fail there (on `main` item 3's reason carries `S3CRET-renew-value`,
+  change and reports in the pull request's description that items 3, 4, 6, 7
+  and 8 fail there (on `main` item 6's reason is `renew command failed (exit 1): cred-exec: cannot read credential fake-token: ...`, which does not start with `cannot read credential fake-token:`, since `renew-credential.ts` reads no secret and the shim fails on the missing blob; item 3's reason carries `S3CRET-renew-value`,
   item 4's carries all 300 `x` characters, and items 7 and 8 cannot shorten
   the timeout, so the 30 s sleep of `fakecmd --hang` outlasts the test, or
   ends with exit 0 and an applied row for item 7). This is a claim; the tests above hold the behaviour.
