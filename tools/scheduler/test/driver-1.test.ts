@@ -729,6 +729,143 @@ describe("driver: quota (spec 013)", () => {
       expect(quotaEvents(w.paths).filter((e) => e.kind === "quota.deferred" || e.kind === "quota.limit")).toEqual([]);
     }, 60_000);
 
+    // Issue #1599, spec 370 AC-5, AC-6: the gate at the driver's two fallback launch paths, with the real quota book and
+    // the production coordinator. Window 02:00-07:00, capacity 40; a sensitive stopper at implement owes 20 (implement 12 and
+    // two reviews of 4); the fixture's other costs are set per case.
+    describe("reserved headroom holds a fallback (issue #1599)", () => {
+      const FM = "claude-fable-5-2";
+      const OPUS = "claude-opus-5-5";
+      async function headroom(answers: Record<string, unknown[]>, now: string, costs: Record<string, number[]>, spent: number) {
+        const { PipelinePriority } = await import("../src/service/pipeline-priority.ts");
+        const w = await withoutPlanFallback(answers, now);
+        const hit = { kind: "hit", window_start: "2026-10-24T00:00:00Z", window_end: "2026-10-24T05:00:00Z", observed_at: "2026-10-24T04:00:00Z", spent_usd: 40, model_spend_usd: { [FM]: 40 }, run_id: "h0" };
+        writeFileSync(w.paths.quota, JSON.stringify({
+          capacity: [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, in_flight: {},
+          costs: { [`implement|claude-sonnet-5-5`]: [12], [`review|${OPUS}`]: [4], ...costs },
+          window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: spent, model_spend_usd: { [FM]: spent } },
+        }));
+        const stopperAt = (stage: string) => writeClaim(w.paths, { issue: 884, state: { ...initialChainState(884), stage: stage as never, track: "issue", sensitive: true }, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
+        const p = new PipelinePriority();
+        const observe = (stage: string) => p.observe({ ok: true, labelled: new Set([884]) }, [{ issue: 884, started_at: "2026-10-29T01:00:00Z", state: { stage } } as never]);
+        const acks: string[] = [];
+        // Forwards the production grant and records the acknowledgement of a successful start.
+        w.deps.priority = { ...p, mustHold: (i: number | null) => p.mustHold(i), stoppersFor: (i: number | null) => p.stoppersFor(i), markReady: (i: number) => p.markReady(i), markNotReady: (i: number) => p.markNotReady(i), settleNotStarted: (i: number) => p.settleNotStarted(i), childExited: (i: number) => p.childExited(i), beginLaunch: (i: number | null) => { const g = p.beginLaunch(i); return { started: () => { acks.push(`${i}:${w.adapter.ran.length}`); g.started(); }, notStarted: () => g.notStarted() }; } } as never;
+        const withStopper = async () => { await stopperAt("implement"); observe("implement"); p.beginLaunch(884).started(); };
+        // The control: the same claim on disk, without the stops-pipeline label, so no stopper is active.
+        const unlabelled = async () => { await stopperAt("implement"); p.observe({ ok: true, labelled: new Set() }, [{ issue: 884, started_at: "2026-10-29T01:00:00Z", state: { stage: "implement" } } as never]); };
+        return { w, p, acks, stopperAt, observe, withStopper, unlabelled };
+      }
+      const noQuotaEvents = (paths: ReturnType<typeof statePaths>) => expect(quotaEvents(paths).filter((e) => e.kind === "quota.deferred" || e.kind === "quota.limit")).toEqual([]);
+      const flights = (paths: ReturnType<typeof statePaths>) => JSON.parse(readFileSync(paths.quota, "utf8")).in_flight ?? {};
+
+      it("an owed fallback read back from the claim is held on the stopper's headroom, then starts once when it is released (AC-5, AC-6)", async () => {
+        const { w, acks, stopperAt, observe, withStopper } = await headroom({ [OPUS]: [plan] }, "2026-10-29T06:14:39Z", { [`plan|${OPUS}`]: [8] }, 14);
+        await withStopper();
+        const pending = { kind: "fallback" as const, stage: "plan" as const, attempt: 1, head: "", run_id: "owed-fb", model: OPUS, harness: "claude" as const, reason: "limited primary" };
+        const c = at(w.claim, { stage: "plan" });
+        c.pending_invocation = pending;
+        await writeClaim(w.paths, c);
+        const ledgerBefore = await readLedger(w.paths, 7);
+        // 14 spent + 8 for the fallback + 20 for the stopper: 42 > 40
+        const r1 = await step(w.deps, (await readClaim(w.paths, 7))!);
+        expect(r1.status).toBe("waiting");
+        expect(w.adapter.ran).toEqual([]);
+        expect(acks).toEqual([]);
+        expect(r1.claim.priority_hold).toMatchObject({ reason: "reserved-headroom" });
+        expect(r1.claim.pending_invocation).toEqual(pending);
+        expect(r1.claim.state).toEqual(c.state);
+        expect(await readLedger(w.paths, 7)).toEqual(ledgerBefore);
+        expect(w.logs.find((l) => l.kind === "priority-reserved-headroom")).toMatchObject({ capacity: 40, reserved: 20, estimate: 8, spent: 14 });
+        expect(readdirSync(w.paths.runs)).toEqual([]);
+        expect(readdirSync(w.paths.usage)).toEqual([]);
+        expect(flights(w.paths)).toEqual({});
+        expect(w.logs.some((l) => l.kind === "quota-defer" || l.kind === "quota-wait")).toBe(false);
+        noQuotaEvents(w.paths);
+        // the hold and the continuation are on disk; the stopper reaches verify (no agent cost left): the fallback starts, once, before the reset
+        const disk = (await readClaim(w.paths, 7))!;
+        expect(disk.pending_invocation).toEqual(pending);
+        await stopperAt("verify");
+        observe("verify");
+        const r2 = await step(w.deps, disk);
+        expect(w.adapter.ran).toEqual([`plan:${OPUS}`]);
+        expect(acks).toEqual(["7:1"]);
+        expect(r2.claim.state.stage).toBe("implement");
+        expect(r2.claim.pending_invocation).toBeUndefined();
+        expect(r2.claim.priority_hold).toBeUndefined();
+        expect(readdirSync(w.paths.usage)).toHaveLength(1);
+        noQuotaEvents(w.paths);
+      }, 60_000);
+
+      it("control: the same owed fallback with no stopper starts at once", async () => {
+        const { w, acks, unlabelled } = await headroom({ [OPUS]: [plan] }, "2026-10-29T06:14:39Z", { [`plan|${OPUS}`]: [8] }, 14);
+        await unlabelled();
+        const c = at(w.claim, { stage: "plan" });
+        c.pending_invocation = { kind: "fallback", stage: "plan", attempt: 1, head: "", run_id: "owed-fb", model: OPUS, harness: "claude", reason: "limited primary" };
+        await writeClaim(w.paths, c);
+        const r = await step(w.deps, c);
+        expect(w.adapter.ran).toEqual([`plan:${OPUS}`]);
+        expect(acks).toEqual(["7:1"]);
+        expect(r.claim.state.stage).toBe("implement");
+        expect(r.claim.pending_invocation).toBeUndefined();
+        expect(w.logs.some((l) => l.kind === "priority-reserved-headroom")).toBe(false);
+      }, 60_000);
+
+      // A rescue's primary and fallback are the strong Claude models of the book; the Fable model limit selects Opus.
+      const rescueFixture = () => headroom({ [FM]: [FABLE], [OPUS]: [plan] }, "2026-10-29T06:14:39Z", { [`plan|${FM}`]: [2], [`plan|${OPUS}`]: [6] }, 14);
+
+      it("a rescue fallback decided inside a running stage is held on the stopper's headroom, persisted, and starts once without rerunning the primary (AC-5, AC-6)", async () => {
+        const { w, acks, stopperAt, observe, withStopper } = await rescueFixture();
+        await withStopper();
+        const c = at(w.claim, { stage: "plan", rescueRun: true, rescues: 1 });
+        await writeClaim(w.paths, c);
+        const ledgerBefore = await readLedger(w.paths, 7);
+        // the primary fits (14 + 2 + 20 = 36); after its 0.5 the fallback does not (14.5 + 6 + 20 = 40.5 > 40)
+        const r1 = await step(w.deps, c);
+        expect(r1.status).toBe("waiting");
+        expect(w.adapter.ran).toEqual([`plan:${FM}`]);
+        expect(acks).toEqual(["7:1"]);
+        expect(r1.claim.priority_hold).toMatchObject({ reason: "reserved-headroom" });
+        expect(r1.claim.pending_invocation).toMatchObject({ kind: "rescue-fallback", model: OPUS, harness: "claude", stage: "plan", attempt: c.state.attempt, head: "" });
+        expect(r1.claim.pending_invocation?.reason).toBeTruthy();
+        expect(r1.claim.state).toMatchObject({ stage: "plan", rescueRun: true, rescues: 1, attempt: c.state.attempt });
+        expect(r1.claim.state.history).toEqual(c.state.history);
+        expect(await readLedger(w.paths, 7)).toEqual(ledgerBefore);
+        expect(w.logs.find((l) => l.kind === "priority-reserved-headroom")).toMatchObject({ capacity: 40, reserved: 20, estimate: 6 });
+        // the primary's usage stays; the held fallback has no directory and no usage
+        expect(readdirSync(w.paths.runs).filter((d) => d.startsWith("7-plan-"))).toHaveLength(1);
+        expect(readdirSync(w.paths.usage)).toHaveLength(1);
+        expect(flights(w.paths)).toEqual({});
+        expect(w.logs.filter((l) => l.kind === "quota-limit")).toHaveLength(1);
+        expect(quotaEvents(w.paths).filter((e) => e.kind === "quota.deferred")).toEqual([]);
+        const disk = (await readClaim(w.paths, 7))!;
+        expect(disk.pending_invocation?.kind).toBe("rescue-fallback");
+        expect(disk.priority_hold?.reason).toBe("reserved-headroom");
+        await stopperAt("verify");
+        observe("verify");
+        const r2 = await step(w.deps, disk);
+        expect(w.adapter.ran).toEqual([`plan:${FM}`, `plan:${OPUS}`]);
+        expect(acks).toEqual(["7:1", "7:2"]);
+        expect(r2.claim.state).toMatchObject({ stage: "implement", rescueRun: false, rescues: 1 });
+        expect(r2.claim.pending_invocation).toBeUndefined();
+        expect(r2.claim.priority_hold).toBeUndefined();
+        expect(readdirSync(w.paths.usage)).toHaveLength(2);
+        expect(w.logs.filter((l) => l.kind === "quota-limit")).toHaveLength(1);
+      }, 60_000);
+
+      it("control: the same rescue with no stopper runs its fallback in the same step and ends at the same state", async () => {
+        const { w, acks, unlabelled } = await rescueFixture();
+        await unlabelled();
+        const c = at(w.claim, { stage: "plan", rescueRun: true, rescues: 1 });
+        await writeClaim(w.paths, c);
+        const r = await step(w.deps, c);
+        expect(w.adapter.ran).toEqual([`plan:${FM}`, `plan:${OPUS}`]);
+        expect(acks).toEqual(["7:1", "7:2"]);
+        expect(r.claim.state).toMatchObject({ stage: "implement", rescueRun: false, rescues: 1 });
+        expect(r.claim.pending_invocation).toBeUndefined();
+        expect(w.logs.some((l) => l.kind === "priority-reserved-headroom")).toBe(false);
+      }, 60_000);
+    });
+
     it("leaves no in-flight entry when the step throws after the launch decision (AC-1)", async () => {
       const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
       w.deps.freeSpace = async () => ({ bytes: 1, inodes: null });
