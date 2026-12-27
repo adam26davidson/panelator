@@ -61,6 +61,7 @@ export interface StatePaths {
   /** Spec 549 AC-1, AC-5: the private advisory ledger and the daily advisory notice's state. */
   advisoryLedger: string;
   advisoryNotice: string;
+  advisoryFollow: string;
   /** Spec 026: the event store; the index and the backfill marker are the only other files under `events/`. */
   events: string;
   /** Spec 028: one plan file per reflection run, `reflections/<agent>/<plan key>.json`. */
@@ -135,6 +136,7 @@ export function statePaths(root: string): StatePaths {
     findingsTriage: join(root, 'findings', 'triage.jsonl'),
     advisoryLedger: join(root, 'findings', 'advisories.jsonl'),
     advisoryNotice: join(root, 'findings', 'advisory-notice.json'),
+    advisoryFollow: join(root, 'findings', 'advisory-follow.json'),
     events: join(root, 'events'),
     reflections: join(root, 'reflections'),
     eventsIndex: join(root, 'events', 'index.sqlite'),

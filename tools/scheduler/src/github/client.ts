@@ -251,7 +251,7 @@ export class GitHubClient {
 
   async pullRequest(n: number): Promise<PullRequestInfo> {
     const { data } = await this.octokit.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { ...this.base, pull_number: n });
-    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null, draft: Boolean(data.draft), node_id: String(data.node_id ?? ""), merge_commit_sha: data.merge_commit_sha ? String(data.merge_commit_sha) : null };
+    return { number: data.number, head_sha: data.head.sha, base_ref: data.base.ref, head_ref: data.head.ref, url: data.html_url, body: String(data.body ?? ""), mergeable: data.mergeable ?? null, mergeable_state: String(data.mergeable_state ?? ""), merged: Boolean(data.merged), state: data.state as "open" | "closed", author: String(data.user?.login ?? ""), merged_by: data.merged_by?.login ? String(data.merged_by.login) : null, draft: Boolean(data.draft), node_id: String(data.node_id ?? ""), merge_commit_sha: data.merge_commit_sha ? String(data.merge_commit_sha) : null, merged_at: data.merged_at ? String(data.merged_at) : null };
   }
 
   /** Spec 479 AC-3: one pull request's title, without paging its files. */
@@ -398,6 +398,23 @@ export class GitHubClient {
   /** Spec 552 AC-5: closes a draft repository security advisory. Never retried by the client. */
   async closeDraftSecurityAdvisory(id:string):Promise<void> {
     await this.octokit.request('PATCH /repos/{owner}/{repo}/security-advisories/{ghsa_id}',{...this.base,ghsa_id:id,state:'closed',request:{retries:0}});
+  }
+  /** Spec 555 AC-7: publishes a draft repository security advisory. Never retried by the client. */
+  async publishSecurityAdvisory(id:string):Promise<void> {
+    await this.octokit.request('PATCH /repos/{owner}/{repo}/security-advisories/{ghsa_id}',{...this.base,ghsa_id:id,state:'published',request:{retries:0}});
+  }
+  /** Spec 555 AC-2: the paths a pull request added. */
+  async pullRequestAddedFiles(n:number):Promise<string[]> {
+    const files=(await this.octokit.paginate('GET /repos/{owner}/{repo}/pulls/{pull_number}/files',{...this.base,pull_number:n,per_page:100})) as Rec[];
+    return files.filter(f=>f.status==='added').map(f=>String(f.filename));
+  }
+  /** Spec 555 AC-2: a file's text at a ref, or null when it is not there. */
+  async fileAtRef(path:string,ref:string):Promise<string|null> {
+    try {
+      const {data}=await this.octokit.request('GET /repos/{owner}/{repo}/contents/{path}',{...this.base,path,ref});
+      const d=data as Rec;
+      return typeof d.content==='string'?Buffer.from(d.content,'base64').toString('utf8'):null;
+    } catch(e){if((e as {status?:number}).status===404)return null;throw e;}
   }
   async findDraftSecurityAdvisory(marker:string):Promise<string|null> {
     const rows=await this.listDraftSecurityAdvisories();
