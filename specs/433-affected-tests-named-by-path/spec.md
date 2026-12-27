@@ -158,7 +158,7 @@ search at run time, and the script already reads every such file for it.
   mode `affected`, then for each pair of a changed `related` path and a test
   file in the final list that names it (AC-2) and that vitest's list does
   not hold, the selection prints one line, after the lines of the changed
-  paths and before the line `mode:`. The line is two spaces, `named`, three
+  paths and before the line `mode:`. The line is two spaces, `named`, four
   spaces, the changed path, ` by `, and the test file:
 
   ```
