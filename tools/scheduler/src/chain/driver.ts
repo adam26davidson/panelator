@@ -45,6 +45,7 @@ import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/p
 import type { StageInput } from "../stages/prompt.ts";
 import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidence.ts";
 import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
+import { addedTextByFile, hasMark, markIds } from "./answer-marks.ts";
 import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackKeptCounts, stackedBase, trainAhead, wasStackedOnHead } from "./own-patch.ts";
 import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
@@ -186,8 +187,6 @@ export function prBodyFailures(track: "spec" | "design", issue: number, body: st
 }
 const DECISIONS = "docs/decisions/";
 const CITED = /question #(\d+)/g;
-const MARKED = /\(maintainer answer, question #(\d+)\)/g;
-const answerMark = (id: number) => `(maintainer answer, question #${id})`;
 /** Run-record paths listed in an abandonment comment, newest last. */
 const ABANDON_RUNS_MAX = 200;
 const stageUnit = (runId: string) => `panelator-stage-${runId}`;
@@ -308,6 +307,11 @@ async function addedLinesByFile(worktree: string, st?: ChainState, range?: strin
     } else if (line.startsWith("+") && current) current.push(line.slice(1));
   }
   return files;
+}
+
+/** Spec 529: the text each file's diff adds, read for marks across a line break between neighbouring added lines. */
+async function addedTextOfFiles(worktree: string, st?: ChainState, range?: string): Promise<Map<string, string>> {
+  return addedTextByFile(await ownDiffUnified0(worktree, st, range === undefined ? undefined : [range]));
 }
 
 async function addedLines(worktree: string, st?: ChainState): Promise<string[]> {
@@ -437,9 +441,9 @@ async function answeredQuestions(deps: DriverDeps, issue: number, worktree: stri
 async function verifiedDecisionFiles(deps: DriverDeps, issue: number, worktree: string, body: string, st?: ChainState): Promise<string[]> {
   const cache: ReplyCache = new Map();
   const out: string[] = [];
-  for (const [file, lines] of await addedLinesByFile(worktree, st)) {
+  for (const [file, text] of await addedTextOfFiles(worktree, st)) {
     if (!file.startsWith(DECISIONS)) continue;
-    for (const id of ids(lines, MARKED)) {
+    for (const id of markIds(text)) {
       if ((await citedAnswer(deps, cache, issue, body, id))?.kind === "verified") {
         out.push(file);
         break;
@@ -452,11 +456,14 @@ async function verifiedDecisionFiles(deps: DriverDeps, issue: number, worktree: 
 /** A capability answer is not a decision and is not recorded (AC-18): only answers still to record need their marks (TI1). */
 const answerToRecord = (s: ChainState): boolean => s.recordIds.length > 0;
 
-const marksAll = (lines: string[], questionIds: number[]): boolean => questionIds.every((id) => lines.some((l) => l.includes(answerMark(id))));
+const marksAll = (texts: Iterable<string>, questionIds: number[]): boolean => {
+  const all = [...texts];
+  return questionIds.every((id) => all.some((t) => hasMark(t, id)));
+};
 
 /** TI1: every answer still to record carries its mark in the lines this run added (`<start>..HEAD`), not in earlier commits. */
 async function carriesMarks(worktree: string, questionIds: number[], start: string): Promise<boolean> {
-  return marksAll([...(await addedLinesByFile(worktree, undefined, `${start}..HEAD`)).values()].flat(), questionIds);
+  return marksAll((await addedTextOfFiles(worktree, undefined, `${start}..HEAD`)).values(), questionIds);
 }
 
 /** Every file the branch adds (`origin/main...HEAD`). */
@@ -513,8 +520,8 @@ async function moveSpecLine(deps: DriverDeps, claim: Claim, issueBody: string, f
  */
 async function recordsAnswer(worktree: string, questionIds: number[], start: string, st?: ChainState): Promise<boolean> {
   const adrs = new Set(await addedDecisionFiles(worktree, st));
-  const lines = [...(await addedLinesByFile(worktree, undefined, `${start}..HEAD`)).entries()].filter(([f]) => adrs.has(f)).flatMap(([, l]) => l);
-  return adrs.size > 0 && marksAll(lines, questionIds);
+  const texts = [...(await addedTextOfFiles(worktree, undefined, `${start}..HEAD`)).entries()].filter(([f]) => adrs.has(f)).map(([, t]) => t);
+  return adrs.size > 0 && marksAll(texts, questionIds);
 }
 
 /**
