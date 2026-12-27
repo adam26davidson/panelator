@@ -68,6 +68,19 @@ describe("spec 521: it stays owed until a judged head passes (AC-2)", () => {
     expect(r.state).toMatchObject({ stage: "plan", replans: 1, scopeViolations: 0 });
     expect(r.state.scopeFixOwed ?? null).toBeNull();
   });
+  it("clears when a new spec or design PR is opened", () => {
+    const spec = transition(at("spec", { track: "spec", specMode: "revise", scopeViolations: 1, scopeFixOwed: S }), { type: "stage_ok", stage: "spec", result: specRevised, scope: { ok: true } } as ChainEvent);
+    expect(spec.state).toMatchObject({ stage: "verify", scopeViolations: 0, pr: { number: 8, head_sha: D } });
+    expect(spec.state.scopeFixOwed ?? null).toBeNull();
+    const design = transition(at("design", { track: "design", scopeViolations: 1, scopeFixOwed: S }), { type: "stage_ok", stage: "design", result: designed, scope: { ok: true }, head: D } as ChainEvent);
+    expect(design.state).toMatchObject({ stage: "verify", scopeViolations: 0, pr: { number: 9, head_sha: D } });
+    expect(design.state.scopeFixOwed ?? null).toBeNull();
+  });
+  it("clears when the spec stage puts the issue on the correction track (FRESH)", () => {
+    const r = transition(at("spec", { track: "spec", specMode: "write", scopeViolations: 1, scopeFixOwed: S }), { type: "stage_ok", stage: "spec", result: { verdict: "correction", spec_path: "specs/010-x/spec.md" } } as ChainEvent);
+    expect(r.state).toMatchObject({ stage: "plan", scopeViolations: 0 });
+    expect(r.state.scopeFixOwed ?? null).toBeNull();
+  });
   it("clears on a design-to-spec revision", () => {
     const r = transition(at("design", { track: "design", attempt: 2, rescues: MAX_RESCUES, scopeViolations: 1, scopeFixOwed: S }), { type: "stage_failed", stage: "design", reason: "boom" } as ChainEvent);
     expect(r.state.stage).toBe("spec");
@@ -90,6 +103,8 @@ describe("spec 521: it stays owed until a judged head passes (AC-2)", () => {
   it("is kept through a rescue and an escalation", () => {
     const rescued = transition(owed({ rescueRun: false }), { type: "stage_failed", stage: "fix", reason: "boom" } as ChainEvent);
     expect(rescued.state).toMatchObject({ stage: "fix", rescueRun: true, scopeFixOwed: S });
+    const bound = transition(owed({ fixes: 99 }), { type: "stage_failed", stage: "fix", reason: "boom" } as ChainEvent);
+    expect(bound.state).toMatchObject({ stage: "fix", rescues: 1, rescueRun: true, scopeViolations: 1, scopeFixOwed: S });
   });
   it("is kept through a question", () => {
     const r = transition(owed(), { type: "stage_ok", stage: "fix", result: { escalation: q }, head: D } as ChainEvent);
