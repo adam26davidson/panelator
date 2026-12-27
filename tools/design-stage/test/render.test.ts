@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { readPngText } from "../src/png-text.ts";
-import { render } from "../src/render.ts";
+import { RendererCrashError, render, renderFailure } from "../src/render.ts";
 import { VIEWPORTS } from "../src/viewports.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "specs", "900-fixture");
@@ -48,5 +48,49 @@ describe("design-stage render", () => {
     const dir = copyFixture("missing");
     rmSync(join(dir, "design", "sample.stories.tsx"));
     await expect(render({ specDir: dir })).rejects.toThrow(/screen sample has no story/);
+  });
+});
+
+describe("renderFailure", () => {
+  const ctx = { story: "sample--default", viewport: "desktop", pageCrashed: false, browserConnected: true };
+
+  it("names a Target crashed message as a renderer crash", () => {
+    const e = renderFailure(new Error("page.evaluate: Target crashed"), ctx);
+    expect(e).toBeInstanceOf(RendererCrashError);
+    const c = e as RendererCrashError;
+    expect(c.name).toBe("RendererCrashError");
+    expect(c.process).toBe("renderer");
+    expect(c.story).toBe("sample--default");
+    expect(c.viewport).toBe("desktop");
+    expect(c.message.startsWith("Chromium's renderer process crashed while rendering story sample--default at viewport desktop")).toBe(true);
+    for (const t of ["this is not an error in the story", "page.evaluate: Target crashed", "coredumpctl list chrome-headless-shell", "spec 540"])
+      expect(c.message).toContain(t);
+    expect(c.message).not.toMatch(/threw|has no story/);
+    expect(c.message.indexOf("not an error")).toBeLessThan(c.message.indexOf("Target crashed"));
+  });
+
+  it("treats any failure of a crashed page as a renderer crash", () => {
+    const e = renderFailure(new Error("page.screenshot: Timeout 30000ms exceeded"), { ...ctx, pageCrashed: true });
+    expect((e as RendererCrashError).process).toBe("renderer");
+    expect((e as Error).message).toContain("Timeout 30000ms exceeded");
+  });
+
+  it("names a gone browser first, and carries a non-Error as text", () => {
+    const e = renderFailure("gone", { ...ctx, pageCrashed: true, browserConnected: false }) as RendererCrashError;
+    expect(e.process).toBe("browser");
+    expect(e.message.startsWith("Chromium's browser process exited while rendering story")).toBe(true);
+    expect(e.message).toContain("gone");
+  });
+
+  it("returns other failures as the same object", () => {
+    const story = new Error("story sample--default threw: boom");
+    expect(renderFailure(story, ctx)).toBe(story);
+    const timeout = new Error("page.goto: Timeout 30000ms exceeded");
+    expect(renderFailure(timeout, ctx)).toBe(timeout);
+  });
+
+  it("carries a story error verbatim when the page crashed", () => {
+    const e = renderFailure(new Error("story a threw: boom"), { ...ctx, pageCrashed: true });
+    expect((e as Error).message).toContain("story a threw: boom");
   });
 });
