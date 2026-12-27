@@ -79,8 +79,10 @@ function Body({ id, ...props }: Props & { id: string }) {
 }
 
 /**
- * The type-to-confirm dialog of spec 241 AC-12 and AC-13: a native `<dialog>` opened with `showModal()`, so the page
- * behind is inert. Focus goes to the field on opening and back to the button that opened it on closing.
+ * The confirm dialog: a native `<dialog>` opened with `showModal()`, so the page behind is inert.
+ * With a field (given `label`, `expected` and `matches`: the type-to-confirm dialog of spec 241 AC-12 and AC-13),
+ * focus goes to the field on opening. Without a field (none of the three given, spec 379), the confirm button is
+ * ready at once and focus goes to `Cancel` on opening. On closing, focus goes back to the element that opened it.
  */
 export function ConfirmDialog(props: Props) {
   const ref = useRef<HTMLDialogElement>(null);
