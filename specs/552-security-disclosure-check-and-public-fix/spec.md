@@ -260,7 +260,7 @@ client, a mocked notifier and the fake harness, as in
   finding the run records is queued with `security: true`, so the filer can
   only make it a draft advisory or discard it (spec 014 AC-9), and the check
   judges it in turn.
-- AC-11. **The daily notice.** The state entries of spec 549 AC-6 become:
+- AC-11. Amended by [555-security-fix-targets-and-advisory-end](../555-security-fix-targets-and-advisory-end/spec.md) AC-12: the next step of `waiting` gains a sentence saying that its target clock does not run until the private chain takes its first advisory, and a `public` row whose repeated return is bounded waits. **The daily notice.** The state entries of spec 549 AC-6 become:
   - `new`: words `new, not yet judged`; waits; next step `The disclosure check
     judges it, at most 10 advisories a day, most severe first. Who: the
     scheduler; nothing is asked of you.`
