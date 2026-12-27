@@ -139,8 +139,17 @@ GitHub calls and two exemptions in the scan.
   `unblockedComment(<marker's numbers>, [], "the retry waits for nothing")`
   and removes `blocked`. Given two earlier retry rows for the ref, then the row
   becomes the `defer` of today (`retry limit of two exhausted`) and no label
-  or comment is written. A `filer.test.ts` test asserts each of the three
-  cases.
+  or comment is written. Given the record's labels hold `blocked` and its
+  comments hold no live marker (a crash after `addLabels` and before the
+  marker comment, or a plain retry of such a record), then the retry applies
+  the rule the `file` path applies to that state (spec 066 AC-5 as spec 135
+  AC-2 amends it, `tools/scheduler/src/filer/apply.ts`): when the retry keeps
+  numbers, `blocked` is not added again and the marker comment is posted;
+  when it keeps none, or carries no `blocked_by`, `blocked` is removed and no
+  marker is posted, in both cases before the retry comment and the removal of
+  `abandoned`, so no record is left with `blocked` and no live marker. A
+  `filer.test.ts` test asserts each of the four cases, the fourth in both
+  forms (numbers kept, none kept).
 
 **Lifting the wait**
 
