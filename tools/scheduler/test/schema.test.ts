@@ -599,7 +599,7 @@ describe("scheduler records use their schemas (spec 086)", () => {
   it("accepts a full agent state (AC-6)", () => {
     const state = {
       last_run: { at, run_id: "r", outcome: "done" }, next_run: at, pending_events: [{ event: "e", payload: { a: 1 }, at }, { event: "f", at }],
-      paused: true, paused_by: "maintainer", failures: 1, summary: "s", removed_at: at, running: { run_id: "r", started_at: at }, postponed_until: at,
+      paused: true, paused_by: "maintainer", failures: 1, summary: "s", removed_at: at, running: { run_id: "r", started_at: at }, postponed_until: at, limit_wait: true,
       outage: { since: at, count: 2, last: at, alarmed: false, past_ceiling: { since: at, failures: 1 }, ceiling: true },
     };
     expect(validate("agent-state", state)).toEqual({ ok: true });

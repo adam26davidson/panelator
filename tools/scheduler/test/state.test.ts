@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -103,6 +103,27 @@ describe("claims", () => {
     expect(t.last_activity_at > c.last_activity_at).toBe(true);
     await removeClaim(p, 7);
     expect(await readClaim(p, 7)).toBeNull();
+  });
+  const mk = (issue: number): Claim => ({ issue, state: initialChainState(issue), worktree: `/w/${issue}`, started_at: "2026-10-12T00:00:00Z", last_activity_at: "2026-10-12T00:00:00Z", run_id: null });
+  it("listClaims skips a listed file that has gone (spec 533 AC-1)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    await writeClaim(p, mk(7));
+    await writeClaim(p, mk(3));
+    symlinkSync(join(p.claims, "gone-target"), join(p.claims, "5.json"));
+    expect(await listClaims(p)).toEqual([await readClaim(p, 3), await readClaim(p, 7)]);
+  });
+  it("listClaims still rejects on other read errors and bad JSON (spec 533 AC-2)", async () => {
+    const p = fresh();
+    await ensureStateDirs(p);
+    await writeClaim(p, mk(3));
+    mkdirSync(join(p.claims, "5.json"));
+    await expect(listClaims(p)).rejects.toMatchObject({ code: "EISDIR" });
+    const q = fresh();
+    await ensureStateDirs(q);
+    await writeClaim(q, mk(3));
+    writeFileSync(join(q.claims, "5.json"), "not json");
+    await expect(listClaims(q)).rejects.toThrow(SyntaxError);
   });
   it("reads a claim written before spec 113 with closedWork as an empty list, and keeps one that has it (AC-6)", async () => {
     const p = fresh();

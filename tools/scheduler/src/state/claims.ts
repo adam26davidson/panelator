@@ -196,7 +196,17 @@ export async function readClaim(p: StatePaths, issue: number): Promise<Claim | n
 export async function listClaims(p: StatePaths): Promise<Claim[]> {
   const names = (await readdir(p.claims)).filter((n) => /^\d+\.json$/.test(n));
   const out: Claim[] = [];
-  for (const n of names) out.push(parse(await readFile(join(p.claims, n), "utf8")));
+  for (const n of names) {
+    let text: string;
+    try {
+      text = await readFile(join(p.claims, n), "utf8");
+    } catch (e) {
+      // A chain that ended removed its claim after the directory read: it is no claim, as in readClaim.
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw e;
+    }
+    out.push(parse(text));
+  }
   return out.sort((a, b) => a.issue - b.issue);
 }
 

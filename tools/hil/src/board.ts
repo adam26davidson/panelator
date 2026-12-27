@@ -8,6 +8,7 @@ import type { PortalRequests, RequestTarget, Run } from "./portal.ts";
 import type { Clock } from "./lock.ts";
 import type { RelayRig } from "./relay-stub.ts";
 import type { SerialSession } from "./serial.ts";
+import { isBootLine, isDownloadBanner, REPEAT_NOTE } from "./download-mode.ts";
 
 /** The relay rig as a test reaches it (spec 182 AC-16): the stub, and what the harness wrote to the board. */
 export interface BoardRelay extends RelayRig {
@@ -104,6 +105,10 @@ export class LiveBoard implements Board {
   relay?: BoardRelay;
   readonly link: LinkSampler;
   readonly reset: (() => Promise<void>) | undefined;
+  /** How many times the harness reset the board once more after a download banner (spec 528 AC-2). */
+  repeatedResets = 0;
+  private armed = false;
+  private readonly reopen: (() => Promise<void>) | undefined;
   readonly holdBoot: ((ms: number) => Promise<void>) | undefined;
   readonly writeNetwork: (() => Promise<void>) | undefined;
   commands?: Run;
@@ -114,10 +119,19 @@ export class LiveBoard implements Board {
 
   constructor(session: SerialSession, clock: Clock, log: Log, commit: string, config: BoardConfig, mode: Mode = "interp", reopen?: () => Promise<void>, extra: { holdBoot?: (ms: number) => Promise<void>; writeNetwork?: () => Promise<void>; writeLine?: (line: string) => Promise<void>; probe?: LinkProbe } = {}) {
     this.link = new LinkSampler(extra.probe, () => this.clock.now());
-    this.reset = reopen;
+    this.reopen = reopen;
+    this.armed = reopen !== undefined;
+    this.reset = reopen && (async () => {
+      await reopen();
+      this.armed = true;
+    });
     this.holdBoot = extra.holdBoot;
     this.writeLine = extra.writeLine;
-    this.writeNetwork = extra.writeNetwork;
+    const write = extra.writeNetwork;
+    this.writeNetwork = write && (async () => {
+      await write();
+      if (this.reopen) this.armed = true;
+    });
     this.mode = mode;
     this.session = session;
     this.clock = clock;
@@ -147,16 +161,24 @@ export class LiveBoard implements Board {
     for (;;) {
       const line = await this.session.nextLine(0);
       if (line === null) return;
-      this.take(line);
+      await this.take(line);
     }
   }
 
-  private take(line: string): void {
+  private async take(line: string): Promise<void> {
     const clean = line.replace(/\r?\n$/, "").replace(/\r$/, "");
     this.read.push(clean);
     this.times.push(this.clock.now());
     // A dump holds what the panel shows, the portal's password among it: never in the log (spec 280 AC-4 b).
     this.log.add(maskMacs(withheldLine(clean)));
+    if (isBootLine(clean)) this.armed = false;
+    else if (this.armed && isDownloadBanner(clean)) {
+      // The banner comes from the strapping pins as EN rose, not from the image: reset once more, once (spec 528 AC-2).
+      this.armed = false;
+      this.log.add(`--- hil: ${REPEAT_NOTE} ---`);
+      this.repeatedResets++;
+      await this.reopen!();
+    }
   }
 
   async waitForLine(pattern: RegExp, timeoutMs: number): Promise<string | null> {
@@ -178,7 +200,7 @@ export class LiveBoard implements Board {
         if (wait < remaining && this.clock.now() - before >= wait) continue;
         return null;
       }
-      this.take(line);
+      await this.take(line);
     }
   }
 }

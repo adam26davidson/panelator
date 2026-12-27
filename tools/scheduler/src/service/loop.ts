@@ -17,10 +17,10 @@ import { boardHeld, readBoard } from "../firmware/board.ts";
 import { readMainHil } from "../firmware/main-hil.ts";
 import { boardTick, firmwareHold, releaseTick } from "../firmware/tick.ts";
 import type { FirmwareTick } from "../firmware/promote.ts";
-import {backlogWake,backlogWakePossible,eventsWake,initializeAgents,readAgentState,runningUnits,type OnUnreadable} from '../standing/state.ts';
+import {backlogWake,backlogWakePossible,eventsWake,initializeAgents,readAgentState,runningUnits,updateAgentState,type AgentState,type OnUnreadable} from '../standing/state.ts';
 import { StateFileError } from "../state/json-file.ts";
 import {parseDuration} from '../standing/registry.ts';
-import {runStandingAgent,type StandingDeps} from '../standing/run.ts';
+import {runStandingAgent,standingOutlook,type StandingDeps} from '../standing/run.ts';
 import type {MetricDefinition} from '../metrics/definitions.ts';
 import {CAPABILITY_CLOSED_MARKER,filerBacklog,hasCapabilityClosedComment,isCapabilityIssue,readJsonLines as readFilerLines,type TriageEntry} from '../filer/input.ts';
 import type {StandingDefinition} from '../types.ts';
@@ -757,6 +757,51 @@ export class Scheduler {
         d.serviceLog.write({ kind: "quota-wake", issue: claim.issue, stage: claim.state.resumeStage, was, until, because });
       } catch (e) {
         errors.push(`quota wake ${claim.issue}: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  /** Spec 534 AC-1: a standing agent's limit wait follows the book as a claim's does (spec 386). Mutates the states given so the same tick judges them. */
+  async #wakeStandingWaits(d: SchedulerDeps, states: { def: StandingDefinition; state: AgentState }[], errors: string[]): Promise<void> {
+    const now = d.now();
+    const waits = states.filter((s) => s.state.limit_wait === true && s.state.postponed_until !== undefined && Date.parse(s.state.postponed_until) > now.getTime()
+      && !s.state.paused && !this.#activeStanding.has(s.def.name));
+    if (!waits.length) return;
+    let book: Awaited<ReturnType<typeof readBook>>;
+    let params: Awaited<ReturnType<typeof quotaParams>>;
+    try {
+      book = await readBook(d.paths);
+      params = await quotaParams(d.parameters!);
+    } catch (e) {
+      errors.push(`standing quota wake: ${(e as Error).message}`);
+      return;
+    }
+    for (const s of waits) {
+      try {
+        const was = s.state.postponed_until!;
+        const out = standingOutlook(s.def, book, params, now);
+        if (!out) continue;
+        let until: string, because: "run" | "plan" | "earlier-reset";
+        if (out.kind === "run") [until, because] = [now.toISOString(), "run"];
+        else if (out.plan) [until, because] = [now.toISOString(), "plan"];
+        else if (Date.parse(out.until) < Date.parse(was)) [until, because] = [out.until, "earlier-reset"];
+        else continue;
+        const stale = new Error("stale");
+        let written: AgentState | null = null;
+        try {
+          await updateAgentState(d.paths, s.def.name, (cur) => {
+            if (cur.limit_wait !== true || cur.postponed_until !== was) throw stale;
+            written = { ...cur, postponed_until: until };
+            return written;
+          });
+        } catch (e) {
+          if (e === stale) continue;
+          throw e;
+        }
+        s.state = written!;
+        d.serviceLog.write({ kind: "quota-wake", agent: s.def.name, was, until, because });
+      } catch (e) {
+        errors.push(`standing quota wake ${s.def.name}: ${(e as Error).message}`);
       }
     }
   }
@@ -1615,6 +1660,7 @@ export class Scheduler {
           }
         }))).flat();
         await this.#reportUnreadable(unreadable);
+        if (!this.#stopping && !this.#restart.draining && !d.host!.paused) await this.#wakeStandingWaits(d, states, info.errors);
         states.sort((a, b) => (a.state.next_run ?? "").localeCompare(b.state.next_run ?? ""));
         const debounceMs = parseDuration(String((await d.parameters.read("standing.event_debounce")).value));
         const backlogThreshold = Number((await d.parameters.read("filer.backlog_wake")).value);

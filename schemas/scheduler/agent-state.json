@@ -131,6 +131,9 @@
       "type": "string",
       "format": "date-time"
     },
+    "limit_wait": {
+      "type": "boolean"
+    },
     "reflection": {
       "type": "object",
       "properties": {
