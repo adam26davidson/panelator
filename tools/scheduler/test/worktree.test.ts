@@ -710,7 +710,6 @@ describe("a chain's branch never tracks origin/main (spec 523)", () => {
   it("AC-2: a branch with no upstream stays without one", async () => {
     const { repo, worktrees } = repoPair();
     const w = await ensureWorktree(repo, worktrees, 7);
-    git(w.path, "branch", "--unset-upstream", "issue-7");
     noUpstream(w.path, "issue-7");
     await checkoutBranch(w.path, "issue-7", "origin/main");
     noUpstream(w.path, "issue-7");
@@ -720,7 +719,7 @@ describe("a chain's branch never tracks origin/main (spec 523)", () => {
       const { repo, worktrees, origin } = repoPair();
       const w = await ensureWorktree(repo, worktrees, 7);
       if (stale) git(w.path, "branch", "--set-upstream-to=origin/main", "issue-7");
-      else git(w.path, "branch", "--unset-upstream", "issue-7");
+      else noUpstream(w.path, "issue-7");
       const mainBefore = git(origin, "rev-parse", "refs/heads/main").trim();
       commitFile(w.path, "x.txt");
       git(w.path, "push", "-q", "origin", "HEAD");
