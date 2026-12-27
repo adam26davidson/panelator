@@ -88,6 +88,16 @@
                 "type": "integer",
                 "minimum": 1
               },
+              "blocked_by": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "minItems": 1,
+                "uniqueItems": true,
+                "description": "Spec 545: on a retry, the open issues the abandoned issue waits for; it is labelled blocked and retried when they are done."
+              },
               "rests_on_pr": {
                 "type": "integer",
                 "minimum": 1,
@@ -147,6 +157,19 @@
                   "properties": {
                     "outcome": {
                       "enum": ["file", "rewrite"]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {"blocked_by": {}},
+                  "required": ["blocked_by"]
+                },
+                "then": {
+                  "properties": {
+                    "outcome": {
+                      "const": "retry"
                     }
                   }
                 }

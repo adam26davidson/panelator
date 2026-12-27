@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { fileDesignChildren, type ChildrenGh } from "../src/children/scan.ts";
+import { retryWaits } from "../src/filer/blocked.ts";
 import { blockedMarker, childMarker, unblockedMarker } from "../src/children/markers.ts";
 import type { IssueComment } from "../src/github/types.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
@@ -709,5 +710,75 @@ describe("the children of a split ranked issue hold its place (spec 454 AC-1 to 
     const r = await run(gh, designs);
     expect(r.errors).toEqual([`${SUB}: rank: nope`]);
     expect(gh.issues[3]!.labels).toContain("bottleneck");
+  });
+});
+
+describe("a retry that waits (spec 545 AC-4, AC-5)", () => {
+  let paths: ReturnType<typeof statePaths>;
+  let log: Record<string, unknown>[];
+  beforeEach(async () => {
+    paths = statePaths(mkdtempSync(join(tmpdir(), "children-")));
+    await ensureStateDirs(paths);
+    log = [];
+  });
+  const run = (gh: FakeGh, designs = new Map<string, string>()) =>
+    fileDesignChildren({ gh, paths, botLogin: BOT, now: () => new Date("2026-11-05T00:00:00Z"), log: (r) => log.push(r), designs });
+  const triage = (...rows: object[]) => {
+    mkdirSync(dirname(paths.findingsTriage), { recursive: true });
+    writeFileSync(paths.findingsTriage, rows.map((r) => JSON.stringify(r) + "\n").join(""));
+  };
+  const marker = "Blocked until #1627, #1644 are done.\n\n<!-- panelator-blocked-by:1627,1644 -->";
+  const waiting = { ref: "issue:907", outcome: "retry", blocked_by: [1627, 1644] };
+
+  it.each([
+    ["the bot's child", { author: BOT, body: "x\n<!-- panelator-child:d:s -->" }],
+    ["the maintainer's issue", { author: "maintainer", body: "plain" }],
+  ])("lifts %s once both close", async (_n, extra) => {
+    const gh = new FakeGh([{ number: 1627 }, { number: 1644 }]);
+    const t = gh.add({ labels: ["blocked"], ...extra });
+    await gh.comment(t.number, marker);
+    triage({ ...waiting, ref: `issue:${t.number}` });
+    expect((await run(gh)).unblocked).toEqual([]);
+    gh.get(1627).state = "closed";
+    gh.get(1644).state = "closed";
+    const r = await run(gh);
+    expect(r.unblocked).toEqual([t.number]);
+    expect(gh.get(t.number).labels).not.toContain("blocked");
+    expect(gh.comments.get(t.number)!.at(-1)!.body).toBe("Unblocked: #1627, #1644 are done.\n\n<!-- panelator-unblocked-by:1627,1644 -->");
+    expect(log).toContainEqual({ kind: "filer-unblocked", issue: t.number, blocked_by: [1627, 1644] });
+  });
+
+  it("leaves a child with a live marker alone when its ref is not retried", async () => {
+    const gh = new FakeGh([{ number: 1627, state: "closed" }, { number: 1644, state: "closed" }]);
+    const t = gh.add({ labels: ["blocked"], body: "<!-- panelator-child:d:s -->" });
+    await gh.comment(t.number, marker);
+    expect((await run(gh)).unblocked).toEqual([]);
+    expect(gh.get(t.number).labels).toContain("blocked");
+  });
+
+  it("retryWaits: a later defer or close removes it, a failed row does not", () => {
+    expect([...retryWaits([waiting])]).toEqual([907]);
+    expect(retryWaits([waiting, { ref: "issue:907", outcome: "defer" }]).size).toBe(0);
+    expect(retryWaits([waiting, { ref: "issue:907", outcome: "close" }]).size).toBe(0);
+    expect([...retryWaits([waiting, { ref: "issue:907", outcome: "defer", failed: true }])]).toEqual([907]);
+    expect(retryWaits([{ ref: "issue:907", outcome: "retry" }]).size).toBe(0);
+  });
+
+  it("AC-5: a planned child with a live filer marker is left to the filer's pass", async () => {
+    const TWO = design(planned("one") + planned("two", "  after: one\n"));
+    const gh = new FakeGh([{ number: 1627 }]);
+    const r1 = await run(gh, TWO);
+    const [one, two] = r1.filed;
+    gh.get(one!).state = "closed";
+    await gh.comment(two!, marker);
+    gh.comments.set(two!, [{ id: 1, author: BOT, at: "", body: marker }]);
+    triage(waiting);
+    expect((await run(gh, TWO)).unblocked).toEqual([]);
+    expect(gh.get(two!).labels).toContain("blocked");
+    expect(gh.comments.get(two!)).toHaveLength(1);
+    gh.get(1627).state = "closed";
+    triage({ ...waiting, ref: `issue:${two}`, blocked_by: [1627, 1644] });
+    gh.add({ number: 1644, state: "closed" });
+    expect((await run(gh, TWO)).unblocked).toEqual([two]);
   });
 });

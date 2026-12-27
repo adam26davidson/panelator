@@ -9,7 +9,7 @@ import { appendFindings } from "../state/findings.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { IssueData, LabelEvent } from "../types.ts";
 import { readJsonLines } from "../state/jsonl.ts";
-import { liftFilerBlocks, supersessions } from "../filer/blocked.ts";
+import { latestBlockedBy, liftFilerBlocks, retryWaits, supersessions } from "../filer/blocked.ts";
 import { neutraliseMarkers } from "../github/markers.ts";
 import { childJudge } from "./done.ts";
 import { rankChildren } from "./rank.ts";
@@ -195,6 +195,8 @@ export async function fileDesignChildren(d: ChildrenDeps): Promise<ChildrenResul
       try {
         const comments = await d.gh.listComments(issue.number);
         const bot = comments.filter((c) => c.author === d.botLogin);
+        // Spec 545 AC-5: a live filer marker is the filer's pass to judge.
+        if (latestBlockedBy(comments, d.botLogin)) continue;
         if (bot.some((c) => c.body.includes(unblockedMarker(design, slug)))) continue;
         const siblings = entry.after.map((ref) => ({ ref, ...sibling(design, all, slug, ref, true) }));
         if (!bot.some((c) => c.body.includes(blockedMarker(design, slug)))) {
@@ -224,14 +226,14 @@ export async function fileDesignChildren(d: ChildrenDeps): Promise<ChildrenResul
     }
   }
   // Spec 066 AC-7: the filer's own blocked-by blocks, judged over the same listing.
-  let rows: Array<{ ref: string; outcome: string; issue?: number; failed?: boolean }> | undefined;
+  let rows: Array<{ ref: string; outcome: string; issue?: number; failed?: boolean; blocked_by?: number[] }> | undefined;
   try {
-    rows = await readJsonLines<{ ref: string; outcome: string; issue?: number; failed?: boolean }>(d.paths.findingsTriage);
+    rows = await readJsonLines<{ ref: string; outcome: string; issue?: number; failed?: boolean; blocked_by?: number[] }>(d.paths.findingsTriage);
   } catch (e) {
     result.errors.push(`filer blocks: ${message(e)}`);
   }
   if (rows) {
-    const lifted = await liftFilerBlocks({ gh: d.gh, issues, botLogin: d.botLogin, superseded: supersessions(rows), log: d.log });
+    const lifted = await liftFilerBlocks({ gh: d.gh, issues, botLogin: d.botLogin, superseded: supersessions(rows), retried: retryWaits(rows), log: d.log });
     result.unblocked.push(...lifted.unblocked);
     result.errors.push(...lifted.errors);
   }
