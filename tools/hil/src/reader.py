@@ -3,8 +3,12 @@
 #   reader.py <port> reset|passive <max_seconds>
 # passive: DTR and RTS are set false before the port opens and never touched: on the CH34x bridge of the test
 # board, asserting them resets the board. reset: after opening, RTS (the board's EN) is pulsed so that the
-# first boot is read from its start.
+# first boot is read from its start. After the pulse both lines stay released for 0.2 s, then the driver's modem
+# bits are printed as the pulse line (spec 528 AC-4); only then do commands from stdin apply.
+import fcntl
+import struct
 import sys
+import termios
 import threading
 import time
 
@@ -27,7 +31,15 @@ if mode == "reset":
     ser.rts = True
     time.sleep(0.1)
     ser.rts = False
-
+    # Both lines stay released while EN rises, so a command already waiting on stdin cannot pull GPIO 0 low then.
+    time.sleep(0.2)
+    try:
+        bits = struct.unpack("I", fcntl.ioctl(ser.fileno(), termios.TIOCMGET, struct.pack("I", 0)))[0]
+        dtr = "1" if bits & termios.TIOCM_DTR else "0"
+        rts = "1" if bits & termios.TIOCM_RTS else "0"
+    except Exception:
+        dtr = rts = "?"
+    print("--- hil: reset pulsed; the driver reports dtr=" + dtr + " rts=" + rts + " ---", flush=True)
 
 
 def control():
