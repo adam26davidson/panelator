@@ -107,6 +107,8 @@ call)* The reasons:
 
 ## 2. Out of scope
 
+> Amended by [535-unresumable-session-gets-launch-decision](../535-unresumable-session-gets-launch-decision/spec.md) AC-1: the fresh run of a claim whose resume session is of another harness now gets the launch decision.
+
 - Which models a stage, a rescue or a standing agent may run on, the routing
   of the launch decision, the `until` it returns and the `quota.deferred`
   event. A wait may still record a reset later than the moment the claim
@@ -162,7 +164,7 @@ would decide at this moment, computed without changing anything (AC-2).
   `claude-opus-5-5` ends `ok` through `observeRun`, which deletes the limit;
   the next tick logs `quota-wake` with `because: "run"` and starts the review.
 
-- AC-2. **The outlook is the launch step's own decision, made without
+- AC-2. Amended by [535-unresumable-session-gets-launch-decision](../535-unresumable-session-gets-launch-decision/spec.md) AC-5: a resume session that the run would not resume (its harness is not the run's) counts as none, so a claim carrying one takes the fourth case, and a cut one is not judged by the second. **The outlook is the launch step's own decision, made without
   effects.** Given a limit wait, then its outlook is computed for the stage in
   `resumeStage` with the definition, tier, model, fallback and flags the
   launch step in `runAgentStageBody` would use for that claim, by code the
