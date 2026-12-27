@@ -180,7 +180,20 @@ and `main` no longer promises the work when it does.
   > withdrawal that does anything else, or that leaves a bullet the check
   > named, is a finding under this criterion.
 
-  Criteria 4 to 8 and 14 apply as to any spec pull request.
+  Criteria 4 to 8 and 14 apply to a withdrawal as the following clause reads
+  them, and only so:
+
+  > Read for a withdrawal, criterion 5 allows the paths of the withdrawal
+  > scope (the pull request's input names them: files of `docs/designs/`, the
+  > `## Children` section of `docs/product-spec.md` or
+  > `docs/delivery-system-design.md`, and files deleted from the spec
+  > directory of a withdrawn file bullet), and deleting a withdrawn spec's
+  > files, `spec.md` included, is not an edit that needs a mark; criterion 8
+  > does not count the part of a design that a withdrawn child covered as
+  > uncovered, and its `after:` rule asks only that each remaining `after:`
+  > be justified.
+
+  Criterion 16 carries this clause as its last paragraph.
 
 - AC-6. **After the withdrawal merges, the check runs again.** Given the
   withdrawal pull request merges, when the chain takes the merge, then the
@@ -284,7 +297,7 @@ Changed or added by the implementation:
 
 Tests that pin what this spec amends. The search for `spec 393` in the test
 files found `tools/scheduler/test/no-change.test.ts`,
-`tools/scheduler/test/e2e-no-change.test.ts`,
+tools/scheduler/test/e2e-no-change.test.ts,
 `tools/scheduler/test/stages.test.ts` and the two adapter tests; of these the
 first and the third are listed above, and the others need no change: the
 end-to-end file's refusals stay refusals, and the adapter tests assert the
