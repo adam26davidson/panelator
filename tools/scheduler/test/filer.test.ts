@@ -916,8 +916,8 @@ describe('545: a retry may wait for issues',()=>{
  it('AC-2: blocks before it comments and drops abandoned, in that order',async()=>{
   const x=await setup();x.gh.listIssues.mockResolvedValue([dep(1627,'open'),dep(1644,'open')]);
   const order:string[]=[];
-  x.gh.comment.mockImplementation(async(_n:number,b:string)=>{order.push(b.startsWith('Retry')?'retry-comment':'marker');return {id:1};});
-  x.gh.addLabels.mockImplementation(async()=>{order.push('addLabels');});x.gh.removeLabel.mockImplementation(async(_n:number,l:string)=>{order.push(`remove:${l}`);});
+  (x.gh.comment as any).mockImplementation(async(_n:number,b:string)=>{order.push(b.startsWith('Retry')?'retry-comment':'marker');return {id:1};});
+  x.gh.addLabels.mockImplementation(async()=>{order.push('addLabels');});(x.gh.removeLabel as any).mockImplementation(async(_n:number,l:string)=>{order.push(`remove:${l}`);});
   const rows=await go(x,aband(907),retry([1644,1627]));
   expect(order).toEqual(['marker','addLabels','retry-comment','remove:abandoned']);
   expect(x.gh.listIssues).toHaveBeenCalledTimes(1);
