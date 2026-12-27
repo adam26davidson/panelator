@@ -98,7 +98,7 @@ static void set_running(const uint8_t sha[WH_SCREEN_SHA_BYTES], bool running, bo
   if (sha != NULL) {
     memcpy(s_record.screen.sha256, sha, WH_SCREEN_SHA_BYTES);
   }
-  wh_screen_set_stored(&s_record, sha256, stored);
+  s_record.stored = stored;
   portEXIT_CRITICAL(&s_lock);
 }
 
