@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CHARTER_REVERT_LINE, step } from "../src/chain/driver.ts";
-import { specChangeFixText } from "../src/chain/machine.ts";
+import { specChangeFixText, transition } from "../src/chain/machine.ts";
+import { renderCutResumePrompt, renderReplyPrompt } from "../src/stages/prompt.ts";
 import type { ChainState } from "../src/chain/types.ts";
 import { agentsDir } from "../src/config.ts";
 import { readSensitiveGlobs } from "../src/profiles/resolve.ts";
 import { validate } from "../src/schema/validate.ts";
 import { readClaim, writeClaim } from "../src/state/claims.ts";
-import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, setup, spec, steps, rateLimited } from "./helpers/driver-harness.ts";
+import { approve, at, commitIn, conflicting, ghRoutes, head, impl, inputOf, plan, prBehindMain, Q, scriptedAdapter, settled, setup, spec, steps, rateLimited } from "./helpers/driver-harness.ts";
 import { git, withTopDesign } from "./helpers/repo-pair.ts";
 import { FAKE_RIG_TEXT, fakeRigReader } from "./helpers/rig.ts";
 import { RIG_NOT_SUPPLIED, RIG_RESUME_LEAD, RIG_UNAVAILABLE } from "../src/stages/rig-evidence.ts";
@@ -361,4 +362,68 @@ describe("driver: the rig evidence paragraph (spec 426)", () => {
     expect(b.prompt).toContain(FAKE_RIG_TEXT);
     expect(RIG_RESUME_LEAD).toMatch(/replaces any earlier rig evidence/);
   }, 120_000);
+});
+
+// Spec 426 AC-11: the driver sets the field on a continuation (an answered resume, a conversation turn, a usage-limit resume).
+describe("driver: the rig paragraph of a resumed session (spec 426 AC-11)", () => {
+  const SESSION = (worktree: string) => ({ harness: "fake" as const, model: "m", session_id: "asking-session", worktree });
+  const NEUTRAL = "Add a small feature to the dashboard.";
+  type Kind = "answered" | "conversation" | "cut";
+  const resumed = async (kind: Kind, answer: string, results: Record<string, unknown[]>, body = NEUTRAL) => {
+    const w = await setup(() => ({}), (sha) => ghRoutes(sha, { issueBody: body }));
+    const resumes: unknown[] = [];
+    const adapter = scriptedAdapter(results as never);
+    w.deps.adapterFor = () => ({ ...adapter, buildCommand: (run) => { resumes.push(run.resume); return adapter.buildCommand(run); } });
+    let n = 0;
+    const reads: number[] = [];
+    w.deps.rigEvidence = async (issue) => { reads.push(issue); n++; return `${FAKE_RIG_TEXT} read ${n}.`; };
+    const heldWork = [{ branch: "issue-7", head: w.sha }];
+    const base = { ...w.claim.state, stage: "plan" as const, heldWork };
+    let state: ChainState;
+    if (kind === "conversation") {
+      const paused = { ...base, stage: "paused" as const, question: { ...Q, kind: "product" as const }, askingStage: "plan" as const, resumeSession: SESSION(w.claim.worktree) };
+      state = transition(paused as never, { type: "answered", answer, questionId: 1 }).state;
+      expect(state.conversation).toBeTruthy();
+    } else if (kind === "cut") {
+      state = { ...base, answer: null, resumeSession: { ...SESSION(w.claim.worktree), cut_run_id: "old-cut" } } as ChainState;
+    } else {
+      state = { ...base, answer, resumeSession: SESSION(w.claim.worktree) } as ChainState;
+    }
+    const c = { ...w.claim, state };
+    await writeClaim(w.paths, c);
+    await step(w.deps, c);
+    const prompt = promptOf(w.paths, "7-plan-");
+    return { ...w, prompt, input: inputOf(w.paths, "7-plan-"), resumes, reads, resultPath: /Write the result to (\S+?)\. If you have no write tool/.exec(prompt)?.[1] ?? "" };
+  };
+  const lead = (r: { prompt: string }) => r.prompt.split(RIG_RESUME_LEAD).length - 1;
+
+  it.each(["answered", "conversation", "cut"] as const)("a %s resume made relevant by its reply (a cut one has none: by the issue) gets the newly read paragraph once, after the reply and before Continue", async (kind) => {
+    const answer = "Question #1: the panel is attached to the carrier.";
+    const w = await resumed(kind, answer, { plan: [kind === "conversation" ? settled : plan] }, kind === "cut" ? "Check the panel wiring on the rig." : NEUTRAL);
+    expect(w.resumes.map((r) => (r as { sessionId: string })?.sessionId)).toEqual(["asking-session"]);
+    expect(w.reads).toEqual([7]);
+    const fresh = `${FAKE_RIG_TEXT} read 1.`;
+    expect(w.input.rig_evidence).toBe(fresh);
+    expect(validate("stage-input", w.input).ok).toBe(true);
+    expect(lead(w)).toBe(1);
+    expect(w.prompt).toContain(`${RIG_RESUME_LEAD} ${fresh}\n\nContinue plan in`);
+    const at_ = (t: string) => w.prompt.indexOf(t);
+    if (kind !== "cut") expect(at_(answer)).toBeLessThan(at_(RIG_RESUME_LEAD));
+    else expect(at_("stopped by a usage limit")).toBeLessThan(at_(RIG_RESUME_LEAD));
+    expect(at_(RIG_RESUME_LEAD)).toBeLessThan(at_("Continue plan in"));
+    expect(w.prompt).not.toContain("read 2");
+  }, 60_000);
+
+  it.each(["answered", "conversation", "cut"] as const)("an unrelated %s resume reads nothing and its prompt is the no-evidence continuation to the byte", async (kind) => {
+    const answer = "Question #1: use the shorter name.";
+    const w = await resumed(kind, answer, { plan: [kind === "conversation" ? settled : plan] });
+    expect(w.resumes.map((r) => (r as { sessionId: string })?.sessionId)).toEqual(["asking-session"]);
+    expect(w.reads).toEqual([]);
+    expect(w.input).not.toHaveProperty("rig_evidence");
+    expect(lead(w)).toBe(0);
+    const common = { stage: "plan", mode: w.input.mode ?? "work", result_path: w.resultPath, resume_tree: w.input.resume_tree };
+    const expected = kind === "cut" ? renderCutResumePrompt(common) : renderReplyPrompt({ ...common, answer: w.input.answer ?? answer, conversation: kind === "conversation" });
+    expect(w.resultPath).not.toBe("");
+    expect(w.prompt).toBe(expected);
+  }, 60_000);
 });

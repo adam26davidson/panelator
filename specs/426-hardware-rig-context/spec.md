@@ -343,8 +343,11 @@ Files the implementation adds or changes:
 - `tools/scheduler/src/config.ts`: the `hardware` block (AC-13).
 - `tools/scheduler/src/state/paths.ts`: the path of the observation history
   in the state directory (AC-9).
-- `tools/scheduler/src/` for the place that builds the driver's dependencies
-  and passes the real reader, whose file the plan names.
+- `tools/scheduler/bin/scheduler.ts` is unchanged: `DriverDeps` gains an
+  optional `rigEvidence`, and `supplyRigEvidence` in
+  `tools/scheduler/src/chain/driver.ts` builds the real reader from the
+  scheduler's own dependencies (`repoDir`, the configuration, the paths and
+  the log) when the field is absent. Tests inject their own reader there.
 - `schemas/scheduler/stage-input.json`: the field (AC-10).
 - `agents/scheduler.yaml` (AC-13) and the eight stage templates (AC-10):
   `agents/stages/spec.md`, `agents/stages/plan.md`,
@@ -400,7 +403,12 @@ and the guides:
 - `tools/scheduler/test/driver-plan-input.test.ts` holds how the driver sets
   the fields of spec 305 and 307 and gains the cases of AC-10: a relevant run
   of each stage kind gets the reader's text, an unrelated run starts no
-  reader, and the two runs of AC-12 leave the same chain state.
+  reader, and the two runs of AC-12 leave the same chain state. It also
+  holds the driver's half of AC-11: an answered resume, a conversation turn
+  and a usage-limit resume of a relevant run get one `RIG_RESUME_LEAD`
+  paragraph with the newly read evidence, after the reply and before the
+  instruction to continue, and the same three of an unrelated run read
+  nothing and get the continuation prompt to the byte.
 - `tools/scheduler/test/config.test.ts` reads agents/scheduler.yaml and gains
   AC-13.
 - `tools/scheduler/test/` for a driver or runner test that an exact prompt or
@@ -445,7 +453,8 @@ and the guides:
 
 ## 6. Verification
 
-- AC-1 to AC-9, AC-12 and the rendering half of AC-10 and AC-11 are held by
+- AC-1 to AC-9, AC-12, AC-10 and AC-11 (the rendering of both and the driver's
+  setting of the field on a continuation) are held by
   the three new test files and the additions to the five existing ones named
   in section 4, all of which `pnpm test` runs (CI's required `test` check).
   They use fakes for the listing, the environment, the process, the clock and
