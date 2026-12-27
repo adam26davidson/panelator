@@ -302,6 +302,32 @@ describe("patch bytes (spec 415)", () => {
     git(repo, "am", file);
     expect(readFileSync(join(repo, "probe.dat")).equals(PROBE)).toBe(true);
   });
+  it("a saved patch of CRLF work gives back the commits' bytes when applied with git am --keep-cr (spec 554 AC-1)", async () => {
+    const { repo, worktrees, root } = repoPair();
+    const g = (cwd: string, ...a: string[]) => git(cwd, "-c", "core.autocrlf=false", ...a);
+    const baseBytes = Buffer.from("a\r\nb\r\nc\r\n");
+    writeFileSync(join(repo, "crlf.csv"), baseBytes);
+    g(repo, "add", "crlf.csv");
+    g(repo, "commit", "-q", "-m", "crlf base");
+    g(repo, "push", "-q", "origin", "main");
+    const w = await ensureWorktree(repo, worktrees, 7);
+    const changed = Buffer.from("a\r\nB\r\nc\r\n");
+    const added = Buffer.from("crlf\r\nline\r\n");
+    writeFileSync(join(w.path, "crlf.csv"), changed);
+    writeFileSync(join(w.path, "new.csv"), added);
+    g(w.path, "add", "crlf.csv", "new.csv");
+    g(w.path, "commit", "-q", "-m", "crlf work");
+    const patch = await commitsPatch(w.path, "origin/main");
+    expect(patch.includes("\r\n")).toBe(true);
+    const file = join(root, "crlf.patch");
+    writeFileSync(file, patch);
+    const second = join(root, "second");
+    git(root, "clone", "-q", repo, second);
+    g(second, "checkout", "-q", "--detach", "origin/main");
+    g(second, "am", "--keep-cr", file);
+    expect(readFileSync(join(second, "crlf.csv")).equals(changed)).toBe(true);
+    expect(readFileSync(join(second, "new.csv")).equals(added)).toBe(true);
+  });
   it("uncommittedPatch returns git's bytes, which git apply restores (AC-2)", async () => {
     const { repo, worktrees, root } = repoPair();
     writeFileSync(join(repo, "tracked.dat"), PROBE);

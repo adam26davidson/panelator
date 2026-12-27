@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Adapter, StageRun } from "../src/adapters/types.ts";
 import { descriptionFixText, initialChainState, ledgerOf, transition } from "../src/chain/machine.ts";
-import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, designTop, launchOutlook, step, type DriverDeps } from "../src/chain/driver.ts";
+import { applyActions, CHARTER_REVERT_LINE, CLOSING_KEYWORD, KEEP_CR_APPLY, designTop, launchOutlook, step, type DriverDeps } from "../src/chain/driver.ts";
 import { agentsDir } from "../src/config.ts";
 import { readClaim, writeClaim, type Claim } from "../src/state/claims.ts";
 import { statePaths } from "../src/state/paths.ts";
@@ -3353,7 +3353,7 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
       expect(r.claim.state.heldWork).toEqual([]);
       expect(head(t.claim.worktree)).toBe(git(t.pair.repo, "rev-parse", "origin/main").trim());
       const text = inputOf(t.paths, "7-spec-").held_work!;
-      expect(text).toBe(`The earlier chain's PR #9 (spec-7 at ${wanted}, closed when the issue was abandoned on 2026-11-20T10:00:00.000Z) is not restored on this branch. Its commits are saved as a patch at ${patch} on this machine and stay on origin at refs/pull/9/head. Read the work and continue from it instead of writing it again.`);
+      expect(text).toBe(`The earlier chain's PR #9 (spec-7 at ${wanted}, closed when the issue was abandoned on 2026-11-20T10:00:00.000Z) is not restored on this branch. Its commits are saved as a patch at ${patch} on this machine and stay on origin at refs/pull/9/head. ${KEEP_CR_APPLY} Read the work and continue from it instead of writing it again.`);
     }, 60_000);
 
     it("a pull ref that is missing loses the hold; with no patch and no date the pointer says so (AC-3, AC-4)", async () => {
@@ -3367,6 +3367,7 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
       const text = inputOf(t.paths, "7-spec-").held_work!;
       expect(text).toContain(`(spec-7 at ${wanted}, closed when the issue was abandoned) is not restored`);
       expect(text).toContain("No patch of it was saved and stay on origin at refs/pull/9/head.");
+      expect(text).not.toContain("--keep-cr");
     }, 60_000);
 
     it("an issue-<n> entry is a pointer for the plan, with no hold and the worktree at origin/main (AC-4)", async () => {
@@ -3394,8 +3395,9 @@ describe("driver: a stage that asks a question keeps its work (spec 011)", () =>
       expect(parts[0]).toContain("The earlier chain's PR #4 (spec-7 at ");
       expect(parts[1].split("\n")).toEqual([
         `An earlier run left spec-7 at ${"2".repeat(40)} on origin, and the scheduler's cleanup dropped it on 2026-12-02T00:00:00.000Z. No patch of it was saved.`,
-        `An earlier run left spec-7 at ${"1".repeat(40)} on origin, and the scheduler's cleanup dropped it on 2026-12-01T00:00:00.000Z. It closed PR #5, #6 from it; the commits stay on origin at refs/pull/5/head, refs/pull/6/head. Its commits are saved as a patch at /p/a.patch on this machine.`,
+        `An earlier run left spec-7 at ${"1".repeat(40)} on origin, and the scheduler's cleanup dropped it on 2026-12-01T00:00:00.000Z. It closed PR #5, #6 from it; the commits stay on origin at refs/pull/5/head, refs/pull/6/head. Its commits are saved as a patch at /p/a.patch on this machine. ${KEEP_CR_APPLY}`,
       ]);
+      expect(parts[1].split("\n")[0]).not.toContain("--keep-cr");
       expect(parts[2]).toBe("This is work of this issue that no run was told to continue: a failed attempt's, or a chain that was abandoned. The history and the issue's comments say what failed. Read it, check it against the issue, its parent design and main as it is now, and reuse what holds instead of writing it again.");
       expect(text).not.toContain("design-7");
     }, 60_000);
