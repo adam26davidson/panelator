@@ -256,6 +256,8 @@ are made due, not deleted at once, since the error does not show that nothing wa
 commit the relay is told first, then the request deletes the keys its own transaction made due
 for at most 5 seconds before the response; the hourly sweep tries every due key, each limited in
 time, and goes past one that fails or hangs. A busy pool answers `busy` 503 after 30 s.
+A frames request and an apply read an upload only once they have their turn (spec 522), so a waiting
+request holds no upload bytes; the read inside the turn is limited to 10 s and fails as `unavailable`.
 
 Storage is chosen by `--asset-dir` or `--asset-s3-bucket` with `--asset-s3-region` (and
 `--asset-s3-endpoint`), each also an `PANELATOR_ASSET_*` variable; a bad combination exits 2, and

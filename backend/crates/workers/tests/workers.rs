@@ -405,6 +405,69 @@ async fn a_dropped_caller_keeps_its_permits_until_the_job_ends() {
     assert_eq!(pool.run("b", || Ok(2)).await, Ok(2));
 }
 
+fn limits(total: usize) -> PoolLimits {
+    PoolLimits {
+        total,
+        per_account: 1,
+        wait: Duration::from_millis(300),
+    }
+}
+
+#[tokio::test]
+async fn a_turn_makes_the_same_account_and_a_full_pool_wait() {
+    let pool = Pool::new(limits(2));
+    let a = pool.turn("a").await.unwrap();
+    // Same account, the pool has room.
+    assert!(matches!(pool.turn("a").await, Err(Error::Busy)));
+    let _b = pool.turn("b").await.unwrap();
+    // The pool is full.
+    assert!(matches!(pool.turn("c").await, Err(Error::Busy)));
+    drop(a);
+    assert!(pool.turn("c").await.is_ok());
+}
+
+#[tokio::test]
+async fn a_turn_dropped_without_a_job_gives_its_permits_back_at_once() {
+    let pool = Pool::new(limits(1));
+    drop(pool.turn("a").await.unwrap());
+    let started = std::time::Instant::now();
+    let again = pool.turn("a").await;
+    assert!(again.is_ok());
+    assert!(started.elapsed() < Duration::from_millis(200));
+}
+
+#[tokio::test]
+async fn a_turn_whose_caller_is_dropped_keeps_its_permits_until_the_job_ends() {
+    let pool = Pool::new(limits(1));
+    let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let turn = pool.turn("a").await.unwrap();
+    let caller = tokio::spawn(async move {
+        turn.run(move || {
+            started_tx.send(()).unwrap();
+            let _ = release_rx.recv();
+            Ok(())
+        })
+        .await
+    });
+    tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+        .await
+        .unwrap();
+    caller.abort();
+    let _ = caller.await;
+    assert!(matches!(pool.turn("a").await, Err(Error::Busy)));
+    assert!(matches!(pool.turn("b").await, Err(Error::Busy)));
+    release_tx.send(()).unwrap();
+    let mut got = false;
+    for _ in 0..50 {
+        if pool.turn("b").await.is_ok() {
+            got = true;
+            break;
+        }
+    }
+    assert!(got);
+}
+
 #[test]
 fn an_exif_orientation_is_applied() {
     // A 4x2 JPEG whose EXIF says "rotate 90" is 2x4.
