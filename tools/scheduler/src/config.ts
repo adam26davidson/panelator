@@ -49,6 +49,26 @@ export interface Config {
   console?: ConsoleConfig;
   /** Spec 428 AC-15: the private register the hardware reminders read; absent means no reminders. */
   hardware_reminders?: HardwareRemindersConfig;
+  /** Spec 550 AC-1: the private repository lane; absent means there is no private lane. */
+  private_lane?: PrivateLaneConfig;
+}
+
+export interface PrivateLaneConfig { repo: string; actions_minutes: number; usd_per_minute: number; funds_request_usd: number }
+
+/** Spec 550 AC-1. */
+function loadPrivateLane(raw: unknown, repo: string, maintainer: string): PrivateLaneConfig {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("config private_lane must be a mapping");
+  const p = raw as Record<string, unknown>;
+  if (Object.keys(p).some((k) => !["repo", "actions_minutes", "usd_per_minute", "funds_request_usd"].includes(k))) throw new Error("config private_lane has an unknown key");
+  if (typeof p.repo !== "string" || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(p.repo)) throw new Error("config private_lane repo must be owner/name");
+  if (p.repo.split("/")[0] !== maintainer) throw new Error("config private_lane repo must be owned by the maintainer");
+  if (p.repo.toLowerCase() === repo.toLowerCase()) throw new Error("config private_lane repo must differ from repo");
+  const num = (k: string, d: number): number => {
+    const v = p[k] ?? d;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) throw new Error(`config private_lane ${k} must be a positive number`);
+    return v;
+  };
+  return { repo: p.repo, actions_minutes: num("actions_minutes", 2000), usd_per_minute: num("usd_per_minute", 0.008), funds_request_usd: num("funds_request_usd", 25) };
 }
 
 export interface RankingAgent { label: string; kinds: string[]; max_open: number }
@@ -281,6 +301,7 @@ export function loadConfig(path: string): Config {
     ...(raw.aws === undefined || raw.aws === null ? {} : { aws: loadAws(raw.aws) }),
     ...(raw.hardware_reminders === undefined ? {} : { hardware_reminders: loadHardwareReminders(raw.hardware_reminders) }),
     ...(raw.console === undefined || raw.console === null ? {} : { console: loadConsole(raw.console) }),
+    ...(raw.private_lane === undefined || raw.private_lane === null ? {} : { private_lane: loadPrivateLane(raw.private_lane, String(raw.repo), String(raw.maintainer)) }),
   };
   if (!Number.isInteger(cfg.reflection_max_issues) || cfg.reflection_max_issues < 1) throw new Error("config reflection_max_issues must be an integer >= 1");
   if (cfg.slots < 1) throw new Error("config slots must be >= 1");

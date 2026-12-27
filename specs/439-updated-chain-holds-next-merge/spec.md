@@ -221,7 +221,7 @@ At most one claim holds at a time, by (d).
   ended and which reaches `merge` again is ordered by its `mergeQueued` like
   any other.
 
-- **AC-6. Amended by [486-waiting-chain-stacks-on-holder](../486-waiting-chain-stacks-on-holder/spec.md) AC-10: the ready launches of the stacked claims of the train are tried next after the holder's, in train order. The holder's ready launch is tried first among the claims on
+- **AC-6. Amended by [558-private-fix-chain](../558-private-fix-chain/spec.md) AC-6: a ready stage of the private lane is tried before the holder's launch. Amended by [486-waiting-chain-stacks-on-holder](../486-waiting-chain-stacks-on-holder/spec.md) AC-10: the ready launches of the stacked claims of the train are tried next after the holder's, in train order. The holder's ready launch is tried first among the claims on
   disk.** Given a free running slot that the tick is about to grant to a
   chain, and the claim that holds the next merge is among those that may
   start (its review, its security pass, or its postponed review whose reset

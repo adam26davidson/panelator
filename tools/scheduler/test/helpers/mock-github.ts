@@ -37,7 +37,8 @@ export function mockGitHub(routes: Route[]): { fetch: typeof fetch; calls: Call[
 
 export const tokenRoute: Route = {
   method: "POST", path: /^\/app\/installations\/(\d+)\/access_tokens$/,
-  reply: () => ({ status: 201, body: { token: "ghs_mock", expires_at: "2099-01-01T00:00:00Z", permissions: {}, repository_selection: "selected" } }),
+  // Spec 550 AC-4: a token minted for repositories names them, so a test can tell which repository a token reaches.
+  reply: (_m, body) => ({ status: 201, body: { token: ((body as { repositories?: string[] } | null)?.repositories ?? []).reduce((t, r) => `${t}-${r}`, "ghs_mock"), expires_at: "2099-01-01T00:00:00Z", permissions: {}, repository_selection: "selected" } }),
 };
 export const appRoute: Route = { method: "GET", path: /^\/app$/, reply: () => ({ body: { id: 1, slug: "panelator-pipeline", name: "panelator-pipeline" } }) };
 

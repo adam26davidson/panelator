@@ -235,7 +235,7 @@ client, a mocked notifier and the fake harness, as in
   a valid one and else the row's, and `proposed_fix` the verdict's (cut to
   2000 characters) or else `none: the disclosure check did not judge it
   (<reason>)`. Nothing is written to GitHub for it.
-- AC-8. **The rows.** Every row this spec writes is a new ledger line
+- AC-8. Amended by [558-private-fix-chain](../558-private-fix-chain/spec.md) AC-2: the reader also accepts `by: "private-chain"` and `private_issue`. **The rows.** Every row this spec writes is a new ledger line
   (spec 549 AC-1) for the advisory's id, with its `ref`, `title` and
   `created_at` kept, `at` from the clock and `by: "disclosure-check"`, and
   carries `duplicate_of` (state `duplicate`), `issue` (state `public`) or
@@ -260,7 +260,7 @@ client, a mocked notifier and the fake harness, as in
   finding the run records is queued with `security: true`, so the filer can
   only make it a draft advisory or discard it (spec 014 AC-9), and the check
   judges it in turn.
-- AC-11. **The daily notice.** The state entries of spec 549 AC-6 become:
+- AC-11. Amended by [555-security-fix-targets-and-advisory-end](../555-security-fix-targets-and-advisory-end/spec.md) AC-12: the next step of `waiting` gains a sentence saying that its target clock does not run until the private chain takes its first advisory, and a `public` row whose repeated return is bounded waits. Amended by [558-private-fix-chain](../558-private-fix-chain/spec.md) AC-13: the `waiting` entry's next step changes and `private` gains an entry. **The daily notice.** The state entries of spec 549 AC-6 become:
   - `new`: words `new, not yet judged`; waits; next step `The disclosure check
     judges it, at most 10 advisories a day, most severe first. Who: the
     scheduler; nothing is asked of you.`
