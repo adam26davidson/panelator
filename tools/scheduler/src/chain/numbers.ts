@@ -55,6 +55,15 @@ export function collisions(added: string[], holders: Holder[]): { kind: NumberKi
   return out;
 }
 
+/** Spec 558 AC-10: one repository's sources of held numbers: its clone, its records and a client bound to it. */
+export interface LaneNumberSource {
+  repoDir: string;
+  paths: StatePaths;
+  gh: Pick<GitHubClient, "openPullRequestsAddedFiles">;
+  /** Test seam: the files on origin/main under specs/ and docs/decisions/. */
+  mainFiles?: () => Promise<string[]>;
+}
+
 export interface NumberDeps {
   repoDir: string;
   paths: StatePaths;
@@ -67,39 +76,58 @@ export interface NumberDeps {
   /** Spec 251 AC-1: a paused or blocked chain keeps its reservation. */
   listPaused: (p: StatePaths) => Promise<PausedRecord[]>;
   listBlocked: (p: StatePaths) => Promise<BlockedRecord[]>;
+  /** Spec 558 AC-10: the private lane's sources, when the lane is configured; its holders are described as PRIVATE_HOLDER. */
+  privateLane?: LaneNumberSource;
 }
+
+/** Spec 558 AC-10: how a holder of the private lane is described, with no path, title or number. */
+export const PRIVATE_HOLDER = "the private lane";
+
+/** Spec 558 AC-10: the claim a reservation is for, by lane and issue; a bare number is a public claim. */
+export type HolderExcept = number | { issue: number; lane: "public" | "private" };
 
 async function mainListing(repoDir: string): Promise<string[]> {
   const { stdout } = await execFileP("git", ["ls-tree", "-r", "--name-only", "origin/main", "--", "specs", "docs/decisions"], { cwd: repoDir, maxBuffer: 16 * 1024 * 1024 });
   return stdout.split("\n").filter(Boolean);
 }
 
-/**
- * Every number held by origin/main, by an open pull request the App or the maintainer opened (spec 297 AC-3; its added files; those of `exceptPrs` are the run's own),
- * and by the reservation of every claim, paused record and blocked record other than `except`.
- */
-export async function holders(deps: NumberDeps, except: number, exceptPrs: number[] = []): Promise<Holder[]> {
+async function laneHolders(deps: NumberDeps, src: LaneNumberSource, name: (h: string) => string, exceptIssue: number | null, exceptPrs: number[]): Promise<Holder[]> {
   const out: Holder[] = [];
-  for (const p of numberedPaths(await (deps.mainFiles ?? (() => mainListing(deps.repoDir)))())) out.push({ kind: p.kind, number: p.number, holder: p.path });
-  const claims = await deps.listClaims(deps.paths);
-  for (const pr of await deps.gh.openPullRequestsAddedFiles(deps.authors)) {
+  for (const p of numberedPaths(await (src.mainFiles ?? (() => mainListing(src.repoDir)))())) out.push({ kind: p.kind, number: p.number, holder: name(p.path) });
+  const claims = await deps.listClaims(src.paths);
+  for (const pr of await src.gh.openPullRequestsAddedFiles(deps.authors)) {
     if (exceptPrs.includes(pr.number)) continue;
     // Spec 473 AC-7: a pull request some claim binds as stacked holds only its own patch's added files.
     const own = stackedPatchOf(claims, pr.number);
-    const added = own ? await stackedPatchFiles(deps.repoDir, own.base, own.head, true) : pr.added;
-    for (const p of numberedPaths(added)) out.push({ kind: p.kind, number: p.number, holder: `PR #${pr.number}` });
+    const added = own ? await stackedPatchFiles(src.repoDir, own.base, own.head, true) : pr.added;
+    for (const p of numberedPaths(added)) out.push({ kind: p.kind, number: p.number, holder: name(`PR #${pr.number}`) });
   }
   const held = [
     ...claims,
-    ...(await deps.listPaused(deps.paths)),
-    ...(await deps.listBlocked(deps.paths)),
+    ...(await deps.listPaused(src.paths)),
+    ...(await deps.listBlocked(src.paths)),
   ];
   for (const c of held) {
-    if (c.issue === except) continue;
+    if (c.issue === exceptIssue) continue;
     const r = c.state.reserved;
-    if (r.spec !== null) out.push({ kind: "spec", number: r.spec, holder: `issue #${c.issue}'s reservation` });
-    if (r.adr !== null) out.push({ kind: "adr", number: r.adr, holder: `issue #${c.issue}'s reservation` });
+    if (r.spec !== null) out.push({ kind: "spec", number: r.spec, holder: name(`issue #${c.issue}'s reservation`) });
+    if (r.adr !== null) out.push({ kind: "adr", number: r.adr, holder: name(`issue #${c.issue}'s reservation`) });
   }
+  return out;
+}
+
+/**
+ * Every number held by origin/main, by an open pull request the App or the maintainer opened (spec 297 AC-3; its added files; those of `exceptPrs` are the run's own),
+ * and by the reservation of every claim, paused record and blocked record other than `except`. Spec 558 AC-10: the same
+ * for the private lane when it is configured, its holders described as `the private lane`; `except` and `exceptPrs`
+ * apply only within the lane of the claim the reservation is for.
+ */
+export async function holders(deps: NumberDeps, except: HolderExcept, exceptPrs: number[] = []): Promise<Holder[]> {
+  const lane = typeof except === "number" ? "public" : except.lane;
+  const issue = typeof except === "number" ? except : except.issue;
+  const out = await laneHolders(deps, deps, (h) => h, lane === "public" ? issue : null, lane === "public" ? exceptPrs : []);
+  if (deps.privateLane) out.push(...(await laneHolders(deps, deps.privateLane, () => PRIVATE_HOLDER, lane === "private" ? issue : null, lane === "private" ? exceptPrs : [])));
+  else if (lane === "private") throw new Error("a private reservation needs the private lane's number sources");
   return out;
 }
 

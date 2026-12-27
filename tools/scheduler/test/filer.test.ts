@@ -1023,3 +1023,14 @@ describe('spec 549 AC-2, AC-3: the advisory ledger and no notice per advisory',(
   const t=await readJsonLines<TriageEntry>(paths.findingsTriage);expect(t[0]).toMatchObject({outcome:'security',advisory:'GHSA-private'});expect(t[0].failed).toBeUndefined();expect(notify).not.toHaveBeenCalled();
  });
 });
+it('spec 558 AC-11: a private record is triaged with lane private and its finding.triaged event goes to the lane store alone',async()=>{
+ const {d,input,paths}=await setup();
+ const lanePaths=statePaths(paths.privateLaneRecords);await ensureStateDirs(lanePaths);
+ input.records[0]={ref:'1',finding:{...finding,what:'CONFIDENTIAL-CANARY',security:true},lane:'private'};
+ await applyFilerResult(d,'run',input,{summary:'private',decisions:[{ref:'1',outcome:'discard',reason:'CANARY-REASON'}]});
+ const rows=await readJsonLines<TriageEntry>(paths.findingsTriage);
+ expect(rows).toHaveLength(1);expect(rows[0].lane).toBe('private');
+ const kinds=(p:ReturnType<typeof statePaths>)=>{const db=openIndex(p);const r=db.prepare("SELECT payload FROM events WHERE kind = 'finding.triaged'").all() as {payload:string}[];db.close();return r.map(x=>x.payload);};
+ expect(kinds(paths)).toEqual([]);
+ const priv=kinds(lanePaths);expect(priv).toHaveLength(1);expect(priv[0]).toContain('CANARY-REASON');
+});

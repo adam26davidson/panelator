@@ -48,7 +48,7 @@ import { RIG_UNAVAILABLE, rigEvidence, rigRelevant } from "../stages/rig-evidenc
 import { beginHold, listClaims, owedInvocation, readClaim, removeClaim, writeClaim, type Claim, type PendingInvocation, type StageRunRecord } from "../state/claims.ts";
 import { addedTextByFile, hasMark, markIds } from "./answer-marks.ts";
 import { ownAddedFiles, ownBaseText, ownChangedFiles, ownDiff, ownDiffUnified0, ownNameStatus, isStacked, stackKeptCounts, stackedBase, trainAhead, wasStackedOnHead } from "./own-patch.ts";
-import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type NumberDeps } from "./numbers.ts";
+import { collisions, fmtAdr, fmtSpec, holders, nextFree, numberedPaths, reserveSerially, type HolderExcept, type NumberDeps } from "./numbers.ts";
 import { appendFindings } from "../state/findings.ts";
 import { archiveLedger, readLedger, writeLedger } from "../state/ledger.ts";
 import { classifyWork } from '../shortlist/rank.ts';
@@ -68,6 +68,7 @@ import type { StatePaths } from "../state/paths.ts";
 import { answeredEntries, answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
 import { readJsonLines } from "../state/jsonl.ts";
 import type { TriageEntry } from "../filer/input.ts";
+import { appendPrivateChainRow } from "../filer/advisory-ledger.ts";
 import { rewriteLineage } from "../filer/lineage.ts";
 import { newRunId, runDir } from "../state/runs.ts";
 import { REPAIR_MAX_TURNS, reviewRepairPrompt } from "../runner/repair-prompt.ts";
@@ -163,6 +164,16 @@ export interface DriverDeps {
   buildSpace?: BuildSpace;
   /** Spec 100: the host monitor; absent means no downtime is known. */
   host?: import("../service/host.ts").HostMonitor;
+  /** Spec 558 AC-3: the lane's token file for every stage run; the public token when absent. */
+  tokenFile?: string;
+  /** Spec 558 AC-3: set to "private" by laneDriverDeps for the private lane. */
+  lane?: "private";
+  /** Spec 558 AC-5: for a private chain, the public commit lane.json records as last pushed, and a reader of its checks. */
+  publicMainChecks?: { sha: () => Promise<string | null>; gh: Pick<GitHubClient, "checks"> };
+  /** Spec 558 AC-10: for a private chain, the public lane's number sources. */
+  publicNumbers?: import("./numbers.ts").LaneNumberSource;
+  /** Spec 558 AC-10: for a public chain, the private lane's number sources when the lane is configured. */
+  privateNumbers?: import("./numbers.ts").LaneNumberSource;
 }
 
 export type StepStatus = "continue" | "waiting" | "ended";
@@ -495,7 +506,20 @@ async function addedDecisionFiles(worktree: string, st?: ChainState): Promise<st
   return (await addedFiles(worktree, st)).filter((f) => f.startsWith(DECISIONS));
 }
 
-const numberDeps = (deps: DriverDeps): NumberDeps => ({ repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, authors: [deps.cfg.app.bot_login, deps.cfg.maintainer], listClaims, listPaused, listBlocked });
+/**
+ * Spec 558 AC-10: the number coordinator reads both lanes. A public chain's own sources are its deps, the private lane's
+ * `privateNumbers`; a private chain's own are its deps, and the public lane's `publicNumbers` (read with the public lane's client).
+ */
+const numberDeps = (deps: DriverDeps): NumberDeps => {
+  const base = { authors: [deps.cfg.app.bot_login, deps.cfg.maintainer], listClaims, listPaused, listBlocked };
+  if (deps.lane === "private") {
+    if (!deps.publicNumbers) throw new Error("a private chain's reservation needs the public lane's number sources");
+    return { ...base, ...deps.publicNumbers, privateLane: { repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh } };
+  }
+  return { ...base, repoDir: deps.repoDir, paths: deps.paths, gh: deps.gh, ...(deps.privateNumbers ? { privateLane: deps.privateNumbers } : {}) };
+};
+/** Spec 558 AC-10: the claim a reservation is for, by lane and issue. */
+const holderKey = (deps: DriverDeps, issue: number): HolderExcept => (deps.lane === "private" ? { issue, lane: "private" } : issue);
 /** The pull requests that are this chain's own, whose added numbers the chain does not collide with. */
 const ownPrs = (claim: Claim, ...more: (number | undefined)[]): number[] => [claim.state.pr?.number, claim.state.parkedPr?.number, ...more].filter((n): n is number => n !== undefined);
 
@@ -503,7 +527,7 @@ const ownPrs = (claim: Claim, ...more: (number | undefined)[]): number[] => [cla
 async function heldNumberReason(deps: DriverDeps, claim: Claim, kinds: ("spec" | "adr")[], ...more: (number | undefined)[]): Promise<string | null> {
   const added = (await addedFiles(claim.worktree, claim.state)).filter((f) => numberedPaths([f]).some((p) => kinds.includes(p.kind)));
   if (!added.length) return null;
-  const hit = collisions(added, await holders(numberDeps(deps), claim.issue, ownPrs(claim, ...more)))[0];
+  const hit = collisions(added, await holders(numberDeps(deps), holderKey(deps, claim.issue), ownPrs(claim, ...more)))[0];
   if (!hit) return null;
   return hit.kind === "spec" ? `result: spec number ${fmtSpec(hit.number)} is held by ${hit.holder}` : `result: ADR ${fmtAdr(hit.number)} is held by ${hit.holder}`;
 }
@@ -1360,11 +1384,11 @@ async function reserveNumbers(deps: DriverDeps, claim: Claim, stage: AgentStageN
   const recheck = ["spec", "implement", "fix"].includes(stage) && (state.reserved.spec !== null || state.reserved.adr !== null);
   if (!wantSpec && !wantAdr && !checkLine && !recheck) return;
   await reserveSerially(async () => {
-    if (checkLine && collisions([linePath], await holders(numberDeps(deps), claim.issue, ownPrs(claim))).length > 0) wantSpec = true;
+    if (checkLine && collisions([linePath], await holders(numberDeps(deps), holderKey(deps, claim.issue), ownPrs(claim))).length > 0) wantSpec = true;
     let replacedSpec: { old: number; by: string } | null = null;
     let replacedAdr: { old: number; by: string } | null = null;
     if (recheck) {
-      const others = await holders(numberDeps(deps), claim.issue, ownPrs(claim));
+      const others = await holders(numberDeps(deps), holderKey(deps, claim.issue), ownPrs(claim));
       const hit = (kind: "spec" | "adr", n: number | null) => (n === null ? undefined : others.find((h) => h.kind === kind && h.number === n));
       const s = hit("spec", state.reserved.spec);
       const a = hit("adr", state.reserved.adr);
@@ -1372,7 +1396,7 @@ async function reserveNumbers(deps: DriverDeps, claim: Claim, stage: AgentStageN
       if (a) replacedAdr = { old: state.reserved.adr!, by: a.holder };
     }
     // The chain's own PRs count: their added numbers are taken (spec 065 section 3 excludes only other claims' own).
-    const held = await holders(numberDeps(deps), claim.issue);
+    const held = await holders(numberDeps(deps), holderKey(deps, claim.issue));
     const spec = wantSpec || replacedSpec ? nextFree(held, "spec") : null;
     const adr = wantAdr || replacedAdr ? nextFree(held, "adr") : null;
     if (spec === null && adr === null) return;
@@ -2037,7 +2061,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
        out = await runStage(
         {
           paths: deps.paths, adapter: deps.adapterFor(h), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
-          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}), ...(execPriority ? { priority: execPriority } : {}), freshHeld: async (r) => fallbackHeld(r.model ?? def.model, h),
         },
         cont ? freshRequest(request, cont) : request,
        );
@@ -2262,7 +2286,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
     try {
       rep = await runStage(
         { paths: deps.paths, adapter: deps.adapterFor(refused.usage.harness), systemdScope: deps.systemdScope, systemdRunBin: deps.systemdRunBin, binDir: deps.binDir, configPath: deps.configPath, cataloguePath: deps.cataloguePath, now: deps.now,
-          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log },
+          gitIdentity: botIdentity(deps), sessionWindowMs: quota.sessionWindowMs, openaiReader: deps.openaiReader, log: deps.log, ...(deps.tokenFile ? { tokenFile: deps.tokenFile } : {}) },
         { def: { ...def, bounds: { ...def.bounds, max_turns: Math.min(def.bounds.max_turns, REPAIR_MAX_TURNS) } }, input, issue: claim.issue, attempt, worktree: claim.worktree, profile,
           model: refused.usage.model, harness: refused.usage.harness, runId: repairId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           resume: { sessionId: refused.sessionId, harness: refused.usage.harness, model: refused.usage.model },
@@ -2739,9 +2763,11 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
 
 /** Spec 060 AC-1: the required checks failed on origin/main's head; a read that fails is logged and blocks nothing. */
 async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: string; failed: string[]; pending: string[]; stale: string[] }> {
-  const sha = await originMain(deps);
+  // Spec 558 AC-5: the private main's own runs are cancelled; the private lane reads the checks of the public commit it was last set to.
+  const pub = deps.lane === "private" ? deps.publicMainChecks : undefined;
+  const sha = (pub ? await pub.sha().catch(() => null) : null) ?? await originMain(deps);
   try {
-    const summary = await deps.gh.checks(sha, deps.cfg.required_checks);
+    const summary = await (pub ? pub.gh : deps.gh).checks(sha, deps.cfg.required_checks);
     await recordChecks(deps.paths, deps.now(), { sha }, summary);
     const failed = summary.failed.map((f) => f.name);
     // Spec 398 AC-1: which required checks have a run in progress on main's head, and which have a result there older than a day.
@@ -3396,6 +3422,11 @@ async function rerunCheck(deps: DriverDeps, claim: Claim, id: number): Promise<v
 /** Spec 398 AC-6: re-runs main's workflow run once for a check whose result there is old. Never throws, never re-runs failed jobs. */
 async function retestMain(deps: DriverDeps, claim: Claim, check: string, sha: string, hilRun?: number): Promise<void> {
   const issue = claim.issue;
+  // Spec 558 AC-5: no re-run of a check is asked for on the private main.
+  if (deps.lane === "private") {
+    deps.log({ kind: "main-retest-skipped", issue, sha, check, reason: "private lane" });
+    return;
+  }
   if (hilRun !== undefined) {
     // Spec 424 AC-3: the failed HIL run on main is re-run whole; a refusal is logged and is no error of the step.
     try {
@@ -3684,6 +3715,12 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
           // AC-7: an abandoned issue's ledger is archived, after its finding; a later claim starts with fresh counts,
           // but an answer not yet recorded on main is carried into the fresh ledger (Tm4).
           await archiveLedger(deps.paths, claim.issue, deps.now());
+          // Spec 558 AC-14: a given-up private fix frees the lane; its row goes back to `waiting` with the chain's reason,
+          // and waits for the maintainer to remove the abandoned label (the intake's retry).
+          if (claim.state.privateLane && claim.state.advisoryId) {
+            const why = claim.state.history.at(-1) ?? "the chain's bounds were reached";
+            await appendPrivateChainRow(deps.paths, claim.state.advisoryId, { state: "waiting", private_issue: claim.issue, reason: why }, ["private"], deps.now(), deps.log);
+          }
           // Spec 113 AC-1: the closed PRs' pointers are carried too, so the retried chain starts from their work.
           // Spec 284 AC-2: so is the work the stale-branch cleanup dropped.
           // Spec 493 AC-3: so is prMerged, as the merged spec is still on main and still unbuilt when the issue is retried.
@@ -3776,6 +3813,10 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       }
       case "no_change_log":
         deps.log({ kind: "no_change", issue: claim.issue, by: a.by, ground: a.ground, outcome: a.outcome });
+        // Spec 558 AC-14: a confirmed no-change of a private fix frees the lane; its row becomes `merged`.
+        if (claim.state.privateLane && claim.state.advisoryId && a.outcome === "confirmed") {
+          await appendPrivateChainRow(deps.paths, claim.state.advisoryId, { state: "merged", private_issue: claim.issue, reason: String(a.ground ?? "") }, ["private"], deps.now(), deps.log);
+        }
         break;
       case "close_issue":
         await deps.gh.closeIssue(claim.issue, neutraliseMarkers(a.comment));

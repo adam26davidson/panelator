@@ -55,6 +55,8 @@ import { pruneUsage } from "../state/runs.ts";
 import { checkPlainFiles } from "../credentials/plain-files.ts";
 import { hardwareConsoleEvidence, HARDWARE_EVIDENCE_INTERVAL_MS } from "../hardware/console-evidence.ts";
 import { advisoryNotice as runAdvisoryNotice } from "../filer/advisory-notice.ts";
+import { privateStatusOf } from "../lanes/intake.ts";
+import { laneRecordsOf } from "../lanes/chain-deps.ts";
 import { advisoryFollow as runAdvisoryFollow, type FollowDeps } from "../filer/advisory-end.ts";
 import { hardwareReminders, REMINDER_INTERVAL_MS, type ChildStarter } from "../hardware/reminders.ts";
 import { expiryEvents } from "../credentials/check.ts";
@@ -1460,7 +1462,7 @@ export class Scheduler {
 
       // Spec 549 AC-5, AC-8: the daily advisory notice, only when the dependency is supplied; the step never throws.
       if (d.advisoryNotice) {
-        await runAdvisoryNotice({ paths: d.paths, gh: d.gh, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec), hourUtc: d.advisoryNotice.hourUtc, botLogin: d.botLogin })
+        await runAdvisoryNotice({ paths: d.paths, gh: d.gh, notifier: d.notifier, now: d.now, log: (rec) => d.serviceLog.write(rec), hourUtc: d.advisoryNotice.hourUtc, botLogin: d.botLogin, privateStatus: (row) => privateStatusOf(laneRecordsOf(d.paths), row) })
           .catch((e) => d.serviceLog.write({ kind: "advisory-notice-failed", error: (e as Error).message }));
       }
 

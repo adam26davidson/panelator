@@ -378,6 +378,13 @@ export class GitHubClient {
     return steps.find((st) => st.conclusion === "failure")?.name ?? null;
   }
 
+  /** Spec 558 AC-1: creates each label the repository lacks. */
+  async ensureLabels(names:string[]):Promise<void> {
+    for(const name of names){
+      try{await this.octokit.request('GET /repos/{owner}/{repo}/labels/{name}',{...this.base,name});}
+      catch(e){if((e as {status?:number}).status!==404)throw e; await this.octokit.request('POST /repos/{owner}/{repo}/labels',{...this.base,name});}
+    }
+  }
   async createIssue(title:string,body:string,labels:string[]):Promise<number> {
     const {data}=await this.octokit.request('POST /repos/{owner}/{repo}/issues',{...this.base,title,body,labels,request:{retries:0}}); return data.number;
   }
