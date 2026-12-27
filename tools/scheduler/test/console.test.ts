@@ -1497,13 +1497,35 @@ describe("buildConsoleState: blocked (spec 282 AC-2)", () => {
     await writeBlockedRecord(paths, wait);
     const s = await buildConsoleState(base);
     expect(s.blocked.map((b) => b.issue)).toEqual([1, 2, 3]);
+    expect(s.waiting).toEqual([{ issue: 4, title: "", track: expect.any(String), since: "2026-11-22T09:00:00Z", waits_for: [{ issue: 5, title: "" }] }]);
     expect(validate("console-state", s)).toEqual({ ok: true });
+  });
+
+  it("lists waits with pr, ended_at and abandoned, in order (spec 538 AC-1)", async () => {
+    const { base, paths } = await consoleCtx();
+    await writeBlockedRecord(paths, rec(1, "2026-11-22T07:00:00Z", { kind: "board", main_sha: sha }));
+    await writeBlockedRecord(paths, { ...rec(9, "2026-11-22T08:00:00Z", { kind: "issues", issues: [7, 3], main_sha: sha }), ended: { at: "2026-11-23T00:00:00Z", main_sha: sha, by: "abandoned", abandoned: [3] } });
+    await writeBlockedRecord(paths, { ...rec(8, "2026-11-22T08:00:00Z", { kind: "issues", issues: [2], main_sha: sha }), ended: { at: "2026-11-23T01:00:00Z", main_sha: sha, by: "age" } });
+    const { pr: _pr, ...wait } = rec(6, "2026-11-22T06:00:00Z", { kind: "issues", issues: [2], main_sha: sha });
+    await writeBlockedRecord(paths, wait);
+    const s = await buildConsoleState(base);
+    expect(s.waiting.map((w) => w.issue)).toEqual([6, 8, 9]);
+    expect(s.waiting[0]).not.toHaveProperty("pr");
+    expect(s.waiting[1]).toMatchObject({ ended_at: "2026-11-23T01:00:00Z" });
+    expect(s.waiting[1]).not.toHaveProperty("abandoned");
+    expect(s.waiting[2]).toMatchObject({ pr: expect.any(Number), abandoned: [3], waits_for: [{ issue: 7, title: "" }, { issue: 3, title: "" }] });
+    expect(s.blocked.map((b) => b.issue)).toEqual([1]);
+    expect(validate("console-state", s)).toEqual({ ok: true });
+    const cut = fitSnapshot({ ...s, actions: Array.from({ length: 50 }, (_, i) => ({ id: i, pad: "x".repeat(100) })) }, 2000);
+    expect(cut.waiting).toEqual(s.waiting);
   });
 
   it("is [] when a record cannot be read", async () => {
     const { base, paths } = await consoleCtx();
     writeFileSync(join(paths.blocked, "5.json"), "{ not json");
-    expect((await buildConsoleState(base)).blocked).toEqual([]);
+    const s = await buildConsoleState(base);
+    expect(s.blocked).toEqual([]);
+    expect(s.waiting).toEqual([]);
   });
 
   it("is never cut by fitSnapshot", async () => {
