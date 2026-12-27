@@ -431,6 +431,8 @@ export async function chainWorld(opts: {
   await writeAgentState(paths,'findings-filer',{...(await readAgentState(paths,'findings-filer'))!,paused:true,paused_by:'maintainer'});
   // The infra health agent (spec 064) wakes on the alarms these worlds raise; it keeps its events and does not run.
   await writeAgentState(paths,'infra-health',{...(await readAgentState(paths,'infra-health'))!,paused:true,paused_by:'maintainer'});
+  // The disclosure check (spec 552), due every six hours, would take the one slot these worlds script.
+  await writeAgentState(paths,'disclosure-check',{...(await readAgentState(paths,'disclosure-check'))!,paused:true,paused_by:'maintainer'});
   const deps: SchedulerDeps = {
     openaiReader: async () => ({ ok: false, reason: 'spawn' }),
     cfg, paths, registry, parameters, gh: new GitHubClient(new Octokit({ auth: "x", throttle: { enabled: false }, request: { fetch: gh.fetch } }), "o/r"),
