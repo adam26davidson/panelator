@@ -11,13 +11,18 @@ export interface FindingEnvelope {
   stage: string;
   run_id: string;
   timestamp: string;
+  /** Spec 558 AC-11: a finding of a private chain: security, with no private issue number in the shared queue. */
+  lane?: "private";
 }
 
 type QueuedListener=(count:number,offset:number,exclude?:string)=>Promise<void>;
 const listeners = new Map<string,QueuedListener>();
 export function onFindingsQueued(p:StatePaths,fn:QueuedListener):void {listeners.set(p.root,fn);}
 
-export async function appendFindings(p: StatePaths, env: FindingEnvelope, findings: unknown[], opts: {exclude?:string;emit?:QueuedListener} = {}): Promise<{ queued: number; rejected: string[] }> {
+export async function appendFindings(p: StatePaths, envIn: FindingEnvelope, findingsIn: unknown[], opts: {exclude?:string;emit?:QueuedListener} = {}): Promise<{ queued: number; rejected: string[] }> {
+  const priv = envIn.lane === "private";
+  const env: FindingEnvelope = priv ? { ...envIn, issue: 0 } : envIn;
+  const findings = priv ? findingsIn.map((f) => (f !== null && typeof f === "object" && !Array.isArray(f) ? { ...f, security: true } : f)) : findingsIn;
   let queued = 0;
   const rejected: string[] = [];
   let lines = "";

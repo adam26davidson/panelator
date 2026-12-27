@@ -137,6 +137,12 @@ export interface ChainState {
   planFailures: number;
   implementFailures: number;
   sensitive: boolean;
+  /** Spec 558 AC-7: a claim of the private lane; every review of it is the pair, ordinary then security. */
+  privateLane?: boolean;
+  /** Spec 558 AC-8: the advisory the private chain fixes; its id is named in committed text and in the prompt block. */
+  advisoryId?: string;
+  /** Spec 558 AC-14: the approved implementation pull request a private chain leaves for the landing; nothing is merged. */
+  awaiting_landing?: { pr: number; head_sha: string; tree: string };
   pr: { number: number; head_sha: string } | null;
   plan: NonWaitingPlanResult | null;
   pendingFixInput: string | null;

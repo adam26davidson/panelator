@@ -100,7 +100,11 @@ export async function appendPrivateChainRow(paths:StatePaths,id:string,to:{state
   if(!cur||!from.includes(cur.state))return null;
   const row:AdvisoryRow={id:cur.id,ref:cur.ref,title:cur.title,severity:cur.severity,paths:cur.paths,created_at:cur.created_at,state:to.state,at:now.toISOString(),by:'private-chain',private_issue:to.private_issue};
   if(cur.proposed_fix!==undefined)row.proposed_fix=cur.proposed_fix;
-  if(to.reason!==undefined)row.reason=Array.from(to.reason).slice(0,200+(to.state==='merged'?200:0)).join('');
+  // AC-2: `reason` is the chain's own text; only it is cut to 200 characters, after the fixed prefix of the state.
+  if(to.reason!==undefined){
+   const prefix=to.state==='waiting'?'abandoned: ':to.state==='merged'?'no change: ':'';
+   row.reason=prefix+Array.from(to.reason).slice(0,200).join('');
+  }
   await mkdir(dirname(paths.advisoryLedger),{recursive:true});
   await appendFile(paths.advisoryLedger,JSON.stringify(row)+'\n');
   return row;

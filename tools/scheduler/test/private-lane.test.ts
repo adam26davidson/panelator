@@ -24,9 +24,10 @@ async function world(over: Partial<{ repo: () => Promise<{ private: boolean; has
   const notices: { label: string; text: string; contact?: unknown }[] = [];
   const cleared: unknown[] = [];
   const gitCalls: string[][] = [];
+  const logs: Record<string, unknown>[] = [];
   const reqs: string[] = [];
   const st = { repo: over.repo ?? (async () => ({ private: true, has_issues: true })), head: over.head ?? "a".repeat(40), main: over.main ?? null as string | null,
-    workflows: [] as WorkflowInfo[], runs: [] as RunInfo[], completed: [] as RunInfo[], jobs: {} as Record<number, JobInfo[]>, cancelled: [] as number[], disabled: [] as number[], reruns: [] as number[], mintFails: 0 };
+    workflows: [] as WorkflowInfo[], runs: [] as RunInfo[], completed: [] as RunInfo[], prRuns: [] as RunInfo[], jobs: {} as Record<number, JobInfo[]>, cancelled: [] as number[], disabled: [] as number[], reruns: [] as number[], mintFails: 0 };
   const api: LaneApi = {
     repo: async () => { reqs.push("repo"); return st.repo(); },
     mainRef: async () => { reqs.push("main"); return st.main; },
@@ -34,6 +35,7 @@ async function world(over: Partial<{ repo: () => Promise<{ private: boolean; has
     disableWorkflow: async (id) => { reqs.push("disable"); st.disabled.push(id); st.workflows.find((w) => w.id === id)!.state = "disabled_manually"; },
     enableWorkflow: async () => { reqs.push("enable"); },
     pushRuns: async (sha) => { reqs.push("pushRuns"); return st.runs.filter((r) => r.head_sha === sha); },
+    pullRequestRuns: async () => { reqs.push("prRuns"); return st.prRuns; },
     cancelRun: async (id) => { reqs.push("cancel"); st.cancelled.push(id); },
     completedRuns: async () => { reqs.push("completed"); return st.completed; },
     jobs: async (id) => { reqs.push("jobs"); return st.jobs[id] ?? []; },
@@ -45,11 +47,11 @@ async function world(over: Partial<{ repo: () => Promise<{ private: boolean; has
     removeLaneToken: async (p: typeof paths) => { await rm(p.privateLaneToken, { force: true }); },
   };
   const ctx: LaneCtx = {
-    cfg, paths, api, app, now: () => now, log: () => {},
+    cfg, paths, api, app, now: () => now, log: (r) => { logs.push(r); },
     notifier: { notify: async (n) => { notices.push(n); }, clear: async (s) => { cleared.push(s); } },
     publicHead: async () => st.head, isAncestor: async () => false, prepare: async () => {}, git: async (a) => { gitCalls.push(a); return ""; },
   };
-  return { ctx, paths, st, notices, cleared, gitCalls, reqs, advance: (ms: number) => { now = new Date(now.getTime() + ms); } };
+  return { ctx, paths, st, notices, cleared, gitCalls, reqs, logs, advance: (ms: number) => { now = new Date(now.getTime() + ms); } };
 }
 const job = (o: Partial<JobInfo> = {}): JobInfo => ({ started_at: "2026-12-27T10:00:00Z", completed_at: "2026-12-27T10:01:00Z", conclusion: "success", runner_name: "r", steps: 3, run_attempt: 1, ...o });
 const run = (id: number, o: Partial<RunInfo> = {}): RunInfo => ({ id, path: CI_PATH, event: "push", status: "completed", conclusion: "success", head_sha: "a".repeat(40), completed_at: "2026-12-27T10:05:00Z", ...o });
@@ -316,5 +318,57 @@ describe("spec 550 AC-1: without the setting", () => {
     expect(existsSync(paths.privateLaneToken)).toBe(false);
     expect(existsSync(paths.privateLaneClone)).toBe(false);
     expect(existsSync(paths.privateLaneWorktrees)).toBe(false);
+  });
+});
+
+describe("spec 558 AC-15: the recovery from actions-off while a fix holds the lane", () => {
+  const ledgerRow = (state: string) => JSON.stringify({ id: "G1", ref: null, title: "t", severity: "high", paths: [], created_at: "2026-12-01T00:00:00Z", state, at: "2026-12-01T00:00:00Z", by: "private-chain", private_issue: 3 }) + "\n";
+  async function off(state: string | null, main: string) {
+    const w = await world({ main: null });
+    await checkLane(w.ctx);
+    await pushMain(w.ctx);
+    w.advance(11 * 60_000);
+    await afterPush(w.ctx);
+    expect((await readLane(w.paths)).state).toBe("actions-off");
+    if (state) { const { mkdir, writeFile } = await import("node:fs/promises"); const { dirname } = await import("node:path"); await mkdir(dirname(w.paths.advisoryLedger), { recursive: true }); await writeFile(w.paths.advisoryLedger, ledgerRow(state)); }
+    w.st.main = main;
+    w.st.head = "e".repeat(40);
+    w.gitCalls.length = 0;
+    w.advance(25 * 3_600_000);
+    return w;
+  }
+  it("pushes nothing and logs the deferral once when a held fix merged work into the private main; keeps the token", async () => {
+    const w = await off("private", "d".repeat(40));
+    await laneTick(w.ctx);
+    expect(w.gitCalls.filter((g) => g[0] === "push")).toEqual([]);
+    expect(w.logs.filter((l) => l.kind === "private-lane-recover-deferred")).toHaveLength(1);
+    expect(w.logs.find((l) => l.kind === "private-lane-recover-deferred")).toMatchObject({ advisory: "G1" });
+    expect((await readLane(w.paths)).state).toBe("actions-off");
+    expect(existsSync(w.paths.privateLaneToken)).toBe(true);
+  });
+  it("pushes once as before when the private main is the last pushed commit", async () => {
+    const w = await off("private", "a".repeat(40));
+    const sha = (await readLane(w.paths)).pushed!.sha;
+    w.st.main = sha;
+    await laneTick(w.ctx);
+    expect(w.gitCalls.filter((g) => g[0] === "push")).toHaveLength(1);
+  });
+  it("returns to ready on a ci.yml pull_request run created after the listing ended, and not on one within it", async () => {
+    const w = await off("landing", "d".repeat(40));
+    const at = Date.parse((await readLane(w.paths)).pushed!.at);
+    w.st.prRuns = [run(31, { event: "pull_request", created_at: new Date(at + 5 * 60_000).toISOString() })];
+    await laneTick(w.ctx);
+    expect((await readLane(w.paths)).state).toBe("actions-off");
+    w.st.prRuns = [run(32, { event: "pull_request", created_at: new Date(at + 11 * 60_000).toISOString() })];
+    w.advance(25 * 3_600_000);
+    await laneTick(w.ctx);
+    expect((await readLane(w.paths)).state).toBe("ready");
+    expect(w.gitCalls.filter((g) => g[0] === "push")).toEqual([]);
+  });
+  it("deletes the token in actions-off when no row holds the lane", async () => {
+    const w = await off(null, "a".repeat(40));
+    await writeTokenTo(w.paths.privateLaneToken, { token: "x", expires_at: "2099-01-01T00:00:00Z" });
+    await laneTick(w.ctx, { force: true });
+    expect(existsSync(w.paths.privateLaneToken)).toBe(false);
   });
 });

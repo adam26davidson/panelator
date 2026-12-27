@@ -1355,6 +1355,12 @@ describe("chain: two reviews on a sensitive diff (final review C5)", () => {
       expect(back.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1 }]);
     }
   });
+  it("spec 558 AC-7: a private-lane claim gets both reviews on a diff with no sensitive path; a public one gets the ordinary review only", () => {
+    const ev = { type: "stage_ok", stage: "review", result: approve, security: false, sensitive: false } as const;
+    const priv = transition(at("review", { pr: pr3, privateLane: true }), ev);
+    expect(priv.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1, profile: "security" }]);
+    expect(transition(at("review", { pr: pr3 }), ev).actions).toEqual([{ type: "merge" }]);
+  });
   it("a diff the driver found sensitive gets the security review even when verify did not mark it", () => {
     const r = transition(at("review", { pr: pr3 }), { type: "stage_ok", stage: "review", result: approve, security: false, sensitive: true });
     expect(r.actions).toEqual([{ type: "run_stage", stage: "review", attempt: 1, profile: "security" }]);

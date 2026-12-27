@@ -40,6 +40,7 @@ import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
 import { correctionCheck, enterCorrectionTrack, leaveCorrectionTrack } from "./correction.ts";
 import { splitDesign } from "../gates/split-design.ts";
+import { PRIVATE_NUMBERS_FIX, privateNumbers } from "../gates/private-text.ts";
 import { parseSpec } from "../spec/parse.ts";
 import { citedPathsText, listedPathsText, sensitiveGlobsText } from "../stages/plan-input.ts";
 import type { StageInput } from "../stages/prompt.ts";
@@ -1787,7 +1788,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
   }
   const diffBefore = await ownChangedFiles(claim.worktree, state);
   // C5: a sensitive diff gets the normal review first, then the security review (the state's security pass).
-  const sensitive = stage === "review" && (state.sensitive || isSensitive(diffBefore, sensitiveGlobs).length > 0);
+  const sensitive = stage === "review" && (state.sensitive || state.privateLane === true || isSensitive(diffBefore, sensitiveGlobs).length > 0);
   const security = sensitive && state.securityPass;
   const profile = pickProfile(deps, def, state, security);
   const ci = stage === "review" && state.pr ? await ciSummary(deps, state.pr.head_sha, state.pr.number) : undefined;
@@ -2017,6 +2018,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
       await supplyRigEvidence();
       const request: StageRequest = { def, input, prDiff, issue: claim.issue, attempt, worktree: checkTree ?? claim.worktree, profile, model, harness, runId, credentials: entriesFor(deps.catalogue, profile?.credentials),
           conversation:!!state.conversation,
+          ...(state.privateLane&&state.advisoryId?{privateLane:{advisoryId:state.advisoryId}}:{}),
           resume:!fresh&&state.resumeSession&&sameHarness(h)?{sessionId:state.resumeSession.session_id,harness:h,model:state.resumeSession.model,...(state.resumeSession.cut_run_id?{cut:true}:{})}:undefined };
       // Spec 482 AC-6: while a review of a stacked claim runs, its stack is checked at least every PENDING_WAIT_S seconds.
       const watch = stage === "review" && !state.conversation && isStacked(claim.state) && stackCheckStage(claim.state) ? new AbortController() : null;
@@ -2265,6 +2267,7 @@ async function runAgentStageBody(deps: DriverDeps, claim: Claim, stage: AgentSta
           resume: { sessionId: refused.sessionId, harness: refused.usage.harness, model: refused.usage.model },
           replyPrompt: reviewRepairPrompt(refused.resultErrors, join(runDir(deps.paths, repairId), "result.json")),
           ...(prDiff === undefined ? {} : { keepPrDiffPath: join(runDir(deps.paths, refused.runId), "pr.diff") }),
+          ...(claim.state.privateLane&&claim.state.advisoryId?{privateLane:{advisoryId:claim.state.advisoryId}}:{}),
           priorityExempt: true, noFreshAfterLostSession: true, skipFindings: refused.resultParsed && refused.findings.queued + refused.findings.rejected.length > 0 },
       );
       if ((rep.outcome === "timeout" || rep.outcome === "bounds") && deps.systemdScope) await deps.stopUnit(stageUnit(repairId)).catch(() => {});
@@ -2407,6 +2410,47 @@ interface StageContext { model?: string; runId: string; mainSha?: string; issueB
 
 /** The event of a stage run that ended `ok`, after the checks on its result (the PR binding, the scope gates). */
 async function stageEvent(deps: DriverDeps, claim: Claim, stage: AgentStageName, result: unknown, ctx: StageContext): Promise<ChainEvent> {
+  if (claim.state.privateLane && (stage === "spec" || stage === "design" || stage === "implement" || stage === "fix")) {
+    const refused = await privateLaneRefusal(deps, claim, stage, result, ctx.issueBody);
+    if (refused !== null) return { type: "stage_failed", stage, reason: refused };
+  }
+  return stageEventChecked(deps, claim, stage, result, ctx);
+}
+
+/** Spec 558 AC-9: the added lines and commit messages of the branch against the private `main`, as `privateNumbers` reads them. */
+export async function privateBranchText(worktree: string): Promise<{ added: { file: string; line: number; text: string }[]; messages: { sha: string; text: string }[] }> {
+  const added: { file: string; line: number; text: string }[] = [];
+  let file = "", line = 0;
+  for (const l of (await gitOut(worktree, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "origin/main...HEAD")).split("\n")) {
+    const f = /^\+\+\+ b\/(.*)$/.exec(l);
+    if (f) { file = f[1]; continue; }
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    if (h) { line = Number(h[1]); continue; }
+    if (l.startsWith("+") && !l.startsWith("+++")) { added.push({ file, line, text: l.slice(1) }); line++; }
+  }
+  const messages = (await gitOut(worktree, "log", "--format=%H%x1f%B%x1e", "origin/main..HEAD")).split("\x1e").map((r) => r.trim()).filter(Boolean)
+    .map((r) => { const [sha, ...rest] = r.split("\x1f"); return { sha: sha.slice(0, 12), text: rest.join("\x1f").trim() }; });
+  return { added, messages };
+}
+
+/** Spec 558 AC-8, AC-9: the reason a private chain's spec, design, implement or fix result is refused, or null. */
+async function privateLaneRefusal(deps: DriverDeps, claim: Claim, stage: "spec" | "design" | "implement" | "fix", result: unknown, issueBody: string): Promise<string | null> {
+  const state = claim.state, r = (result ?? {}) as { spec_path?: string; pr_number?: number };
+  if (stage === "spec" || stage === "design") {
+    const specPath = r.spec_path ?? specPathFromIssueBody(issueBody);
+    if (specPath) {
+      const dir = specDir(specPath);
+      if (existsSync(join(claim.worktree, dir, "README.md")) && !existsSync(join(claim.worktree, dir, "spec.md"))) return "a private fix is one spec: write one spec";
+    }
+  }
+  const numbers = [...new Set([claim.issue, state.pr?.number, state.parkedPr?.number, r.pr_number, ...state.heldWork.map((h) => h.pr)].filter((n): n is number => typeof n === "number"))];
+  const text = await privateBranchText(claim.worktree);
+  const found = privateNumbers({ ...text, numbers });
+  if (found.length === 0) return null;
+  return `${found.map((f) => `${f.where}: ${f.text}`).join("\n")}\n${PRIVATE_NUMBERS_FIX(state.advisoryId ?? "<id>")}`;
+}
+
+async function stageEventChecked(deps: DriverDeps, claim: Claim, stage: AgentStageName, result: unknown, ctx: StageContext): Promise<ChainEvent> {
   const { issueBody, specText, sensitiveGlobs, start, security, sensitive } = ctx;
   switch (stage) {
     case "plan": {
@@ -3084,7 +3128,7 @@ async function landedStack(deps: DriverDeps, claim: Claim, info: PullRequestInfo
   try {
     deps.log({ kind: "merge-stack", issue: claim.issue, pr: pr.number, head: s.head, before: s.before, base: s.base, base_pr: s.base_pr, since: s.since, result: "merged", landed });
     if (landed === "differs" && trees && commit) {
-      await appendFindings(deps.paths, { issue: claim.issue, stage: "merge", run_id: `merge-${pr.number}`, timestamp: deps.now().toISOString() }, [{
+      await appendFindings(deps.paths, { issue: claim.issue, stage: "merge", run_id: `merge-${pr.number}`, timestamp: deps.now().toISOString(), ...(claim.state.privateLane ? { lane: "private" as const } : {}) }, [{
         what: `PR #${pr.number} merged a tree other than the stacked head that was checked and reviewed`,
         where: `PR #${pr.number}, head ${s.head}, merge commit ${commit}`,
         evidence: `the tree of merge commit ${commit} is ${trees[0]}; the tree of the stacked head ${s.head} is ${trees[1]}`,
@@ -3155,6 +3199,17 @@ async function ensureMergeFreshness(deps: DriverDeps, claim: Claim, others: Clai
 async function mergeEventExclusive(deps: DriverDeps, claim: Claim): Promise<ChainEvent | null | { undone: Claim }> {
   const pr = claim.state.pr;
   if (!pr) throw new Error(`merge without a PR (issue ${claim.issue})`);
+  // Spec 558 AC-14: the private chain's implementation pull request is approved and left for the landing; nothing is merged.
+  if (claim.state.privateLane && claim.state.track === "issue") {
+    if (claim.state.awaiting_landing?.head_sha !== pr.head_sha) {
+      const info = await deps.gh.pullRequest(pr.number);
+      if (info.head_sha !== pr.head_sha) return { type: "head_moved", head_sha: info.head_sha };
+      const tree = (await gitOut(claim.worktree, "rev-parse", `${pr.head_sha}^{tree}`).catch(() => "")).trim();
+      claim.state = { ...claim.state, awaiting_landing: { pr: pr.number, head_sha: pr.head_sha, tree } };
+      deps.log({ kind: "private-fix-approved", advisory: claim.state.advisoryId ?? null, head_sha: pr.head_sha });
+    }
+    return null;
+  }
   let info = await deps.gh.pullRequest(pr.number);
   // Already merged (a crash between the merge PUT and writeClaim): record it and finish without merging again.
   if (!info.merged) {
@@ -3761,7 +3816,7 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         status = "ended";
         break;
       case "finding":
-        await appendFindings(deps.paths, { issue: claim.issue, stage: a.stage, run_id: "escalation", timestamp: deps.now().toISOString() }, [a.finding]);
+        await appendFindings(deps.paths, { issue: claim.issue, stage: a.stage, run_id: "escalation", timestamp: deps.now().toISOString(), ...(claim.state.privateLane ? { lane: "private" as const } : {}) }, [a.finding]);
         break;
       case "pause":
         // The worktree is kept for the resumed stage.

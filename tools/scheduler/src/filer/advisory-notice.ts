@@ -40,7 +40,9 @@ async function readNoticeState(paths:StatePaths):Promise<NoticeState|null> {
  }catch{return null;}
 }
 
-export interface Listed {row:AdvisoryRow;changed:boolean;gone:boolean}
+/** Spec 558 AC-13: what the private claim of a `private` row says of it (supplied by the caller). */
+export interface PrivateStatus {stage?:string;paused?:boolean;approved?:boolean}
+export interface Listed {row:AdvisoryRow;changed:boolean;gone:boolean;status?:PrivateStatus}
 /** AC-6: the rows whose state differs from the last notice's entry, or whose state waits on something. */
 export function listedRows(rows:AdvisoryRow[],last:NoticeState|null,drafts:Set<string>|null):Listed[] {
  const out:Listed[]=[];
@@ -60,15 +62,16 @@ const PRIVATE_REPO='adam26davidson/panelator-security';
 const ABANDONED='abandoned: ';
 const isAbandoned=(r:AdvisoryRow)=>r.state==='waiting'&&(r.reason??'').startsWith(ABANDONED);
 const privSuffix=(r:AdvisoryRow)=>r.private_issue!==undefined?` | private issue ${PRIVATE_REPO}#${r.private_issue}`:'';
-const suffixOf=(r:AdvisoryRow)=>isAbandoned(r)?` | fix: ${cut(r.proposed_fix??'none stated',FIX_SHOWN)}${privSuffix(r)}`:r.state==='private'?privSuffix(r):r.state==='duplicate'&&r.duplicate_of?` | duplicate of ${r.duplicate_of}`:r.state==='public'&&r.issue!==undefined?` | issue #${r.issue}`:r.state==='waiting'?` | fix: ${cut(r.proposed_fix??'none stated',FIX_SHOWN)}`:'';
-const lineOf=(l:Listed)=>`- ${l.row.id} [${l.row.severity}] ${cut(l.row.title,TITLE_MAX)} | paths: ${pathsText(l.row.paths)}${suffixOf(l.row)}${l.changed?' (changed)':''}${l.gone?' (no longer a draft on GitHub)':''}`;
+const statusSuffix=(st?:PrivateStatus)=>st?`${st.stage?` | stage ${st.stage}`:''}${st.paused?' | waits for your answer on the private issue':''}${st.approved?' | approved, waits for the landing':''}`:'';
+const suffixOf=(r:AdvisoryRow,st?:PrivateStatus)=>isAbandoned(r)?` | fix: ${cut(r.proposed_fix??'none stated',FIX_SHOWN)}${privSuffix(r)}`:r.state==='private'?privSuffix(r)+statusSuffix(st):r.state==='duplicate'&&r.duplicate_of?` | duplicate of ${r.duplicate_of}`:r.state==='public'&&r.issue!==undefined?` | issue #${r.issue}`:r.state==='waiting'?` | fix: ${cut(r.proposed_fix??'none stated',FIX_SHOWN)}`:'';
+const lineOf=(l:Listed)=>`- ${l.row.id} [${l.row.severity}] ${cut(l.row.title,TITLE_MAX)} | paths: ${pathsText(l.row.paths)}${suffixOf(l.row,l.status)}${l.changed?' (changed)':''}${l.gone?' (no longer a draft on GitHub)':''}`;
 
 /** AC-6: the text, whole advisory lines left out from the end until it fits `max` UTF-16 units. */
 export function renderNotice(listed:Listed[],last:NoticeState|null,max:number=MESSAGE_MAX-RESERVE):string {
  const changed=listed.filter(l=>l.changed).length;
  const since=last?.sent_at?utcDay(new Date(last.sent_at)):'the first notice';
  const head=`Security advisories: ${listed.length} listed, ${changed} changed since ${since}.`;
- const keyOf=(l:Listed)=>isAbandoned(l.row)?'waiting:abandoned':l.row.state;
+ const keyOf=(l:Listed)=>isAbandoned(l.row)?`waiting:abandoned:${l.row.reason}`:l.row.state;
  const stateOf=(k:string)=>k.split(':')[0] as AdvisoryState;
  const groups=[...new Set(listed.map(keyOf))].sort((a,b)=>ADVISORY_STATES.indexOf(stateOf(a))-ADVISORY_STATES.indexOf(stateOf(b))||(a<b?-1:a>b?1:0));
  const ordered=groups.map(s=>({state:s,items:listed.filter(l=>keyOf(l)===s).sort((a,b)=>sevRank(b.row.severity)-sevRank(a.row.severity)||Date.parse(a.row.created_at)-Date.parse(b.row.created_at)||(a.row.id<b.row.id?-1:1))}));
@@ -77,7 +80,7 @@ export function renderNotice(listed:Listed[],last:NoticeState|null,max:number=ME
   for(const g of ordered) {
    const shown=g.items.slice(0,left);left-=shown.length;
    if(shown.length===0)continue;
-   const e=g.state==='waiting:abandoned'?abandonedEntry(shown[0].row):entryOf(g.state as AdvisoryState);
+   const e=g.state.startsWith('waiting:abandoned')?abandonedEntry(shown[0].row):entryOf(g.state as AdvisoryState);
    parts.push(`${e.words} (${g.items.length})\nNext step: ${e.next}\n${shown.map(lineOf).join('\n')}`);
   }
   const more=listed.length-keep;
@@ -90,7 +93,7 @@ export function renderNotice(listed:Listed[],last:NoticeState|null,max:number=ME
  return build(lo);
 }
 
-export interface AdvisoryNoticeDeps {paths:StatePaths;gh:Pick<GitHubClient,'listDraftSecurityAdvisories'>;notifier:Pick<Notifier,'notify'>;now:()=>Date;log?:(rec:Record<string,unknown>)=>void;hourUtc?:number}
+export interface AdvisoryNoticeDeps {paths:StatePaths;gh:Pick<GitHubClient,'listDraftSecurityAdvisories'>;notifier:Pick<Notifier,'notify'>;now:()=>Date;log?:(rec:Record<string,unknown>)=>void;hourUtc?:number;privateStatus?:(row:AdvisoryRow)=>Promise<PrivateStatus|undefined>|PrivateStatus|undefined}
 /**
  * AC-5 to AC-8: the daily step. Runs once the clock is at or after the hour on a UTC day it has not finished; backfills the
  * ledger, sends one notice for what is listed (none when nothing is) and writes the notice state only when it is done.
@@ -105,6 +108,7 @@ export async function advisoryNotice(d:AdvisoryNoticeDeps):Promise<void> {
   const {drafts}=await backfillAdvisories({paths:d.paths,gh:d.gh,now:d.now,log:d.log});
   const rows=await readAdvisoryLedger(d.paths,d.log);
   const listed=listedRows(rows,last,drafts);
+  if(d.privateStatus)for(const l of listed)if(l.row.state==='private')l.status=await d.privateStatus(l.row);
   if(listed.length===0){await writeJsonAtomic(d.paths.advisoryNotice,{day,sent_at:last?.sent_at??null,states:last?.states??{}} satisfies NoticeState);return;}
   const res=await d.notifier.notify({...NOTICE_IDENTITY,text:renderNotice(listed,last),record_text:`Security advisory notice: ${listed.length} advisories listed.`});
   if(res&&res.channel==='suppressed'){d.log?.({kind:'advisory-notice-failed',error:'the notice was suppressed by the rate limiter'});return;}

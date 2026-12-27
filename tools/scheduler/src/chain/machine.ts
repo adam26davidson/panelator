@@ -905,7 +905,7 @@ function stageOk(state: ChainState, event: StageOk): Step {
         return ask(state, "review", r.escalation);
       }
       const s = settle(state, "review");
-      const sensitive = s.sensitive || event.sensitive === true;
+      const sensitive = s.sensitive || event.sensitive === true || s.privateLane === true;
       const text = `Review requested changes:\n${findingList(r.findings_on_pr)}`;
       // AC-9: findings from either review on a sensitive diff go through the fix loop; the next round runs both reviews again.
       if (sensitive && r.findings_on_pr.length > 0) return toFix(note({ ...s, securityPass: false }, text), text);
@@ -1276,7 +1276,7 @@ function blockOnHil(failed: ChainState, name: string, mh: NonNullable<Extract<Ch
 }
 
 function verifyChecks(state: ChainState, event: Extract<ChainEvent, { type: "checks" }>, bounds: Bounds): Step {
-  const checked = { ...state, sensitive: event.sensitive };
+  const checked = { ...state, sensitive: event.sensitive || state.privateLane === true };
   if (event.firmwareBehind) {
     // Spec 293 AC-3: nothing is counted or blocked; the head is about to change.
     const { path, main_sha } = event.firmwareBehind;
@@ -1414,7 +1414,7 @@ function boardStep(state: ChainState, event: Extract<ChainEvent, { type: "board"
   const noted = event.note ? note(state, event.note) : state;
   const base: ChainState = {
     ...noted, boardRequest: null, boardWait: event.wait ?? noted.boardWait ?? null, boardWaits: (noted.boardWaits ?? 0) + (event.counted ? 1 : 0),
-    sensitive: event.sensitive, pendingSince: null, checksRerun: false,
+    sensitive: event.sensitive || state.privateLane === true, pendingSince: null, checksRerun: false,
   };
   const comment: Action[] = event.comment ? [{ type: "pr_comment", text: event.comment, claimFirst: true }] : [];
   if (event.action === "refused" || event.action === "dropped") {

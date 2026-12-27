@@ -14,6 +14,7 @@ import { newRunId, runDir, writeUsageRecord, type TimeoutRecord, type UsageRecor
 import type { Harness, Profile, AgentDefinition, AgentStageName } from "../types.ts";
 import { renderStandingPrompt } from '../standing/registry.ts';
 import { META_PROMPT_MAX_BYTES, prepareMetaOverview } from "../reflection/meta-input.ts";
+import { privateLaneBlock } from "../stages/definition.ts";
 import { stageEnv } from "./credentials.ts";
 import { writeShims } from "../credentials/shims.ts";
 import { validate } from "../schema/validate.ts";
@@ -61,6 +62,8 @@ export interface StageRequest {
   /** `cut`: the session was stopped by a usage limit (spec 260 AC-6): the prompt says to continue, with no answer. */
   resume?:{sessionId:string;harness:Harness;model:string;cut?:boolean};
   conversation?:boolean;
+  /** Spec 558 AC-8: a run of a private chain; its prompt opens with the private-lane block naming this advisory. */
+  privateLane?:{advisoryId:string};
   replyPrompt?:string;
   resumeFallback?:string;
   resumedSessionId?:string;
@@ -209,7 +212,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
       events: await prepareMetaOverview(rec(req.standingInput?.events).input, resolve(dir), resolve(dir, "input.json")),
     }
     : req.standingInput;
-  const prompt = req.replyPrompt ?? (req.resume?.cut
+  const basePrompt = req.replyPrompt ?? (req.resume?.cut
     ? renderCutResumePrompt({ stage: req.def.name, mode: input.mode ?? 'work', result_path: resultPath, resume_tree: input.resume_tree, pr_diff_path: prDiffPath, patch_base: input.patch_base, review_tree: input.review_tree, spec_number: input.spec_number, adr_number: input.adr_number, rig_evidence: input.rig_evidence })
     : req.resume || req.conversation
     ? renderReplyPrompt({
@@ -219,6 +222,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
     : req.def.kind === 'standing'
       ? renderStandingPrompt(req.def.prompt, {...standingValues,result_path:resultPath,profile_instructions:profileInstructions}) + '\nIf no write tool is available, return the result JSON as your final response. Never post to GitHub or modify repository content.'
       : renderPrompt(req.def.prompt, input) + (input.answer && req.def.name !== 'question-check' ? `\n\n${FRESH_WITH_ANSWER_NOTE}\n${input.resume_tree ? `\n${input.resume_tree}\n` : ''}` : ''));
+  const prompt = req.privateLane && req.def.kind !== 'standing' ? `${privateLaneBlock(req.privateLane.advisoryId)}\n\n${basePrompt}` : basePrompt;
   // Spec 325 AC-2: an oversized prompt starts no harness.
   if (meta && Buffer.byteLength(prompt) > META_PROMPT_MAX_BYTES) throw new Error(`meta-reflection prompt is ${Buffer.byteLength(prompt)} bytes, over ${META_PROMPT_MAX_BYTES}`);
   await writeFile(join(dir, "prompt.md"), prompt);
@@ -365,7 +369,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
 
   // Findings are a side channel: queued from any result that parsed, valid or not (AC-28).
   const findingsIn = req.def.kind !== 'standing' && Array.isArray(rec(parsed).findings) ? (rec(parsed).findings as unknown[]) : [];
-  const findings = await appendFindings(ctx.paths, { issue: req.issue, stage: req.def.name, run_id: runId, timestamp: now().toISOString() }, req.skipFindings ? [] : findingsIn);
+  const findings = await appendFindings(ctx.paths, { issue: req.issue, stage: req.def.name, run_id: runId, timestamp: now().toISOString(), ...(req.privateLane ? { lane: "private" as const } : {}) }, req.skipFindings ? [] : findingsIn);
 
   const endedAt = now();
   const u = ctx.adapter.usage(events);

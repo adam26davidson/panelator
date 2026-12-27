@@ -88,6 +88,22 @@
         "sensitive": {
           "type": "boolean"
         },
+        "privateLane": {
+          "type": "boolean"
+        },
+        "advisoryId": {
+          "type": "string"
+        },
+        "awaiting_landing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pr", "head_sha", "tree"],
+          "properties": {
+            "pr": { "type": "integer" },
+            "head_sha": { "type": "string" },
+            "tree": { "type": "string" }
+          }
+        },
         "pr": {
           "oneOf": [
             {

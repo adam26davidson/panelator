@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import type { PrivateLaneConfig } from "../config.ts";
 import type { AppClient } from "../github/auth.ts";
 import type { Notifier } from "../notify/types.ts";
+import { readAdvisoryLedger } from "../filer/advisory-ledger.ts";
 import type { StatePaths } from "../state/paths.ts";
 import type { LaneApi } from "./api.ts";
 import type { LaneState } from "./lane.ts";
@@ -142,7 +143,7 @@ export async function checkLane(ctx: LaneCtx): Promise<{ state: LaneState | null
     f.state = held ? f.state : observed;
     f.checked_at = now;
   });
-  if (f.state !== "ready") await ctx.app.removeLaneToken(ctx.paths);
+  if (f.state !== "ready") await dropLaneToken(ctx);
   await report(ctx);
   return { state: f.state, observed };
 }
@@ -182,6 +183,27 @@ function fundsNotice(ctx: LaneCtx, text: string) {
   };
 }
 
+/** Spec 558 AC-15: the ids of the advisories whose private fix holds the lane (ledger rows in state `private` or `landing`). */
+export async function heldFixes(ctx: Pick<LaneCtx, "paths" | "log">): Promise<string[]> {
+  try {
+    return (await readAdvisoryLedger(ctx.paths)).filter((r) => r.state === "private" || r.state === "landing").map((r) => r.id);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Spec 550 AC-4, amended by spec 558 AC-15: the lane token is deleted in every state but `ready`, except in `actions-off`
+ * while a held fix needs it for its pushes (it reaches the private repository alone).
+ */
+export async function dropLaneToken(ctx: LaneCtx): Promise<void> {
+  if ((await readLane(ctx.paths)).state === "actions-off" && (await heldFixes(ctx)).length > 0) {
+    await refreshToken(ctx);
+    return;
+  }
+  await ctx.app.removeLaneToken(ctx.paths);
+}
+
 /** Spec 550 AC-8: sets the private main to the public head (or a commit holding it) and never pushes any other ref. */
 export async function pushMain(ctx: LaneCtx, commit?: string, opts: { fromActionsOff?: boolean; tempToken?: boolean } = {}): Promise<{ pushed: boolean; reason?: string }> {
   const head = await ctx.publicHead();
@@ -204,7 +226,7 @@ export async function pushMain(ctx: LaneCtx, commit?: string, opts: { fromAction
     await ctx.git(["fetch", "--no-tags", "public", c]);
     await ctx.git(["push", `--force-with-lease=main:${lease ?? ""}`, "origin", `${c}:refs/heads/main`]);
   } catch (e) {
-    if (state !== "ready") await ctx.app.removeLaneToken(ctx.paths);
+    if (state !== "ready") await dropLaneToken(ctx);
     return { pushed: false, reason: `push failed: ${(e as Error).message}` };
   }
   await updateLane(ctx.paths, (f) => { f.pushed = { sha: c, at: ctx.now().toISOString(), ci_seen: false, done: false, temp_token: Boolean(opts.tempToken) }; });
@@ -243,7 +265,7 @@ export async function afterPush(ctx: LaneCtx): Promise<void> {
   });
   if (finished) {
     // The token a push from `actions-off` needed is deleted again when the listing has ended and the lane is not ready.
-    if (after.state !== "ready") await ctx.app.removeLaneToken(ctx.paths);
+    if (after.state !== "ready") await dropLaneToken(ctx);
     await countMinutes(ctx);
   }
   await report(ctx);
@@ -338,6 +360,23 @@ export async function recoverActionsOff(ctx: LaneCtx): Promise<void> {
     return;
   }
   if (main === head) return;
+  // Spec 558 AC-15: a fix that holds the lane keeps the merged work of the private main; the recovery pushes only when nothing was merged since the last push.
+  const held = await heldFixes(ctx);
+  if (held.length > 0 && main !== f.pushed?.sha) {
+    ctx.log({ kind: "private-lane-recover-deferred", advisory: held[0], advisories: held });
+    const since = f.pushed ? Date.parse(f.pushed.at) + PUSH_WINDOW_MS : 0;
+    let seen = false;
+    try {
+      seen = (await ctx.api.pullRequestRuns()).some((r) => r.path === CI_PATH && r.created_at && Date.parse(r.created_at) > since);
+    } catch (e) {
+      ctx.log({ kind: "error", error: `private lane pull request runs: ${(e as Error).message}` });
+    }
+    if (seen) {
+      await updateLane(ctx.paths, (g) => { if (g.state === "actions-off") g.state = "ready"; });
+      await report(ctx);
+    }
+    return;
+  }
   const r = await pushMain(ctx, head, { fromActionsOff: true, tempToken: true });
   if (!r.pushed) ctx.log({ kind: "private-lane-recover-skipped", reason: r.reason });
 }
@@ -362,7 +401,7 @@ export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Pr
     await afterPush(ctx);
     const g = await readLane(ctx.paths);
     if (g.state === "ready") await refreshToken(ctx);
-    else await ctx.app.removeLaneToken(ctx.paths);
+    else await dropLaneToken(ctx);
   } catch (e) {
     ctx.log({ kind: "error", error: `private lane: ${(e as Error).message}` });
     pending = Boolean(opts.force);
@@ -372,7 +411,8 @@ export async function laneTick(ctx: LaneCtx, opts: { force?: boolean } = {}): Pr
 
 /** Spec 550 AC-4: the lane token's refresh while the lane is `ready`: on the 50-minute timer (`force`), at wake and at the start of a tick (margin). */
 export async function refreshLaneIfReady(ctx: LaneCtx, opts: { force?: boolean } = {}): Promise<void> {
-  if ((await readLane(ctx.paths)).state !== "ready") return;
+  const st = (await readLane(ctx.paths)).state;
+  if (st !== "ready" && !(st === "actions-off" && (await heldFixes(ctx)).length > 0)) return;
   if (opts.force) await ctx.app.refreshLaneToken(ctx.paths, ctx.cfg.repo);
   else await refreshToken(ctx);
 }

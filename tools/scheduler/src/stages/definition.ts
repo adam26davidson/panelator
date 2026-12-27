@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import { ASTRA, STRONG_OPENAI_FALLBACK, isBounds, type AgentStageName, type StageDefinition, type AgentDefinition } from "../types.ts";
 
@@ -87,4 +88,9 @@ export function loadStageDefinitions(dir: string): Record<AgentStageName, StageD
   }
   for (const s of STAGES) if (!out[s]) throw new Error(`stage definition missing: ${s}`);
   return out;
+}
+
+/** Spec 558 AC-8: the private-lane block of the prompt, with the advisory's id in it; the first block of every private stage run. */
+export function privateLaneBlock(advisoryId: string, dir: string = join(dirname(fileURLToPath(import.meta.url)), "../../../../agents/stages")): string {
+  return readFileSync(join(dir, "private-lane.md"), "utf8").trim().replaceAll("{{advisory_id}}", () => advisoryId);
 }

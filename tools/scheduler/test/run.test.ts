@@ -97,6 +97,22 @@ describe("runStage", () => {
     req.resume={sessionId:'old-session',harness:'fake',model:'m'};req.input.answer='Question #10: done';req.input.question='Please enable it';
     const out=await runStage(ctx,req);expect(calls).toBe(2);expect(out.outcome).toBe('ok');expect(out.usage.attempt).toBe(1);expect(out.usage.resume_fallback).toContain('no init');expect(out.usage.resumed_session_id).toBe('old-session');expect(out.sessionId).toBe('sess-1');expect(readFileSync(join(paths.runs,out.runId,'prompt.md'),'utf8')).toContain('Plan #7');
   });
+  it("spec 558 AC-8: a private run's prompt opens with the private-lane block naming the advisory; a public run's has none", async () => {
+    const promptOf = async (priv: boolean, reply?: string): Promise<string> => {
+      const { paths, ctx, req } = setup({ result: goodPlan });
+      await ensureStateDirs(paths);
+      if (priv) req.privateLane = { advisoryId: "GHSA-aaaa-bbbb-cccc" };
+      if (reply) req.replyPrompt = reply;
+      const out = await runStage(ctx, req);
+      return readFileSync(join(paths.runs, out.runId, "prompt.md"), "utf8");
+    };
+    const head = "## Private lane: read this first";
+    for (const reply of [undefined, "Continue with the answer."]) {
+      const p = await promptOf(true, reply);
+      expect(p.startsWith(head)).toBe(true);expect(p).toContain("the advisory `GHSA-aaaa-bbbb-cccc`");expect(p).not.toContain("{{advisory_id}}");
+      expect(await promptOf(false, reply)).not.toContain(head);
+    }
+  });
   it("tells a fresh run that carries an answer that it is no conversation turn; a run without one, a resume and a turn are not told (issue #467)", async () => {
     const promptOf = async (patch: (req: StageRequest) => void): Promise<string> => {
       const { paths, ctx, req } = setup({ result: goodPlan });
