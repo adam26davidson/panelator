@@ -2115,7 +2115,7 @@ mod note_result_tests {
                 l.contains("WARN") && l.contains("b1") && l.contains("no_space"),
                 "{l}"
             );
-            assert!(l.contains("a"), "{l}");
+            assert!(l.contains('a'), "{l}");
             assert!(!lock(&state).held.contains_key("a"));
             assert!(lock(&state).refused);
             note_result("b1", st, &res("a", AssetOutcome::Stored));
