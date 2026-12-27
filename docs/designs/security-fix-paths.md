@@ -515,24 +515,10 @@ section 7; it covers private fixes from the day section 7 sets that state.
     `main` closes the pull request, deletes the branch, returns the fix to the private lane and tells
     the maintainer how long the change was visible. After the merge the row becomes `merged`, the
     private pull request and issue are closed, the private `main` is set to the public head, the
-    branches and reservations are released and the next `waiting` advisory is taken. It leaves the
-    targets and the end of the advisory to `security-fix-targets-and-advisory-end`.
+    branches and reservations are released and the next `waiting` advisory is taken. Its `merged` row carries
+    `pr` (the public pull request's number) and `merged_at`, the line before it being in state
+    `landing`, as `specs/555-security-fix-targets-and-advisory-end/spec.md` AC-1 gives the row. It
+    leaves the targets and the end of the advisory to that spec.
   after: private-fix-chain
   class: class:tooling
-- planned: security-fix-targets-and-advisory-end
-  title: A security fix has a target time by severity, a missed target is reported, and the advisory is closed or published once its fix is merged and deployed
-  brief: Section 8 of this design. From the disclosure check's verdict to the fix's merge on the public
-    `main` the targets are 24 hours (critical), 3 days (high), 7 days (medium) and 14 days (low) on
-    both paths; a `waiting` row's clock does not run while the private chain is not built. A passed
-    target is reported to the maintainer once, at that time, under a fixed label, and the daily notice
-    lists the advisory as late until it merges; the share merged within target is derived for the
-    metrics. A `public` row becomes `merged` when its issue is closed by a merged pull request, and
-    returns to `new` when the issue is closed without one. Once a row is `merged`, and the deployment
-    of what the fix changed has taken the merged commit where there is one, the scheduler publishes
-    the advisory when the fix went by the private path and the flaw was in `firmware/`, `backend/`,
-    `web/`, `sdk/` or `widgets/`, and closes it otherwise; the row becomes `ended`. A refused
-    publication reaches the maintainer once as a capability question, as spec 014 AC-6 does. It reads
-    only the ledger's states and so needs nothing of `private-fix-landing` beyond the `merged` state
-    that sibling sets.
-  after: specs/552-security-disclosure-check-and-public-fix/spec.md
-  class: class:tooling
+- `specs/555-security-fix-targets-and-advisory-end/spec.md` (issue #1686)
