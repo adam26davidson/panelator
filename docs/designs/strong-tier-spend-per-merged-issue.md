@@ -122,14 +122,27 @@ lower sample held is therefore planned past its limit: in the 03:40 window
 the plan let spend reach $47.44, and at $40.61 the limit would have cut the
 $3.38 review of #1141 that was in flight when the first deferral was made.
 
-**Rescues (candidate 4).** Issue #446's Fable fix rescues took $1.45 in the
-first window, $8.60 in the second and $2.95 in the third, $13.00 in seven
-runs, of which three ended `failed` ($6.75). The failures they worked on were
-the `hil` check's `relay-traffic` and `relay-reconnect` tests, which issue
-#1141 shows failing on heads whose diffs do not touch the relay path and on
-main's scheduled run. Spec 060 blocks a chain instead of spending fixes when
-main is red on the same check, but only on the spec and design tracks and
-only for the checks whose state on main the scheduler keeps
+**Rescues (candidate 4).** *(Corrected 2026-12-27 by
+[spec 562](../../specs/562-strong-tier-design-states-446-rescues-as-recorded/spec.md)
+from the reading of
+[spec 424](../../specs/424-no-fix-or-rescue-for-a-check-failing-on-main/spec.md)
+section 1. The text of 2026-12-15 counted issue #531's rescue in the second
+window as #446's, named the tests that failed on issue #995's head and called
+main's `hil` run failing.)* The table's "Fable fix rescue" column counts the
+rescues of every issue: its second window holds three runs of issue #446
+($6.32) and one of issue #531 ($2.28). Issue #446's Fable fix rescues took
+$1.45 in the first window, $6.32 in the second and $2.95 in the third,
+$10.72 in six runs, of which three ended `failed` ($6.74). The first two
+ended before the issue's first `hil.result` event (19:38Z). The other four
+worked on the `hil` check's failures of its pull request: one on
+`reset-relay` (head 70ebc7aa) and three on `provision-claim-push` (head
+2ac0085d), the test of #446's own subject, which went on to fail on the
+issue's next three heads. At each of these failures main's latest completed
+`hil` run had passed. The `relay-traffic` and `relay-reconnect` failures that
+issue #1141 shows on heads whose diffs do not touch the relay path were on
+issue #995's head, not #446's. Spec 060 blocks a chain instead of spending
+fixes when main is red on the same check, but only on the spec and design
+tracks and only for the checks whose state on main the scheduler keeps
 (`required_checks`, today `test`); `hil` is neither.
 
 ## 3. What this design does not decide
@@ -140,8 +153,10 @@ tier change would help, so this design does not ask for one. For the record:
 in the three Fable windows ($137.18 of Claude spend), the four children can
 remove at most about a third: the nine re-reviews cost $27.18, of which a
 re-review at a third of its first review would have saved about $18; halving
-the plan runs' $17.46 saves about $9; the rescues on the `hil` flake cost
-$11.55; and the runs the limits cut cost $8.97, which the window plan already
+the plan runs' $17.46 saves about $9; the fix rescues cost $11.55 (issue
+#446's $9.27, which section 2 finds spent on no check failure main shared, and
+issue #531's $2.28); and the runs the limits cut cost $8.97, which the window
+plan already
 saves. That is $47.50 of $137.18, which brings four busy slots from about $57 an hour to about $37.
 
 **The 2-hour window.** A window holds $40 to $49. To last 2 hours with four
