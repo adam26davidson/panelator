@@ -4,6 +4,8 @@ export interface Notification {
   label: string;
   text: string;
   /** Spec 022 AC-7: when set, the `maintainer.contact` event the recorder writes for a notice that was sent or queued (spec 475) has this kind (and `request`) instead of `notification`. */
+  /** Spec 549 AC-7: when set, the `maintainer.contact` event carries this as its `text` instead of the notice's text, so a private notice's content stays out of the event store. */
+  record_text?: string;
   contact?: { kind: "funds"; request?: Record<string, unknown> };
 }
 
