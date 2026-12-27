@@ -103,7 +103,7 @@ files below, both under it.
   `node:fs`, which the file's import line gains.
 
 The searches for tests that pin `listClaims` (its name across
-`tools/`, `web/` and `agents/` test files, and the literals `ENOENT` and
+tools/, web/ and agents/ test files, and the literals `ENOENT` and
 `rejects` beside it) found no assertion that `listClaims` rejects on a
 missing file; the existing assertions in
 tools/scheduler/test/state.test.ts stay true, and the `claimsNow` helper
