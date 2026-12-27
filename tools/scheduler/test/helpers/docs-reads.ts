@@ -16,7 +16,8 @@ const READERS_FSP = ["readFile", "open"] as const;
 const OPENERS = new Set(["openSync", "open"]);
 
 function canRead(flags: unknown): boolean {
-  if (flags === undefined || flags === null) return true;
+  // `fs.open(path, callback)`: the flags are absent and the callback is the second argument.
+  if (flags === undefined || flags === null || typeof flags === "function") return true;
   if (typeof flags === "string") return flags.startsWith("r");
   if (typeof flags === "number") {
     const mode = flags & 3 /* O_ACCMODE */;

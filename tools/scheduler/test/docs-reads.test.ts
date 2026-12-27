@@ -31,48 +31,46 @@ afterAll(() => {
 
 const drain = (s: fs.ReadStream) => new Promise<void>((res, rej) => s.on("error", rej).on("close", () => res()).resume());
 
-async function readAll(p: string | URL | Buffer): Promise<void> {
-  readFileSync(p);
-  closeSync(openSync(p, "r"));
-  closeSync((openSync as (p: string | URL | Buffer) => number)(p));
-  closeSync(openSync(p, constants.O_RDWR));
-  await new Promise<void>((res, rej) => fs.readFile(p, (e) => (e ? rej(e) : res())));
-  await new Promise<void>((res, rej) => fs.open(p, "r", (e, fd) => (e ? rej(e) : (closeSync(fd), res()))));
-  await drain(createReadStream(p));
-  await fsp.readFile(p);
-  await (await fsp.open(p)).close();
-  await readFileNamed(p);
-  await (await openNamed(p, "r")).close();
-}
+type P = string | URL | Buffer;
+const CALLS: Array<[string, (p: P) => Promise<void>]> = [
+  ["fs.readFileSync", async (p) => void fs.readFileSync(p)],
+  ["fs.openSync", async (p) => fs.closeSync(fs.openSync(p, "r"))],
+  ["fs.openSync no flags", async (p) => fs.closeSync((fs.openSync as (p: P) => number)(p))],
+  ["fs.openSync O_RDWR", async (p) => fs.closeSync(fs.openSync(p, constants.O_RDWR))],
+  ["fs.readFile", (p) => new Promise<void>((res, rej) => fs.readFile(p, (e) => (e ? rej(e) : res())))],
+  ["fs.open", (p) => new Promise<void>((res, rej) => fs.open(p, "r", (e, fd) => (e ? rej(e) : (closeSync(fd), res()))))],
+  ["fs.open callback only", (p) => new Promise<void>((res, rej) => (fs.open as (p: P, cb: (e: Error | null, fd: number) => void) => void)(p, (e, fd) => (e ? rej(e) : (closeSync(fd), res()))))],
+  ["fs.createReadStream", (p) => drain(fs.createReadStream(p))],
+  ["fsp.readFile", async (p) => void (await fsp.readFile(p))],
+  ["fsp.open", async (p) => (await fsp.open(p)).close()],
+  ["named readFileSync", async (p) => void readFileSync(p)],
+  ["named openSync", async (p) => closeSync(openSync(p, "r"))],
+  ["named createReadStream", (p) => drain(createReadStream(p))],
+  ["named fsp readFile", async (p) => void (await readFileNamed(p))],
+  ["named fsp open", async (p) => (await openNamed(p, "r")).close()],
+];
 
 describe("recordDocsReads (spec 557 AC-3)", () => {
   it("records documentation reads by every function, path form and import style", async () => {
     const rec = recordDocsReads(root);
     const cwd = process.cwd();
     try {
-      for (const f of DOCS) {
-        await readAll(join(root, f));
-        await readAll(pathToFileURL(join(root, f)));
-        await readAll(Buffer.from(join(root, f)));
+      for (const [name, call] of CALLS) {
+        for (const f of DOCS) {
+          for (const form of [(x: string): P => x, (x: string): P => pathToFileURL(x), (x: string): P => Buffer.from(x)]) {
+            rec.reads.clear();
+            await call(form(join(root, f)));
+            expect([...rec.reads], `${name} ${f}`).toEqual([f]);
+          }
+        }
       }
-      expect([...rec.reads].sort()).toEqual([...DOCS].sort());
-      rec.reads.clear();
       process.chdir(join(root, "docs"));
-      await readAll("designs/d.md");
-      expect([...rec.reads]).toEqual(["docs/designs/d.md"]);
-      rec.reads.clear();
-      process.chdir(cwd);
-      // each function on its own
-      const one = join(root, DOCS[0]!);
-      for (const call of [
-        () => fs.readFileSync(one),
-        () => fs.closeSync(fs.openSync(one, "r")),
-        () => fs.createReadStream(one).destroy(),
-      ]) {
+      for (const [name, call] of CALLS) {
         rec.reads.clear();
-        call();
-        expect([...rec.reads]).toEqual([DOCS[0]]);
+        await call("designs/d.md");
+        expect([...rec.reads], `${name} relative`).toEqual(["docs/designs/d.md"]);
       }
+      process.chdir(cwd);
     } finally {
       process.chdir(cwd);
       rec.stop();
@@ -91,6 +89,7 @@ describe("recordDocsReads (spec 557 AC-3)", () => {
         await (await fsp.open(p, flags)).close();
       }
       writeFileSync(p, "x\n");
+      expect([...rec.reads]).toEqual([]);
       const fd = openSync(p, "r");
       rec.reads.clear();
       readFileSync(fd);
