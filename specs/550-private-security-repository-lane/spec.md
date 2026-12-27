@@ -8,7 +8,7 @@ section 5. Specs derived from that design need no maintainer approval
 AC-10 (through AC-4 here) and AC-11 (through AC-5 here),
 [030-beyond-github](../030-beyond-github/spec.md) AC-3 (through AC-4 here) and
 [281-contact-scope-asked-once-and-answer-recorded](../281-contact-scope-asked-once-and-answer-recorded/spec.md)
-AC-5 (the reply to a narrowed answer, through AC-5 here), each marked in this
+AC-4 (the question's first line and fix) and AC-5 (the reply to a narrowed answer), both through AC-5 here, each marked in this
 spec's PRs. Specs 099, 030 and 281 are built (issues #257, #39 and #574
 are closed); the marks are plain and this spec's build carries out the
 amendments.

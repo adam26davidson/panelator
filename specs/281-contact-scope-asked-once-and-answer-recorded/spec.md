@@ -180,7 +180,7 @@ Paths in this section without a directory are under `tools/scheduler/`.
   once the Telegram channel is attached (the poller's attach callback in
   `bin/scheduler.ts`), or directly after the check when no Telegram is
   configured, and never under `--check-auth`.
-- AC-4. **The question.** Given a judgement that sends (AC-3), when Telegram
+- AC-4. **The question.** Amended by [550-private-security-repository-lane](../550-private-security-repository-lane/spec.md) AC-5: with `private_lane` set, the first line names the configured repository and the private one, and the fix is `SCOPE_FIX` of both. Given a judgement that sends (AC-3), when Telegram
   is configured and attached, then one message is sent through the Telegram
   channel with two buttons, `I narrowed it` (callback data
   `scope:narrowed:<k>`) and `Keep it for 30 days` (`scope:keep30:<k>`),
