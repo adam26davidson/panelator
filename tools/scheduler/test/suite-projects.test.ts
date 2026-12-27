@@ -79,3 +79,12 @@ test("the console package's checks stay in the project tests, beside the schedul
   }
   for (const p of suiteProjects("e2e-chains")) if (p.test.name === "tests") expect(p.test.include.filter(loose)).toEqual([]);
 });
+
+test("the tests project of each part has the documentation-reads setup; after and web have none (spec 557)", () => {
+  for (const part of ["", "e2e-chains", "rest"]) {
+    for (const p of suiteProjects(part)) {
+      if (p.test.name === "tests") expect(p.test.setupFiles).toEqual(["tools/scheduler/test/helpers/docs-reads.ts"]);
+      else expect("setupFiles" in p.test).toBe(false);
+    }
+  }
+});

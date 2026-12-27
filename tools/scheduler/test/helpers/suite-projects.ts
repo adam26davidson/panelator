@@ -9,9 +9,10 @@ import { E2E_FILES } from "./e2e-files.ts";
 const SETUP = ["tools/scheduler/test/helpers/test-tmpdir.ts"];
 const CHECK = "tools/scheduler/test/e2e-event-kinds.test.ts";
 const WEB_CHECKS = "web/checks.test.ts";
+const DOCS_READS = ["tools/scheduler/test/helpers/docs-reads.ts"];
 
 interface Project {
-  test: { name: string; include: string[]; exclude?: string[]; sequence: { groupOrder: number } };
+  test: { name: string; include: string[]; exclude?: string[]; setupFiles?: string[]; sequence: { groupOrder: number } };
 }
 
 export function suiteProjects(part: string): Project[] {
@@ -28,6 +29,7 @@ export function suiteProjects(part: string): Project[] {
           include: ["tools/**/*.test.ts", WEB_CHECKS],
           exclude: [...configDefaults.exclude, CHECK, ...chains],
           sequence: { groupOrder: 0 },
+          setupFiles: [...DOCS_READS],
         },
       },
     ];
@@ -35,7 +37,7 @@ export function suiteProjects(part: string): Project[] {
   if (part === "e2e-chains") {
     return [
       {
-        test: { name: "tests", include: chains, exclude: [...configDefaults.exclude, CHECK], sequence: { groupOrder: 0 } },
+        test: { name: "tests", include: chains, exclude: [...configDefaults.exclude, CHECK], setupFiles: [...DOCS_READS], sequence: { groupOrder: 0 } },
       },
       after,
     ];
@@ -46,6 +48,7 @@ export function suiteProjects(part: string): Project[] {
         name: "tests",
         include: ["tools/**/*.test.ts"],
         exclude: [...configDefaults.exclude, CHECK],
+        setupFiles: [...DOCS_READS],
         sequence: { groupOrder: 0 },
       },
     },
