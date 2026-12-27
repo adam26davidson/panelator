@@ -128,12 +128,12 @@ The implementation changes these files and no other:
 Neither is a sensitive path. Spec 039 section 2 admits the edits because
 this section names both files.
 
-The tests were searched for the two files' paths (`112-web-app-skeleton/spec`,
-`230-layout-editor/spec`) and for the mark wording (`Amended by`) in the
-files named `*.test.*` and `*.spec.*` and the test directories of `tools/`,
-`web/`, `agents/` and `sdk/`: no test reads either file's UI design section
+The tests were searched for the two files' paths (112-web-app-skeleton/spec,
+230-layout-editor/spec) and for the mark wording (Amended by) in the
+test files and test directories of tools/,
+web/, agents/ and sdk/: no test reads either file's UI design section
 or counts its marks (the web tests that name spec 112 or 230 do so in
-comments and test titles, about the web app's behaviour, and the scheduler tests that hold `Amended by` test the filer's
+comments and test titles, about the web app's behaviour, and the scheduler tests that hold Amended by test the filer's
 handling of marks, not these files), so no test changes. The design-tree and
 spec tests that `pnpm test:docs` runs read every spec, these two included.
 
