@@ -15,6 +15,9 @@ import { adapterFor } from "../src/adapters/index.ts";
 import { agentsDir, defaultConfigPath, expandHome, loadConfig, repoRoot } from "../src/config.ts";
 import { createAppClient, TOKEN_REFRESH_MS } from "../src/github/auth.ts";
 import { refreshLaneIfReady } from "../src/lanes/private.ts";
+import { privateNumberSource } from "../src/lanes/chain-deps.ts";
+import { execFile as execFileCb } from "node:child_process";
+import { promisify as promisifyLane } from "node:util";
 import { GitHubClient } from "../src/github/client.ts";
 import { notifierChain } from "../src/notify/chain.ts";
 import { fastForwardMain, fetchOrigin } from "../src/service/git.ts";
@@ -489,8 +492,11 @@ if (privateLane) {
   laneTimer.unref();
   stopLaneRefresh = () => clearInterval(laneTimer);
 }
+// Spec 558 AC-10: a public chain's reservation also skips the numbers the private lane holds.
+const laneGit = async (cwd: string, args: string[]): Promise<string> => (await promisifyLane(execFileCb)("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 })).stdout;
+const privateNumbers = privateLane && cfg.private_lane ? privateNumberSource(paths, new GitHubClient(app.octokit, cfg.private_lane.repo), laneGit) : undefined;
 const scheduler: Scheduler = new Scheduler({
-  privateLane,
+  privateLane, ...(privateNumbers ? { privateNumbers } : {}),
   buildSpace, outside: createOutsideReader({ repoDir: repoRoot, tempDir: tempDir(paths) }), cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
   stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),

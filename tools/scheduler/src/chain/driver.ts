@@ -2764,8 +2764,17 @@ async function designEvent(deps: DriverDeps, claim: Claim, issueBody: string, sp
 /** Spec 060 AC-1: the required checks failed on origin/main's head; a read that fails is logged and blocks nothing. */
 async function mainChecks(deps: DriverDeps, issue: number): Promise<{ sha: string; failed: string[]; pending: string[]; stale: string[] }> {
   // Spec 558 AC-5: the private main's own runs are cancelled; the private lane reads the checks of the public commit it was last set to.
+  // Never the private main's: with no recorded public commit the result is unknown, and blocks nothing.
   const pub = deps.lane === "private" ? deps.publicMainChecks : undefined;
-  const sha = (pub ? await pub.sha().catch(() => null) : null) ?? await originMain(deps);
+  let recorded: string | null = null;
+  if (deps.lane === "private") {
+    recorded = pub ? await pub.sha().catch((e: Error) => { deps.log({ kind: "main-checks-unknown", issue, error: e.message }); return null; }) : null;
+    if (!recorded) {
+      deps.log({ kind: "main-checks-unknown", issue, error: pub ? "lane.json records no public commit pushed to the private main" : "the private lane has no reader of the public head's checks" });
+      return { sha: "", failed: [], pending: [], stale: [] };
+    }
+  }
+  const sha = recorded ?? await originMain(deps);
   try {
     const summary = await (pub ? pub.gh : deps.gh).checks(sha, deps.cfg.required_checks);
     await recordChecks(deps.paths, deps.now(), { sha }, summary);

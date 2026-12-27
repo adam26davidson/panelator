@@ -76,3 +76,22 @@ export async function ensureLaneDirs(records: StatePaths): Promise<void> {
   }
   await mkdir(records.worktrees, { recursive: true });
 }
+
+/**
+ * Spec 558 AC-10: the private lane's number sources for a public chain's reservation: the lane's clone, its records
+ * and a client bound to the private repository. A clone that has no `origin/main` yet (the lane never pushed) holds
+ * no file; any other failure to read it propagates, so a public reservation never skips the private lane's numbers silently.
+ */
+export function privateNumberSource(publicPaths: StatePaths, gh: Pick<GitHubClient, "openPullRequestsAddedFiles">, git: (cwd: string, args: string[]) => Promise<string>): import("../chain/numbers.ts").LaneNumberSource {
+  const repoDir = publicPaths.privateLaneClone;
+  return {
+    repoDir,
+    paths: laneRecordsOf(publicPaths),
+    gh,
+    mainFiles: async () => {
+      const has = await git(repoDir, ["rev-parse", "--verify", "--quiet", "origin/main"]).then(() => true, () => false);
+      if (!has) return [];
+      return (await git(repoDir, ["ls-tree", "-r", "--name-only", "origin/main", "--", "specs", "docs/decisions"])).split("\n").filter(Boolean);
+    },
+  };
+}
