@@ -51,7 +51,7 @@ export function resolveClass(value:string,classes:string[]):string|null {
  * GitHub refusing the App is the missing capability: "Resource not accessible by integration", or a 403 that is not
  * a (secondary) rate limit, which also answers 403 but says so or carries retry-after. Anything else is an error (spec 014 AC-5).
  */
-function classify(e:unknown):{kind:AdvisoryFailure;status:number|null;message:string} {
+export function classify(e:unknown):{kind:AdvisoryFailure;status:number|null;message:string} {
  const err=e as {status?:unknown;message?:string;response?:{headers?:Record<string,unknown>}};
  const status=typeof err?.status==='number'?err.status:null,message=err?.message??String(e);
  const limited=/rate limit/i.test(message)||err?.response?.headers?.['retry-after']!==undefined;
