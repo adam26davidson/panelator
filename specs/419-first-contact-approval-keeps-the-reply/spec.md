@@ -97,7 +97,7 @@ credential that can is a credential request)` otherwise (spec 099 AC-5).
   button, `approve`, `Yes.`, ` OK! `), then the answer is `<approval>`
   alone, with nothing appended.
 
-- AC-3. Amended by [559-qualified-first-contact-reply-is-no-approval](../559-qualified-first-contact-reply-is-no-approval/spec.md) AC-3: a reply with words after its approving word records no party and its outcome is `text`. **What the approval does is unchanged.** Given the replies of AC-1
+- AC-3. Amended by [559-qualified-first-contact-reply-is-no-approval](../559-qualified-first-contact-reply-is-no-approval/spec.md) AC-1: a reply with words after its approving word records no party and its outcome is `text`. **What the approval does is unchanged.** Given the replies of AC-1
   and AC-2, then the party is appended to `contacts/parties.json` with the
   same fields as today (spec 099 AC-5) and the `outcome` is `approved`, with
   or without words after the first. The scheduler adds no at-sign of its

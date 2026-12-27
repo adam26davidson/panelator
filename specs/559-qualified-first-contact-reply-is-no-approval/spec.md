@@ -78,7 +78,7 @@ on white space, as `withReply` counts them. `<refusal>` is the text
 with `<party>` the request's `party` as written.
 
 - AC-1. **A qualified reply records nothing.** Amends spec 099 AC-5, spec 175
-  AC-4 and spec 350 AC-1, and supersedes spec 419 AC-1. Given a `first_contact` request answered with a
+  AC-4, spec 350 AC-1 and spec 419 AC-3, and supersedes spec 419 AC-1. Given a `first_contact` request answered with a
   reply whose first word is an `<approving word>` and which has any word
   after its first, when the scheduler acts on it, then `actOnAnswer` returns
   `{ action: "refuse_condition", outcome: "text" }`, `applyRequestAnswer`
@@ -103,7 +103,7 @@ with `<party>` the request's `party` as written.
   alone (spec 419 AC-2, spec 175 AC-4, spec 350 AC-1), with outcome
   `approved`.
 
-- AC-3. **Every other answer is unchanged.** Amends spec 419 AC-3. Given a
+- AC-3. **Every other answer is unchanged.** Given a
   `first_contact` request answered with a reply whose first word is `deny`,
   `denied` or `no`, with or without more words, or with any reply whose first
   word is not an `<approving word>`, then the answer is the reply as given,
