@@ -175,8 +175,23 @@ export const DESIGN_VIEWPORTS = "mobile 390x844, tablet 820x1180, desktop 1440x9
 /** AC-21: a spec PR body must not close any issue, by number, by owner/repo#N or by URL (D8). */
 export const CLOSING_KEYWORD = /\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s*:?\s+(#\d+|[\w.-]+\/[\w.-]+#\d+|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/i;
 
-/** Spec 389 AC-1: the rules a spec or design PR's body must pass, in order; each failure has a stage-failure reason and a fix-input sentence. */
-export function prBodyFailures(track: "spec" | "design", issue: number, body: string): { reason: string; sentence: string }[] {
+/** Spec 389 AC-1, spec 537 AC-1: the rules a PR's body must pass, in order; each failure has a stage-failure reason and a fix-input sentence. */
+export function prBodyFailures(track: "spec" | "design" | "issue", issue: number, body: string, repo?: string): { reason: string; sentence: string }[] {
+  if (track === "issue") {
+    const own = (ref: string): boolean => {
+      const m = /^(?:#(\d+)|([\w.-]+\/[\w.-]+)#(\d+)|https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+))$/i.exec(ref);
+      if (!m) return false;
+      if (m[1] !== undefined) return Number(m[1]) === issue;
+      const where = m[2] ?? m[4]!;
+      return repo !== undefined && where.toLowerCase() === repo.toLowerCase() && Number(m[3] ?? m[5]) === issue;
+    };
+    for (const match of body.matchAll(new RegExp(CLOSING_KEYWORD.source, CLOSING_KEYWORD.flags.includes("g") ? CLOSING_KEYWORD.flags : `${CLOSING_KEYWORD.flags}g`))) {
+      if (!own(match[3]!)) {
+        return [{ reason: "result: implementation PR body closes another issue", sentence: `it holds a closing keyword before another issue's reference: \`${match[0].replace(/\s+/g, " ")}\`` }];
+      }
+    }
+    return [];
+  }
   const out: { reason: string; sentence: string }[] = [];
   if (track === "design" && !body.startsWith(`Refs #${issue}`)) {
     out.push({ reason: `result: invalid: design PR body does not start with Refs #${issue}`, sentence: `it does not start with \`Refs #${issue}\`` });
@@ -2450,7 +2465,12 @@ async function codeEvent(
     const extra = [...(stage === "fix" && state.recordAnswer ? [DECISIONS] : []), ...newAdrs, ...(await verifiedDecisionFiles(deps, claim.issue, claim.worktree, issueBody, claim.state))];
     scope = scopeGate(diff, state.plan, parseSpec(specText), sensitiveGlobs, extra);
   }
-  if (stage === "implement") return { type: "stage_ok", stage, result: result as ImplementOutcome, scope };
+  // Spec 537 AC-2: an implementation PR's description closes no issue but its own, judged on the body `prBound` already read.
+  const judgeBody = (): { ok: true } | { ok: false; reason: string } => {
+    const failures = prBodyFailures("issue", claim.issue, bound.body, deps.cfg.repo);
+    return failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };
+  };
+  if (stage === "implement") return { type: "stage_ok", stage, result: result as ImplementOutcome, scope, ...(state.track === "issue" ? { body: judgeBody() } : {}) };
   const fix = result as FixOutcome;
   if (movedTo !== null) {
     await moveSpecLine(deps, claim, issueBody, linePath!, movedTo);
@@ -2460,8 +2480,7 @@ async function codeEvent(
   let body: { ok: true } | { ok: false; reason: string } | undefined;
   if (state.track === "spec" || state.track === "design") {
     const failures = prBodyFailures(state.track, claim.issue, bound.body);
-    body = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };
-  }
+    body = failures.length === 0 ? { ok: true } : { ok: false, reason: failures.map((f) => f.sentence).join("; ") };  } else if (state.track === "issue") body = judgeBody();
   const verdict = "out_of_scope" in fix ? fix.out_of_scope : undefined;
   if (!verdict) return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}) };
   return { type: "stage_ok", stage, result: fix, scope, ...(body ? { body } : {}), mainSha: mainSha ?? (await originMain(deps)), outOfScope: await judgeOutOfScope(deps, claim, issueBody, r.head_sha, verdict.paths) };
