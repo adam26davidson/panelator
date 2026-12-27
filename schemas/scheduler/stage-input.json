@@ -132,7 +132,8 @@
         "answer",
         "revise",
         "decide",
-        "record"
+        "record",
+        "withdraw"
       ]
     },
     "decision": {

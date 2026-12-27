@@ -185,14 +185,18 @@ describe("spec 448 AC-8, AC-9: the rules in the texts", () => {
     const body = squash(text.slice(last.index!));
     for (const ph of ["classifies it in the same pull request", "its owner declares it", "names both files in its interfaces and files section", "raises a finding", "the delivery system's data only", "are outside it"]) expect(body).toContain(ph);
   });
-  it("the review criteria end with criterion 15", () => {
+  it("criterion 15 keeps its phrases and criterion 16 (spec 541 AC-5) follows it", () => {
     const lines = readFileSync(join(repo, "agents/profiles/spec/review-criteria.md"), "utf8").split("\n");
     const i14 = lines.findIndex((l) => l.startsWith("14. "));
     const i15 = lines.findIndex((l) => l.startsWith("15. "));
+    const i16 = lines.findIndex((l) => l.startsWith("16. "));
     expect(i14).toBeGreaterThan(-1);
     expect(i15).toBeGreaterThan(i14);
-    expect(lines.some((l) => l.startsWith("16. "))).toBe(false);
-    const c = squash(lines.slice(i15).join(" "));
+    expect(i16).toBeGreaterThan(i15);
+    expect(lines.some((l) => l.startsWith("17. "))).toBe(false);
+    const c = squash(lines.slice(i15, i16).join(" "));
     for (const ph of ["`tools/recovery/catalog.yaml` and `tools/recovery/stores.yaml`", "left to a broader rule", "is a finding under this criterion", "the delivery system's data only"]) expect(c).toContain(ph);
+    const w = squash(lines.slice(i16).join(" ").replace(/ > /g, " "));
+    for (const ph of ["A withdrawal pull request (its review input says it is one) has no spec", "criteria 1 to 3, 9 to 13 and 15 do not apply to it", "Criteria 4 to 8 and 14 apply to a withdrawal as the following clause reads them, and only so", "Read for a withdrawal, criterion 5 allows the paths of the withdrawal scope", "deleting a withdrawn spec's files, `spec.md` included, is not an edit that needs a mark", "criterion 8 does not count the part of a design that a withdrawn child covered as uncovered"]) expect(w).toContain(ph);
   });
 });

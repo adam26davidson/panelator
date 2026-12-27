@@ -57,6 +57,15 @@ every one of these holds, and refuse otherwise. A doubt is a refusal.
    A claim that follows failed attempts in the history is judged on its evidence like any other; the failures
    are no evidence for it.
 
+**A bullet on `main` that plans the work: `withdraw`.** When conditions 1, 2, 3 and 5 hold and condition 4 alone
+fails (only a planned bullet recording `issue: #<n>`, or with ground `closing_condition` a file bullet recording
+`(issue #<n>)`, still plans the work), return `withdraw`: the scheduler then has a spec pull request withdraw the
+bullets and asks you to check the claim again once it merges. A doubt about condition 1, 2, 3 or 5 is still a
+refusal. With `withdraw`, your `reasoning` names each bullet that still plans the work: the design's path and, for a
+planned bullet, its slug, for a file bullet, its spec's path. When the input says this is the check after a
+withdrawal (it names the withdrawal pull request), return `confirm` or `refuse` only: read `main` as fetched after
+the merge, and refuse when a bullet that plans the work is still there.
+
 Your `reasoning` says which of the five you checked and what you read on `main` for each, in sentences a reader
 of the issue can follow without this run's context: it is posted on the issue when you confirm, and handed to the
 claiming stage when you refuse.
@@ -73,7 +82,7 @@ field for one, so write no mention of an account outside that list (the `github-
 first contact belongs to the stages that may ask).
 
 Write the JSON result to {{result_path}}:
-{ "verdict": "confirm" | "refuse", "reasoning": "...", "findings": [] }
+{ "verdict": "confirm" | "refuse" | "withdraw", "reasoning": "...", "findings": [] }
 Return those fields and nothing else.
 If you have no tool that can write files, give the result instead as the last thing in your
 final message: the JSON object alone, with nothing after it. The scheduler reads it from there.

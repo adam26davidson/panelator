@@ -115,8 +115,20 @@ describe("committed stage definitions", () => {
   });
   it("tells the no-change check its five conditions and to refuse on doubt (spec 393 AC-4)", () => {
     const t = loadStageDefinitions(`${agentsDir}/stages`)["no-change-check"].prompt.replace(/\s+/g, " ");
-    for (const p of ["A doubt is a refusal", "`closing_condition`", "`on_main`", "No part of what the issue asks is left", "`## Children` records `issue: #<n>`", "(issue #<n>)", "non-grounds", "failures are no evidence", "do not stop at the claim's evidence paths", '{ "verdict": "confirm" | "refuse", "reasoning": "...", "findings": [] }']) expect(t).toContain(p);
+    for (const p of ["A doubt is a refusal", "`closing_condition`", "`on_main`", "No part of what the issue asks is left", "`## Children` records `issue: #<n>`", "(issue #<n>)", "non-grounds", "failures are no evidence", "do not stop at the claim's evidence paths", '{ "verdict": "confirm" | "refuse" | "withdraw", "reasoning": "...", "findings": [] }']) expect(t).toContain(p);
     expect(t).not.toContain("pnpm test");
+    // Spec 541 AC-1: the third verdict and its rules.
+    for (const p of ["return `withdraw`", "condition 4 alone fails", "A doubt about condition 1, 2, 3 or 5 is still a refusal", "the design's path and, for a planned bullet, its slug, for a file bullet, its spec's path", "the check after a withdrawal", "`confirm` or `refuse` only"]) expect(t).toContain(p);
+  });
+  it("the spec and plan prompts say a bullet on main is no reason to hold back a claim, and the spec prompt gives the withdraw mode (spec 541 AC-3, AC-8)", () => {
+    const d = loadStageDefinitions(`${agentsDir}/stages`);
+    for (const name of ["spec", "plan"] as const) {
+      const t = d[name].prompt.replace(/\s+/g, " ");
+      for (const p of ["A bullet on `main` that records the issue is no reason to hold back a claim or to withdraw the bullet first", "the chain runs the spec stage in `withdraw` mode and checks the claim again once that pull request merges", "a spec pull request that only withdraws a bullet, outside that mode, is not a way to end the issue"]) expect(t).toContain(p);
+    }
+    const t = d.spec.prompt.replace(/\s+/g, " ");
+    expect(t.split("- `withdraw`:").length - 1).toBe(1);
+    for (const p of ['{ "verdict": "withdrawn", "pr_number": <n>, "head_sha": "<40 hex>", "findings": [] }', "body starting `Refs #<n>` with no closing keyword", "every file of that spec's directory", "deleting the `after:` line when it named nothing else", "adds no bullet, no spec, no ADR and no other file", "a `decide` run carries out the", "returns `withdrawn`, not `revised`"]) expect(t).toContain(p);
   });
   it("define the spec stage as strong tier with the spec profile with a quota fallback (AC-21)", () => {
     const s = loadStageDefinitions(`${agentsDir}/stages`).spec;

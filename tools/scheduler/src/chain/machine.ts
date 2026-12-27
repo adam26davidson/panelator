@@ -769,6 +769,25 @@ function refuseNoChange(state: ChainState, reasoning: string): Step {
   return { state: next.state, actions: [log, ...next.actions] };
 }
 
+/** Spec 541 AC-2: the first check found only a bullet on main left; the claim is kept and the spec stage withdraws it, with no count touched. */
+function withdrawNoChange(state: ChainState, reasoning: string): Step {
+  const kept = state.noChange!;
+  const s = note(state, `no-change check: the claim holds, but main still plans the work: ${reasoning}`);
+  const log: Action = { type: "no_change_log", by: kept.by, ground: kept.claim.ground, outcome: "withdraw" };
+  const next = toSpec(s, "withdraw", { attempt: kept.by === "spec" ? kept.attempt : 1, specProblem: reasoning, noChange: { ...kept, withdrawal: { reasoning, pr: null } } });
+  return { state: next.state, actions: [log, ...next.actions] };
+}
+
+/** Spec 541 AC-6: the check after the withdrawal refused (or asked for another withdrawal, or failed twice): the spec stage writes, whichever stage claimed. */
+function refuseAfterWithdrawal(state: ChainState, reasoning: string): Step {
+  const kept = state.noChange!;
+  const k = kept.withdrawal!.pr;
+  const s = note({ ...state, noChange: null, noChangeRefused: true }, `no-change check refused after withdrawal #${k}: ${reasoning}`);
+  const log: Action = { type: "no_change_log", by: kept.by, ground: kept.claim.ground, outcome: "refused" };
+  const next = toSpec(s, "write", { attempt: 1, specProblem: `the withdrawal #${k} merged and the no-change check then refused the claim: ${reasoning}` });
+  return { state: next.state, actions: [log, ...next.actions] };
+}
+
 function stageOk(state: ChainState, event: StageOk): Step {
   switch (event.stage) {
     case "plan": {
@@ -940,14 +959,18 @@ function stageOk(state: ChainState, event: StageOk): Step {
     case "no-change-check": {
       const kept = state.noChange;
       if (!kept) throw new Error(`no-change check without a claim (issue ${state.issue})`);
+      const after = kept.withdrawal && kept.withdrawal.pr !== null;
+      if (after && event.result.verdict !== "confirm") return refuseAfterWithdrawal(state, event.result.reasoning);
+      if (event.result.verdict === "withdraw") return withdrawNoChange(state, event.result.reasoning);
       if (event.result.verdict === "refuse") return refuseNoChange(state, event.result.reasoning);
       // AC-5: the chain's own branch on origin, the comment and the close, the label, the end; held work is dropped and the numbers released.
-      const branch = branchOf(state);
+      // Spec 541 AC-6: after a withdrawal the claimant's branch is the spec stage's or the plan's, whatever track the chain is on.
+      const branch = after ? (kept.by === "plan" ? `issue-${state.issue}` : `spec-${state.issue}`) : branchOf(state);
       return {
         state: { ...state, stage: "done", noChange: null, pr: null, parkedPr: null, specChange: null, heldWork: [], reserved: { spec: null, adr: null } },
         actions: [
           { type: "delete_remote_branch", branch },
-          { type: "close_issue", comment: noChangeComment(kept.claim, kept.by, event.result.reasoning, event.model) },
+          { type: "close_issue", comment: noChangeComment(kept.claim, kept.by, event.result.reasoning, event.model, after ? kept.withdrawal!.pr! : undefined) },
           { type: "label", add: [], remove: [CLAIM_LABEL] },
           { type: "no_change_log", by: kept.by, ground: kept.claim.ground, outcome: "confirmed" },
           { type: "done" },
@@ -1445,6 +1468,17 @@ function keptRescue(state: ChainState): Partial<ChainState> {
   return state.specChange && state.rescueOn === `issue-${state.issue}` ? { rescueOn: state.rescueOn } : {};
 }
 
+/** Spec 541 AC-6: the withdrawal merged; in place of the post-merge gates the check runs again on the kept claim, on a fresh two-attempt count. */
+function withdrawalMerged(state: ChainState): Step {
+  const kept = state.noChange!;
+  const k = state.pr!.number;
+  const deleteBranch: Action = { type: "delete_branch", branch: branchOf(state) };
+  const next = run(note(state, `withdrawal #${k} merged; the no-change check runs again on the kept claim`), "no-change-check", {}, {
+    pr: null, specMode: null, specProblem: null, noChange: { ...kept, withdrawal: { reasoning: kept.withdrawal!.reasoning, pr: k } },
+  });
+  return { state: next.state, actions: [deleteBranch, ...next.actions] };
+}
+
 /** AC-4: after a spec PR merges, spec-present and the UI-design gate ran again on origin/main. The chain is not done, except for a split (spec 031 AC-9, spec 075), which closes the issue and ends done. */
 function specMerged(state: ChainState, gate: PostMergeGate): Step {
   const deleteBranch: Action = { type: "delete_branch", branch: branchOf(state) };
@@ -1527,7 +1561,7 @@ function answered(state: ChainState, event: Extract<ChainEvent, { type: "answere
   const s = marked
     ? note(next, `question #${id} asked to change a protected statement: its answer is recorded in the document that holds the statement, and the spec PR that records it may edit a top design in full`)
     : next;
-  if (asking === "spec") return resume(s, "spec", {}, s.specMode === "decide" ? "write" : undefined);
+  if (asking === "spec") return resume(s, "spec", {}, s.specMode === "decide" ? (s.track === "spec" && s.noChange?.withdrawal && s.noChange.withdrawal.pr === null ? "withdraw" : "write") : undefined);
   // A capability answer is not a decision unless it changes a protected statement (spec 121 AC-3): the asking stage
   // runs again with it, and nothing is recorded.
   if (!recordable) return resume(s, asking);
@@ -1823,6 +1857,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
       case "no-change-check": {
         // Spec 393 AC-4: a failed run is run once more; a second failure is a refusal.
         if (s.attempt === 1) return run(s, "no-change-check", {}, { attempt: 2 });
+        if (s.noChange?.withdrawal && s.noChange.withdrawal.pr !== null) return refuseAfterWithdrawal(s, `the no-change check did not complete: ${event.reason}`);
         return refuseNoChange(s, `the no-change check did not complete: ${event.reason}`);
       }
       case "question-check": {
@@ -1917,6 +1952,7 @@ function baseTransition(state: ChainState, event: ChainEvent, bounds: Bounds): S
           // Spec 113 AC-2: what merged supersedes the closed PRs' work on its branch.
           const merged: ChainState = { ...state, closedWork: state.closedWork.filter((c) => c.branch !== branchOf(state)), droppedWork: state.droppedWork.filter((d) => d.branch !== branchOf(state)) };
           // Spec 493 AC-1: the one place prMerged becomes true, so every branch of specMerged and designMerged carries it.
+          if (state.track === "spec" && state.noChange?.withdrawal && state.noChange.withdrawal.pr === null && state.pr) return withdrawalMerged({ ...merged, prMerged: true });
           if (state.track === "spec") return specMerged({ ...merged, prMerged: true }, gate);
           if (state.track === "design") return designMerged({ ...merged, prMerged: true }, gate, bounds);
           return { state: { ...merged, stage: "done", pendingAnswer: null, heldWork: [] }, actions: [{ type: "ensure_closed" }, { type: "label", add: [], remove: [CLAIM_LABEL] }, { type: "done" }] };

@@ -428,6 +428,7 @@
             "revise",
             "decide",
             "record",
+            "withdraw",
             null
           ]
         },
@@ -814,7 +815,17 @@
                 "claim": { "$ref": "no-change.json" },
                 "by": { "enum": ["spec", "plan"] },
                 "attempt": { "type": "integer", "minimum": 1 },
-                "mode": { "enum": ["write", "answer", "revise", "decide", "record", null] }
+                "mode": { "enum": ["write", "answer", "revise", "decide", "record", "withdraw", null] },
+                "withdrawal": {
+                  "description": "Spec 541 AC-2, AC-6: the first check's reasoning when it returned withdraw, and the withdrawal pull request once merged (null before).",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["reasoning", "pr"],
+                  "properties": {
+                    "reasoning": { "type": "string", "minLength": 1 },
+                    "pr": { "oneOf": [{ "type": "null" }, { "type": "integer", "minimum": 1 }] }
+                  }
+                }
               }
             }
           ]
