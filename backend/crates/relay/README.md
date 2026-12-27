@@ -266,7 +266,8 @@ names: after the first frame and `time`, each missing file as `asset_begin`, `as
 most 16 KiB read from the store in 256 KiB windows, then the config push. A board that sent no
 `assets` is never sent a file. The board answers each with `asset_result`: `stored` marks it
 held; `no_space`, `corrupt` and `failed` do not (a warning names the board, the asset and the result,
-and the config push is sent all the same), and the asset is sent again with the next push that needs
+written once for each `asset_begin` of that name the connection sent: a repeat writes none until
+the relay begins the name again; and the config push is sent all the same), and the asset is sent again with the next push that needs
 it, on a later apply or connection. A refusal that comes before the last chunk is kept with the
 asset under way, so that a newer apply in between does not lose it. A newer
 apply during a transfer lets the current file finish or abandons it, then continues with the new
