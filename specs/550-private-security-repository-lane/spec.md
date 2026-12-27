@@ -207,7 +207,8 @@ start again (AC-10).
   private lane is `ready` (AC-6), `refreshLaneToken` writes
   `privateLaneToken` minted for the private repository's name, on the same
   50-minute timer and the same tick-time margin refresh as `token.json`; in
-  every other state, and when `private_lane` is unset, that file is deleted.
+  every other state, and when `private_lane` is unset, that file is deleted
+  (the one push of AC-9 from `actions-off` writes it for its own length).
   `stageEnv` takes the lane's token file and sets `PANELATOR_TOKEN_FILE` to
   it; `tools/scheduler/bin/gh` and `tools/scheduler/bin/git-credential-panelator.ts`
   read the file `PANELATOR_TOKEN_FILE` names, and `$PANELATOR_STATE_DIR/token.json`
@@ -284,7 +285,7 @@ start again (AC-10).
   scheduler pushes to the private repository. A test with a mocked client
   whose repository reads `private: false` asserts that no git process starts,
   that the lane's token file is gone and that the state reported is `public`.
-  `pushMain` is called by the siblings; this spec calls it from nothing.
+  `pushMain` is called by the siblings; this spec calls it from nothing but the daily check of a lane in `actions-off` (AC-9).
 - AC-9. **Workflows and the runs a push of `main` starts.** After each push of
   AC-8, `lane.json` records the pushed commit and the time. At each tick until
   ten minutes after the push, the scheduler, with its own client: lists the
@@ -298,12 +299,25 @@ start again (AC-10).
   workflow. A run of a pull request is never cancelled. When ten minutes pass
   and no `ci.yml` run of the pushed commit was listed, the state becomes
   `actions-off` (outstanding: step 2); a later push whose `ci.yml` run is
-  listed returns it to `ready`. Without a push too: at each daily check the
-  scheduler, with its own client, reads `GET /repos/<private repo>/actions/permissions`,
-  and when `enabled` is `true` and the workflow listing succeeds with `ci.yml`
-  `active` (after the enabling above), the state returns to `ready`; when
-  `enabled` is `false` it stays `actions-off`. The maintainer who turns
-  Actions on therefore needs no push and no edit of `lane.json`. The workflow listing and disabling also run
+  listed returns it to `ready`. Without a way to ask for a push, the maintainer would be stuck, so at each
+  daily check of a lane in `actions-off` (and only then) the scheduler, using
+  only the permissions the App holds (no `administration` permission is
+  needed or asked for), first lists and fixes the workflows as above and then,
+  when the public head differs from the private `main`, runs `pushMain` of AC-8
+  for the public head. For that one push it mints the lane token for the
+  private repository's name, writes it to the lane's token file and deletes it
+  again when the push and the ten-minute listing of this criterion have ended.
+  When the push's `ci.yml` run is listed the state returns to `ready`; when
+  it is not, the state stays `actions-off`. A push of an unchanged ref starts
+  no run, so when the public head equals the private `main` the check pushes
+  nothing and the state stays until the public `main` moves, which on this
+  repository is a matter of days at most. The maintainer who turns
+  Actions on therefore needs no edit of `lane.json` and no new permission. A
+  test with a mocked client drives `actions-off`, a differing public head, a
+  run listed after the push, and asserts `ready`, that one push was made, and
+  that the token file is gone afterwards; a second case with equal heads
+  asserts that no git process starts and the state stays `actions-off`.
+  The workflow listing and disabling also run
   at each daily check of AC-6 once the private `main` exists.
 - AC-10. **Minutes counted, and a refusal is a funds request.** At each daily
   check, and after the ten minutes of AC-9, the scheduler lists the private
