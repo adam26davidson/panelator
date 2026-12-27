@@ -6,8 +6,9 @@
     {
       "type": "object",
       "required": ["verdicts"],
-      "not": { "anyOf": [{ "required": ["actions"] }, { "required": ["warnings"] }] },
       "properties": {
+        "actions": false,
+        "warnings": false,
         "verdicts": {
           "type": "array",
           "items": {
