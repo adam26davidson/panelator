@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 export const CHECKPOINT_PATHS: readonly string[] = [
   "claims", "paused", "blocked", "shortlist", "children", "design", "agents", "main-checks.json", "merge-watch.json", "host.json",
   "disk-sweep.json", "plain-files-reminder.json", "hardware/reminders.json", "telegram", "notify", "contacts", "credentials", "console",
+  "lanes/private/lane.json",
 ];
 /** Append-only logs whose length at the generation the document records; their bytes keep the `jsonl-prefix` method. */
 export const CHECKPOINT_POSITIONS: readonly string[] = ["events", "questions/log.jsonl", "actions/log.jsonl", "parameters/history.jsonl"];

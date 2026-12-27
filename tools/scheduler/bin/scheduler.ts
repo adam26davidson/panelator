@@ -13,7 +13,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { adapterFor } from "../src/adapters/index.ts";
 import { agentsDir, defaultConfigPath, expandHome, loadConfig, repoRoot } from "../src/config.ts";
-import { createAppClient } from "../src/github/auth.ts";
+import { createAppClient, TOKEN_REFRESH_MS } from "../src/github/auth.ts";
+import { refreshLaneIfReady } from "../src/lanes/private.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { notifierChain } from "../src/notify/chain.ts";
 import { fastForwardMain, fetchOrigin } from "../src/service/git.ts";
@@ -39,7 +40,8 @@ import {loadParameterDefinitions} from '../src/parameters/definitions.ts';
 import type {TelegramChannel} from '../src/telegram/channel.ts';
 import {contactsCommand,scopeCommand} from '../src/contacts/commands.ts';
 import {formatScopeAuthLine,judgeScope,readScopeRecord} from '../src/contacts/scope-decision.ts';
-import {checkInstallationScope,type ScopeResult} from '../src/contacts/scope.ts';
+import { buildLaneCtx } from '../src/lanes/wire.ts';
+import {checkInstallationScope,expectedRepos,type ScopeResult} from '../src/contacts/scope.ts';
 import {readContactLog} from '../src/contacts/log.ts';
 import {ParameterStore} from '../src/parameters/store.ts';
 import {setParameterModeCommand} from '../src/parameters/command.ts';
@@ -361,7 +363,7 @@ if (servicePath) {
     // AC-3: the notice's channel does not wait for the poller; startTelegram below says when Telegram is off.
     const channel = await startTelegram(cfg, credStore, () => {}).catch(() => null);
     attachedTelegram = channel && withSendDeadline(channel);
-    ({ token, botLogin } = await waitForGithub({ monitor: host, token: () => app.refreshTokenFile(paths), botLogin: () => app.botLogin(), notifier, write: (rec) => serviceLog.write(rec), signal: abort.signal }));
+    ({ token, botLogin } = await waitForGithub({ monitor: host, token: () => app.refreshTokenFile(paths, cfg.repo), botLogin: () => app.botLogin(), notifier, write: (rec) => serviceLog.write(rec), signal: abort.signal }));
   } catch (e) {
     if (abort.signal.aborted) process.exit(0);
     throw e;
@@ -373,17 +375,19 @@ if (servicePath) {
     attachedTelegram = null;
   }
 } else {
-  token = await app.refreshTokenFile(paths);
+  token = await app.refreshTokenFile(paths, cfg.repo);
   botLogin = await app.botLogin();
 }
-const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
+const scope = await checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) }).catch((e): ScopeResult => ({ status: "failed", reason: `scope check failed: ${(e as Error).message}` }));
 if (scope.status === "failed") serviceLog.write({ kind: "contact-scope", reason: scope.reason });
 if (has("--check-auth")) {
   console.log(`bot ${botLogin}, token expires ${token.expires_at}`);
-  console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths)));
+  console.log(formatScopeAuthLine(scope, cfg.repo, await readScopeRecord(paths), expectedRepos(cfg)));
   process.exit(0);
 }
-const stopRefresh = app.startTokenRefresh(paths);
+const stopTokenRefresh = app.startTokenRefresh(paths, cfg.repo);
+let stopLaneRefresh = (): void => {};
+const stopRefresh = (): void => { stopTokenRefresh(); stopLaneRefresh(); };
 const gh = new GitHubClient(app.octokit, cfg.repo);
 
 const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) => serviceLog.write(rec) });
@@ -391,7 +395,7 @@ const inhibitor = new SleepInhibitor({ enabled: cfg.systemd.inhibit, log: (rec) 
 process.on("exit", () => inhibitor.release());
 const telegram=await startTelegram(cfg,credStore,rec=>serviceLog.write(rec));
 // Spec 281 AC-3: judge at once without Telegram, otherwise once the channel attaches.
-const judgeAtStartup=async()=>{await judgeScope(scope,{paths,repo:cfg.repo,telegram:attachedTelegram,telegramConfigured:Boolean(telegram),notifier,gh,now:()=>new Date(),log:rec=>serviceLog.write(rec)}).catch(e=>serviceLog.write({kind:'error',error:`contact-scope judgement: ${(e as Error).message}`}));};
+const judgeAtStartup=async()=>{await judgeScope(scope,{paths,repo:cfg.repo,expected:expectedRepos(cfg),telegram:attachedTelegram,telegramConfigured:Boolean(telegram),notifier,gh,now:()=>new Date(),log:rec=>serviceLog.write(rec)}).catch(e=>serviceLog.write({kind:'error',error:`contact-scope judgement: ${(e as Error).message}`}));};
 if(!telegram)await judgeAtStartup();
 // Spec 072 AC-2: the credentials this process reads from the store, fixed for its life.
 const fromStore=new Set<string>();
@@ -471,13 +475,21 @@ const startReminderChild: ChildStarter = (req) =>
     child.on("close", (code) => finish(code === 0 ? { outcome: "ok", stdout: Buffer.concat(chunks).toString("utf8") } : { outcome: "exit-nonzero" }));
   });
 
+const privateLane = await buildLaneCtx({ cfg, paths, app, notifier, repoDir: repoRoot, binDir, now: () => new Date(), log: (rec) => serviceLog.write(rec) });
+// Spec 550 AC-4: the lane token on the same 50-minute timer as token.json, while the lane is ready.
+if (privateLane) {
+  const laneTimer = setInterval(() => { void refreshLaneIfReady(privateLane, { force: true }).catch((e) => serviceLog.write({ kind: "error", error: `lane token refresh: ${(e as Error).message}` })); }, TOKEN_REFRESH_MS);
+  laneTimer.unref();
+  stopLaneRefresh = () => clearInterval(laneTimer);
+}
 const scheduler: Scheduler = new Scheduler({
+  privateLane,
   buildSpace, outside: createOutsideReader({ repoDir: repoRoot, tempDir: tempDir(paths) }), cfg, paths, gh, telegram: null,scopeTelegramConfigured:Boolean(telegram),registry,metrics,credentials:{store:credStore,catalogue,warnDays:cfg.credentials.warn_days},plainFiles:{store:credStore,paths:{'github-app-key':cfg.app.private_key_path,...(cfg.telegram?{'telegram-bot':cfg.telegram.credentials_path}:{})},fromStore}, parameters, notifier,
-  stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
+  stages: loadStageDefinitions(join(agentsRoot, "stages")), agentsDir: agentsRoot, repoDir: repoRoot, binDir, configPath: flag("--config") ?? defaultConfigPath, cataloguePath: join(agentsRoot, "credentials.yaml"), catalogue, scope: () => checkInstallationScope({ app, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) }), checkContext: { store: credStore, app: cfg.app, now: () => new Date(), aws: awsForCheck, console: cfg.console, shim:{configPath:flag("--config")??defaultConfigPath,binDir,cataloguePath:join(agentsRoot,"credentials.yaml")} },
   adapterFor: (h) => adapterFor(h), systemdScope: cfg.systemd.scope, now: () => new Date(),
   unitActive: (unit) => systemdUnitActive(unit, { enabled: cfg.systemd.scope }),
   stopUnit: (unit) => systemdStopUnit(unit, { enabled: cfg.systemd.scope }),
-  refreshToken: () => app.refreshTokenFile(paths).then(() => {}),
+  refreshToken: () => app.refreshTokenFile(paths, cfg.repo).then(() => {}),
   log: (rec) => serviceLog.write(rec), fetchOrigin: () => fetchOrigin(repoRoot),
   aws: awsContext, advisoryNotice: { hourUtc: ADVISORY_NOTICE_HOUR_UTC }, hardwareReminders: { start: startReminderChild, node: process.execPath, env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } }, hardwareConsoleEvidence: { start: startReminderChild, node: process.execPath, env: Object.fromEntries((['PATH', 'HOME', 'PANELATOR_HIL_PORT', 'GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT'] as const).flatMap((k) => (process.env[k] === undefined ? [] : [[k, process.env[k]!]]))) }, botLogin, serviceLog, inhibitor, console: consoleDep, consoleCheck, consoleAutoDeploy,
   // Spec 100: the scheduler goes on with the service's host monitor; without one it builds its own around the probes.

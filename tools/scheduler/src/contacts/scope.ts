@@ -5,7 +5,8 @@ export interface ScopeFound { installations: number[]; repository_selection: str
 export type ScopeResult = { status: "ok" } | { status: "failed"; reason: string; found?: ScopeFound };
 
 /** Spec 099 AC-11 (ADR 0014): the installation reaches the configured repository and no other. Spec 281 AC-1: a failure says what it found; no state file is read. */
-export async function checkInstallationScope(ctx: { app: Pick<AppClient, "appInstallations" | "installationRepositories">; installationId: number; repo: string }): Promise<ScopeResult> {
+export async function checkInstallationScope(ctx: { app: Pick<AppClient, "appInstallations" | "installationRepositories">; installationId: number; repo: string; expected?: string[] }): Promise<ScopeResult> {
+  const expected = ctx.expected ?? [ctx.repo];
   const installations = await ctx.app.appInstallations();
   const problems: string[] = [];
   const mine = installations.find((i) => i.id === ctx.installationId);
@@ -14,7 +15,7 @@ export async function checkInstallationScope(ctx: { app: Pick<AppClient, "appIns
   if (others.length) problems.push(`the App has other installations: ${others.map((i) => i.id).join(", ")}`);
   let repos: string[] | null = null;
   if (mine) repos = [...(await ctx.app.installationRepositories())].sort();
-  const extra = repos ? repos.filter((r) => r !== ctx.repo) : [];
+  const extra = repos ? repos.filter((r) => !expected.includes(r)) : [];
   if (mine && mine.repository_selection !== "selected") problems.push(`repository_selection is ${mine.repository_selection} (all repositories)${extra.length ? `: also ${extra.join(", ")}` : ""}`);
   if (mine && mine.repository_selection === "selected" && repos) {
     if (extra.length) problems.push(`the installation also reaches ${extra.join(", ")}`);
@@ -24,4 +25,13 @@ export async function checkInstallationScope(ctx: { app: Pick<AppClient, "appIns
   return { status: "failed", reason: problems.join("; "), found: { installations: installations.map((i) => i.id).sort((a, b) => a - b), repository_selection: mine ? mine.repository_selection : null, repositories: repos } };
 }
 
-export const SCOPE_FIX = "open the App's installation settings and set Only select repositories to adam26davidson/panelator";
+/** Spec 550 AC-5: the fix names every repository the installation is expected to reach. */
+export function scopeFix(expected: string[]): string {
+  return `open the App's installation settings and set Only select repositories to ${expected.join(" and ")}`;
+}
+export const SCOPE_FIX = scopeFix(["adam26davidson/panelator"]);
+
+/** Spec 550 AC-5: the repositories the installation is expected to reach, from the configuration. */
+export function expectedRepos(cfg: { repo: string; private_lane?: { repo: string } }): string[] {
+  return cfg.private_lane ? [cfg.repo, cfg.private_lane.repo] : [cfg.repo];
+}

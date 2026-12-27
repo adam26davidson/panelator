@@ -16,10 +16,12 @@ export function cargoEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
 }
 
 /** Environment every stage gets so gh and git authenticate as the App without seeing the token (spec section 12). */
-export function stageEnv(binDir: string, stateDir: string, identity?: { name: string; email: string }, run?: { actor: string; runId: string }, shimDir?: string | null): Record<string, string> {
+export function stageEnv(binDir: string, stateDir: string, identity?: { name: string; email: string }, run?: { actor: string; runId: string }, shimDir?: string | null, tokenFile?: string): Record<string, string> {
   const env: Record<string, string> = {
     PATH: `${shimDir ? shimDir + ":" : ""}${binDir}:${process.env.PATH ?? "/usr/bin:/bin"}`,
     PANELATOR_STATE_DIR: stateDir,
+    // Spec 550 AC-4: the one token file this stage's lane reads; the shim and the helper read it and no other.
+    PANELATOR_TOKEN_FILE: tokenFile ?? join(stateDir, "token.json"),
     // an empty credential.helper first clears every helper collected from system/global
     // config (URL-scoped ones included), so the App helper is the only one git asks
     GIT_CONFIG_COUNT: "2",

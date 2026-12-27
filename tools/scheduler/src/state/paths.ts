@@ -95,6 +95,13 @@ export interface StatePaths {
   mergeWatch: string;
   /** Spec 457 AC-8: the recovery hold; a scheduler does nothing while it exists. */
   recoveryHold: string;
+  /** Spec 550 AC-2: the private lane's token, state, minutes ledger, clone, worktrees and records root. */
+  privateLaneToken: string;
+  privateLaneState: string;
+  privateLaneMinutes: string;
+  privateLaneClone: string;
+  privateLaneWorktrees: string;
+  privateLaneRecords: string;
 }
 
 export function statePaths(root: string): StatePaths {
@@ -161,6 +168,12 @@ export function statePaths(root: string): StatePaths {
     costCorrections: join(root, "cost-corrections.json"),
     mergeWatch: join(root, "merge-watch.json"),
     recoveryHold: join(root, "recovery-hold.json"),
+    privateLaneToken: join(root, "lanes", "private", "token.json"),
+    privateLaneState: join(root, "lanes", "private", "lane.json"),
+    privateLaneMinutes: join(root, "lanes", "private", "actions-minutes.jsonl"),
+    privateLaneClone: join(root, "lanes", "private", "repo"),
+    privateLaneWorktrees: join(root, "lanes", "private", "worktrees"),
+    privateLaneRecords: join(root, "lanes", "private", "state"),
   };
 }
 

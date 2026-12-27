@@ -47,6 +47,8 @@ export interface RunnerContext {
   log?: (rec: Record<string, unknown>) => void;
   /** Spec 370: the pipeline-priority admission; without it a run is never held. */
   priority?: PriorityAdmission;
+  /** Spec 550 AC-4: the token file of the lane the stage runs in; the public `token.json` when unset. */
+  tokenFile?: string;
   /** Spec 370 AC-5: the extra headroom gate for the runner-owned fresh run after a failed resume; true when it must be held. Records the fresh run in flight on admit. */
   freshHeld?: (req: StageRequest) => Promise<boolean>;
 }
@@ -271,7 +273,7 @@ async function runStageBody(ctx: RunnerContext, req: StageRequest, grant: Launch
       spawned = await spawnBounded({
         argv: cmd.argv,
         stdin: cmd.stdin,
-        env: { ...cmd.env, ...stageEnv(ctx.binDir, ctx.paths.root, ctx.gitIdentity, { actor: req.def.name, runId }, shimDir), PANELATOR_WORKTREE: req.worktree },
+        env: { ...cmd.env, ...stageEnv(ctx.binDir, ctx.paths.root, ctx.gitIdentity, { actor: req.def.name, runId }, shimDir, ctx.tokenFile), PANELATOR_WORKTREE: req.worktree },
         cwd: req.worktree,
         timeoutMs: req.def.bounds.timeout_min * 60_000,
         scope: { enabled: ctx.systemdScope, unitName: `panelator-stage-${runId}`, systemdRunBin: ctx.systemdRunBin, runtimeMaxSec: req.def.bounds.timeout_min * 60 + 600 },
