@@ -26,8 +26,8 @@ async function fixtureState() {
 const range = { from: new Date(expected.from), to: new Date(expected.to) };
 
 describe("the seed set (AC-5, AC-6)", () => {
-  it("loads the twenty-six definitions of the repository", () => {
-    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "eligible_to_final_chain_days", "final_chain_hours", "issue_to_merge_days", "maintainer_contacts_per_week", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "review_rework_per_merge", "rework_per_merge", "scheduler_idle_hours", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
+  it("loads the twenty-seven definitions of the repository", () => {
+    expect(Object.keys(seeds).sort()).toEqual(["chain_hours", "cost_per_merged_issue_usd", "eligible_to_claimed_days", "eligible_to_final_chain_days", "final_chain_hours", "issue_to_merge_days", "maintainer_contacts_per_week", "maintainer_wait_hours", "merged_per_week", "merged_per_week_product", "merged_per_week_system", "plan_items_built_share", "post_merge_defects", "postponed_hours", "questions_decide_yourself", "questions_per_week", "quota_hours", "review_rework_per_merge", "rework_per_merge", "scheduler_idle_hours", "security_fixes_within_target_share", "stage_minutes_fix", "stage_minutes_implement", "stage_minutes_plan", "stage_minutes_review", "stage_minutes_spec", "stage_minutes_verify"]);
     expect(new Set(Object.values(seeds).map((d) => d.goal))).toEqual(new Set(["speed", "delivery", "quality", "spend", "autonomy"]));
   });
 
@@ -44,7 +44,7 @@ describe("the seed set (AC-5, AC-6)", () => {
         else expect(b.value, `${m.name} ${b.bucket}`).toBeCloseTo(want[i]!.value!, 6);
       });
     }
-    expect(report.metrics).toHaveLength(26);
+    expect(report.metrics).toHaveLength(27);
     db.close();
   });
 
@@ -520,7 +520,7 @@ describe("the commands (AC-6)", () => {
     const out = runOther(["metrics", "--json", "--snapshot", "--weeks", "52"]);
     expect(out.length).toBeGreaterThan(65_536);
     const report = JSON.parse(out);
-    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(26);
+    expect(report.metrics.map((m: { name: string }) => m.name)).toHaveLength(27);
     expect(validate("metrics-report", report)).toEqual({ ok: true });
     const rows = runOther(["events", "query", "SELECT count(*) AS c FROM events WHERE kind = 'metrics.snapshot'"]).trim().split("\n").map((l) => JSON.parse(l));
     expect(rows).toEqual([{ c: 2 }]); // the fixture's own snapshot and this one

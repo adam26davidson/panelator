@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkRequest, questionBody } from "../src/chain/question.ts";
+import { checkRequest, questionBody, refusedAnswer } from "../src/chain/question.ts";
 import type { Question } from "../src/types.ts";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { defaultConfigPath } from "../src/config.ts";
@@ -79,7 +79,7 @@ const rec = (request: unknown): PausedRecord => ({ issue: 3, phase: "paused", no
 describe("actOnAnswer (spec 099 AC-5)", () => {
   it("maps every answer form", () => {
     expect(actOnAnswer(fc, "Approve")).toEqual({ action: "approve_party", outcome: "approved" });
-    expect(actOnAnswer(fc, "Yes, go ahead")).toEqual({ action: "approve_party", outcome: "approved" });
+    expect(actOnAnswer(fc, "Yes, go ahead")).toEqual({ action: "refuse_condition", outcome: "text" });
     expect(actOnAnswer(fc, "OK")).toEqual({ action: "approve_party", outcome: "approved" });
     expect(actOnAnswer(fc, "Deny")).toEqual({ action: "none", outcome: "denied" });
     expect(actOnAnswer(fc, "maybe later")).toEqual({ action: "none", outcome: "text" });
@@ -144,22 +144,30 @@ describe("applyRequestAnswer (spec 099 AC-5)", () => {
     expect(out).toEqual({ answer: "approved (recorded; no channel can reach example.org yet: a credential that can is a credential request)", outcome: "approved" });
     expect(await readParties(t.paths)).toEqual([{ party: "example.org", channel: "email", approved_at: "2026-11-20T10:00:00.000Z", question_comment_id: 77, issue: 3 }]);
   });
-  it("a first_contact approval keeps the maintainer's words beside the approval (spec 419 AC-1 to AC-4)", async () => {
+  it("a first_contact reply with words after its approving word records no approval (spec 559 AC-1 to AC-4)", async () => {
     const t = await setup("x");
     const EMAIL = "approved (recorded; no channel can reach example.org yet: a credential that can is a credential request)";
-    const MENTION = "approved (recorded; you may mention octo on o/r)";
+    const refusal = (party: string) => `not approved (nothing recorded for ${party}: a reply with words after its approving word is no approval, because an approval holds for every later run of every issue and carries no condition; the Approve button or a one-word approval approves; ask again with the request if the contact is still needed)`;
     const rec = { issue: 3, question: q(fc), question_comment_id: 77 };
     const go = (r: typeof rec, text: string) => applyRequestAnswer(t.deps as never, r, text);
+    expect(await go(rec, "approve, but only on issue #7")).toEqual({ answer: `${refusal("example.org")}\n\nThe maintainer's reply: approve, but only on issue #7`, outcome: "text" });
+    expect(await readParties(t.paths)).toEqual([]);
+    const mention = { issue: 3, question: q({ ...complete.first_contact, party: "github:octo", channel: "github-mention" }), question_comment_id: 78 };
+    expect(await go(mention, "Yes. Mention them once, in the pull request only.")).toEqual({ answer: `${refusal("github:octo")}\n\nThe maintainer's reply: Yes. Mention them once, in the pull request only.`, outcome: "text" });
+    expect(await readParties(t.paths)).toEqual([]);
+    expect(await go(rec, "  ok, go ahead.\nKeep it short.\n")).toEqual({ answer: `${refusal("example.org")}\n\nThe maintainer's reply: ok, go ahead.\nKeep it short.`, outcome: "text" });
+    expect(await go(rec, "  ok, but what would the message say?\n")).toEqual({ answer: `${refusal("example.org")}\n\nThe maintainer's reply: ok, but what would the message say?`, outcome: "text" });
+    expect(await readParties(t.paths)).toEqual([]);
     expect(await go(rec, "no, not yet")).toEqual({ answer: "no, not yet", outcome: "denied" });
     expect(await go(rec, "maybe later")).toEqual({ answer: "maybe later", outcome: "text" });
     expect(await readParties(t.paths)).toEqual([]);
-    expect(await go(rec, "approve, but only on issue #7")).toEqual({ answer: `${EMAIL}\n\nThe maintainer's reply: approve, but only on issue #7`, outcome: "approved" });
-    expect(await readParties(t.paths)).toEqual([{ party: "example.org", channel: "email", approved_at: "2026-11-20T10:00:00.000Z", question_comment_id: 77, issue: 3 }]);
-    const mention = { issue: 3, question: q({ ...complete.first_contact, party: "github:octo", channel: "github-mention" }), question_comment_id: 78 };
-    expect(await go(mention, "Yes. Mention them once, in the pull request only.")).toEqual({ answer: `${MENTION}\n\nThe maintainer's reply: Yes. Mention them once, in the pull request only.`, outcome: "approved" });
-    expect(await go(rec, "  ok, go ahead.\nKeep it short.\n")).toEqual({ answer: `${EMAIL}\n\nThe maintainer's reply: ok, go ahead.\nKeep it short.`, outcome: "approved" });
+    const entry = { party: "example.org", channel: "email", approved_at: "2026-11-20T10:00:00.000Z", question_comment_id: 77, issue: 3 };
     expect(await go(rec, "Yes.")).toEqual({ answer: EMAIL, outcome: "approved" });
+    expect(await readParties(t.paths)).toEqual([entry]);
     expect(await go(rec, " OK! ")).toEqual({ answer: EMAIL, outcome: "approved" });
+    expect(await readParties(t.paths)).toEqual([entry]);
+    expect(refusedAnswer("example.org")).toBe(refusal("example.org"));
+    expect(refusedAnswer("example.org")).not.toContain("@");
   });
   it("tells the stage it may mention an approved github-mention party (spec 175 AC-4)", async () => {
     const t = await setup("x");

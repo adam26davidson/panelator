@@ -29,6 +29,13 @@ describe('spec 552 AC-5: closeDraftSecurityAdvisory',()=>{
   expect(gh.calls).toHaveLength(1);expect(gh.calls[0].method).toBe('PATCH');expect(gh.calls[0].body).toEqual({state:'closed'});expect(gh.unmatched).toEqual([]);
  });
 });
+describe('spec 555 AC-7: publishSecurityAdvisory',()=>{
+ it('sends a PATCH with state published',async()=>{
+  const {c,gh}=client([{method:'PATCH',path:/^\/repos\/o\/r\/security-advisories\/GHSA-aaaa$/,reply:()=>({body:{}})}]);
+  await c.publishSecurityAdvisory('GHSA-aaaa');
+  expect(gh.calls).toHaveLength(1);expect(gh.calls[0].body).toEqual({state:'published'});expect(gh.unmatched).toEqual([]);
+ });
+});
 describe('standing agent App writes',()=>{
  it('creates issues and private advisories; reruns and cancels workflow runs',async()=>{
   const {c,gh}=client([
@@ -221,9 +228,11 @@ describe("pull requests, checks, merge (AC-14)", () => {
       { method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: pr }) },
       { method: "PUT", path: /^\/repos\/o\/r\/pulls\/9\/merge$/, reply: () => ({ body: { merged: true, message: "Pull Request successfully merged", sha: "m" } }) },
     ]);
-    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open", author: "panelator-pipeline[bot]", merged_by: null, draft: false, node_id: "", merge_commit_sha: null });
+    expect(await c.pullRequest(9)).toEqual({ number: 9, head_sha: "a".repeat(40), base_ref: "main", head_ref: "issue-12", url: pr.html_url, body: "", mergeable: true, mergeable_state: "clean", merged: false, state: "open", author: "panelator-pipeline[bot]", merged_by: null, draft: false, node_id: "", merge_commit_sha: null, merged_at: null });
     const merged = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { ...pr, merged: true, merge_commit_sha: "f".repeat(40) } }) }]);
     expect((await merged.c.pullRequest(9)).merge_commit_sha).toBe("f".repeat(40));
+    const stamped = client([{ method: "GET", path: /^\/repos\/o\/r\/pulls\/9$/, reply: () => ({ body: { ...pr, merged: true, merged_at: "2026-12-02T00:00:00Z" } }) }]);
+    expect((await stamped.c.pullRequest(9)).merged_at).toBe("2026-12-02T00:00:00Z");
     expect(await c.mergePullRequest(9, "a".repeat(40))).toEqual({ merged: true, message: "Pull Request successfully merged" });
     expect(gh.calls.find((x) => x.method === "PUT")?.body).toEqual({ merge_method: "squash", sha: "a".repeat(40) });
   });
