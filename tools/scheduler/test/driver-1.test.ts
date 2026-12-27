@@ -1274,12 +1274,14 @@ describe("driver: quota (spec 013)", () => {
       }));
       await writeClaim(w.paths, { issue: 884, state: { ...initialChainState(884), stage: "implement" as never, track: "issue", sensitive: true }, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
       w.deps.priority = { mustHold: () => null, beginLaunch: () => ({ started() {}, notStarted() {} }), childExited() {}, stoppersFor: () => [884], markReady() {}, markNotReady() {}, settleNotStarted() {} };
-      const claim = answered(w.claim, "pi");
+      // The session's model is an OpenAI one, as in the case on record: the pinned-run gate would admit it,
+      // so only the decision on the stage's own request (claude-fable-5-2) holds it.
+      const claim = answered(w.claim, "pi", { model: "openai/gpt-6.3-astra" });
       await writeClaim(w.paths, claim);
       const r = await step(w.deps, claim);
       expect(w.adapter.ran).toEqual([]);
       expect(r.claim.priority_hold).toMatchObject({ reason: "reserved-headroom" });
-      expect(r.claim.state.resumeSession).toEqual(ask(w.claim.worktree, "pi"));
+      expect(r.claim.state.resumeSession).toEqual(ask(w.claim.worktree, "pi", { model: "openai/gpt-6.3-astra" }));
     }, 60_000);
     it("AC-4: a resumable fake session logs no resume-fresh line", async () => {
       const w = await world({ "claude-fable-5-2": [plan] }, "2026-10-29T03:00:00Z");
@@ -1299,9 +1301,12 @@ describe("driver: quota (spec 013)", () => {
       const c = answered(w.claim, "pi");
       c.state = { ...c.state, stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-31T12:00:00.000Z" };
       expect(await launchOutlook(w.deps, c, await readBook(w.paths), now)).toEqual({ kind: "run" });
-      const cut = answered(w.claim, "pi", { cut_run_id: "cut-1" });
+      // AC-2 in the outlook: a `pi` stage with a cut session of harness `claude` under the `claude` limit is
+      // not waited on for the session's model; it gets the launch decision for the stage's request.
+      const piDeps = { ...w.deps, stages: { ...w.deps.stages, plan: { ...w.deps.stages.plan, harness: "pi", model: "openai/gpt-6.3-astra", fallback: undefined } } } as typeof w.deps;
+      const cut = answered(w.claim, "claude", { cut_run_id: "cut-1" });
       cut.state = { ...cut.state, stage: "waiting", resumeStage: "plan", postponedUntil: "2026-10-31T12:00:00.000Z" };
-      expect(await launchOutlook(w.deps, cut, await readBook(w.paths), now)).toEqual({ kind: "run" });
+      expect(await launchOutlook(piDeps, cut, await readBook(w.paths), now)).toEqual({ kind: "run" });
       expect(readFileSync(w.paths.quota, "utf8")).toBe(bytes);
       expect(w.logs.length).toBe(logsBefore);
       expect((existsSync(w.paths.events) ? readdirSync(w.paths.events).map((f) => readFileSync(join(w.paths.events, f), "utf8")).join("\n") : "")).toBe(eventsBefore);
