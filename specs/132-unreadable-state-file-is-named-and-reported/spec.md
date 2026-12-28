@@ -143,7 +143,7 @@ array or number.
   `JSON.parse` message. Given any read error other than `ENOENT` (for
   example `EISDIR`), then it throws a `StateFileError` whose message is the
   path, `: `, and the error's message, with the original as `cause`.
-- AC-2. Amended by [328-unreadable-disk-sweep-report-is-rebuilt](../328-unreadable-disk-sweep-report-is-rebuilt/spec.md) AC-1: the sweep catches the strict reader's `StateFileError` locally and proceeds as for a missing report. **The readers of the infra health input name their file.**
+- AC-2. Amended by [573-unreadable-aws-notices-read-as-missing](../573-unreadable-aws-notices-read-as-missing/spec.md) AC-2: the callers of `readNotices` read through a tolerant reader that takes an unreadable `aws/notices.json` as missing, while `readNotices` itself stays strict. Amended by [328-unreadable-disk-sweep-report-is-rebuilt](../328-unreadable-disk-sweep-report-is-rebuilt/spec.md) AC-1: the sweep catches the strict reader's `StateFileError` locally and proceeds as for a missing report. **The readers of the infra health input name their file.**
   `readAgentState` (`src/standing/state.ts`), `readDiskSweep`
   (`src/service/sweep.ts`) and `readJson` in `src/aws/book.ts` (so
   `readCost`, `readLedger` and `readNotices`) read through `readJsonFile`.
