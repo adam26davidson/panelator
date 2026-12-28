@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { appendFindings } from "../state/findings.ts";
 import { readJsonLines } from "../state/jsonl.ts";
 import { record } from "../events/store.ts";
-import { readCost, readLedger, readNotices, reservedUsd, round, writeCost, writeNotices, forecastUsd, type AwsCost, type AwsNotices } from "./book.ts";
+import { readCost, readLedger, readNoticesTolerant, reservedUsd, round, writeCost, writeNotices, forecastUsd, type AwsCost, type AwsNotices } from "./book.ts";
 import { daysInMonth, monthOf, readCap, type AwsContext } from "./context.ts";
 import { checkIdentity } from "./identity.ts";
 
@@ -102,7 +102,7 @@ export async function pull(ctx: AwsContext): Promise<{ ok: true; cost: AwsCost }
   const id = await checkIdentity(ctx);
   if (!id.on) return { ok: false, reason: id.reason ?? "aws is off" };
   const now = ctx.now();
-  let notices = await readNotices(ctx.paths, monthOf(now));
+  let notices = await readNoticesTolerant(ctx, monthOf(now));
   let cost: AwsCost;
   try {
     const pulled = await fetchCost(ctx);
@@ -221,7 +221,7 @@ export async function awsTick(ctx: AwsContext): Promise<AwsTickField> {
   const now = ctx.now();
   const cap = await readCap(ctx);
   let cost = await readCost(ctx.paths);
-  const notices = await readNotices(ctx.paths, monthOf(now));
+  const notices = await readNoticesTolerant(ctx, monthOf(now));
   const due = cap > 0 && (await pullDue(ctx, cost, notices));
   const intervalMs = ctx.config.pull_interval_h * HOUR;
   if (ctx.state.identityAt === null || due || now.getTime() - ctx.state.identityAt >= intervalMs) await checkIdentity(ctx);

@@ -1,5 +1,5 @@
 import { monthOf, readCap, type AwsContext } from "./context.ts";
-import { readCost, readLedger, readNotices } from "./book.ts";
+import { readCost, readLedger, readNoticesTolerant } from "./book.ts";
 import { fetchCost, pull } from "./cost.ts";
 import { checkIdentity } from "./identity.ts";
 import { ssoExpiry, ssoExpiryText, type SsoExpiry } from "./sso.ts";
@@ -44,10 +44,11 @@ export async function awsStatus(ctx: AwsContext, json: boolean): Promise<Command
   const month = monthOf(now);
   const open = ledger.reservations.filter((r) => r.released_at === null);
   const released = ledger.reservations.filter((r) => r.released_at !== null && r.released_at.startsWith(month));
-  const notices = await readNotices(ctx.paths, month);
+  const notices = await readNoticesTolerant(ctx, month);
   const view = { on: ctx.state.on === true, off_reason: ctx.state.on ? null : ctx.state.reason, cap_usd: cap, last_pull: cost?.as_of ?? null, cost, open, released, pull_skipped: ctx.state.on === true && cap === 0, pull_failures_today: notices.pull_failures };
   if (json) return { lines: [JSON.stringify(view, null, 2)], exitCode: 0 };
   const lines = [view.on ? "aws: on" : `aws: off: ${view.off_reason}`, `cap: ${cap} USD`, `last pull: ${view.last_pull ?? "never"}`];
+  if (ctx.state.noticesUnreadable) lines.push(`notices: unreadable: ${ctx.state.noticesUnreadable}; read as missing until the next write replaces it`);
   if (view.pull_skipped) lines.push("scheduled pulls skipped: aws_cap_usd is 0");
   if (cost) lines.push(`month ${cost.month}: actual ${cost.actual_usd} USD, forecast ${cost.forecast_usd} USD, reserved ${cost.reserved_usd} USD (${cost.days_elapsed}/${cost.days_in_month} days)`);
   lines.push(`open reservations (${open.length}):`, ...open.map((r) => `  ${r.id}  ${r.expected_monthly_usd} USD/month  ${r.what}  (by ${r.by}, ${r.at})${r.scale ? `  [scale ${r.scale.kind}: ${r.scale.state}]` : ""}`));
