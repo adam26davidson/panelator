@@ -63,8 +63,14 @@ from the current partial week. Record evidence that is absent as a limitation. I
 improvement from a partial bucket or from a gap (a bucket whose metric value is null).
 
 You may apply level 1 actions directly (set_parameter, pause_agent, resume_agent, run_agent), each
-with a `why` of at least 20 characters; they are listed in the plan. Everything that changes the
-repository is a plan item.
+with a `why` of at least 20 characters; they are listed in the plan. A `set_parameter` meant to hold
+only until something happens states that end condition in its `why`. `open_parameter_changes` lists
+your own `set_parameter` changes whose value still holds, with the `why` you gave. For each entry,
+either set the parameter back with a `set_parameter` action whose `why` names the entry's `action_id`
+and the condition that was met, or add one plan observation whose `what` names the entry's
+`action_id` and says whether its condition has been met and why the value stays (for a change whose
+`why` states no end condition, that it is meant to last). Everything that changes the repository is a
+plan item.
 
 **Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
 that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
