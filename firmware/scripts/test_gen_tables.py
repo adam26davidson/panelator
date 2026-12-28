@@ -360,5 +360,248 @@ class SceneBounds(unittest.TestCase):
             self.assertEqual(str(caught.exception), refusal("panel.width", 0, 1, 16384))
 
 
+class SceneValidation(unittest.TestCase):
+    """Spec 583: exercise the reader, with no validation-helper imports."""
+
+    def scene(self):
+        return bounds_scene(assets=[(128, 64, 1), (128, 64, 1)], placements=[(1, 1), (1, 1)])
+
+    def generate(self, scene, raw=None, suite_only=False):
+        import gen_tables
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = os.path.join(tmp, "scenes") if suite_only else tmp
+            os.makedirs(directory, exist_ok=True)
+            with open(os.path.join(directory, "bounds.json"), "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(scene) if raw is None else raw)
+            out = []
+            table = gen_tables.scene_tables(out, tmp if suite_only else SUITE, "bounds", "bounds",
+                                            {n: (i, 1) for i, n in enumerate(MODULES)},
+                                            None if suite_only else directory)
+            return out, table
+
+    def refused(self, scene, message, **kwargs):
+        with self.assertRaises(SystemExit) as caught:
+            self.generate(scene, **kwargs)
+        self.assertEqual(str(caught.exception), "scene bounds: " + message)
+        self.assertEqual(len(str(caught.exception).splitlines()), 1)
+
+    def objects(self, scene):
+        return [("", scene), ("panel", scene["panel"])] + [
+            (f"{kind}[{i}]", obj) for kind in ("assets", "placements") for i, obj in enumerate(scene[kind])]
+
+    def test_missing_and_unknown_fields(self):
+        for path, obj in self.objects(self.scene()):
+            for key in obj:
+                with self.subTest(path=path, missing=key):
+                    scene = self.scene()
+                    target = dict(self.objects(scene))[path]
+                    del target[key]
+                    self.refused(scene, f"{path + '.' if path else ''}{key}: missing field")
+            for key in ("unexpected", "line\nbreak\t\x00\x7f"):
+                with self.subTest(path=path, unknown=key):
+                    scene = self.scene()
+                    dict(self.objects(scene))[path][key] = None
+                    escaped = json.dumps(key)[1:-1]
+                    self.refused(scene, f"{path + '.' if path else ''}{escaped}: unknown field")
+
+    def test_container_and_string_types(self):
+        for value in (None, 7, []):
+            self.refused(value, "scene: expected object")
+        cases = [("panel", "object"), ("assets", "array"), ("placements", "array"), ("ticks", "array"),
+                 ("assets[1]", "object"), ("placements[1]", "object"),
+                 ("assets[1].name", "string"), ("assets[1].file", "string"),
+                 ("placements[1].module", "string"), ("placements[1].config", "object"), ("abi", "string")]
+        for path, kind in cases:
+            for value in (None, 7, [] if kind != "array" else {}):
+                with self.subTest(path=path, value=value):
+                    scene = self.scene()
+                    self.set_field(scene, path, value)
+                    self.refused(scene, f"{path}: expected {kind}")
+
+    @staticmethod
+    def set_field(scene, path, value):
+        parts = re.findall(r"[^.\[\]]+", path)
+        obj = scene
+        for key in parts[:-1]:
+            obj = obj[int(key) if isinstance(obj, list) else key]
+        obj[int(parts[-1]) if isinstance(obj, list) else parts[-1]] = value
+
+    def test_abi_and_store(self):
+        self.generate(self.scene())
+        for abi in ("0.2", "0.3", "0.10", "1.0", "0.0", "not a version", "bad\nversion"):
+            scene = self.scene()
+            scene["abi"] = abi
+            scene["placements"][1]["store"] = {}
+            self.refused(scene, f"abi: unsupported ABI {json.dumps(abi)}; firmware supports 0.1")
+        for store in ({}, None, {"key": "value"}):
+            scene = self.scene()
+            scene["placements"][1]["store"] = store
+            self.refused(scene, "placements[1].store: unknown field")
+
+    def test_structure_precedes_sizes_and_downstream_config_and_module_checks(self):
+        scene = self.scene()
+        scene["panel"]["width"] = 0
+        scene["placements"][0]["module"] = "no-such-module"
+        scene["placements"][0]["config"] = {"fraction": 0.5}
+        del scene["placements"][1]["seed"]
+        self.refused(scene, "placements[1].seed: missing field")
+        # Required-key order, then sorted unknown-key order, makes multiple faults deterministic.
+        scene = bounds_scene()
+        del scene["abi"]
+        scene["unexpected"] = None
+        self.refused(scene, "abi: missing field")
+        scene = bounds_scene()
+        scene.update({"z-unknown": 1, "a-unknown": 2})
+        self.refused(scene, "a-unknown: unknown field")
+
+    scalar_fields = [
+        ("placements[0].x", -(2**31), 2**31 - 1, 3),
+        ("placements[0].y", -(2**31), 2**31 - 1, 4),
+        ("placements[0].z", -(2**31), 2**31 - 1, 7),
+        ("placements[0].opacity", 0, 255, 8),
+        ("placements[0].seed", 1, 2**32 - 1, 11),
+        ("start_unix_ms", -(2**63), 2**63 - 1, 3),
+        ("utc_offset_s", -(2**31), 2**31 - 1, 4),
+        ("ticks[0]", 0, 2**64 - 1, None),
+    ]
+
+    def test_scalar_endpoints_and_refusals(self):
+        for path, low, high, member in self.scalar_fields:
+            for value in (low, high):
+                with self.subTest(path=path, accepted=value):
+                    scene = bounds_scene(placements=[(1, 1)])
+                    self.set_field(scene, path, value)
+                    out, table = self.generate(scene)
+                    if path.startswith("placements"):
+                        row = out[out.index("static const wh_placement_def_t k_bounds_placements[] = {") + 1]
+                        emitted = row.strip()[1:-2].split(", ")[member]
+                        self.assertEqual(emitted, f"{value}U" if path.endswith("seed") else str(value))
+                    elif path.startswith("ticks"):
+                        self.assertEqual(out[-1], f"static const uint64_t k_bounds_ticks[] = {{{value}U}};")
+                    else:
+                        emitted = table[1:-1].split(", ")[member]
+                        expected = ("INT64_MIN" if value == -(2**63) else f"INT64_C({value})") if member == 3 else str(value)
+                        self.assertEqual(emitted, expected)
+            for value in (low - 1, high + 1, True, False, 1.0, "1", None):
+                with self.subTest(path=path, refused=value):
+                    scene = bounds_scene(placements=[(1, 1)])
+                    self.set_field(scene, path, value)
+                    self.refused(scene, refusal(path, value, low, high).removeprefix("scene bounds: "))
+            scene = bounds_scene(placements=[(1, 1)])
+            self.set_field(scene, path, "EXPONENT")
+            raw = json.dumps(scene).replace('"EXPONENT"', '1e0')
+            self.refused(scene, refusal(path, 1.0, low, high).removeprefix("scene bounds: "), raw=raw)
+
+    def test_capture_ticks(self):
+        for ticks in ([], [0, 0], [1, 0]):
+            scene = bounds_scene()
+            scene["ticks"] = ticks
+            self.refused(scene, "ticks: expected a non-empty strictly increasing list")
+        for ticks in ([0], [1], [0, 2]):
+            scene = bounds_scene()
+            scene["ticks"] = ticks
+            out, _ = self.generate(scene)
+            self.assertEqual(out[-1], "static const uint64_t k_bounds_ticks[] = {" + ", ".join(f"{t}U" for t in ticks) + "};")
+        scene["ticks"] = [0, True]
+        self.refused(scene, refusal("ticks[1]", True, 0, 2**64 - 1).removeprefix("scene bounds: "))
+
+    def test_whole_scene_validation_precedes_asset_io(self):
+        cases = [("missing", "placements[1].seed: missing field"),
+                 ("unknown", "placements[1].unexpected: unknown field"),
+                 ("opacity", refusal("placements[1].opacity", 256, 0, 255).removeprefix("scene bounds: ")),
+                 ("seed", refusal("placements[1].seed", 0, 1, 2**32 - 1).removeprefix("scene bounds: ")),
+                 ("tick", refusal("ticks[0]", -1, 0, 2**64 - 1).removeprefix("scene bounds: "))]
+        for fault, message in cases:
+            with self.subTest(fault=fault):
+                scene = bounds_scene(assets=[(1, 1, 1, "does-not-exist.rgb")], placements=[(1, 1), (1, 1)])
+                p = scene["placements"][1]
+                if fault == "missing":
+                    del p["seed"]
+                elif fault == "unknown":
+                    p["unexpected"] = None
+                elif fault == "tick":
+                    scene["ticks"] = [-1]
+                else:
+                    p[fault] = 256 if fault == "opacity" else 0
+                self.refused(scene, message)
+        scene = bounds_scene(placements=[(1, 1)])
+        scene["panel"]["width"] = 0
+        scene["placements"][0]["seed"] = 0
+        self.refused(scene, refusal("panel.width", 0, 1, 16384).removeprefix("scene bounds: "))
+        scene["panel"]["width"] = 8
+        scene["placements"][0].update(module="no-such-module", config={"fraction": 0.5})
+        self.refused(scene, refusal("placements[0].seed", 0, 1, 2**32 - 1).removeprefix("scene bounds: "))
+
+    def test_cli_refusal_preserves_both_outputs(self):
+        cases = [("missing", "placements[0].seed: missing field"),
+                 ("abi", 'abi: unsupported ABI "0.3"; firmware supports 0.1'),
+                 ("store", "placements[0].store: unknown field"),
+                 ("opacity", refusal("placements[0].opacity", 256, 0, 255).removeprefix("scene bounds: ")),
+                 ("seed", refusal("placements[0].seed", 0, 1, 2**32 - 1).removeprefix("scene bounds: ")),
+                 ("ticks", "ticks: expected a non-empty strictly increasing list")]
+        for index, (fault, message) in enumerate(cases + [cases[0]]):
+            # The final repetition begins with existing files, after all ten suite scenes have compiled.
+            sentinel = index == len(cases)
+            with self.subTest(fault=fault, sentinel=sentinel), tempfile.TemporaryDirectory() as tmp:
+                scene = bounds_scene(placements=[(1, 1)])
+                if fault == "missing":
+                    del scene["placements"][0]["seed"]
+                elif fault == "abi":
+                    scene["abi"] = "0.3"
+                elif fault == "ticks":
+                    scene["ticks"] = [0, 0]
+                else:
+                    scene["placements"][0][fault] = {"key": 1} if fault == "store" else 256 if fault == "opacity" else 0
+                with open(os.path.join(tmp, "bounds.json"), "w", encoding="utf-8") as handle:
+                    json.dump(scene, handle)
+                wasm = os.path.join(tmp, "m.wasm")
+                with open(wasm, "wb") as handle:
+                    handle.write(b"x")
+                paths = [os.path.join(tmp, "tables.c"), os.path.join(tmp, "golden.c")]
+                sentinels = [b"tables sentinel\x00\xff", b"golden sentinel\n"]
+                if sentinel:
+                    for path, data in zip(paths, sentinels):
+                        with open(path, "wb") as handle:
+                            handle.write(data)
+                args = [sys.executable, "-B", os.path.join(HERE, "gen_tables.py"), "--conformance", SUITE,
+                        "--scenes", tmp, "--live", "bounds", "--out", paths[0], "--golden", paths[1]]
+                args += [a for n in MODULES for a in ("--module", f"{n}={wasm}")]
+                run = subprocess.run(args, capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stderr.strip(), "scene bounds: " + message)
+                for path, data in zip(paths, sentinels):
+                    if sentinel:
+                        with open(path, "rb") as handle:
+                            self.assertEqual(handle.read(), data)
+                    else:
+                        self.assertFalse(os.path.exists(path))
+
+    def test_complete_valid_table(self):
+        scene = bounds_scene(placements=[(1, 1)])
+        scene.update(start_unix_ms=-10, utc_offset_s=-11, ticks=[1, 3])
+        scene["placements"][0].update(x=-7, y=-8, z=-9, opacity=0, seed=4294967295,
+                                        config={"z": 0, "store": 1, "unexpected": 2, "a": 3})
+        out, table = self.generate(scene)
+        config = '{"a":3,"store":1,"unexpected":2,"z":0}'
+        c_config = r'"{\042a\042:3,\042store\042:1,\042unexpected\042:2,\042z\042:0}"'
+        self.assertEqual(out, [
+            "static const pc_asset_t k_bounds_assets[] = {", "    {0},", "};",
+            "static const wh_placement_def_t k_bounds_placements[] = {",
+            f'    {{"spike-clock", k_module_0, 1U, -7, -8, 1U, 1U, -9, 0, {c_config}, {len(config)}U, 4294967295U, false}},',
+            "};", "static const uint64_t k_bounds_ticks[] = {1U, 3U};",
+        ])
+        self.assertEqual(table, '{"bounds", 8U, 8U, INT64_C(-10), -11, k_bounds_ticks, 2U, '
+                                '{k_bounds_placements, 1U, k_bounds_assets, 0U}}')
+
+    def test_arbitrary_config_and_suite_only_reader(self):
+        scene = bounds_scene(placements=[(1, 1)])
+        scene["placements"][0]["config"] = {"store": {"unexpected": [None, True, {"x": "y"}]}, "unexpected": 1}
+        self.generate(scene, suite_only=True)
+        del scene["placements"][0]["seed"]
+        self.refused(scene, "placements[0].seed: missing field", suite_only=True)
+        self.generate(bounds_scene(), suite_only=True)
+
+
 if __name__ == "__main__":
     unittest.main()
