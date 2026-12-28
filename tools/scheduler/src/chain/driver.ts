@@ -2833,7 +2833,8 @@ async function verifyEvent(deps: DriverDeps, claim: Claim): Promise<ChainEvent> 
     const log = await deps.gh.jobLogExcerpt(readId).catch(() => `(no log for ${culprit?.name ?? first.name})`);
     // Spec 229 AC-1: a failed read of the job never fails verify.
     const step = await deps.gh.failedStep(readId).catch((e: Error) => { deps.log({ kind: "failed-step-unknown", issue: claim.issue, id: readId, error: e.message }); return null; });
-    const failed = { type: "checks" as const, status: "failed" as const, log: culprit ? `${first.name}\njob ${culprit.name} failed\n${log}` : `${first.name}\n${log}`, sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step, passed };
+    const lead = culprit ? `job ${culprit.name} failed` : undefined;
+    const failed = { type: "checks" as const, status: "failed" as const, log: lead ? `${first.name}\n${lead}\n${log}` : `${first.name}\n${log}`, ...(lead ? { lead } : {}), sensitive, at: deps.now().toISOString(), failedId: first.id, failed: summary.failed.map((f) => f.name), step, passed };
     // Spec 404 AC-1: the chain of an issue labelled stops-pipeline is never compared with main; unknown labels never block.
     if (claim.state.track === "issue" && !(await mainComparable(deps, claim))) return failed;
     return { ...failed, main: await mainChecks(deps, claim.issue) };

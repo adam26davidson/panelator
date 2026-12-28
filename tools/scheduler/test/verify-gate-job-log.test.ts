@@ -10,7 +10,7 @@ vi.mock("../src/chain/machine.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/chain/machine.ts")>();
   return { ...actual, transition: vi.fn(actual.transition) };
 });
-const lastEvent = () => vi.mocked(transition).mock.lastCall![1] as { type: string; log: string; step: string | null; failed: string[]; failedId: number };
+const lastEvent = () => vi.mocked(transition).mock.lastCall![1] as { type: string; log: string; step: string | null; failed: string[]; failedId: number; lead?: string };
 
 const url = (run: number, job: number) => `https://github.com/o/r/actions/runs/${run}/job/${job}`;
 const run = (id: number, name: string, conclusion: string, details = url(500, id)) => ({ id, name, status: "completed", conclusion, details_url: details });
@@ -36,6 +36,7 @@ describe("verify's failed checks event with a gate job (spec 244 AC-13)", () => 
       run(1, "test", "failure", url(500, 1)),
     ]);
     expect(e.type).toBe("checks");
+    expect(e.lead).toBe("job node-rest failed");
     expect(e.log).toBe("test\njob node-rest failed\nLOG OF JOB 2");
     expect(e.step).toBe("step of 2");
     expect(e.failed).toEqual(["test"]);
