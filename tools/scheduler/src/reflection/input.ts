@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { LogEntry } from "../actions/log.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { CLAIM_LABEL } from "../chain/machine.ts";
 import { readDeployRecord } from "../console/source.ts";
@@ -343,8 +345,9 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
     const outcomes: Record<string, number> = {};
     for (const r of rows(db, "SELECT * FROM events WHERE kind = 'finding.triaged' AND at >= ? AND at < ?", f, t)) outcomes[r.payload.outcome] = (outcomes[r.payload.outcome] ?? 0) + 1;
     const issues = await d.gh.listIssues({ state: "all", labelEvents: false });
+    const parameters = await d.parameters.all();
     const input: Record<string, unknown> & { metrics: typeof metrics } = {
-      period: { from: f, to: t }, agent: def.name, parameters: await d.parameters.all(), agents, metrics,
+      period: { from: f, to: t }, agent: def.name, parameters, agents, metrics,
       events_summary: { by_kind: byKind, by_week: byWeek, postponements },
       issues: numbers.map((n) => timeline(db, n)),
       open_questions: openQuestions(db),
@@ -354,6 +357,7 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
       // Spec 342 AC-7: when no tick ran and when no chain moved, over the period (not the longer metrics history).
       ...(await readTickGaps(d.paths, db, { from: f, to: t })),
     };
+    if (def.actions.includes("set_parameter")) input.open_parameter_changes = await openParameterChanges(d.paths, def.name, parameters);
     if (def.name === "delivery-reflection") input.design_tree = await designTree(root, db, issues, d.botLogin, d.gh);
     if (def.name === "charter-reflection") {
       const text = existsSync(join(root, CHARTER)) ? readFileSync(join(root, CHARTER), "utf8") : "";
@@ -383,4 +387,33 @@ export async function buildReflectionInput(d: ReflectionDeps, def: StandingDefin
 function oldestPending(queue: unknown[], cursor: number, triage: TriageEntry[], now: Date): { oldest_queued_at: string | null; oldest_age_days: number | null } {
   const at = oldestUnsettledAt(queue, cursor, triage);
   return { oldest_queued_at: at, oldest_age_days: at === null ? null : Math.round((now.getTime() - Date.parse(at)) / DAY * 10) / 10 };
+}
+
+/**
+ * Spec 574 AC-1: the agent's own applied `set_parameter` changes whose value still holds, from the whole action log.
+ * A change by anyone else takes a parameter out of the agent's hands; a change that sets an earlier value back closes
+ * that entry and every later one.
+ */
+async function openParameterChanges(paths: StatePaths, agent: string, parameters: Record<string, { value: unknown; set_by: string }>) {
+  const log = await readJsonLines<LogEntry>(paths.actionsLog);
+  const history = await readJsonLines<{ name: string; field: string; actor: string; at: string }>(paths.parametersHistory);
+  const outside = new Map<string, string>();
+  for (const h of history) if (h.field === "value" && h.actor !== agent && h.at > (outside.get(h.name) ?? "")) outside.set(h.name, h.at);
+  const stacks = new Map<string, LogEntry[]>();
+  for (const r of log) {
+    if (r.kind !== "set_parameter" || r.agent !== agent || r.status !== "applied") continue;
+    const name = r.args.name as string;
+    if (r.at < (outside.get(name) ?? "")) continue;
+    const stack = stacks.get(name) ?? [];
+    stacks.set(name, stack);
+    const i = stack.findIndex((e) => isDeepStrictEqual(r.args.value, e.undo?.args.value));
+    if (i >= 0) stack.length = i; else stack.push(r);
+  }
+  const out: { action_id: string; at: string; run_id: string; parameter: string; from: unknown; to: unknown; current: unknown; why: string }[] = [];
+  for (const [name, stack] of stacks) {
+    const cur = parameters[name];
+    if (!cur || cur.set_by !== agent) continue;
+    for (const r of stack) out.push({ action_id: r.id, at: r.at, run_id: r.run_id, parameter: name, from: r.undo?.args.value, to: r.args.value, current: cur.value, why: r.why });
+  }
+  return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
