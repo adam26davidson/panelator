@@ -165,14 +165,12 @@ describe("spec 582 AC-6: actual scan-to-report-to-plan pipeline", () => {
     const clean = pipeline();
     expect(clean.ready).toBe(true);
     expect(clean.denied_inputs).toEqual([]);
-    expect(clean.captures).toHaveLength(1);
-    expect(clean.captures[0]).toMatchObject({ dataset: "work", root: 0, sources: [join(root, "hardware/reminders.json")], files: 1, bytes: 2 });
+    expect(clean.captures).toEqual([expect.objectContaining({ dataset: "work", root: 0, sources: [join(root, "hardware/reminders.json")], files: 1, bytes: 2 })]);
     build(root, { "hardware/later.json": "stray" });
     const mixed = pipeline();
     expect(mixed.ready).toBe(false);
     expect(mixed.denied_inputs).toEqual([{ code: "unclassified-entries", root: 0, count: 1 }]);
     expect(mixed.captures).toEqual(clean.captures);
-    expect(mixed.captures.flatMap((c) => c.sources)).toEqual([join(root, "hardware/reminders.json")]);
   });
 });
 
