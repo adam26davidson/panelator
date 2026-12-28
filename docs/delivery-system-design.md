@@ -542,6 +542,7 @@ are stale and are corrected as part of B.
 
 ## Children
 
+- `docs/designs/outcome-driven-delivery.md` (product roadmap, weekly goals, independent quota windows and measured delivery)
 - `docs/designs/hardware-lifecycle.md` (rig evidence, prototype tracking, read-only order reconciliation, inventory and acceptance; #1186–#1188)
 - `docs/designs/data-protection-and-recovery.md` (delivery host inventory, encrypted backups, independent archives and tested recovery)
 - `specs/001-scheduler-core/spec.md`
