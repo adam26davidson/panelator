@@ -1,7 +1,8 @@
 import { rename, writeFile } from "node:fs/promises";
 import { validate } from "../schema/validate.ts";
-import { readJsonFile } from "../state/json-file.ts";
+import { readJsonFile, StateFileError } from "../state/json-file.ts";
 import type { StatePaths } from "../state/paths.ts";
+import type { AwsContext } from "./context.ts";
 import type { ScaleDescriptor } from "./scale.ts";
 
 /** `aws/cost.json` (spec 022 AC-4). */
@@ -76,6 +77,22 @@ export async function readNotices(p: StatePaths, month: string): Promise<AwsNoti
   if (!n) return fresh;
   // A new month resets the per-month notices (AC-4); the forecast alarm and the funds requests carry over.
   return n.month === month ? n : { ...fresh, forecast_over: n.forecast_over, forecast_notified_at: n.forecast_notified_at, pull_failures: n.pull_failures, funds: n.funds };
+}
+/**
+ * Spec 573 AC-1: the notices as the callers read them. An unreadable file reads as the fresh notices of the month, one
+ * `state-file-unreadable` record per episode; the next ordinary write replaces the file. `readNotices` stays strict.
+ */
+export async function readNoticesTolerant(ctx: Pick<AwsContext, "paths" | "log" | "state">, month: string): Promise<AwsNotices> {
+  try {
+    const n = await readNotices(ctx.paths, month);
+    ctx.state.noticesUnreadable = null;
+    return n;
+  } catch (e) {
+    if (!(e instanceof StateFileError)) throw e;
+    if (ctx.state.noticesUnreadable !== e.message) ctx.log({ kind: "state-file-unreadable", file: e.file, error: e.message });
+    ctx.state.noticesUnreadable = e.message;
+    return { month, cap80: false, hit: false, forecast_over: false, forecast_notified_at: null, pull_failures: null, funds: {} };
+  }
 }
 export const writeNotices = (p: StatePaths, n: AwsNotices) => writeJson(p.awsNotices, n);
 
