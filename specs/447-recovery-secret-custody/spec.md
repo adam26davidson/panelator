@@ -124,10 +124,11 @@ the client secret of `console-github-oauth`); a test reads that file and finds
 at least one entry and at least one `setup` step in every entry. The same
 procedure says that the console API key (`console.json`, in
 `delivery-service-credentials`), which no catalogue entry covers, is issued
-again by `panelator-scheduler console deploy`, which writes it; a test finds
-that step id and that command in the procedure's text. The procedures of `backup-repository-key` say, in their
-steps' texts: that every holding is outside the laptop, the delivery AWS
-account, version control and the archive the key unlocks (`establish`); that a
+again by `panelator-scheduler console deploy`, which writes it, in the step
+with id `console-api-key`; a test finds that step by id and that command in
+its text. The procedures of `backup-repository-key` say, in their steps'
+texts: that every holding is outside the laptop, the delivery AWS account,
+version control and the archive the key unlocks (`establish`); that a
 holding is verified by opening the repository from it alone, without the
 host's store (`verify`); that with every copy lost the archive cannot be read
 and a new repository is started, with no retry and no bypass (`lost`); and
