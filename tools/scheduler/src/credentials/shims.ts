@@ -23,7 +23,7 @@ export async function writeShims(runDir: string, entries: CredentialEntry[], opt
 export interface ShimOptions { configPath: string; binDir: string; cataloguePath?: string; runDir: string }
 
 /** Spec 099 AC-13: run `argv` (the first word is the wrapper's command) through the entry's shim. Output is returned for a failure reason only. */
-export async function runThroughShim(entry: CredentialEntry, argv: string[], opts: ShimOptions & { timeoutMs?: number; redact?: (output: string) => string }): Promise<{ code: number | null; output: string }> {
+export async function runThroughShim(entry: CredentialEntry, argv: string[], opts: ShimOptions & { timeoutMs?: number; redact?: (output: string) => string }): Promise<{ code: number | null; output: string; timedOut: boolean }> {
   const { spawn } = await import("node:child_process");
   const dir = await writeShims(opts.runDir, [entry], opts);
   const env = { ...process.env, PATH: `${dir ? dir + ":" : ""}${process.env.PATH ?? ""}` };
@@ -35,11 +35,11 @@ export async function runThroughShim(entry: CredentialEntry, argv: string[], opt
     child.stdout.on("data", (d) => (output += d));
     child.stderr.on("data", (d) => (output += d));
     let settled = false;
-    const finish = (code: number | null, text: string) => {
+    const finish = (code: number | null, text: string, timedOut = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ code, output: tail(text) });
+      resolve({ code, output: tail(text), timedOut });
     };
     const timer = setTimeout(() => {
       // pid is undefined after a failed spawn, which "error" reports; ESRCH means the group has already gone.
@@ -47,7 +47,7 @@ export async function runThroughShim(entry: CredentialEntry, argv: string[], opt
       // Do not wait for "close": a process that left the group could hold the pipes open.
       child.stdout.destroy();
       child.stderr.destroy();
-      finish(null, output);
+      finish(null, output, true);
     }, opts.timeoutMs ?? 600_000);
     child.on("error", (e) => finish(null, e.message));
     child.on("close", (code) => finish(code, output));
