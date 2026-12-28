@@ -181,6 +181,14 @@ void wh_budget_check(const uint8_t* module, size_t module_len, uint32_t budget_u
   record("event:budget");
 }
 
+void wh_declaration_check(const wh_check_module_t rejected[8], wh_check_module_t healthy, wh_print_t print, void* ctx) {
+  (void)rejected;
+  (void)healthy;
+  (void)print;
+  (void)ctx;
+  record("event:declarations");
+}
+
 /* The stored screen. A recovered one is set as the device's loader sets it, through the runtime. */
 bool pn_screen_boot(bool live_running) {
   record(live_running ? "event:screen-boot live=1" : "event:screen-boot live=0");

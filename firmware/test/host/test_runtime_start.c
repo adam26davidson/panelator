@@ -13,7 +13,7 @@
 #define MODULES                                                                       \
   "panelator module name=clock sha256=aa", "panelator module name=overrun sha256=bb", \
       "panelator widget namespace=panelator name=clock version=1.0.0 module=clock"
-#define CHECKS "event:conformance", "event:budget"
+#define CHECKS "event:conformance", "event:budget", "event:declarations"
 #define LIVE_0 "panelator placement scene=live i=0 module=clock x=0 y=0 w=64 h=32 z=0 opacity=255 hz=1 state=running detail=ok"
 #define LIVE_1 "panelator placement scene=live i=1 module=scroll x=0 y=0 w=64 h=32 z=0 opacity=255 hz=1 state=running detail=ok"
 
