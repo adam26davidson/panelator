@@ -69,7 +69,7 @@ instance answers otherwise ends in error. The ABI document is not changed.
   conformance run an overrun ends the placement (spec 128 AC-10), and the
   budget check calls one update and destroys its scene, so neither makes a
   fresh instance.
-- **What an import does when a declaration calls it.** The document has the
+- **What an import does when a declaration calls it.** Amended by [579-firmware-refuses-imports-during-declarations](../579-firmware-refuses-imports-during-declarations/spec.md) AC-1: every import now refuses before serving a declaration call. The document has the
   declarations call no import. The firmware's host serves an import that a
   declaration calls as in any call, at load and on the fresh instance alike;
   this spec does not change that. The second fixture of AC-4 uses it.
@@ -137,7 +137,7 @@ spec 128 AC-4.
   reports (`hz`) stays the first answer; the host never takes a rate, a
   version or a size from a fresh instance. *(Agent's call, as spec 271 AC-3
   for the browser engine: section 4.)*
-- AC-4. **The tests.** Given the fixtures of `firmware/test/host/fixtures/`,
+- AC-4. Amended by [579-firmware-refuses-imports-during-declarations](../579-firmware-refuses-imports-during-declarations/spec.md) AC-3: the inconstant module is refused at initial load with `trap` and its three-row fresh-instance test is replaced by initial-load rejection tests while the replaced witness stays unchanged. **The tests.** Given the fixtures of `firmware/test/host/fixtures/`,
   then two are new, each with a memory of 1 page and a maximum of 4 as the
   other fixtures that load have:
   - `redeclare-order.wat`, *the replaced witness*: spec 286's witness module
@@ -258,7 +258,7 @@ overrunning is the planned child named in section 2; a shared limit for the
 five calls would make a module that loaded fail on its first replacement for
 being slow in a way the load accepted.
 
-**Why the fixtures call imports from a declaration.** Nothing else can make
+**Why the fixtures call imports from a declaration.** Superseded by [579-firmware-refuses-imports-during-declarations](../579-firmware-refuses-imports-during-declarations/spec.md) AC-3: Nothing else can make
 a fresh instance differ from the first, so AC-2 and AC-3 can be reached only
 that way. The firmware's host does not refuse such a call today. Should a
 later spec make it refuse (the browser engine does, spec 271 AC-2), every
@@ -303,6 +303,8 @@ files (the fixtures directory is globbed), the board's image contents apart
 from the host's code, and the CI workflows.
 
 ## 6. Verification
+
+> Amended by [579-firmware-refuses-imports-during-declarations](../579-firmware-refuses-imports-during-declarations/spec.md) AC-3: the old second test and its pre-change experiment no longer apply because the inconstant module is refused at initial load.
 
 - The host tests of AC-4 run under `firmware/scripts/check-host.sh`, with
   the sanitizers. The step "Firmware host checks" of the CI workflow's job
