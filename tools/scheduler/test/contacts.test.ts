@@ -160,11 +160,22 @@ describe("gh shim authentication and opaque forwarding (spec 580 AC-1)", () => {
 });
 
 describe("stage prompts (spec 099 AC-14)", () => {
-  it("spec 329, spec 489: each of the six says the token reaches one repository, and the four with a shell what a 404 means", () => {
+  it("spec 580 AC-5: each of the six describes its one-repository lane token immediately before Mentions", () => {
     for (const f of ["plan", "implement", "fix", "review", "spec", "design"]) {
       const text = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
-      const norm = text.replace(/\s+/g, " ");
-      expect(norm, f).toContain("`adam26davidson/panelator` only");
+      const heading = "**Reach of the App's token.**";
+      expect(text.split(heading), f).toHaveLength(2);
+      const start = text.indexOf(heading);
+      const end = text.indexOf("\n\n", start);
+      expect(text.slice(end).trimStart().startsWith("**Mentions.**"), f).toBe(true);
+      const norm = text.slice(start, end).replace(/\s+/g, " ");
+      for (const s of [
+        "The token supplied to a stage is scoped to its lane's one repository",
+        "`adam26davidson/panelator` for the public lane",
+        "the configured `private_lane.repo` for a private-lane run (spec 550)",
+      ]) expect(norm, `${f}: ${s}`).toContain(s);
+      expect(norm, f).not.toContain("The App's installation token reaches");
+      expect(norm, f).not.toContain("`adam26davidson/panelator` alone");
       if (["implement", "fix", "spec", "design"].includes(f)) expect(norm, f).toContain("`404` or `403`");
       expect(norm, f).toContain("`first_contact` request");
     }
@@ -175,9 +186,11 @@ describe("stage prompts (spec 099 AC-14)", () => {
     const paragraphs: string[] = [];
     for (const f of ["implement", "fix", "spec", "design"]) {
       const raw = readFileSync(join(agentsDir, "stages", `${f}.md`), "utf8");
-      const norm = raw.replace(/\s+/g, " ");
+      const start = raw.indexOf("**Reach of the App's token.**");
+      expect(start, f).toBeGreaterThanOrEqual(0);
+      const end = raw.indexOf("\n\n", start);
+      const para = raw.slice(start, end).replace(/\s+/g, " ");
       for (const s of [
-        "`adam26davidson/panelator` only",
         "`404` or `403`",
         "`first_contact` request",
         "under the maintainer's own account `adam26davidson`",
@@ -187,12 +200,26 @@ describe("stage prompts (spec 099 AC-14)", () => {
         "Do not offer granting the App access to the repository",
         "Any other repository belongs to an outside party",
       ]) {
-        expect(norm, `${f}: ${s}`).toContain(s);
+        expect(para, `${f}: ${s}`).toContain(s);
       }
-      const start = raw.indexOf("**Reach of the App's token.**");
-      expect(start, f).toBeGreaterThanOrEqual(0);
-      const end = raw.indexOf("\n\n", start);
-      const para = raw.slice(start, end).replace(/\s+/g, " ");
+      for (const s of [
+        "The scheduler's broader installation client is distinct from each stage's repository-scoped token",
+        "`checkInstallationScope` compares the installation with `repo` plus `private_lane.repo` when set",
+        "requires the public repository",
+        "allows the private repository to be absent",
+        "reports unexpected scope to the maintainer",
+        "The `gh` shim reads the selected token file",
+        "fails closed without a token",
+        "otherwise forwards arguments unchanged",
+        "it does not classify contacts from arguments",
+        "GitHub enforces the token's permissions",
+        "the App's write permissions would cover that repository too",
+        "`git fetch origin ref/<repository>`",
+        "`git show FETCH_HEAD:<path>`",
+        "read it with `gh api` or `git`",
+        "needs a `credential` request and no `first_contact` request",
+      ]) expect(para, `${f}: ${s}`).toContain(s);
+      expect(para, f).not.toContain("refuses nothing");
       paragraphs.push(para);
       expect(para, f).toContain(
         "who is asked once about each distinct scope and whose answer is recorded (ADR 0014, ADR 0030)",
@@ -223,7 +250,7 @@ describe("stage prompts (spec 099 AC-14)", () => {
       paras[f] = p;
       expect(raw.slice(end).trimStart().startsWith("**Mentions.**"), f).toBe(true);
       for (const s of [
-        "`adam26davidson/panelator` only",
+        "the configured `private_lane.repo` for a private-lane run (spec 550)",
         "you have no shell",
         "you can read no other repository and no other branch of this one",
         "the branch `ref/<repository>` of `adam26davidson/panelator`",
@@ -234,7 +261,7 @@ describe("stage prompts (spec 099 AC-14)", () => {
       ]) {
         expect(p, `${f}: ${s}`).toContain(s);
       }
-      for (const s of ["git fetch", "git show", "FETCH_HEAD", "gh api", "`404` or `403`"]) {
+      for (const s of ["git fetch", "git show", "FETCH_HEAD", "gh api", "`404` or `403`", "selected token file", "`checkInstallationScope`", "The `gh` shim"]) {
         expect(p, `${f}: ${s}`).not.toContain(s);
       }
     }

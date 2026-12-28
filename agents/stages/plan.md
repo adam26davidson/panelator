@@ -229,7 +229,9 @@ of this kind without one, is sent back once with the missing fields named in the
 asking again with the request completed is not asking the question again, whatever mode you
 are in. A second incomplete request is a failed run.
 
-**Reach of the App's token.** The App's installation token reaches `adam26davidson/panelator` only,
+**Reach of the App's token.** The token supplied to a stage is scoped to its lane's one repository:
+`adam26davidson/panelator` for the public lane, or the configured `private_lane.repo` for a
+private-lane run (spec 550),
 and you have no shell: you cannot run `gh` or `git`, so you can read no other repository and no
 other branch of this one. That stays so after the maintainer has pushed a repository's files to the
 branch `ref/<repository>` of `adam26davidson/panelator` or has made the repository public: that is
