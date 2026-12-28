@@ -4,7 +4,7 @@
 2. The spec fits the issue body: it covers what the issue asks for, and nothing the issue does not.
 3. The spec has the field set (status line with class, domain and derives-from links; goal; out of scope;
    numbered Given/When/Then acceptance criteria; interfaces and files; verification; UI design where the
-   domain needs it; open decisions, empty) and a `Parent:` line, and the parent's `## Children` section lists it.
+   domain is `web-ui` or `widget`, and in no other domain; open decisions, empty) and a `Parent:` line, and the parent's `## Children` section lists it.
 4. The spec decides no design section 3 question itself: no product decision (a big-picture choice about
    what panelator is and promises its users), no large technical decision with real uncertainty, and nothing
    only the maintainer can do. A large decision with one clearly right answer is fine, recorded as an ADR.

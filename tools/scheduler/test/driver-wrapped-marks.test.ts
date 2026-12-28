@@ -6,7 +6,7 @@ import { step } from "../src/chain/driver.ts";
 import { writeClaim } from "../src/state/claims.ts";
 import { appendQuestionLog } from "../src/state/questions.ts";
 import { withTopDesign } from "./helpers/repo-pair.ts";
-import { spec, ghRoutes, setup, plan, approve as _approve, at, commitIn, head } from "./helpers/driver-harness.ts";
+import { spec, addNote, ghRoutes, setup, plan, approve as _approve, at, commitIn, head } from "./helpers/driver-harness.ts";
 
 void _approve;
 const revised = (sha: string) => ({ verdict: "revised", spec_path: "specs/010-thing/spec.md", pr_number: 12, head_sha: sha });
@@ -14,10 +14,10 @@ const revised = (sha: string) => ({ verdict: "revised", spec_path: "specs/010-th
 // Spec 529 AC-3, AC-4: a mark that prose wrapping broke across two added lines is read as the mark.
 describe("driver: a wrapped maintainer-answer mark (spec 529)", () => {
   it("a spec run whose only mark is wrapped passes the mark check; one split across two hunks fails it (AC-3)", async () => {
-    const lines = spec.split("\n");
+    const lines = addNote(spec, "question #555).").split("\n");
     const variants: [string, string, boolean][] = [
-      ["wrapped", `${spec}\nUse a (maintainer\nanswer, question #555).\n`, true],
-      ["two hunks", [lines[0], "Use a (maintainer answer,", ...lines.slice(1), "question #555).", ""].join("\n"), false],
+      ["wrapped", addNote(spec, "Use a (maintainer\nanswer, question #555)."), true],
+      ["two hunks", [lines[0], "Use a (maintainer answer,", ...lines.slice(1)].join("\n"), false],
     ];
     for (const [, text, ok] of variants) {
       let wt = "";
