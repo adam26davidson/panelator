@@ -109,7 +109,7 @@ in *the order of the check*, with the range of each:
   comparison with the range, and `main` then writes `TrueU` or `128.0U`,
   which fail later in the C compiler with no scene named. The reference
   host refuses `128.0` for these fields as well.)*
-- AC-3. **The check comes first, and changes nothing for a scene inside the
+- AC-3. Amended by [583-table-generator-scene-validation](../583-table-generator-scene-validation/spec.md) AC-4: field-set, container-type and ABI checks precede the size check, and scenes inside the size bounds may also be refused by the new scalar and scene-shape checks. **The check comes first, and changes nothing for a scene inside the
   bounds.** Given a scene the generator writes, then the check of AC-1 runs
   after the check of the scene's text for a config that is too deep (spec
   316 AC-4, which stays first because it runs before the text is parsed) and
