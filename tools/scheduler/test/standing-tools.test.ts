@@ -1,12 +1,13 @@
 // Spec 581: inspect real pi commands, but execute only the local scripted harness.
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registryActionsCheck } from "../src/actions/index.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
 import type { Adapter, Command, StageRun } from "../src/adapters/types.ts";
 import { agentsDir } from "../src/config.ts";
 import { planLaunch } from "../src/quota/book.ts";
+import * as profiles from "../src/profiles/resolve.ts";
 import { EVENT_NAMES } from "../src/standing/events.ts";
 import { loadRegistry } from "../src/standing/registry.ts";
 import { runStandingAgent } from "../src/standing/run.ts";
@@ -28,11 +29,13 @@ type ProfileCase = "none" | "backend";
 type LaunchCase = "direct" | "harness-change";
 interface Capture { selected: "pi" | "claude"; run: StageRun; command: Command }
 
-beforeEach(() => vi.mocked(planLaunch).mockReset());
-afterAll(() => {
-  vi.restoreAllMocks();
-  vi.doUnmock("../src/quota/book.ts");
+beforeEach(() => {
+  vi.mocked(planLaunch).mockReset();
+  // Observe the actual resolved object without replacing profile resolution.
+  vi.spyOn(profiles, "resolveProfile");
 });
+afterEach(() => vi.restoreAllMocks());
+afterAll(() => vi.doUnmock("../src/quota/book.ts"));
 
 async function fixture(registered: StandingDefinition, profile: ProfileCase, launch: LaunchCase) {
   const world = await standingWorld({ [registered.name]: [{ summary, actions: [], findings: [] }] });
@@ -74,12 +77,63 @@ describe("registered standing pi tools (spec 581)", () => {
   it("loads a non-empty repository registry, without the world's synthetic operator", () => {
     expect(definitions.length).toBeGreaterThan(0);
   });
-  it("reaches the real runner with a local capture adapter", async () => {
-    const f = await fixture(definitions[0]!, "none", "direct");
+  const cases = definitions.flatMap((registered) =>
+    (["none", "backend"] as const).flatMap((profile) =>
+      (["direct", "harness-change"] as const).map((launch) => ({ name: registered.name, registered, profile, launch })),
+    ),
+  );
+  it.each(cases)("$name / profile $profile / $launch (AC-3 to AC-5)", async ({ registered, profile, launch }) => {
+    const f = await fixture(registered, profile, launch);
     try {
+      const source = profiles.resolveProfile(agentsDir, "backend");
+      const before = structuredClone(source);
+      expect(source.tools).toEqual(["Read", "Edit", "Write", "Bash", "Glob", "Grep"]);
+      vi.mocked(profiles.resolveProfile).mockClear();
+
       await f.run();
-      expect(f.captures).toHaveLength(1);
-      expect(values(f.captures[0]!.command.argv, "--tools")).toEqual(["read,grep,find"]);
+
+      expect(f.def).toMatchObject({ name: registered.name, kind: "standing" });
+      expect(planLaunch).toHaveBeenCalledTimes(1);
+      expect(planLaunch).toHaveBeenCalledWith(
+        f.world.paths,
+        expect.objectContaining({
+          what: `agent:${registered.name}`, stage: registered.name,
+          harness: launch === "direct" ? "pi" : "claude",
+          model: launch === "direct" ? selectedModel : "claude-standing-tools-fixture",
+        }),
+        expect.any(Object), f.world.deps.now(), expect.any(Function),
+        expect.objectContaining({ reader: f.world.deps.openaiReader }),
+      );
+      expect(f.adapterFor).toHaveBeenCalledWith("pi");
+      // An adapter lookup is not an execution: a moved run may look up Claude too.
+      expect(f.captures.map((capture) => capture.selected)).toEqual(["pi"]);
+      expect(f.world.adapter.ran).toEqual([registered.name]);
+      const { run, command } = f.captures[0]!;
+      expect(run).toMatchObject({ stage: registered.name, model: selectedModel, attempt: 1 });
+      expect(run.conversation).not.toBe(true);
+      expect(run.resume).toBeUndefined();
+      expect(command.argv[0]).toBe("pi");
+      expect(values(command.argv, "--model")).toEqual([selectedModel]);
+      const tools = values(command.argv, "--tools");
+      if (profile === "none") {
+        expect(run.profile).toBeNull();
+        expect(profiles.resolveProfile).not.toHaveBeenCalled();
+        expect(tools).toEqual(["read,grep,find"]);
+      } else {
+        expect(profiles.resolveProfile).toHaveBeenCalledExactlyOnceWith(agentsDir, "backend");
+        const resolved = vi.mocked(profiles.resolveProfile).mock.results[0]!;
+        expect(resolved.type).toBe("return");
+        // The real runner creates a narrowed copy, not a pre-narrowed fixture or
+        // a mutation of the write-capable profile returned by the resolver.
+        expect(resolved.value).toEqual(before);
+        expect(run.profile).not.toBe(resolved.value);
+        expect(run.profile?.tools).toEqual(["Read", "Glob", "Grep"]);
+        expect(tools).toEqual(["read,find,grep"]);
+      }
+      expect(source).toEqual(before);
+      expect(profiles.resolveProfile(agentsDir, "backend")).toEqual(before);
+      const tokens = tools.flatMap((selection) => selection!.split(","));
+      for (const unsafe of ["bash", "edit", "write"]) expect(tokens).not.toContain(unsafe);
       expect(await readAgentState(f.world.paths, f.def.name)).toMatchObject({ last_run: { outcome: "ok" }, summary });
     } finally { await f.cleanup(); }
   });
