@@ -184,6 +184,55 @@ panelator declaration-check cases=8 result=<pass|fail>
 
 These are additive test-equipment lines; ordinary conformance frame counts, hashes and production diagnostic formats are unchanged. HIL's `declaration-imports` test requires all eight distinct passing `trap` pairs followed by the passing summary within its runtime timeout after the budget line. It fails missing, malformed, duplicate or failing evidence after successful runtime startup, rather than silently skipping. This is software-state and framebuffer evidence, not panel output or proof of wiring; no panel or physical action is required. It does not force a fresh-instance declaration failure: accepted modules start from the same guest state without declaration imports. The valid replacement-order witness and shared guarded wrapper cover the fresh path, with the defensive comparison/error branches retained.
 
+### Spec 579 board verification record (2026-12-28)
+
+Both completed workflows measured implementation commit
+`339421c2deb4a0fecf58c8052ecfa13dd4163643`, scene `spike`, with the default
+budget (no override). The subsequent evidence-only commit changes no measured
+input. Retrieved each run's `hil-result` and `hil-console` artifacts:
+
+- Interpreter: [run 52280675700](https://github.com/adam26davidson/panelator/actions/runs/52280675700),
+  workflow and `hil` check conclusion `success`, result `outcome=pass`,
+  `declaration-imports` status `pass` (149 ms).
+- AOT: [run 52284341228](https://github.com/adam26davidson/panelator/actions/runs/52284341228),
+  workflow and `hil-aot` check conclusion `success`, result `outcome=pass`,
+  `declaration-imports` status `pass` (161 ms).
+
+The interpreter result retained these lines, also present in its console after
+`panelator budget budget_us=5500 ended_us=5813 result=overrun`:
+
+```text
+panelator declaration-check export=pn_abi_version import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_abi_version import=draw_pixel token=trap result=pass
+panelator declaration-check export=pn_update_hz import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_update_hz import=draw_pixel token=trap result=pass
+panelator declaration-check export=pn_width import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_width import=draw_pixel token=trap result=pass
+panelator declaration-check export=pn_height import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_height import=draw_pixel token=trap result=pass
+panelator declaration-check cases=8 result=pass
+```
+
+The AOT result retained these lines, also present in its console after
+`panelator budget budget_us=5500 ended_us=5831 result=overrun`:
+
+```text
+panelator declaration-check export=pn_abi_version import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_abi_version import=draw_pixel token=trap result=pass
+panelator declaration-check export=pn_update_hz import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_update_hz import=draw_pixel token=trap result=pass
+panelator declaration-check export=pn_width import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_width import=draw_pixel token=trap result=pass
+panelator declaration-check export=pn_height import=random_u32 token=trap result=pass
+panelator declaration-check export=pn_height import=draw_pixel token=trap result=pass
+panelator declaration-check cases=8 result=pass
+```
+
+This records non-optical software-state and off-screen framebuffer checks only.
+`hardware/status.yaml` records the maintainer's 2026-12-15 USB-only report, with
+no carrier or panel attached; it is not a live wiring probe. No optical output,
+changed wiring or forced fresh-instance declaration failure is established.
+
 ## Networking (spec 182)
 
 On core 0 the board joins one WiFi network and holds one WebSocket over TLS to one URL. The render task has no part in it and shares no lock with it. Networking starts when the content loop has started, after the conformance run and the budget check.
