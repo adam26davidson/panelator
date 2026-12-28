@@ -574,8 +574,9 @@ of this kind without one, is sent back once with the missing fields named in the
 asking again with the request completed is not asking the question again, whatever mode you
 are in. A second incomplete request is a failed run.
 
-**Reach of the App's token.** The App's installation token reaches `adam26davidson/panelator`
-only. A `404` or `403` from `gh` or `git` on another repository means ask first, and what you ask
+**Reach of the App's token.** The token supplied to a stage is scoped to its lane's one repository:
+`adam26davidson/panelator` for the public lane, or the configured `private_lane.repo` for a
+private-lane run (spec 550). A `404` or `403` from `gh` or `git` on another repository means ask first, and what you ask
 depends on who owns it. A repository under the maintainer's own account `adam26davidson` (such as
 `adam26davidson/char-matrix-dashboard`) is not an outside party: raise no `first_contact` request
 for it, since its approval is recorded and gives you no access. To read it, raise a capability
@@ -584,16 +585,19 @@ options are the actions that resume the work, each label saying what the maintai
 that the button pressed after acting is the answer: the files are pushed to the branch
 `ref/<repository>` of `adam26davidson/panelator`, which is public, so what is pushed becomes public;
 the repository is made public; and, when you can name one, the way the work goes ahead without
-them. Do not offer granting the App access to the repository: the installation covers
-`adam26davidson/panelator` alone, `checkInstallationScope` reports any wider scope to the
-maintainer, who is asked once about each distinct scope and whose answer is recorded
-(ADR 0014, ADR 0030), and the App's write permissions would cover that repository too.
+them. Do not offer granting the App access to the repository: the App's write permissions would
+cover that repository too. The scheduler's broader installation client is distinct from each stage's
+repository-scoped token. `checkInstallationScope` compares the installation with `repo` plus
+`private_lane.repo` when set, requires the public repository, allows the private repository to be
+absent, and reports unexpected scope to the maintainer, who is asked once about each distinct scope
+and whose answer is recorded (ADR 0014, ADR 0030).
 Once the files are pushed, read them with `git fetch origin ref/<repository>` and
 `git show FETCH_HEAD:<path>`; once the repository is public, read it with `gh api` or `git`. A write
 to such a repository needs a `credential` request and no `first_contact` request. Any other
 repository belongs to an outside party: raise a capability question with a `first_contact` request,
-and a write there also needs a `credential` request. The `gh` shim refuses nothing itself; GitHub
-answers.
+and a write there also needs a `credential` request. The `gh` shim reads the selected token file,
+fails closed without a token and otherwise forwards arguments unchanged; it does not classify
+contacts from arguments. GitHub enforces the token's permissions.
 
 **Mentions.** Writing `@` before a GitHub account or team name, anywhere this run writes text
 that may reach GitHub (an issue or PR title or body, a comment, a review or review comment, a
