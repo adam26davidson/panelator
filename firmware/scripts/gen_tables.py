@@ -175,6 +175,27 @@ def check_shape(name, scene):
         typed(f"{path}.config", placement["config"], dict, "object")
 
 
+def check_scalars(name, scene):
+    """Representability in the generated C members, without coercion or normalization."""
+
+    def integer(path, value, low, high):
+        if type(value) is not int or not low <= value <= high:
+            sys.exit(f"scene {name}: {path}: {json.dumps(value)} is not an integer from {low} to {high}")
+
+    integer("start_unix_ms", scene["start_unix_ms"], -(2**63), 2**63 - 1)
+    integer("utc_offset_s", scene["utc_offset_s"], -(2**31), 2**31 - 1)
+    for i, placement in enumerate(scene["placements"]):
+        for key in ("x", "y", "z"):
+            integer(f"placements[{i}].{key}", placement[key], -(2**31), 2**31 - 1)
+        integer(f"placements[{i}].opacity", placement["opacity"], 0, 255)
+        integer(f"placements[{i}].seed", placement["seed"], 1, 2**32 - 1)
+    ticks = scene["ticks"]
+    for i, tick in enumerate(ticks):
+        integer(f"ticks[{i}]", tick, 0, 2**64 - 1)
+    if not ticks or any(a >= b for a, b in zip(ticks, ticks[1:])):
+        sys.exit(f"scene {name}: ticks: expected a non-empty strictly increasing list")
+
+
 def scene_tables(out, conformance, name, symbol, modules, scenes=None):
     text = read(scene_path(conformance, name, scenes)).decode("utf-8")
     deep = deep_placement(text)
@@ -183,6 +204,7 @@ def scene_tables(out, conformance, name, symbol, modules, scenes=None):
     scene = json.loads(text)
     check_shape(name, scene)
     check_sizes(name, scene)
+    check_scalars(name, scene)
     assets = []
     for i, asset in enumerate(scene["assets"]):
         data = read(os.path.join(conformance, "assets", asset["file"]))
@@ -208,8 +230,9 @@ def scene_tables(out, conformance, name, symbol, modules, scenes=None):
         )
     out += [f"static const wh_placement_def_t k_{symbol}_placements[] = {{", *placements, "};"]
     out += [f"static const uint64_t k_{symbol}_ticks[] = {{" + ", ".join(f"{t}U" for t in scene["ticks"]) + "};"]
+    start = "INT64_MIN" if scene["start_unix_ms"] == -(2**63) else f"INT64_C({scene['start_unix_ms']})"
     return (
-        f"{{{c_string(name)}, {scene['panel']['width']}U, {scene['panel']['height']}U, INT64_C({scene['start_unix_ms']}), "
+        f"{{{c_string(name)}, {scene['panel']['width']}U, {scene['panel']['height']}U, {start}, "
         f"{scene['utc_offset_s']}, k_{symbol}_ticks, {len(scene['ticks'])}U, "
         f"{{k_{symbol}_placements, {len(placements)}U, k_{symbol}_assets, {len(assets)}U}}}}"
     )

@@ -439,6 +439,57 @@ class SceneValidation(unittest.TestCase):
             scene["placements"][1]["store"] = store
             self.refused(scene, "placements[1].store: unknown field")
 
+    scalar_fields = [
+        ("placements[0].x", -(2**31), 2**31 - 1, 3),
+        ("placements[0].y", -(2**31), 2**31 - 1, 4),
+        ("placements[0].z", -(2**31), 2**31 - 1, 7),
+        ("placements[0].opacity", 0, 255, 8),
+        ("placements[0].seed", 1, 2**32 - 1, 11),
+        ("start_unix_ms", -(2**63), 2**63 - 1, 3),
+        ("utc_offset_s", -(2**31), 2**31 - 1, 4),
+        ("ticks[0]", 0, 2**64 - 1, None),
+    ]
+
+    def test_scalar_endpoints_and_refusals(self):
+        for path, low, high, member in self.scalar_fields:
+            for value in (low, high):
+                with self.subTest(path=path, accepted=value):
+                    scene = bounds_scene(placements=[(1, 1)])
+                    self.set_field(scene, path, value)
+                    out, table = self.generate(scene)
+                    if path.startswith("placements"):
+                        row = out[out.index("static const wh_placement_def_t k_bounds_placements[] = {") + 1]
+                        emitted = row.strip()[1:-2].split(", ")[member]
+                        self.assertEqual(emitted, f"{value}U" if path.endswith("seed") else str(value))
+                    elif path.startswith("ticks"):
+                        self.assertEqual(out[-1], f"static const uint64_t k_bounds_ticks[] = {{{value}U}};")
+                    else:
+                        emitted = table[1:-1].split(", ")[member]
+                        expected = ("INT64_MIN" if value == -(2**63) else f"INT64_C({value})") if member == 3 else str(value)
+                        self.assertEqual(emitted, expected)
+            for value in (low - 1, high + 1, True, False, 1.0, "1", None):
+                with self.subTest(path=path, refused=value):
+                    scene = bounds_scene(placements=[(1, 1)])
+                    self.set_field(scene, path, value)
+                    self.refused(scene, refusal(path, value, low, high).removeprefix("scene bounds: "))
+            scene = bounds_scene(placements=[(1, 1)])
+            self.set_field(scene, path, "EXPONENT")
+            raw = json.dumps(scene).replace('"EXPONENT"', '1e0')
+            self.refused(scene, refusal(path, 1.0, low, high).removeprefix("scene bounds: "), raw=raw)
+
+    def test_capture_ticks(self):
+        for ticks in ([], [0, 0], [1, 0]):
+            scene = bounds_scene()
+            scene["ticks"] = ticks
+            self.refused(scene, "ticks: expected a non-empty strictly increasing list")
+        for ticks in ([0], [1], [0, 2]):
+            scene = bounds_scene()
+            scene["ticks"] = ticks
+            out, _ = self.generate(scene)
+            self.assertEqual(out[-1], "static const uint64_t k_bounds_ticks[] = {" + ", ".join(f"{t}U" for t in ticks) + "};")
+        scene["ticks"] = [0, True]
+        self.refused(scene, refusal("ticks[1]", True, 0, 2**64 - 1).removeprefix("scene bounds: "))
+
     def test_arbitrary_config_and_suite_only_reader(self):
         scene = bounds_scene(placements=[(1, 1)])
         scene["placements"][0]["config"] = {"store": {"unexpected": [None, True, {"x": "y"}]}, "unexpected": 1}
