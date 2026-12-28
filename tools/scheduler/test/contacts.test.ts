@@ -59,32 +59,44 @@ describe("contacts gate (spec 099 AC-8, AC-9)", () => {
 
 describe("installation scope (spec 099 AC-11)", () => {
   const app = (installs: { id: number; repository_selection: string }[], repos: string[]) => ({ appInstallations: async () => installs, installationRepositories: async () => repos });
-  const ctx = (a: ReturnType<typeof app>) => ({ app: a, installationId: 7, repo: "o/r" });
-  it("passes for the configured repository alone", async () => {
-    expect(await checkInstallationScope(ctx(app([{ id: 7, repository_selection: "selected" }], ["o/r"])))).toEqual({ status: "ok" });
+  const config = (privateLane: boolean) => ({ repo: "o/r", app: testApp, ...(privateLane ? { private_lane: { repo: "o/r-private" } } : {}) });
+  it.each([
+    { name: "public alone without a lane", lane: false, repos: ["o/r"], problems: [] },
+    { name: "an extra repository without a lane", lane: false, repos: ["o/r", "o/other"], problems: ["o/other"] },
+    { name: "the private repository is extra without a lane", lane: false, repos: ["o/r-private", "o/r"], problems: ["o/r-private"] },
+    { name: "both configured repositories", lane: true, repos: ["o/r", "o/r-private"], problems: [] },
+    { name: "both in reverse reported order", lane: true, repos: ["o/r-private", "o/r"], problems: [] },
+    { name: "public alone with a lane", lane: true, repos: ["o/r"], problems: [] },
+    { name: "private alone is missing public", lane: true, repos: ["o/r-private"], problems: ["does not list o/r"] },
+    { name: "empty scope is missing public", lane: true, repos: [], problems: ["does not list o/r"] },
+    { name: "every extra without a lane", lane: false, repos: ["z/extra", "o/r", "a/extra"], problems: ["a/extra", "z/extra"] },
+    { name: "every extra with a lane", lane: true, repos: ["z/extra", "o/r-private", "o/r", "a/extra"], problems: ["a/extra", "z/extra"] },
+  ])("spec 580 AC-2: compares configured scope for $name", async ({ lane, repos, problems }) => {
+    const cfg = config(lane);
+    const r = await checkInstallationScope({
+      app: app([{ id: cfg.app.installation_id, repository_selection: "selected" }], repos),
+      installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg),
+    });
+    if (!problems.length) expect(r).toEqual({ status: "ok" });
+    else {
+      expect(r.status).toBe("failed");
+      if (r.status !== "failed") throw new Error("expected failed scope");
+      for (const problem of problems) expect(r.reason).toContain(problem);
+      expect(r.found).toEqual({ installations: [cfg.app.installation_id], repository_selection: "selected", repositories: [...repos].sort() });
+    }
   });
-  it("fails naming a second repository, `all`, and a second installation", async () => {
-    const two = await checkInstallationScope(ctx(app([{ id: 7, repository_selection: "selected" }], ["o/r", "o/other"])));
-    expect(two).toMatchObject({ status: "failed" });
-    expect((two as { reason: string }).reason).toContain("o/other");
-    const all = await checkInstallationScope(ctx(app([{ id: 7, repository_selection: "all" }], ["o/r"])));
-    expect((all as { reason: string }).reason).toContain("all");
-    const second = await checkInstallationScope(ctx(app([{ id: 7, repository_selection: "selected" }, { id: 8, repository_selection: "selected" }], ["o/r"])));
-    expect((second as { reason: string }).reason).toContain("8");
-  });
-  it("spec 550 AC-5: with the lane set the two repositories pass, the public one alone passes, a third fails naming it", async () => {
-    const c = (repos: string[], expected?: string[]) => checkInstallationScope({ ...ctx(app([{ id: 7, repository_selection: "selected" }], repos)), expected });
-    const both = ["o/r", "o/r-private"];
-    expect(await c(both, both)).toEqual({ status: "ok" });
-    expect(await c(["o/r"], both)).toEqual({ status: "ok" });
-    const third = await c(["o/r", "o/r-private", "o/third"], both);
-    expect((third as { reason: string }).reason).toContain("o/third");
-    expect((third as { found: { repositories: string[] } }).found.repositories).toEqual(["o/r", "o/r-private", "o/third"]);
-    expect((await c(["o/r-private"], both)).status).toBe("failed");
-  });
-  it("spec 550 AC-5: with the lane unset the private repository fails naming it", async () => {
-    const r = await checkInstallationScope(ctx(app([{ id: 7, repository_selection: "selected" }], ["o/r", "o/r-private"])));
-    expect((r as { reason: string }).reason).toContain("o/r-private");
+  it.each([
+    { name: "missing installation", installs: [], problems: [`installation ${testApp.installation_id} is not among`], selection: null, repositories: null },
+    { name: "wrong installation ID", installs: [{ id: 7, repository_selection: "selected" }], problems: [`installation ${testApp.installation_id} is not among`, "other installations: 7"], selection: null, repositories: null },
+    { name: "additional installations", installs: [{ id: 999, repository_selection: "selected" }, { id: testApp.installation_id, repository_selection: "selected" }, { id: 7, repository_selection: "selected" }], problems: ["other installations", "999", "7"], selection: "selected", repositories: ["o/r"] },
+    { name: "all repositories selection", installs: [{ id: testApp.installation_id, repository_selection: "all" }], problems: ["repository_selection is all"], selection: "all", repositories: ["o/r"] },
+  ])("spec 580 AC-2: rejects $name using the configured installation ID", async ({ installs, problems, selection, repositories }) => {
+    const cfg = config(true);
+    const r = await checkInstallationScope({ app: app(installs, [cfg.repo]), installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) });
+    expect(r.status).toBe("failed");
+    if (r.status !== "failed") throw new Error("expected failed scope");
+    for (const problem of problems) expect(r.reason).toContain(problem);
+    expect(r.found).toEqual({ installations: installs.map((i) => i.id).sort((a, b) => a - b), repository_selection: selection, repositories });
   });
   it("calls GET /app/installations and GET /installation/repositories and never GET /app", async () => {
     const cfg = { repo: "o/r", app: testApp };
