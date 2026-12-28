@@ -337,6 +337,56 @@ describe("chain: the history entry begins with the lead (spec 453 AC-3 to AC-5, 
   });
 });
 
+describe("chain: gate-job history attribution (spec 584 AC-2, AC-4, AC-5)", () => {
+  const HEAD = "A required check failed:\ntest";
+  const console_ = `context before failure\nFAIL example.test.ts\n${"long console line\n".repeat(500)}last console line`;
+  const fail = (lead: string) => {
+    const log = `test\n${lead}\n${console_}`;
+    const r = transition(at("verify", {
+      pr: pr3,
+      checkReruns: { head: pr3.head_sha, checks: ["test"] },
+    }), { type: "checks", status: "failed", log, lead, failed: ["test"], failedId: 1, sensitive: false, at: AT });
+    // The prerequisite re-run is already done: these assertions observe a real fix start.
+    expect(r.state.stage).toBe("fix");
+    expect(r.actions.find((a) => a.type === "run_stage")).toMatchObject({
+      type: "run_stage", stage: "fix", fixInput: `A required check failed:\n${log}`,
+    });
+    expect(r.state.pendingFixInput).toBe(`A required check failed:\n${log}`);
+    expect(r.state.pendingFixInput).not.toContain("characters of the excerpt omitted");
+    const entries = r.state.history.filter((entry) => entry.startsWith(`${HEAD}\n`));
+    expect(entries).toHaveLength(1);
+    return { entry: entries[0], excerpt: `${lead}\n${console_}` };
+  };
+
+  it("keeps the job lead and excerpt suffix, counts omitted characters, and leaves fix input whole", () => {
+    const lead = "job node-rest failed";
+    const { entry, excerpt } = fail(lead);
+    expect(entry.startsWith(`${HEAD}\n${lead}\n[… `)).toBe(true);
+    expect(entry.length).toBeLessThanOrEqual(HISTORY_ENTRY_MAX);
+    const omission = /\n\[… (\d+) characters of the excerpt omitted\]\n/.exec(entry)!;
+    expect(omission).not.toBeNull();
+    const kept = entry.slice(omission.index + omission[0].length);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(excerpt.endsWith(kept)).toBe(true);
+    expect(kept.endsWith("last console line")).toBe(true);
+    expect(Number(omission[1])).toBe(excerpt.length - lead.length - kept.length);
+  });
+
+  it("cuts an unusually long job lead at its end and ends history with the counted omission", () => {
+    const lead = `job ${"very-long-job-name-".repeat(400)} failed`;
+    const { entry, excerpt } = fail(lead);
+    expect(entry.length).toBeLessThanOrEqual(HISTORY_ENTRY_MAX);
+    expect(entry.startsWith(`${HEAD}\njob very-long-job-name-`)).toBe(true);
+    expect(entry).not.toContain("last console line");
+    const omission = /\n\[… (\d+) characters of the excerpt omitted\]$/.exec(entry)!;
+    expect(omission).not.toBeNull();
+    const keptLead = entry.slice(HEAD.length + 1, omission.index);
+    expect(keptLead.length).toBeGreaterThan(0);
+    expect(lead.startsWith(keptLead)).toBe(true);
+    expect(Number(omission[1])).toBe(excerpt.length - keptLead.length);
+  });
+});
+
 describe("chain: verify (AC-14)", () => {
   it("pending waits, failed goes to fix with the log, green starts review", () => {
     expect(transition(at("verify"), { type: "checks", status: "pending", sensitive: false, at: AT }).actions).toEqual([{ type: "wait", seconds: 60 }]);
