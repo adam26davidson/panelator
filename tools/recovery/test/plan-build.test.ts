@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { buildPlan, decide, evidence, parseReport, REASON_CODES, summarize, SUMMARY_KEYS, SUMMARY_VOCABULARY, type NamedRoot, type Report } from "../src/plan-build.ts";
-import { dataset, excluded, fixtureCatalog, loaded, mainCatalog, mainPolicy } from "./helpers.ts";
+import { buildReport } from "../src/report.ts";
+import { realFs, scanRoot } from "../src/scan.ts";
+import { build, cleanTemp, dataset, excluded, fixtureCatalog, loaded, mainCatalog, mainPolicy, tempDir } from "./helpers.ts";
+
+afterEach(cleanTemp);
 
 const NOW = new Date("2026-12-25T12:00:00Z");
 const policy = mainPolicy();
@@ -141,6 +146,34 @@ describe("spec 442 AC-8: the plan", () => {
   });
   it("prints the same bytes twice", () => { expect(JSON.stringify(build())).toBe(JSON.stringify(build())); });
   it("holds no sentence of the catalog", () => { expect(JSON.stringify(build())).not.toContain("Disposable"); });
+});
+
+describe("spec 582 AC-6: actual scan-to-report-to-plan pipeline", () => {
+  it("captures only the ruled file and denies exactly one later sibling without expanding sources", () => {
+    const root = tempDir();
+    const catalog = cat([dataset("work", [["alpha", "hardware/reminders.json"]])]);
+    const limits = { max_depth: 12, max_entries: 200000 };
+    build(root, { "hardware/reminders.json": "{}" });
+    const pipeline = () => {
+      const scan = scanRoot(catalog, "alpha", root, limits, realFs);
+      const inventory = buildReport({ catalog, roots: [{ kind: "alpha", scan }], limits, hostLabel: "test", now: NOW });
+      const accepted = parseReport(inventory.document, catalog.version);
+      expect(accepted).not.toBeNull();
+      if (!accepted) throw new Error("actual report rejected");
+      return buildPlan({ catalog, policy, report: accepted, roots: [{ kind: "alpha", path: root }], now: NOW });
+    };
+    const clean = pipeline();
+    expect(clean.ready).toBe(true);
+    expect(clean.denied_inputs).toEqual([]);
+    expect(clean.captures).toHaveLength(1);
+    expect(clean.captures[0]).toMatchObject({ dataset: "work", root: 0, sources: [join(root, "hardware/reminders.json")], files: 1, bytes: 2 });
+    build(root, { "hardware/later.json": "stray" });
+    const mixed = pipeline();
+    expect(mixed.ready).toBe(false);
+    expect(mixed.denied_inputs).toEqual([{ code: "unclassified-entries", root: 0, count: 1 }]);
+    expect(mixed.captures).toEqual(clean.captures);
+    expect(mixed.captures.flatMap((c) => c.sources)).toEqual([join(root, "hardware/reminders.json")]);
+  });
 });
 
 describe("spec 442 AC-9: the summary", () => {
