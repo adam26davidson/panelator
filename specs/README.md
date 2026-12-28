@@ -6,7 +6,7 @@ is `web-ui` or `widget` and the spec names screens. The required sections are de
 [001-scheduler-core/spec.md](001-scheduler-core/spec.md) section 10:
 status line with class, domain, `Parent:` and derives-from links; goal; out of scope;
 numbered Given/When/Then acceptance criteria; interfaces and files;
-verification; UI design where the domain needs it; open decisions, which
+verification; UI design where the domain is `web-ui` or `widget`, and in no other domain; open decisions, which
 must be empty before the spec is eligible for the pipeline. A spec must
 reference the design-tree or ADR entries it derives from.
 
