@@ -9,6 +9,24 @@
   },
   "type": "object",
   "properties": {
+    "open_parameter_changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "action_id": {"type": "string"},
+          "at": {"type": "string"},
+          "run_id": {"type": "string"},
+          "parameter": {"type": "string"},
+          "from": {},
+          "to": {},
+          "current": {},
+          "why": {"type": "string"}
+        },
+        "required": ["action_id", "at", "run_id", "parameter", "from", "to", "current", "why"],
+        "additionalProperties": false
+      }
+    },
     "tick_gaps": {
       "$ref": "#/$defs/tick_gaps"
     },

@@ -1446,3 +1446,71 @@ describe("the charter input's weekly contacts (spec 372 AC-3, AC-4, AC-6)", () =
     expect(bad(patch({ by_label: [{ label: "ci", count: 1, extra: 1 }] }))).toBe(false);
   });
 });
+
+describe("a reflection sees its own parameter changes that still hold (spec 574 AC-1 to AC-4)", () => {
+  const A1 = "2026-12-06T06:15:00.000Z", A2 = "2026-12-06T19:34:00.000Z";
+  const row = (id: string, at: string, from: unknown, to: unknown, over: Record<string, unknown> = {}) => ({ id, at, kind: "set_parameter", args: { name: "slots", value: to }, agent: "delivery-reflection", run_id: `run-${id}`, why: `why ${id} long enough`, status: "applied", undo: { kind: "set_parameter", args: { name: "slots", value: from } }, ...over });
+  const hist = (at: string, actor: string, field = "value") => ({ name: "slots", old: 0, new: 0, field, actor, at });
+  const lines = (rs: unknown[]) => rs.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  async function run(rows: unknown[], history: unknown[], current: unknown, setBy: string, agent = "delivery-reflection") {
+    const paths = await world();
+    writeFileSync(paths.actionsLog, lines(rows));
+    writeFileSync(paths.parametersHistory, lines(history));
+    const parameters = { all: async () => ({ slots: { value: current, mode: "auto", set_by: setBy, at: A2 } }) } as never;
+    const input = await buildReflectionInput(deps(paths, { parameters }), registry()[agent]!, "r", FROM, mkdtempSync(join(tmpdir(), "root-")));
+    expect(validate("reflection-input", input)).toEqual({ ok: true });
+    return input;
+  }
+  const r1 = row("a1", A1, 2, 3), r2 = row("a2", A2, 3, 4);
+  const h = [hist(A1, "delivery-reflection"), hist(A2, "delivery-reflection")];
+  const ids = (i: Record<string, unknown>) => (i.open_parameter_changes as { action_id: string }[]).map((e) => e.action_id);
+
+  it("lists the recorded case in order with the eight fields", async () => {
+    const input = await run([r1, r2], h, 4, "delivery-reflection");
+    expect(input.open_parameter_changes).toEqual([
+      { action_id: "a1", at: A1, run_id: "run-a1", parameter: "slots", from: 2, to: 3, current: 4, why: "why a1 long enough" },
+      { action_id: "a2", at: A2, run_id: "run-a2", parameter: "slots", from: 3, to: 4, current: 4, why: "why a2 long enough" },
+    ]);
+  });
+  it("drops what a set-back restored", async () => {
+    const back = row("a3", "2026-12-08T00:00:00.000Z", 4, 3);
+    expect(ids(await run([r1, r2, back], [...h, hist(back.at, "delivery-reflection")], 3, "delivery-reflection"))).toEqual(["a1"]);
+    const back2 = row("a4", "2026-12-09T00:00:00.000Z", 3, 2);
+    expect(ids(await run([r1, r2, back, back2], h, 2, "delivery-reflection"))).toEqual([]);
+    const direct = row("a5", "2026-12-09T00:00:00.000Z", 4, 2);
+    expect(ids(await run([r1, r2, direct], h, 2, "delivery-reflection"))).toEqual([]);
+  });
+  it("lists nothing after the maintainer's change or undo", async () => {
+    expect(ids(await run([r1, r2], [...h, hist("2026-12-07T00:00:00.000Z", "maintainer")], 4, "maintainer"))).toEqual([]);
+    expect(ids(await run([r1, { ...r2, status: "undone" }], h, 3, "maintainer"))).toEqual([]);
+  });
+  it("ignores other statuses, other agents, mode changes; a later own change after an outside one is listed", async () => {
+    const input = await run([r1, { ...r2, status: "refused" }, row("x", A2, 3, 4, { agent: "charter-reflection" })], [...h, hist(A2, "maintainer", "mode")], 3, "delivery-reflection");
+    expect(ids(input)).toEqual(["a1"]);
+    const later = row("a6", "2026-12-10T00:00:00.000Z", 4, 3);
+    expect(ids(await run([r1, r2, later], [...h, hist("2026-12-07T00:00:00.000Z", "maintainer"), hist(later.at, "delivery-reflection")], 3, "delivery-reflection"))).toEqual(["a6"]);
+  });
+  it("compares values deeply and keeps parameters apart", async () => {
+    const o1 = row("o1", A1, { a: [1] }, { a: [2] }), o2 = row("o2", A2, { a: [2] }, { a: [1] });
+    expect(ids(await run([o1, o2], h, { a: [1] }, "delivery-reflection"))).toEqual([]);
+    const other = row("p1", A1, 1, 2, { args: { name: "other", value: 2 } });
+    expect(ids(await run([r1, other], h, 3, "delivery-reflection"))).toEqual(["a1"]);
+  });
+  it("gives only the agent its own changes, and meta-reflection no key", async () => {
+    expect(ids(await run([r1, r2], h, 4, "delivery-reflection", "charter-reflection"))).toEqual([]);
+    expect(await run([r1, r2], h, 4, "delivery-reflection", "meta-reflection")).not.toHaveProperty("open_parameter_changes");
+  });
+  it("the schema fixes the eight fields (AC-3)", async () => {
+    const input = await run([r1], h, 3, "delivery-reflection");
+    const [e] = input.open_parameter_changes as Record<string, unknown>[];
+    const { why, ...noWhy } = e!;
+    expect(validate("reflection-input", { ...input, open_parameter_changes: [noWhy] }).ok).toBe(false);
+    expect(validate("reflection-input", { ...input, open_parameter_changes: [{ ...e, extra: 1 }] }).ok).toBe(false);
+    expect(validate("reflection-input", { ...input, open_parameter_changes: [{ ...e, from: null, to: { a: [1] }, current: "x" }] })).toEqual({ ok: true });
+  });
+  it.each(["delivery-reflection", "charter-reflection"])("the %s prompt asks for a verdict on each change (AC-4)", (name) => {
+    const text = readFileSync(join(agentsDir, "standing", `${name}.md`), "utf8");
+    expect(text).toContain("open_parameter_changes");
+    expect(text).toContain("action_id");
+  });
+});
