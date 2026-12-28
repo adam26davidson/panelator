@@ -24,6 +24,7 @@ import { git, repoPair, withTopDesign } from "./repo-pair.ts";
 
 export const script = join(import.meta.dirname, "..", "fixtures", "stage-script.ts");
 export const events = join(import.meta.dirname, "..", "fixtures", "streams", "claude-success.jsonl");
+export { addNote } from "./e2e-chain.ts";
 export const spec = readFileSync(join(import.meta.dirname, "..", "fixtures", "specs", "good-backend.md"), "utf8");
 
 /** A scripted result: a value, or a function of the run that may do the agent's git work first and returns the result. */
