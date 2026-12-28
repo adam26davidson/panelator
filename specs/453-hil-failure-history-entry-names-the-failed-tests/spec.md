@@ -127,7 +127,7 @@ name), and "the header" is `A required check failed:\n<name>`.
   reason its text gains the reason line after the test lines; this amends
   spec 070 AC-2, and that line also reaches the fix input. For an invalid
   output both functions return the same single line.
-- AC-2. **The gate and the event carry the lead.** Given `boardGate` returns
+- AC-2. Amended by [584-gate-job-failure-history-keeps-the-job-name](../584-gate-job-failure-history-keeps-the-job-name/spec.md) AC-1: a failed gate-job event also carries its `job <name> failed` line as `lead`. **The gate and the event carry the lead.** Given `boardGate` returns
   a `failed` verdict, then the verdict carries `lead`, a string, beside its
   `log`: the result's `failureCause`, and for a `rig` result counted as
   failed (spec 276 AC-8) that verdict's first line (`the rig's link was
