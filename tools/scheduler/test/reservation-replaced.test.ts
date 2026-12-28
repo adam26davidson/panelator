@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { StageRun } from "../src/adapters/types.ts";
 import { listClaims } from "../src/state/claims.ts";
 import { chainWorld, type ChainWorld } from "./helpers/e2e-routes.ts";
-import { PARENT, specOf, repoFiles, ask, SEND, runsOf, pausedRecord, connectTelegram, holdAtVerify, specDestination } from "./helpers/e2e-chain.ts";
+import { PARENT, specOf, addNote, repoFiles, ask, SEND, runsOf, pausedRecord, connectTelegram, holdAtVerify, specDestination } from "./helpers/e2e-chain.ts";
 import { git } from "./helpers/repo-pair.ts";
 
 // Spec 251 AC-5, amended by spec 400: prove the actual resumed adapter sees the replacement.
@@ -18,7 +18,7 @@ describe("end to end: a paused chain's reserved number (spec 400 AC-3)", () => {
   it.each([true, false])("another holder=%s: one answered-session invocation advances without rescue", async (holdIt) => {
     let w!: ChainWorld;
     const before = (run: StageRun) => {
-      w.push(run, { [oldSpec]: `${specOf()}\nDecision: ${oldAdr}\n`, [oldAdr]: "# Audience\n", [PARENT]: parentWith(oldSpec) }, "held spec and ADR");
+      w.push(run, { [oldSpec]: addNote(specOf(), `Decision: ${oldAdr}`), [oldAdr]: "# Audience\n", [PARENT]: parentWith(oldSpec) }, "held spec and ADR");
       return question;
     };
     const resumed = (run: StageRun) => {
@@ -38,7 +38,7 @@ describe("end to end: a paused chain's reserved number (spec 400 AC-3)", () => {
       // Repair both the parent's Children entry and the spec's earlier ADR reference.
       const text = readFileSync(join(run.worktree, path), "utf8").replaceAll(oldAdr, adr);
       const parent = readFileSync(join(run.worktree, PARENT), "utf8").replaceAll(oldSpec, path);
-      const sha = w.push(run, { [path]: `${text}\nFor the maintainers. (maintainer answer, question #${id})\n`, [PARENT]: parent }, "record answer at current destinations");
+      const sha = w.push(run, { [path]: addNote(text, `For the maintainers. (maintainer answer, question #${id})`), [PARENT]: parent }, "record answer at current destinations");
       expect(git(run.worktree, "grep", "-F", adr, "--", path)).toContain(adr);
       w.openPr(run, 12, sha, "A new spec");
       return { verdict: "revised", spec_path: path, pr_number: 12, head_sha: sha };

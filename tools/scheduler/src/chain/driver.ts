@@ -484,6 +484,15 @@ async function carriesMarks(worktree: string, questionIds: number[], start: stri
   return marksAll((await addedTextOfFiles(worktree, undefined, `${start}..HEAD`)).values(), questionIds);
 }
 
+/** Spec 575 AC-1: the spec at `specPath` in the worktree, when the parser refuses it, as a failed run's reason; null when it parses or no file is there. */
+async function specParseReason(worktree: string, specPath: string | null): Promise<string | null> {
+  if (!specPath) return null;
+  const text = await readFile(join(worktree, specPath), "utf8").catch(() => null);
+  if (text === null) return null;
+  const { missing } = parseSpec(text);
+  return missing.length === 0 ? null : `result: ${specPath} is missing: ${missing.join("; ")}`;
+}
+
 /** Every file the branch adds (`origin/main...HEAD`). */
 async function addedFiles(worktree: string, st?: ChainState): Promise<string[]> {
   return ownAddedFiles(worktree, st);
@@ -2527,6 +2536,11 @@ async function codeEvent(
   if (stage === "fix" && state.track === "spec" && answerToRecord(state) && !(await carriesMarks(claim.worktree, state.recordIds, start))) {
     return { type: "stage_failed", stage, reason: "result: answer not marked" };
   }
+  // Spec 575 AC-2: the spec a fix on a spec PR leaves is one the parser accepts.
+  if (stage === "fix" && state.track === "spec" && !withdrawalPending(state)) {
+    const unparsed = await specParseReason(claim.worktree, movedTo ?? linePath);
+    if (unparsed) return { type: "stage_failed", stage, reason: unparsed };
+  }
   const diff = await ownChangedFiles(claim.worktree, state);
   let scope: ScopeResult = { ok: true };
   if (state.track === "spec") scope = await specTrackScope(deps, claim, diff, movedTo ?? linePath);
@@ -2640,6 +2654,9 @@ async function specEvent(deps: DriverDeps, claim: Claim, issueBody: string, r: S
   const held = moved ? await specMoveReason(deps, claim, issueSpec, specPath, r.pr_number) : await heldNumberReason(deps, claim, issueSpec === null ? ["spec", "adr"] : ["adr"], r.pr_number);
   if (held) return failed(held);
   if (answerToRecord(state) && !(await carriesMarks(claim.worktree, state.recordIds, start))) return failed("result: answer not marked");
+  // Spec 575 AC-1: the spec at the PR's head is one the parser accepts.
+  const unparsed = await specParseReason(claim.worktree, specPath);
+  if (unparsed) return failed(unparsed);
   const scope = await specTrackScope(deps, claim, await ownChangedFiles(claim.worktree, claim.state), specPath);
   if (moved) await moveSpecLine(deps, claim, issueBody, issueSpec, specPath);
   if (issueSpec === null) {
