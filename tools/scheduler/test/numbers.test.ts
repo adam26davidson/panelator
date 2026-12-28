@@ -71,7 +71,41 @@ describe("holders", () => {
   it("skips the run's own pull requests", async () => {
     expect(await holders(deps([{ number: 5, added: ["specs/065-h/spec.md"] }], []), 2, [5])).toEqual([h("spec", 64, "specs/064-a"), h("adr", 10, "docs/decisions/0010-a.md")]);
   });
-  it("lists pull requests for the deps' trusted logins only; an outside PR holds no number (spec 297 AC-3)", async () => {
+  it.each(["claim", "paused", "blocked"] as const)("selects both kinds from every holder source, excluding the current %s and its PRs (spec 297 AC-3)", async (current) => {
+    const own = claim(9, { spec: 999, adr: 6 });
+    const d = deps([
+      { number: 5, added: ["specs/070-hand/spec.md", "docs/decisions/0002-hand.md", "notes.md"] },
+      { number: 6, added: ["specs/998-own/spec.md", "docs/decisions/0006-own.md"] },
+      { number: 7, added: ["specs/997-own/spec.md", "docs/decisions/0006-own-too.md"] },
+    ], [claim(1, { spec: 72, adr: 3 }), claim(4, { spec: null, adr: null }), ...(current === "claim" ? [own] : [])],
+    [claim(2, { spec: 75, adr: 4 }), ...(current === "paused" ? [own] : [])],
+    [claim(3, { spec: 80, adr: 5 }), ...(current === "blocked" ? [own] : [])]);
+    d.authors = ["configured-app[bot]", "configured-maintainer"];
+    d.mainFiles = async () => ["specs/064-a/spec.md", "docs/decisions/0001-a.md", "docs/decisions/0010-a.md", "docs/charter.md"];
+    asked.length = 0;
+    const got = await holders(d, 9, [6, 7]);
+    const expected = [
+      h("spec", 64, "specs/064-a"), h("adr", 1, "docs/decisions/0001-a.md"), h("adr", 10, "docs/decisions/0010-a.md"),
+      h("spec", 70, "PR #5"), h("adr", 2, "PR #5"),
+      h("spec", 72, "issue #1's reservation"), h("adr", 3, "issue #1's reservation"),
+      h("spec", 75, "issue #2's reservation"), h("adr", 4, "issue #2's reservation"),
+      h("spec", 80, "issue #3's reservation"), h("adr", 5, "issue #3's reservation"),
+    ];
+    expect(asked).toEqual([["configured-app[bot]", "configured-maintainer"]]);
+    expect(got).toEqual(expected);
+    expect(nextFree(got, "spec")).toBe(81); // Spec gaps are not reused.
+    expect(nextFree(got, "adr")).toBe(6); // The gap below main's ADR 0010 is reused.
+    expect(collisions([
+      "specs/064-copy/spec.md", "docs/decisions/0001-copy.md", "docs/decisions/0010-copy.md",
+      "specs/070-copy/spec.md", "docs/decisions/0002-copy.md",
+      "specs/072-copy/spec.md", "docs/decisions/0003-copy.md",
+      "specs/075-copy/spec.md", "docs/decisions/0004-copy.md",
+      "specs/080-copy/spec.md", "docs/decisions/0005-copy.md",
+      "specs/081-free/spec.md", "docs/decisions/0006-free.md",
+      "specs/997-own/spec.md", "specs/998-own/spec.md", "specs/999-own/spec.md",
+    ], got)).toEqual(expected);
+  });
+  it("forwards the trusted logins to the listing and uses its counted PRs (spec 297 AC-3)", async () => {
     asked.length = 0;
     // The listing drops an outside PR (a spec 999 and an ADR 0006), so what it returns holds.
     const got = await holders(deps([], []), 2);
