@@ -3,6 +3,13 @@ import { describe, expect, it } from "vitest";
 import { readJsonlFile } from "../src/adapters/jsonl.ts";
 import { piAdapter, piToolNames } from "../src/adapters/pi.ts";
 import type { StageRun } from "../src/adapters/types.ts";
+import { registryActionsCheck } from "../src/actions/index.ts";
+import { agentsDir } from "../src/config.ts";
+import { EVENT_NAMES } from "../src/standing/events.ts";
+import { loadRegistry } from "../src/standing/registry.ts";
+import type { AgentStageName } from "../src/types.ts";
+
+const standingNames = Object.keys(loadRegistry(join(agentsDir, "standing"), EVENT_NAMES, registryActionsCheck(join(agentsDir, "actions.yaml"))));
 
 const fx = async (n: string) => (await readJsonlFile(join(import.meta.dirname, "fixtures", "streams", n))).records;
 const run: StageRun = {
@@ -19,10 +26,16 @@ describe("piAdapter.buildCommand (AC-19)", () => {
       expect(cmd.argv).not.toContain(r.prompt);
     }
   });
-  it('gives a profile-less standing run the read-only tools and a profile-less work stage none (spec 552 AC-2)',()=>{
-    const standing=piAdapter.buildCommand({...run,stage:'disclosure-check' as never,profile:null}).argv;
-    expect(standing[standing.indexOf('--tools')+1]).toBe('read,grep,find');
-    for(const stage of ['implement','fix','spec','design'] as const)expect(piAdapter.buildCommand({...run,stage,profile:null}).argv).not.toContain('--tools');
+  it("loads a non-empty standing registry for tool-selection coverage (spec 581 AC-1)", () => {
+    expect(standingNames.length).toBeGreaterThan(0);
+  });
+  it.each(standingNames)("gives profile-less standing agent %s exactly the read-only tools (spec 581 AC-1)", (name) => {
+    const { argv } = piAdapter.buildCommand({ ...run, stage: name as AgentStageName, profile: null });
+    const selections = argv.flatMap((arg, i) => arg === "--tools" ? [argv[i + 1]] : []);
+    expect(selections).toEqual(["read,grep,find"]);
+  });
+  it.each(["spec", "design", "implement", "fix"] as const)("keeps profile-less %s on default tools (spec 581 AC-2)", (stage) => {
+    expect(piAdapter.buildCommand({ ...run, stage, profile: null }).argv).not.toContain("--tools");
   });
   it('uses --session, not the interactive resume picker, and removes write tools',()=>{
     const {argv}=piAdapter.buildCommand({...run,resume:{sessionId:'old-session'},conversation:true});
