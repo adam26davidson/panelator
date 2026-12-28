@@ -251,7 +251,7 @@ with that label and the text of AC-4.
   a finding", "`aws/cost.json` is removed by hand", "`aws/ledger.json` is
   never removed", "it is restored by hand", "never removed while the agent
   is registered".
-- AC-6. **Nothing else changes.** `buildInfraHealthInput` returns the same
+- AC-6. Amended by [573-unreadable-aws-notices-read-as-missing](../573-unreadable-aws-notices-read-as-missing/spec.md) AC-2: an unreadable `aws/notices.json` is read as missing and replaced by the next ordinary write of the notices. **Nothing else changes.** `buildInfraHealthInput` returns the same
   input for the same state as before and
   `schemas/scheduler/infra-health-input.json`,
   `agents/standing/findings-filer.md` and `agents/actions.yaml` are
