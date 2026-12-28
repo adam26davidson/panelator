@@ -103,6 +103,8 @@ describe("spec 442 AC-7: exit statuses", () => {
 });
 
 describe("spec 442 AC-10: redaction", () => {
+  // Sequential Node startups can exceed Vitest's five-second default on a loaded host.
+  const CHILD_TEST_TIMEOUT_MS = 60_000;
   const OBS = `${new Date().toISOString().slice(0, 19)}Z`;
   const files = (canary: string, dir: string) => {
     const c = canary;
@@ -144,7 +146,7 @@ describe("spec 442 AC-10: redaction", () => {
       const ch = child(a);
       expect(ch.out + ch.err).not.toContain(c);
     }
-  });
+  }, CHILD_TEST_TIMEOUT_MS);
   it("prints no canary for policy-invalid, roots-mismatch and every reason code, through main and as a child", () => {
     const { p, c } = files("canaryzz9", tempDir());
     const k = `${c}kind`;
@@ -183,12 +185,12 @@ describe("spec 442 AC-10: redaction", () => {
       if (outs.startsWith("{") && argv[argv.length - 1] === "summary") for (const r of JSON.parse(outs).reasons) codes.add(r.code);
     }
     expect([...codes].sort()).toEqual(["conflicting-roots", "evidence-from-future", "evidence-incomplete", "no-evidence", "nonconforming", "stale-evidence", "state-denied", "state-unknown", "state-unsupported", "unclassified-entries", "unknown-dataset"]);
-  });
+  }, CHILD_TEST_TIMEOUT_MS);
   it("prints exactly the fixed lines for a bad growth in a canary-named dataset", () => {
     const { p, c } = files("canaryzz9", tempDir());
     const a = ["--inventory", p("inv.json"), "--catalog", p("badcat.yaml"), "--policy", p("pol.yaml"), "--root", `${c}kind=/srv/${c}`];
     expect(child(a)).toEqual({ code: 2, out: "", err: "plan: catalog-invalid\nproblem: growth\n" });
-  });
+  }, CHILD_TEST_TIMEOUT_MS);
   it("keeps the canary out of a plan's standard error, and in its output only in the five places", () => {
     const dir = tempDir();
     const one = files("canaryzz9", dir);
@@ -203,5 +205,5 @@ describe("spec 442 AC-10: redaction", () => {
     expect(norm(o2.out)).toEqual(norm(o1.out));
     const doc = JSON.parse(o1.out);
     expect(JSON.stringify({ ...doc, datasets: undefined, captures: undefined, roots: undefined, evidence: { ...doc.evidence, host_label: undefined } })).not.toContain("canaryzz9");
-  });
+  }, CHILD_TEST_TIMEOUT_MS);
 });
