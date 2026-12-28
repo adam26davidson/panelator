@@ -56,6 +56,8 @@ screen changes nothing: it has no control.
 
 ## 2. Out of scope
 
+> Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-1: the planned child now adds the last-read HIL result as a read-only summary section and shows it on Hardware.
+
 - Any procurement control: no order, payment, approval, supplier message,
   substitution, reorder, acceptance, assignment, reset, flash or port choice
   can be made from the console, and no `console-change` kind is added.
@@ -86,7 +88,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
 
 **The reader**
 
-- AC-1. **One bounded document.** `node tools/hil/src/console-evidence.ts
+- AC-1. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-4: the command gains an optional `--hil-read <file>` input and makes summary version 6 with its HIL section inside the unchanged bounded envelope. **One bounded document.** `node tools/hil/src/console-evidence.ts
   --history <file> [--rig-host] [--register <dir> --zone <zone> --hour <hour>]
   [--requirements <file>]` prints one line of JSON and exits 0:
   `{ "schema": "panelator-hardware-console", "version": 1, "summary": <summary>,
@@ -110,14 +112,14 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   It resets, flashes and selects nothing, whatever the probe returns. The rig
   paragraph stays the same to the byte: the tests of
   `tools/hil/test/rig-context.test.ts` pass unchanged.
-- AC-3. **Refusals and messages.** An unknown flag, a flag given twice, a
+- AC-3. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-1: missing or refused HIL source data makes only its section unavailable and still exits 0. **Refusals and messages.** An unknown flag, a flag given twice, a
   flag without a value, `--register` without `--zone` and `--hour` (or the
   reverse), or an invalid zone or hour prints one fixed usage line on standard
   error and exits 2. A register directory inside the repository is refused
   with the message `register-summary.ts` uses and exit 2. Any other failure
   prints one fixed line and exits 1. No message names a path, a zone, a file
   or input text, and the command writes no file but the history.
-- AC-4. **The contract is a closed schema.**
+- AC-4. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-4: the schema requires summary version 6 and its closed HIL section, with the two constrained public commit hash fields as a new string format. **The contract is a closed schema.**
   `schemas/scheduler/hardware-console-evidence.json` describes the evidence
   document: every object closed with `additionalProperties: false` and all
   its keys required, every string an enumeration, an instant, a calendar day
@@ -132,7 +134,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
 
 **The scheduler side**
 
-- AC-5. **A step that reads, fences and keeps.** Given a `console` block,
+- AC-5. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-1: the step also passes the existing firmwareHilRead state path through its hilReadPath dependency and the command's --hil-read flag. **A step that reads, fences and keeps.** Given a `console` block,
   the tick runs the step on its first pass and then at most every
   `HARDWARE_EVIDENCE_INTERVAL_MS` (600000). It starts the command of AC-1 in
   the scheduler's checkout through an injected starter, with `--history` the
@@ -173,7 +175,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   stale states of spec 051 AC-14 as amended, and reads only the snapshot: it
   makes no request but `GET /state`. The other six screens are unchanged but
   for the navigation.
-- AC-8. **Fixed words only.** Every value of the evidence is shown through a
+- AC-8. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-5: the HIL section additionally displays its two validated public commit hashes as text. **Fixed words only.** Every value of the evidence is shown through a
   label table in the app that has one entry for each member of each list of
   AC-4; a number is shown as a number, a day and an instant through the
   console's date formatting, a revision as it is. A value the table does not
@@ -209,7 +211,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   `conflicts` is listed in the section it concerns, in words, with a mark
   that is not colour alone. A stale report says that its age attaches and
   detaches nothing.
-- AC-11. **No false success.** For every section: given `unavailable`, the
+- AC-11. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-6: the HIL section permits explicitly historical metadata when unavailable and a success mark only for the coherent current pass defined by AC-5 there. **No false success.** For every section: given `unavailable`, the
   section shows its heading, "unavailable" and the reason's sentence
   (`no-producer`: "nothing reads this source on this host yet") and none of
   its gates, checks or counts. A state has the success mark only when its
@@ -224,7 +226,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   has been read and shows no section. Given `evidence: null` with a failed
   read, it says the reader failed, since when and why (the reason's fixed
   sentence).
-- AC-12. **Old evidence is labelled.** The evidence is *old* when the
+- AC-12. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-6: an old or failed hardware read or stale snapshot makes the HIL result historical only, unavailable as current evidence. **Old evidence is labelled.** The evidence is *old* when the
   snapshot's `generated_at` is more than `HARDWARE_EVIDENCE_FRESH_S` (1800)
   after `summary.generated_at`, or when `read.state` is `failed`. Old evidence
   stays on the page with a notice naming when it was made and, for a failed
@@ -232,7 +234,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   instant, and AC-9's first line is "not established". A stale snapshot
   (spec 051 AC-14) shows the console's stale banner and the same rule. An
   instant later than the snapshot's own is shown and not treated as fresh.
-- AC-13. **Prototype, jobs, actions, checks, units, history.** In this order
+- AC-13. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-5: Last HIL run is inserted immediately after the rig section and before Prototype. **Prototype, jobs, actions, checks, units, history.** In this order
   after the rig section, each a section of its own:
   - *Prototype*: revision, stage, the day checked and its freshness, the
     revision's requirements, and the eleven `GATES` each with its state.
@@ -265,7 +267,7 @@ are the constants of tools/hardware-check/src/evidence-summary.ts.
   actions with `truncated`, 16 observations, three reasons on each check,
   every conflict and issue), the page at 360, 720 and 1200 px wide has no
   horizontal overflow, no clipped or overlapping text, and every label whole.
-- AC-15. **No control, no private matter.** The Hardware page has no form,
+- AC-15. Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) AC-6: validated public HIL commit hashes may be shown, while every private-register hash and canary remains forbidden. **No control, no private matter.** The Hardware page has no form,
   no input and no button but disclosure toggles the design may add; its only
   links are the navigation and links to hardware/status.yaml and
   hardware/tracking.md of the repository on GitHub. Given a fictional
@@ -467,6 +469,8 @@ Not changed: every design directory on main, the console's API and stack
 and the register.
 
 ## 6. UI design
+
+> Amended by [578-hardware-hil-run-evidence](../578-hardware-hil-run-evidence/spec.md) section 6: Hardware gains Last HIL run, designed as hardware-hil-evidence in that spec's own design without editing this landed design.
 
 > Amended by [476-recovery-console](../476-recovery-console/spec.md) section 6: the navigation drawn here as `console-nav` gains an eighth destination, Recovery, designed in that spec's own design as `console-nav-eight` without editing this landed design.
 
