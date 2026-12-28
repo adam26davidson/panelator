@@ -243,7 +243,9 @@ static bool run_init(const wh_scene_t* scene, placement_t* placement) {
 static wh_error_t declaration(const wh_scene_t* scene, placement_t* placement, const char* name, uint32_t* value) {
   wasm_val_t result;
   memset(&result, 0, sizeof result);
+  placement->state.declaration = true;
   const call_result_t outcome = call(placement, name, limit_of(scene, scene->options.init_budget_us), NULL, &result);
+  placement->state.declaration = false;
   if (outcome != CALL_OK) {
     return outcome == CALL_OVERRUN ? WH_ERR_BUDGET : WH_ERR_TRAP;
   }

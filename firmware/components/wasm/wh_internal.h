@@ -15,6 +15,7 @@ typedef struct {
   const char* config;
   size_t config_len;
   bool conformance;
+  bool declaration;     /* placement-local; active only around a declaration guest call */
   int64_t unix_ms;      /* conformance only */
   int32_t utc_offset_s; /* conformance only */
   uint32_t random;      /* the xorshift32 state, conformance only */
