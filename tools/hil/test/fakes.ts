@@ -58,11 +58,17 @@ export const frameLines = () =>
 export const conformanceLine = (errors = 0) => `panelator conformance scenes=10 frames=50 errors=${errors} ms=900`;
 export const budgetLine = (ended = config.expected.runtime.budget_us + 200, result = "overrun", budget = config.expected.runtime.budget_us) =>
   `panelator budget budget_us=${budget} ended_us=${ended} result=${result}`;
+/** Spec 579's off-screen board evidence, separate from ordinary golden frames. */
+export const declarationLines = () => [
+  ...["pn_abi_version", "pn_update_hz", "pn_width", "pn_height"].flatMap((ex) =>
+    ["random_u32", "draw_pixel"].map((imp) => `panelator declaration-check export=${ex} import=${imp} token=trap result=pass`)),
+  "panelator declaration-check cases=8 result=pass",
+];
 /** What the runtime prints between the panel line and the content loop. */
 export const storageLine = "panelator storage state=mounted total=4063232 used=20480";
 export const screenNone = "panelator screen source=boot state=none";
 export const runtimeLines = (mode = "interp") => [
-  runtimeLine({ mode }), placementLine(0), placementLine(1), placementLine(2), ...frameLines(), conformanceLine(), screenNone, budgetLine(),
+  runtimeLine({ mode }), placementLine(0), placementLine(1), placementLine(2), ...frameLines(), conformanceLine(), budgetLine(), ...declarationLines(), screenNone,
 ];
 /** The lines with n filler lines before the first conformance line (they cost 50 ms each in fake time). */
 export const lengthened = (lines: string[], n: number): string[] => {
@@ -159,7 +165,7 @@ export const screens = (sha: string) => ({
   repush: [`panelator screen source=push state=unchanged sha256=${SCREEN_SHA} stored=1`, ...screenSample(sha, 204, 13)],
   refused: ["panelator screen source=push state=refused reason=panel", ...screenSample(sha, 205, 14, { push_refused: 1 })],
   offline: [
-    "reboot", "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines().slice(0, -2),
+    "reboot", "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines().slice(0, -1),
     screenPlacement, appliedLine("boot"), "panelator relay state=retry attempt=1 error=connect in_ms=1000",
     ...screenSample(sha, 19, 0), ...screenSample(sha, 20, 1), ...screenSample(sha, 21, 2), ...screenSample(sha, 22, 3),
   ],
@@ -169,7 +175,7 @@ export const screens = (sha: string) => ({
 export const assets = (sha: string) => ({
   assetStore: [assetLine(NAME_A, "stored", A_BYTES), appliedLine(), unchangedLine],
   assetOffline: [
-    "reboot", "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines().slice(0, -2),
+    "reboot", "ESP-ROM:esp32s3-20210327", banner(sha), status(sha), panelLine(), storageLine, ...runtimeLines().slice(0, -1),
     `panelator assets source=boot count=1 bytes=${A_BYTES} removed=0`, screenPlacement, appliedLine("boot"), "panelator relay state=retry attempt=1 error=connect in_ms=1000",
   ],
   assetNoSpace: [gap(5000), assetLine(NAME_B, "stored", B_BYTES), assetLine(NAME_C, "no_space", 0), appliedLine()],

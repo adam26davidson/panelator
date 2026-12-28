@@ -50,6 +50,7 @@ describe("a flashing run (AC-12)", () => {
         { name: "runtime-boot", status: "pass" },
         { name: "golden-frames", status: "pass" },
         { name: "call-budget", status: "pass" },
+        { name: "declaration-imports", status: "pass" },
         { name: "frame-rate", status: "pass" },
         { name: "runtime-steady", status: "pass" },
         { name: "wifi-join", status: "pass" },

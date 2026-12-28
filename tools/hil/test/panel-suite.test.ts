@@ -41,7 +41,7 @@ describe("what the suite expects (AC-12)", () => {
 
   it("runs the tests in their order (spec 128 AC-16, AC-17)", () => {
     expect(suite.map((t) => t.name)).toEqual([
-      "boot-banner", "panel-boot", "runtime-boot", "golden-frames", "call-budget", "frame-rate", "runtime-steady",
+      "boot-banner", "panel-boot", "runtime-boot", "golden-frames", "call-budget", "declaration-imports", "frame-rate", "runtime-steady",
       "wifi-join", "net-cores", "relay-connect", "relay-traffic", "relay-reconnect", "spike-load",
       "screen-hello", "screen-apply", "screen-repush", "screen-refused", "screen-offline", "asset-store", "asset-offline", "asset-no-space", "asset-drop",
       "identity-created", "identity-kept", "claim-code", "reset-relay", "claim-claimed", "reset-button",
