@@ -171,6 +171,27 @@ describe("profiles", () => {
     expect(flat(webUi.instructions)).not.toContain("is a design PR");
     expect(flat(resolveProfile(agentsDir, "design").instructions)).toContain("Never edit a file of the landed design");
   });
+  it("requires a revising design's local Tailwind source and explains render limits (spec 577 AC-3)", () => {
+    const instructions = resolveProfile(agentsDir, "design").instructions;
+    const start = instructions.indexOf("- Revising a design already on `main`");
+    const end = instructions.indexOf("\n- ", start + 1);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const paragraph = instructions.slice(start, end).replace(/\s+/g, " ").trim();
+    for (const phrase of [
+      "import its kit and use its tokens",
+      "Importing the kit alone does not add your revising directory to the landed stylesheet's Tailwind sources",
+      "add `design.css` in your own spec's `design/`",
+      "import the landed stylesheet using its correct relative path",
+      'declare `@source "./";`',
+      "Every story must load `./design.css`, directly or through your own shared kit",
+      "even when no token is added or changed",
+      "A successful render does not prove that every utility generated CSS",
+      "inspect the generated styles if a utility has no visible effect",
+      "A class can be a custom selector, grouping marker or test hook rather than a Tailwind utility",
+      "Never edit a file of the landed design",
+    ]) expect(paragraph).toContain(phrase);
+  });
   it("says what a spec with no design/ is built and judged against (spec 451 AC-1, AC-2)", () => {
     const flat = (t: string | undefined) => (t ?? "").replace(/\s+/g, " ").trim();
     const first = "When the spec has no `design/` directory";
