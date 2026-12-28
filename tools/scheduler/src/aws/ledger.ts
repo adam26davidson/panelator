@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { withStateLock } from "../parameters/store.ts";
 import { record } from "../events/store.ts";
-import { readLedger, readNotices, reservedUsd, round, writeLedger, writeNotices, forecastUsd, type Reservation } from "./book.ts";
+import { readLedger, readNoticesTolerant, reservedUsd, round, writeLedger, writeNotices, forecastUsd, type Reservation } from "./book.ts";
 import { currentCost, judge, refresh } from "./cost.ts";
 import { daysInMonth, monthOf, readCap, type AwsContext } from "./context.ts";
 import { ensureOn } from "./identity.ts";
@@ -148,7 +148,7 @@ export async function afterChange(ctx: AwsContext, cap: number): Promise<void> {
   const cost = await currentCost(ctx);
   if (!cost || cap === 0) return;
   const next = await refresh(ctx, cost, cap);
-  await judge(ctx, next, await readNotices(ctx.paths, monthOf(ctx.now())), { pulled: false });
+  await judge(ctx, next, await readNoticesTolerant(ctx, monthOf(ctx.now())), { pulled: false });
 }
 
 function invalid(req: ReserveRequest): string | null {
@@ -163,7 +163,7 @@ function invalid(req: ReserveRequest): string | null {
 /** AC-7 and spec 068 AC-5: one notification, carrying the contact the recorder writes as the one `maintainer.contact` event. */
 async function fundsRequest(ctx: AwsContext, req: ReserveRequest, refusal: { reason: string; shortfall_usd: number }, cap: number, forecast: number, reserved: number): Promise<void> {
   const now = ctx.now();
-  const notices = await readNotices(ctx.paths, monthOf(now));
+  const notices = await readNoticesTolerant(ctx, monthOf(now));
   const windowMs = ctx.notifyHours * 3_600_000;
   const last = notices.funds[req.what];
   if (last && now.getTime() - Date.parse(last) < windowMs) return;

@@ -30,9 +30,11 @@ export interface AwsState {
   reason: string | null;
   identityAt: number | null;
   skipping: boolean;
+  /** The message of the unreadable-notices episode under way, or null (spec 573 AC-1). */
+  noticesUnreadable?: string | null;
 }
 
-export const newAwsState = (): AwsState => ({ on: null, reason: null, identityAt: null, skipping: false });
+export const newAwsState = (): AwsState => ({ on: null, reason: null, identityAt: null, skipping: false, noticesUnreadable: null });
 
 export async function readCap(ctx: AwsContext): Promise<number> {
   return Number((await ctx.parameters.read("aws_cap_usd")).value);
