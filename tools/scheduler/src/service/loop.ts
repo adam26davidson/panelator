@@ -195,8 +195,15 @@ type DriveFn = (deps: DriverDeps, claim: Claim, isStopping: (current: Claim) => 
 const carriesPending = (c: Claim): boolean => c.pendingEvent !== undefined || Boolean(c.pendingActions?.length);
 /** Spec 346: the stages whose step launches no agent, so it needs no running slot. */
 const slotFreeStage = (c: Claim): boolean => c.state.stage === "verify" || c.state.stage === "merge";
-/** Spec 015 AC-5: a claim in a transient outage waits for its retry time. */
-const inOutage = (c: Claim, now: Date): boolean => Boolean(c.outage) && new Date(c.outage!.retry_at) > now;
+/** A transient outage or a repeatedly failing pending step waits without taking a running slot. */
+const retryDelayed = (c: Claim, now: Date): boolean => {
+  if (c.outage) return new Date(c.outage.retry_at) > now;
+  const count = c.state.chainFailures?.count ?? 0;
+  if (count < MAX_CHAIN_FAILURES || !carriesPending(c)) return false;
+  // After reporting, retry at 1, 2, 4, 8, 16, then 30 minute intervals, even across a restart.
+  const minutes = Math.min(30, 2 ** (count - MAX_CHAIN_FAILURES));
+  return Date.parse(c.last_activity_at) + minutes * 60_000 > now.getTime();
+};
 const postponed = (c: Claim, now: Date): boolean => c.state.stage === "waiting" && Boolean(c.state.postponedUntil) && new Date(c.state.postponedUntil!) > now;
 /** Spec 341 AC-5: how a report of pending work that keeps failing names it. */
 const pendingWork = (c: Claim): { what: string; where: string } => {
@@ -511,11 +518,11 @@ export class Scheduler {
    * The accounting of a drive or of a single step (spec 346 AC-5): a return resets the chain failures and ends an outage;
    * a throw is a transient outage or a counted chain failure. Never rejects.
    */
-  #settle(claim: Claim, run: Promise<void>, yielded: () => boolean = () => false): Promise<void> {
+  #settle(claim: Claim, run: Promise<void>, preserveOnSuccess: () => boolean = () => false): Promise<void> {
     const d = this.#deps;
     return run
       // Spec 370 AC-6: a yield on priority is no progress and no failure; the counters and an outage stay as they were.
-      .then(() => (yielded() ? undefined : this.#countFailure(claim.issue, null, claim.outage)))
+      .then(() => (preserveOnSuccess() ? undefined : this.#countFailure(claim.issue, null, claim.outage)))
       .catch(async (e) => {
         const message = String((e as Error)?.message ?? e);
         // Spec 015 AC-5: the network's failure is not the chain's; it postpones the chain and counts toward no bound.
@@ -547,7 +554,7 @@ export class Scheduler {
       this.#advanceRestart();
       if (this.#stopping || this.#restart.draining || d.host!.paused) break;
       const claim = await readClaim(d.paths, listedClaim.issue);
-      if (!claim || this.#active.has(claim.issue) || !slotFreeStage(claim) || inOutage(claim, d.now()) || !this.#restart.admits(claim)) continue;
+      if (!claim || this.#active.has(claim.issue) || !slotFreeStage(claim) || retryDelayed(claim, d.now()) || !this.#restart.admits(claim)) continue;
       // The stop may have come during the read.
       if (this.#stopping) break;
       d.inhibitor.acquire(`issue ${claim.issue}`);
@@ -559,10 +566,10 @@ export class Scheduler {
       // Spec 370 AC-2: the result is published before any further await, so a drive reaching its runner gate sees the opportunity.
       if (!after) { removed.add(claim.issue); this.#priority.reconcile(await listClaims(d.paths)); }
       else if (this.#priority.isStopper(after.issue)) {
-        if (!ENDED.includes(after.state.stage) && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) this.#priority.markReady(after.issue);
+        if (!ENDED.includes(after.state.stage) && !slotFreeStage(after) && !retryDelayed(after, d.now()) && !postponed(after, d.now())) this.#priority.markReady(after.issue);
         else if (ENDED.includes(after.state.stage)) this.#priority.reconcile(await listClaims(d.paths));
       }
-      if (after && status !== null && !slotFreeStage(after) && !inOutage(after, d.now()) && !postponed(after, d.now())) {
+      if (after && status !== null && !slotFreeStage(after) && !retryDelayed(after, d.now()) && !postponed(after, d.now())) {
         // Spec 345 AC-8: a drain that fences the chain's next step hands it off, as at a drive's stage boundary.
         this.#advanceRestart();
         if (status === "continue" && !this.#stopping && !this.#restart.admits(after)) d.serviceLog.write({ kind: "restart-handoff", issue: after.issue, stage: after.state.stage, phase: this.#restart.phase });
@@ -585,10 +592,11 @@ export class Scheduler {
       if (l.pendingActions?.length || !isStacked(l.state) || !stackCheckStage(l.state) || stepped.has(l.issue) || this.#active.has(l.issue)) continue;
       const claim = await readClaim(d.paths, l.issue);
       if (!claim || this.#active.has(claim.issue) || !isStacked(claim.state) || !stackCheckStage(claim.state)) continue;
+      // Checking the stack makes no progress on a pending event. Keep its failure count and retry time.
       await this.#settle(claim, (async () => {
         const reason = await stackBrokenReason(d, claim);
         if (reason) await undoStackExclusive(d, claim, reason);
-      })());
+      })(), () => carriesPending(claim));
     }
   }
 
@@ -616,10 +624,12 @@ export class Scheduler {
     }
     const chainFailures = error === null ? null : { count: (before?.count ?? 0) + 1, last: error.slice(0, HISTORY_ENTRY_MAX) };
     const state = { ...claim.state, chainFailures };
-    await writeClaim(d.paths, { ...claim, state });
+    // Persist the failed pending attempt as the retry anchor. Ordinary errors must not refresh liveness.
+    const last_activity_at = chainFailures && carriesPending(claim) ? d.now().toISOString() : claim.last_activity_at;
+    await writeClaim(d.paths, { ...claim, state, last_activity_at });
     await writeLedger(d.paths, issue, ledgerOf(state));
     if (chainFailures?.count === MAX_CHAIN_FAILURES && carriesPending(claim)) {
-      const text = `Issue #${issue}: the scheduler failed ${MAX_CHAIN_FAILURES} times in a row finishing work it must not drop (${pendingWork(claim).what}); it keeps retrying. Last error: ${error}`;
+      const text = `Issue #${issue}: the scheduler failed ${MAX_CHAIN_FAILURES} times in a row finishing work it must not drop (${pendingWork(claim).what}); it keeps retrying at increasing intervals up to 30 minutes. Last error: ${error}`;
       d.serviceLog.write({ kind: "pending-work-failing", issue, failures: chainFailures.count, error });
       // CM3: a problem the system must be able to resolve: a finding, as well as the notification.
       await appendFindings(d.paths, { issue, stage: stuckStage(claim.state), run_id: "chain-error", timestamp: d.now().toISOString() }, [{
@@ -1535,7 +1545,7 @@ export class Scheduler {
         // Spec 370 AC-2: the readiness of each stopper's next launch, from its claim; a running drive manages its own.
         for (const c of live) {
           if (!this.#priority.isStopper(c.issue) || this.#active.has(c.issue)) continue;
-          const idle = slotFreeStage(c) || postponed(c, d.now()) || inOutage(c, d.now()) || !this.#restart.admits(c);
+          const idle = slotFreeStage(c) || postponed(c, d.now()) || retryDelayed(c, d.now()) || !this.#restart.admits(c);
           if (idle) this.#priority.markNotReady(c.issue); else this.#priority.markReady(c.issue);
         }
       }
@@ -1568,8 +1578,8 @@ export class Scheduler {
           info.released.push(claim.issue);
           continue;
         }
-        // Spec 015 AC-5: a claim in a transient outage waits for its retry time, like a postponed one (and holds its slot).
-        if (inOutage(claim, d.now())) continue;
+        // Do not dispatch a delayed retry, including a slot-free step or an answered event.
+        if (retryDelayed(claim, d.now())) continue;
         // Spec 345 AC-4: a claim the serving drain holds back takes no running slot from the ones behind it.
         if (!this.#restart.admits(claim)) continue;
         if (!postponed(claim, d.now())) (claim.pendingEvent?.type === "answered" ? answeredClaims : listedClaims).push(claim);

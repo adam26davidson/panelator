@@ -192,10 +192,15 @@ AC-10 second sentence, AC-13)
   finding, a history entry and one notification, and the release is counted
   in the ledger (AC-6); the next such release abandons the issue (AC-5). The
   consecutive failure count and the last error are kept in the claim and the
-  ledger, so a restart does not reset them. A claim that carries work the
-  driver must finish (a resume's `answered` event or an abandonment's
-  actions) is never released; when it has failed three times in a row, one
-  finding (with the last error) is appended and one notification says so.
+  ledger, so a restart does not reset them. When a pending event (including
+  `chain_error`) or remaining actions fail, the scheduler keeps the claim
+  until the driver can finish them. On the third consecutive driver error
+  it records one finding with the last error and sends one notification
+  describing the retry schedule. It waits at least 1, 2, 4, 8, 16, then 30
+  minutes after successive failures, continuing at 30 minutes. The loop
+  uses the claim's failure count and `last_activity_at` across restarts.
+  Waiting uses no running slot. Transient outages follow spec 015 instead.
+  An agent returning a failed stage result does not increment this counter.
   Any transition that goes through resets the count. At abandonment, an
   answer not yet recorded is carried into the fresh ledger, so a later
   claim records it first. *(Amended by spec 015 section 4: only genuine
