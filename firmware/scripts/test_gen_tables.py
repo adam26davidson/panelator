@@ -360,5 +360,93 @@ class SceneBounds(unittest.TestCase):
             self.assertEqual(str(caught.exception), refusal("panel.width", 0, 1, 16384))
 
 
+class SceneValidation(unittest.TestCase):
+    """Spec 583: exercise the reader, with no validation-helper imports."""
+
+    def scene(self):
+        return bounds_scene(assets=[(128, 64, 1), (128, 64, 1)], placements=[(1, 1), (1, 1)])
+
+    def generate(self, scene, raw=None, suite_only=False):
+        import gen_tables
+
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = os.path.join(tmp, "scenes") if suite_only else tmp
+            os.makedirs(directory, exist_ok=True)
+            with open(os.path.join(directory, "bounds.json"), "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(scene) if raw is None else raw)
+            out = []
+            table = gen_tables.scene_tables(out, tmp if suite_only else SUITE, "bounds", "bounds",
+                                            {n: (i, 1) for i, n in enumerate(MODULES)},
+                                            None if suite_only else directory)
+            return out, table
+
+    def refused(self, scene, message, **kwargs):
+        with self.assertRaises(SystemExit) as caught:
+            self.generate(scene, **kwargs)
+        self.assertEqual(str(caught.exception), "scene bounds: " + message)
+        self.assertEqual(len(str(caught.exception).splitlines()), 1)
+
+    def objects(self, scene):
+        return [("", scene), ("panel", scene["panel"])] + [
+            (f"{kind}[{i}]", obj) for kind in ("assets", "placements") for i, obj in enumerate(scene[kind])]
+
+    def test_missing_and_unknown_fields(self):
+        for path, obj in self.objects(self.scene()):
+            for key in obj:
+                with self.subTest(path=path, missing=key):
+                    scene = self.scene()
+                    target = dict(self.objects(scene))[path]
+                    del target[key]
+                    self.refused(scene, f"{path + '.' if path else ''}{key}: missing field")
+            for key in ("unexpected", "line\nbreak\t\x00\x7f"):
+                with self.subTest(path=path, unknown=key):
+                    scene = self.scene()
+                    dict(self.objects(scene))[path][key] = None
+                    escaped = json.dumps(key)[1:-1]
+                    self.refused(scene, f"{path + '.' if path else ''}{escaped}: unknown field")
+
+    def test_container_and_string_types(self):
+        for value in (None, 7, []):
+            self.refused(value, "scene: expected object")
+        cases = [("panel", "object"), ("assets", "array"), ("placements", "array"), ("ticks", "array"),
+                 ("assets[1]", "object"), ("placements[1]", "object"),
+                 ("assets[1].name", "string"), ("assets[1].file", "string"),
+                 ("placements[1].module", "string"), ("placements[1].config", "object"), ("abi", "string")]
+        for path, kind in cases:
+            for value in (None, 7, [] if kind != "array" else {}):
+                with self.subTest(path=path, value=value):
+                    scene = self.scene()
+                    self.set_field(scene, path, value)
+                    self.refused(scene, f"{path}: expected {kind}")
+
+    @staticmethod
+    def set_field(scene, path, value):
+        parts = re.findall(r"[^.\[\]]+", path)
+        obj = scene
+        for key in parts[:-1]:
+            obj = obj[int(key) if isinstance(obj, list) else key]
+        obj[int(parts[-1]) if isinstance(obj, list) else parts[-1]] = value
+
+    def test_abi_and_store(self):
+        self.generate(self.scene())
+        for abi in ("0.2", "0.3", "0.10", "1.0", "0.0", "not a version", "bad\nversion"):
+            scene = self.scene()
+            scene["abi"] = abi
+            scene["placements"][1]["store"] = {}
+            self.refused(scene, f"abi: unsupported ABI {json.dumps(abi)}; firmware supports 0.1")
+        for store in ({}, None, {"key": "value"}):
+            scene = self.scene()
+            scene["placements"][1]["store"] = store
+            self.refused(scene, "placements[1].store: unknown field")
+
+    def test_arbitrary_config_and_suite_only_reader(self):
+        scene = bounds_scene(placements=[(1, 1)])
+        scene["placements"][0]["config"] = {"store": {"unexpected": [None, True, {"x": "y"}]}, "unexpected": 1}
+        self.generate(scene, suite_only=True)
+        del scene["placements"][0]["seed"]
+        self.refused(scene, "placements[0].seed: missing field", suite_only=True)
+        self.generate(bounds_scene(), suite_only=True)
+
+
 if __name__ == "__main__":
     unittest.main()
