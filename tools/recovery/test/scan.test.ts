@@ -400,6 +400,58 @@ describe("spec 582 AC-1 to AC-3: structural rule ancestors", () => {
   });
 });
 
+describe("spec 582 AC-4: interrupted structural ancestors", () => {
+  const c = loaded(fixtureCatalog([dataset("work", [["alpha", "hardware/reminders.json"]])]));
+  for (const mode of ["entries", "depth", "mount", "denied", "open", "read", "close"] as const) {
+    it(`preserves ${mode} accounting and traversal bounds at the exempt directory`, () => {
+      const root = tempDir();
+      build(root, { "hardware/reminders.json": "123" });
+      const stats: string[] = [];
+      const opened: string[] = [];
+      let closed = 0;
+      const fail = (code: string) => Object.assign(new Error("CANARY-error"), { code });
+      const fs: FsPair = {
+        lstat: (p) => {
+          stats.push(p.slice(root.length));
+          const st = realFs.lstat(p);
+          return mode === "mount" && p.endsWith("/hardware") ? Object.assign(st, { dev: st.dev + 1 }) : st;
+        },
+        opendir: (p) => {
+          opened.push(p.slice(root.length));
+          if (!p.endsWith("/hardware")) return realFs.opendir(p);
+          if (mode === "denied") throw fail("EACCES");
+          if (mode === "open") throw fail("EMFILE");
+          if (mode === "read" || mode === "close") {
+            let i = 0;
+            return {
+              readSync: () => { if (i++ === 0) return { name: "reminders.json" }; if (mode === "read") throw fail("EIO"); return null; },
+              closeSync: () => { closed++; if (mode === "close") throw fail("EIO"); },
+            };
+          }
+          return realFs.opendir(p);
+        },
+      };
+      const limits = { max_entries: mode === "entries" ? 1 : L.max_entries, max_depth: mode === "depth" ? 1 : L.max_depth };
+      const partial = mode === "read" || mode === "close";
+      const unreadable = partial || mode === "open";
+      const r = alpha(root, fs, limits, c);
+      expect(r).toMatchObject({ status: mode === "entries" ? "truncated" : "scanned", entries: partial ? 2 : 1,
+        unclassified: { entries: 0, topLevel: 0, files: 0, bytes: 0, allocated: 0 },
+        mountBoundaries: mode === "mount" ? 1 : 0, deniedDirectories: mode === "denied" ? 1 : 0,
+        unreadableEntries: unreadable ? 1 : 0 });
+      const notEntered = mode === "depth" ? "depth-limit" : mode === "mount" ? "mount-not-crossed" : mode === "denied" ? "directory-denied" : null;
+      expect(r.notEntered).toEqual(notEntered ? [{ code: notEntered, segments: ["hardware"], dataset: null }] : []);
+      expect(r.unreadableDirs).toEqual(unreadable ? [["hardware"]] : []);
+      expect(r.unreadableDatasets).toEqual(new Set(unreadable ? [null] : []));
+      expect(stats).toEqual(partial ? ["", "/hardware", "/hardware/reminders.json"] : ["", "/hardware"]);
+      expect(opened).toEqual(["entries", "depth", "mount"].includes(mode) ? [""] : ["", "/hardware"]);
+      expect(closed).toBe(partial ? 1 : 0);
+      if (partial) expect(r.datasets.get("work")).toMatchObject({ files: 1, directories: 0, bytes: 3 });
+      else expect(r.datasets.size).toBe(0);
+    });
+  }
+});
+
 describe("spec 431 AC-9: the root itself", () => {
   it("examines a missing root, a file, a link and a closed directory", () => {
     const base = tempDir();

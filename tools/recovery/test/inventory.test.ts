@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { main, type Io } from "../src/inventory.ts";
-import { GAP_CODES } from "../src/report.ts";
+import { GAP_CODES, type Gap } from "../src/report.ts";
 import { realFs, type FsPair, type StatLike } from "../src/scan.ts";
 import { build, cleanTemp, dataset, excluded, fixtureCatalog, isRoot, tempDir, mutated } from "./helpers.ts";
 
@@ -146,6 +146,64 @@ describe("spec 567: an unreadable directory marks its dataset incomplete", () =>
     const res2 = run(["--root", `alpha=${r}`, "--catalog", cat()], { fs: { lstat: realFs.lstat, opendir: (p) => { const d = realFs.opendir(p); return { readSync: () => { throw err("EIO"); }, closeSync: () => { d.closeSync(); throw err("EIO"); } }; } } });
     expect(res2.out + res2.err).not.toContain("CANARY");
   });
+});
+
+describe("spec 582 AC-4: interrupted structural ancestors in reports", () => {
+  for (const mode of ["entries", "depth", "mount", "denied", "open", "read", "close"] as const) {
+    it(`keeps ${mode} gaps and descendant completeness without an unclassified directory`, () => {
+      const root = tempDir();
+      build(root, { "hardware/reminders.json": "1", "hardware/console.json": "22" });
+      const cf = catalogFile([dataset("unseen", [["alpha", "hardware/reminders.json"]]), dataset("seen", [["alpha", "hardware/console.json"]])]);
+      const partial = mode === "read" || mode === "close";
+      const unreadable = partial || mode === "open";
+      const touched: string[] = [];
+      const fs: FsPair = {
+        lstat: (p) => {
+          touched.push(p.slice(root.length));
+          const st = realFs.lstat(p);
+          return mode === "mount" && p.endsWith("/hardware") ? Object.assign(st, { dev: st.dev + 1 }) : st;
+        },
+        opendir: (p) => {
+          if (!p.endsWith("/hardware")) return realFs.opendir(p);
+          if (mode === "denied") throw err("EPERM");
+          if (mode === "open") throw err("ENOENT");
+          if (partial) {
+            let i = 0;
+            return {
+              readSync: () => { if (i++ === 0) return { name: "console.json" }; if (mode === "read") throw err("EIO"); return null; },
+              closeSync: () => { if (mode === "close") throw err("EIO"); },
+            };
+          }
+          return realFs.opendir(p);
+        },
+      };
+      const argv = ["--root", `alpha=${root}`, "--catalog", cf];
+      if (mode === "entries") argv.push("--max-entries", "1");
+      if (mode === "depth") argv.push("--max-depth", "1");
+      const res = run(argv, { fs });
+      const doc = json(res.out);
+      expect(res.code).toBe(1);
+      expect(doc.healthy).toBe(false);
+      expect(doc.roots[0]).toMatchObject({ status: mode === "entries" ? "truncated" : "scanned", entries: partial ? 2 : 1,
+        unclassified: { entries: 0, top_level_entries: 0, files: 0, bytes: 0, allocated_bytes: 0 },
+        unreadable_entries: unreadable ? 1 : 0, denied_directories: mode === "denied" ? 1 : 0, mount_boundaries: mode === "mount" ? 1 : 0 });
+      const byId = (id: string) => doc.roots[0].datasets.find((d: any) => d.id === id);
+      expect(byId("unseen")).toMatchObject({ state: mode === "denied" ? "denied" : "unknown", complete: false, directories: 0, files: 0, newest_mtime: null, oldest_mtime: null });
+      expect(byId("seen")).toMatchObject({ state: partial ? "local-copy-only" : mode === "denied" ? "denied" : "unknown", complete: false, directories: 0, files: partial ? 1 : 0 });
+      const gap = mode === "entries" ? "entry-limit" : mode === "depth" ? "depth-limit" : mode === "mount" ? "mount-not-crossed" : mode === "denied" ? "directory-denied" : "entry-unreadable";
+      const expected: Gap[] = [{ code: gap, root: 0, dataset: null }];
+      if (unreadable) for (const id of ["seen", "unseen"]) {
+        expected.push({ code: gap, root: 0, dataset: id });
+        expect(byId(id).reasons).toEqual(["entry-unreadable"]);
+      }
+      if (partial) expected.push({ code: "local-copy-only", root: 0, dataset: "seen" });
+      expect(doc.gaps).toHaveLength(expected.length);
+      expect(doc.gaps).toEqual(expect.arrayContaining(expected));
+      expect(touched).toEqual(partial ? ["", "/hardware", "/hardware/console.json"] : ["", "/hardware"]);
+      expect(res.err).toBe("");
+      expect(res.out + res.err).not.toContain("CANARY");
+    });
+  }
 });
 
 describe("spec 431 AC-11: the report", () => {
