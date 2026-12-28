@@ -226,18 +226,21 @@ forecast_notified_at: null, pull_failures: null, funds: {} }`.
     `awsTick` reject on every tick that reads the cost record (every tick
     whose context has a configuration and a CLI);
   - an unreadable `aws/ledger.json` makes `reserveSpend` reject, and makes
-    `awsTick` reject when no pull is due and the cost record is of the
-    current month, since the recompute of spec 022 AC-11 (`refresh`) reads
+    `awsTick` with AWS on and a cap over 0 reject when no pull is due and
+    the cost record is of the current month, since the recompute of spec 022 AC-11 (`refresh`) reads
     the ledger;
-  - an unreadable `aws/ledger.json` when a pull is due is the pull's failure
+  - an unreadable `aws/ledger.json` when AWS is on, the cap is over 0 and a
+    pull is due is the pull's failure
     of spec 543 AC-2: `pull` returns `{ ok: false, reason }`, keeps
     `aws/cost.json` as it was, counts the failure in the notices'
     `pull_failures`, logs one `aws-pull-failed` record and records no
     `aws.cost` event, and `awsTick` resolves with the figures of the cost
     record it read (the case "counts a failed read of the ledger inside the
     pull (AC-2)" in `tools/scheduler/test/aws.test.ts` passes unchanged);
-  - a tick with a cap of 0, or with no pull due and no cost record of the
-    current month, reads no ledger and resolves as it does on `main`.
+  - a tick with a cap of 0, a tick whose identity check failed (AWS off,
+    which returns `{ off }` before `pull`), or a tick with no pull due and
+    no cost record of the current month, reads no ledger and resolves as it
+    does on `main`.
 
   Given an unreadable `aws/notices.json`, an unreadable `aws/ledger.json`, a
   cost record of the month and a pull due, when `awsTick` runs, then it
