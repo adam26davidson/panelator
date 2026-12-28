@@ -249,7 +249,7 @@ run instead, so the fix stage still sees the failing command's output.
   value is `failure`, `cancelled` or `skipped` (one case per job, for each
   of the three) and when `RESULTS` is empty.
 
-- AC-13. **Verify reads the failed job's log.** Given a verify where the
+- AC-13. Amended by [584-gate-job-failure-history-keeps-the-job-name](../584-gate-job-failure-history-keeps-the-job-name/spec.md) AC-1: the event also carries `job <name> failed` as its `lead`, alongside the unchanged log. **Verify reads the failed job's log.** Given a verify where the
   required check `test` failed and its `details_url` names an Actions
   workflow run (`/actions/runs/<id>/`), and another check run on the head
   whose `details_url` names the same workflow run, whose name is neither a

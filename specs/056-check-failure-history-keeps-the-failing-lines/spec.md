@@ -142,7 +142,7 @@ its stack (`❯` lines), the `Test Files`/`Tests`/`Duration` summary, pnpm's
   the existing `jobLogExcerpt` tests (300 plain `line <i>` lines, as text and
   as an octet stream), then the excerpt is still the last 50 lines ending in
   `line 299`.
-- AC-2. Amended by [453-hil-failure-history-entry-names-the-failed-tests](../453-hil-failure-history-entry-names-the-failed-tests/spec.md) AC-3: the entry of a `checks` failure that carries a `lead` (a counted HIL failure) begins with the lead after the header and the name, and no marker is searched for. **The history entry starts at the first failure marker.** Given a
+- AC-2. Amended by [584-gate-job-failure-history-keeps-the-job-name](../584-gate-job-failure-history-keeps-the-job-name/spec.md) AC-2: the existing lead exception also applies to failed gate-job events carrying the job-attribution lead. Amended by [453-hil-failure-history-entry-names-the-failed-tests](../453-hil-failure-history-entry-names-the-failed-tests/spec.md) AC-3: the entry of a `checks` failure that carries a `lead` (a counted HIL failure) begins with the lead after the header and the name, and no marker is searched for. **The history entry starts at the first failure marker.** Given a
   `checks` event with `status: "failed"` whose `log` is `<name>\n<excerpt>`
   with the excerpt of the real shape (cleaned as AC-1), when the machine
   processes it, then the new history entry begins
