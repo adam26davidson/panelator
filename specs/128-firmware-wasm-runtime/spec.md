@@ -144,7 +144,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   The host project builds it with WAMR for Linux in interpreter mode, under
   the sanitizers and clang-tidy as spec 106 AC-5 and AC-6 hold portable
   code; the device builds the same sources.
-- AC-4. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-1: the host loads a module whose minor is at most 2, and refuses a module that states 0.1 and imports a function of 0.2. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: the host also refuses, with the token `memory`, a module whose memory declares no maximum or one over 4 pages (in `aot` mode the build refuses it before compiling it). **Loading follows the document.** Given a module, the host loads it
+- AC-4. Amended by [579-firmware-refuses-imports-during-declarations](../579-firmware-refuses-imports-during-declarations/spec.md) AC-2: a declaration's attempted import fails with `trap` before any import work. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-1: the host loads a module whose minor is at most 2, and refuses a module that states 0.1 and imports a function of 0.2. Amended by [130-widget-abi-declared-memory-maximum](../130-widget-abi-declared-memory-maximum/spec.md) AC-6: the host also refuses, with the token `memory`, a module whose memory declares no maximum or one over 4 pages (in `aot` mode the build refuses it before compiling it). **Loading follows the document.** Given a module, the host loads it
   only when: `pn_abi_version` has the host's major (0) and a minor of at
   most 1; every import is a function of the import table, from `panelator`,
   with the table's signature; the exports are exactly `memory` and the six
@@ -157,7 +157,7 @@ portable component of AC-3. *The mode* is `interp` or `aot`. *The suite* is
   with a token naming the rule (`version`, `import`, `export`, `start`,
   `memory`, `declaration`, `load`), and no export other than the four
   declarations has been called.
-- AC-5. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-1: the host registers the nineteen imports of 0.2 and draws text in fonts 1 to 4, and the static test compares the rows up to 0.2. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-10: the static test compares the rows whose `Since` is at most the board's version. **The sixteen imports.** The host registers exactly the functions of
+- AC-5. Amended by [579-firmware-refuses-imports-during-declarations](../579-firmware-refuses-imports-during-declarations/spec.md) AC-1: the declaration-phase refusal precedes the ordinary pointer/range check and all other import work. Amended by [375-firmware-fonts-and-host-animations](../375-firmware-fonts-and-host-animations/spec.md) AC-1: the host registers the nineteen imports of 0.2 and draws text in fonts 1 to 4, and the static test compares the rows up to 0.2. Amended by [347-abi-fonts-and-host-animations](../347-abi-fonts-and-host-animations/spec.md) AC-10: the static test compares the rows whose `Since` is at most the board's version. **The sixteen imports.** The host registers exactly the functions of
   the document's import table and implements each as the document says: the
   layer of RGBA, 8 bits a channel, transparent black at start, retained
   between calls; fill, pixel, line, rectangle and circle setting exactly
