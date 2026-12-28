@@ -11,6 +11,7 @@ import { applyActions, type DriverDeps } from "../src/chain/driver.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { GitHubClient } from "../src/github/client.ts";
 import { Octokit } from "octokit";
+import { git, repoPair } from "./helpers/repo-pair.ts";
 import { mockGitHub } from "./helpers/mock-github.ts";
 import { applyFilerResult } from "../src/filer/apply.ts";
 import type { FilerDeps, FilerInput } from "../src/filer/input.ts";
@@ -115,7 +116,7 @@ describe("every writer neutralises everything but its own marker (spec 076 AC-2)
   });
 
   describe("the chain driver's comments (item 3)", () => {
-    async function drive(actions: unknown[], stage = "fix") {
+    async function drive(actions: unknown[], stage = "fix", worktree?: string) {
       const root = mkdtempSync(join(tmpdir(), "markers-drv-"));
       const paths = statePaths(root);
       await ensureStateDirs(paths);
@@ -123,7 +124,7 @@ describe("every writer neutralises everything but its own marker (spec 076 AC-2)
       const deps = { paths, gh: new GitHubClient(new Octokit({ auth: "x", request: { fetch: gh.fetch } }), "o/r"), now: () => new Date("2026-10-20T10:00:00Z"), log: () => {}, cfg: { repo: "o/r" } } as unknown as DriverDeps;
       mkdirSync(paths.runs, { recursive: true });
       writeFileSync(join(paths.runs, "7-fix-1-20261020T100000"), "");
-      const claim = { issue: 7, state: { ...initialChainState(7), stage }, worktree: root, started_at: "", last_activity_at: "", run_id: null };
+      const claim = { issue: 7, state: { ...initialChainState(7), stage }, worktree: worktree ?? root, started_at: "", last_activity_at: "", run_id: null };
       await applyActions(deps, claim as never, actions as never);
       return gh.calls.filter((c) => c.method === "POST" && c.url.endsWith("/comments")).map((c) => (c.body as { body: string }).body);
     }
@@ -135,7 +136,9 @@ describe("every writer neutralises everything but its own marker (spec 076 AC-2)
       }
     });
     it("close_pr comment", async () => {
-      const posted = await drive([{ type: "close_pr", pr: 9, branch: "issue-7", comment: ALL }]);
+      const { repo } = repoPair();
+      git(repo, "push", "-q", "origin", "HEAD:refs/heads/issue-7");
+      const posted = await drive([{ type: "close_pr", pr: 9, branch: "issue-7", comment: ALL }], "fix", repo);
       expect(posted).toHaveLength(1);
       expect(matches(posted[0]!)).toEqual([]);
     });
