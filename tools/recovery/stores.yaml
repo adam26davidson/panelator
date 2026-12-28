@@ -43,7 +43,7 @@ sources:
       claims: scheduler-work-state
       runs: scheduler-run-records
       usage: scheduler-spend
-      patches: scheduler-saved-patches
+      patches: scheduler-saved-patches  # Includes temporary files while git writes a patch.
       findingsQueue: scheduler-findings
       findingsRejected: scheduler-findings
       token: scheduler-app-token

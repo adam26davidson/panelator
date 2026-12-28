@@ -141,8 +141,9 @@ past ceiling: ` prefix and would otherwise make every such outage one cause.
   `#countTransient`), then `<cause>` = `failureCause(last, cause)` with
   `cause` the outage's transient label and `last` the prefixed error the
   evidence carries. `where`, `evidence`, `noticed_how`, the envelope, the
-  `pending-work-failing` log line and the `chain_error` notification are as
-  today. Given a genuine error `boom` thrown three times on such a claim,
+  `pending-work-failing` log line and the `chain_error` notification retain
+  their meaning. For repeated driver errors the notification also gives
+  the retry schedule in spec 006 AC-7. Given a genuine error `boom` thrown three times on such a claim,
   then the `what` is `pending work keeps failing: boom`.
 - AC-3. **The cause label.** `failureCause(error: string, transient: string
   | null): string`, exported from `tools/scheduler/src/chain/transient.ts`,

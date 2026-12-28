@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { step } from "../src/chain/driver.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { ensureWorktree } from "../src/runner/worktree.ts";
 import { readClaim, writeClaim } from "../src/state/claims.ts";
 import type { ChainState } from "../src/chain/types.ts";
 import type { Harness } from "./helpers/loop-harness.ts";
-import { holdingDrive, issue, routes, setup } from "./helpers/loop-harness.ts";
+import { holdingDrive, issue, routes, settled, setup } from "./helpers/loop-harness.ts";
 import { git } from "./helpers/repo-pair.ts";
 import { stackedRepo } from "./helpers/stacked-repo.ts";
 
@@ -75,5 +76,40 @@ describe("the tick checks a stacked claim that waits (spec 482 AC-3)", () => {
     expect(originHead(h, 7)).toBe(a.s.before);
     expect(originHead(h, 11)).toBe(b.s.before);
     for (const n of [7, 11]) expect((await readClaim(h.paths, n))?.state).toMatchObject({ stack: null, mergeHold: null });
+  }, 60_000);
+
+  it("observes a pending stack locally during backoff and lets each due retry fail only once without moving its anchor early", async () => {
+    let runs = 0;
+    const h = await setup(routes([issue(7)]), 1, async (d, c) => {
+      runs++;
+      return (await step(d, c)).claim;
+    });
+    const anchor = h.deps.now();
+    const message = "pending stack lookup failed";
+    const pendingEvent = { type: "chain_error", error: "earlier failure" };
+    const { s } = await stackedClaim(h, 7, { stage: "review", mergeHold: null, chainFailures: { count: 3, last: message } }, 9, {}, { pendingEvent });
+    const remote = vi.spyOn(h.deps.gh, "pullRequest").mockRejectedValue(new Error(message));
+    const log = vi.spyOn(h.deps, "log");
+    for (const seconds of [0, 5, 30, 59]) {
+      h.setNow(new Date(anchor.getTime() + seconds * 1000));
+      await h.s.tick();
+      await settled(h.s);
+      expect((await readClaim(h.paths, 7))).toMatchObject({ pendingEvent, last_activity_at: anchor.toISOString(), state: { chainFailures: { count: 3, last: message } } });
+      expect(originHead(h, 7)).toBe(s.H);
+    }
+    expect(remote).not.toHaveBeenCalled();
+    expect(runs).toBe(0);
+    expect(log).toHaveBeenCalledWith({ kind: "stack-check-deferred", issue: 7, reason: "left" });
+    for (const [seconds, count] of [[60, 4], [61, 4], [120, 4], [179, 4], [180, 5]]) {
+      h.setNow(new Date(anchor.getTime() + seconds * 1000));
+      await h.s.tick();
+      await settled(h.s);
+      const after = await readClaim(h.paths, 7);
+      expect(after?.state.chainFailures?.count).toBe(count);
+      expect(after?.last_activity_at).toBe(new Date(anchor.getTime() + (seconds < 180 ? 60 : 180) * 1000).toISOString());
+      expect(after?.pendingEvent).toEqual(pendingEvent);
+    }
+    expect(runs).toBe(2);
+    expect(remote).toHaveBeenCalledTimes(2);
   }, 60_000);
 });

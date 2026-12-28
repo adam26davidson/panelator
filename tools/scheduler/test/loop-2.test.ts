@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { readdirSync as readdirSync475 } from "node:fs";
 import { notifierChain as notifierChain475 } from "../src/notify/chain.ts";
 import { fakeChannel as fakeChannel475 } from "./helpers/fake-channel.ts";
-import { MAX_CHAIN_FAILURES } from "../src/service/loop.ts";
+import { MAX_CHAIN_FAILURES, Scheduler } from "../src/service/loop.ts";
 import { listClaims, writeClaim } from "../src/state/claims.ts";
 import { initialChainState } from "../src/chain/machine.ts";
 import { questionMarker } from "../src/chain/question.ts";
@@ -411,12 +411,13 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
 
   it("does not expire or delete a claim carrying pending actions, by liveness or by MAX_CHAIN_FAILURES", async () => {
     let calls = 0;
-    const { s, paths, pair, notifications } = await setup(routes([], { 7: ["validated", "class:product"] }), 1, async () => { calls++; throw new Error("boom"); });
+    const { s, paths, pair, notifications, setNow, deps } = await setup(routes([], { 7: ["validated", "class:product"] }), 1, async () => { calls++; throw new Error("boom"); });
     await writeClaim(paths, {
       issue: 7, state: { ...initialChainState(7), stage: "abandoned" }, worktree: join(pair.worktrees, "issue-7"), started_at: "2026-10-01T00:00:00Z", last_activity_at: "2026-10-01T00:00:00Z", run_id: null,
       pendingActions: [{ type: "comment", text: "abandoned" }],
     });
     for (let i = 0; i < MAX_CHAIN_FAILURES + 1; i++) {
+      setNow(new Date(deps.now().getTime() + 120_000));
       const t = await s.tick();
       expect(t.released).toEqual([]);
       await settled(s);
@@ -431,18 +432,86 @@ describe("Scheduler.tick: paused issues (spec 006)", () => {
     expect(findings).toEqual([expect.objectContaining({ issue: 7, finding: expect.objectContaining({ what: "pending work keeps failing: boom", evidence: "boom", noticed_how: "scheduler chain error" }) })]);
   }, 30_000);
 
+  it("backs off a pending chain_error across restarts without losing the event", async () => {
+    const { paths, pair, deps, watch, setNow, notifications } = await setup(routes([]));
+    const at = deps.now().toISOString();
+    const event = { type: "chain_error" as const, error: "original failure" };
+    await writeClaim(paths, {
+      issue: 7, state: { ...initialChainState(7), stage: "design" }, worktree: join(pair.worktrees, "issue-7"),
+      started_at: at, last_activity_at: at, run_id: null, pendingEvent: event,
+    });
+    let calls = 0;
+    let repaired = false;
+    const driveChain: Drive = async (_d, claim) => {
+      calls++;
+      expect(claim.pendingEvent).toEqual(event);
+      if (!repaired) throw new Error("stdout maxBuffer length exceeded");
+      const { pendingEvent, ...done } = claim;
+      await writeClaim(paths, done);
+      return done;
+    };
+    const tick = async () => {
+      const scheduler = watch(new Scheduler(deps, { driveChain }));
+      expect((await scheduler.tick()).released).toEqual([]);
+      await settled(scheduler);
+    };
+    for (let i = 0; i < MAX_CHAIN_FAILURES - 1; i++) await tick();
+    for (const minutes of [1, 2, 4, 8, 16, 30, 30]) {
+      const before = calls;
+      await tick();
+      expect(calls).toBe(before + 1);
+      const due = deps.now().getTime() + minutes * 60_000;
+      const [saved] = await listClaims(paths);
+      expect(saved.pendingEvent).toEqual(event);
+      expect(saved.state.chainFailures?.count).toBe(calls);
+      expect(saved.last_activity_at).toBe(deps.now().toISOString());
+      setNow(new Date(due - 1));
+      await tick();
+      expect(calls).toBe(before + 1);
+      setNow(new Date(due));
+    }
+    repaired = true;
+    await tick();
+    expect((await listClaims(paths))[0].state.chainFailures).toBeNull();
+    expect(notifications.filter((n) => n.gate === "chain_error")).toHaveLength(1);
+  }, 30_000);
+
   // Spec 341 AC-4, AC-5: a claim whose merged chain is not yet finished is protected like an abandonment, and named.
   const doneClaim = (pair: { worktrees: string }) => ({
     issue: 7, state: { ...initialChainState(7), stage: "done" as const, pr: { number: 9, head_sha: "a".repeat(40) } }, worktree: join(pair.worktrees, "issue-7"),
     started_at: "2026-10-01T00:00:00Z", last_activity_at: "2026-10-01T00:00:00Z", run_id: null, pendingActions: [{ type: "ensure_closed" as const }, { type: "done" as const }],
   });
+  it("retries overdue legacy claims immediately, then leaves the running slot free for other work", async () => {
+    const calls: number[] = [];
+    const { s, paths, pair, deps } = await setup(routes([]), 1, async (_d, claim) => {
+      calls.push(claim.issue);
+      if (claim.issue === 7) throw new Error("boom");
+      return claim;
+    });
+    const old = doneClaim(pair);
+    await writeClaim(paths, { ...old, state: { ...old.state, chainFailures: { count: 636, last: "boom" } } });
+    await s.tick();
+    await settled(s);
+    expect(calls).toEqual([7]);
+    expect((await listClaims(paths))[0].state.chainFailures?.count).toBe(637);
+    const at = deps.now().toISOString();
+    await writeClaim(paths, {
+      issue: 8, state: { ...initialChainState(8), stage: "implement" }, worktree: join(pair.worktrees, "issue-8"),
+      started_at: at, last_activity_at: at, run_id: null,
+    });
+    await s.tick();
+    await settled(s);
+    expect(calls).toEqual([7, 8]);
+  }, 30_000);
+
   const chainErrorReports = (paths: { findingsQueue: string }) => readFileSync(paths.findingsQueue, "utf8").trim().split("\n").map((l) => JSON.parse(l).finding).filter((f) => f.what.startsWith("pending work keeps failing"));
 
   it("never releases a claim with pending done actions, and names the end of a merged chain", async () => {
     let calls = 0;
-    const { s, paths, pair, notifications } = await setup(routes([], { 7: ["validated", "class:product"] }), 1, async () => { calls++; throw new Error("boom"); });
+    const { s, paths, pair, notifications, setNow, deps } = await setup(routes([], { 7: ["validated", "class:product"] }), 1, async () => { calls++; throw new Error("boom"); });
     await writeClaim(paths, doneClaim(pair));
     for (let i = 0; i < MAX_CHAIN_FAILURES + 2; i++) {
+      setNow(new Date(deps.now().getTime() + 120_000));
       const t = await s.tick();
       expect(t.released).toEqual([]);
       await settled(s);

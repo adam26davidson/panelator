@@ -34,7 +34,7 @@ import type { HoldReason, PriorityAdmission } from "../service/pipeline-priority
 import { checkHostSpace, type FreeSpace } from "../runner/host-space.ts";
 import { DISK_FULL } from "./transient.ts";
 import {
-  checkoutBranch, commitsPatch, mergeNoResolve, deleteLocalBranch, discardUncommitted, keptOn, mergeMain, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch,
+  checkoutBranch, commitsPatch, mergeNoResolve, deleteLocalBranch, discardUncommitted, keptOn, mergeMain, onlyRebased, rebaseOntoMain, removeWorktree, syncToRemote, uncommittedPatch, writeRecoveryPatch,
 } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { specPathFromIssueBody, trackFromIssueBody, withSpecPath } from "../spec/link.ts";
@@ -62,7 +62,7 @@ import { recordRerun } from "../firmware/hil.ts";
 import { listBlocked, writeBlocked } from "../state/blocked.ts";
 import { blockEndsWhen } from "../service/loop.ts";
 import { emptyTelegram, listPaused, writePaused, type PausedRecord } from "../state/paused.ts";
-import { patchIsEmpty, savePatch } from "../state/patches.ts";
+import { patchIsEmpty, savePatch, savePatchOutput } from "../state/patches.ts";
 import type { StatePaths } from "../state/paths.ts";
 import { answeredEntries, answeredEntry, answeredForIssue, appendQuestionLog, type QuestionLogEntry } from "../state/questions.ts";
 import { readJsonLines } from "../state/jsonl.ts";
@@ -301,12 +301,16 @@ async function changesOnMain(worktree: string, branch: string): Promise<boolean>
   }
 }
 
+function saveRecoveryPatch(deps: DriverDeps, claim: Claim, kind: string, head?: string): Promise<string | null> {
+  const source = head === undefined ? "uncommitted" : { base: "origin/main", head };
+  return savePatchOutput(deps.paths, claim.issue, deps.now(), kind, fd => writeRecoveryPatch(claim.worktree, source, fd));
+}
+
 /** Saves the worktree's uncommitted changes and its commits not on origin/main, each skipped when empty. */
 async function saveWorktreeWork(deps: DriverDeps, claim: Claim, kind: string): Promise<void> {
-  const leftovers = await uncommittedPatch(claim.worktree).catch(() => "");
-  const commits = await commitsPatch(claim.worktree, "origin/main").catch(() => "");
-  const u = await savePatch(deps.paths, claim.issue, leftovers, deps.now(), `${kind}-uncommitted`);
-  const c = await savePatch(deps.paths, claim.issue, commits, deps.now(), `${kind}-commits`);
+  if (!existsSync(claim.worktree)) return;
+  const u = await saveRecoveryPatch(deps, claim, `${kind}-uncommitted`);
+  const c = await saveRecoveryPatch(deps, claim, `${kind}-commits`, "HEAD");
   if (u || c) deps.log({ kind: "worktree-saved", issue: claim.issue, uncommitted: u, commits: c });
 }
 
@@ -906,8 +910,7 @@ async function dropStaleRemoteBranch(deps: DriverDeps, claim: Claim, branch: str
     const remote = (await gitOut(claim.worktree, "rev-parse", tracking)).trim();
     if (remote === held || (await isAncestor(claim.worktree, remote, held))) return;
   }
-  const commits = await commitsPatch(claim.worktree, "origin/main", tracking).catch(() => "");
-  const saved = await savePatch(deps.paths, claim.issue, commits, deps.now(), "stale-branch");
+  const saved = await saveRecoveryPatch(deps, claim, "stale-branch", tracking);
   const prs = await deps.gh.openPullRequestsFrom(branch).catch((e) => {
     // Deleting the head branch closes its PRs on GitHub anyway; only the comment is lost.
     deps.log({ kind: "warn", issue: claim.issue, msg: `open PRs from ${branch}: ${(e as Error).message}` });
@@ -985,8 +988,7 @@ async function dropStrayPr(deps: DriverDeps, claim: Claim, prNumber: number): Pr
     if (branch === "main") return;
     const tracking = `refs/remotes/origin/stray-pr-${prNumber}`;
     await gitOut(claim.worktree, "fetch", "-q", "origin", `+refs/pull/${prNumber}/head:${tracking}`);
-    const commits = await commitsPatch(claim.worktree, "origin/main", tracking);
-    const saved = await savePatch(deps.paths, claim.issue, commits, deps.now(), "stray-pr");
+    const saved = await saveRecoveryPatch(deps, claim, "stray-pr", tracking);
     await deps.gh.comment(prNumber, neutraliseMarkers(`Closed by the scheduler: this PR is from branch ${branch}, not branch ${branchOf(claim.state)} that the stage result for issue #${claim.issue} had to use, so the result failed (result: pr mismatch). Its commits are saved as a patch.`));
     await deps.gh.closePullRequest(prNumber);
     await deps.gh.deleteBranch(branch);
@@ -1113,9 +1115,8 @@ async function keepHeldWork(deps: DriverDeps, claim: Claim, branch: string): Pro
 async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
   await deps.fetchOrigin();
   // A dirty tree makes the rebase or reset throw or lose work: keep the leftovers as a patch, then start from HEAD.
-  const patch = await uncommittedPatch(claim.worktree);
-  if (!patchIsEmpty(patch)) {
-    const saved = await savePatch(deps.paths, claim.issue, patch, deps.now(), "uncommitted");
+  const saved = await saveRecoveryPatch(deps, claim, "uncommitted");
+  if (saved) {
     await discardUncommitted(claim.worktree);
     deps.log({ kind: "recovered-uncommitted", issue: claim.issue, patch: saved });
   }
@@ -1128,13 +1129,12 @@ async function syncWorktree(deps: DriverDeps, claim: Claim): Promise<void> {
       await dropStaleRemoteBranch(deps, claim, branch, heldOn(claim.state, branch)!.head);
       return;
     }
-    const commits = await commitsPatch(claim.worktree, "origin/main");
     // AC-6: the held work of another branch (the issue's, while the spec track records an answer) is already saved and kept.
     const wtHead = claim.state.heldWork.some((h) => h.branch !== branch) ? await worktreeHead(claim.worktree) : null;
     const heldElsewhere = claim.state.heldWork.some((h) => h.branch !== branch && h.head === wtHead);
-    if (!patchIsEmpty(commits) && !heldElsewhere) {
-      const saved = await savePatch(deps.paths, claim.issue, commits, deps.now(), "commits");
-      deps.log({ kind: "recovered-commits", issue: claim.issue, patch: saved, base: "origin/main" });
+    if (!heldElsewhere) {
+      const commits = await saveRecoveryPatch(deps, claim, "commits", "HEAD");
+      if (commits) deps.log({ kind: "recovered-commits", issue: claim.issue, patch: commits, base: "origin/main" });
     }
     await dropStaleRemoteBranch(deps, claim, branch);
     await checkoutBranch(claim.worktree, branch, "origin/main");
@@ -3623,7 +3623,7 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         break;
       case "release":
         await dropBoardRef(deps.repoDir, claim.issue);
-        if (a.savePatch) await savePatch(deps.paths, claim.issue, await uncommittedPatch(claim.worktree).catch(() => ""), deps.now(), "release");
+        if (a.savePatch && existsSync(claim.worktree)) await saveRecoveryPatch(deps, claim, "release");
         await removeClaim(deps.paths, claim.issue);
         await record(deps.paths, "issue.released", deps.now(), { reason: /chain error|ui design/.test(a.reason) ? "error" : "stopped" }, { issue: claim.issue });
         status = "ended";
@@ -3693,14 +3693,32 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
         break;
       case "close_pr": {
         // AC-2, AC-5, C10: the closed PR's own branch is saved, from the action's fields (the state no longer has the PR).
-        const commits = await commitsPatch(claim.worktree, "origin/main", `origin/${a.branch}`).catch((e) => {
-          deps.log({ kind: "warn", issue: claim.issue, msg: `no patch for closed PR #${a.pr}: ${(e as Error).message}` });
-          return "";
-        });
-        const saved = await savePatch(deps.paths, claim.issue, commits, deps.now(), "closed-pr");
+        const cwd = existsSync(claim.worktree) ? claim.worktree : deps.repoDir;
+        const ref = `refs/heads/${a.branch}`;
+        const listed = (await gitOut(cwd, "ls-remote", "--heads", "origin", ref)).trim();
+        const previous = claim.state.closedWork.find((w) => w.pr === a.pr);
+        let saved: string | null;
+        let head = previous?.head;
+        if (!listed && previous?.at && (previous.patch === null || existsSync(previous.patch))) {
+          // A crash after deletion but before acknowledging this action must not require the deleted ref again.
+          saved = previous.patch;
+        } else {
+          if (listed) {
+            const tracking = `refs/remotes/origin/${a.branch}`;
+            await gitOut(cwd, "fetch", "-q", "origin", `+${ref}:${tracking}`);
+            head = (await gitOut(cwd, "rev-parse", tracking)).trim();
+          } else {
+            const pr = await deps.gh.pullRequest(a.pr);
+            // A re-plan does not keep a ClosedWork entry. If both external effects already happened, it is done.
+            if (pr.state !== "open" && previous === undefined) break;
+            head = pr.head_sha;
+            if (!(await refExists(cwd, head))) await gitOut(cwd, "fetch", "-q", "origin", head);
+          }
+          saved = await saveRecoveryPatch(deps, { ...claim, worktree: cwd }, "closed-pr", head);
+        }
         // Spec 113 AC-1: the record of the closed PR gets its patch and time, on disk before the PR is closed.
         if (claim.state.closedWork.some((w) => w.pr === a.pr)) {
-          claim.state = { ...claim.state, closedWork: claim.state.closedWork.map((w) => (w.pr === a.pr ? { ...w, patch: saved, at: deps.now().toISOString() } : w)) };
+          claim.state = { ...claim.state, closedWork: claim.state.closedWork.map((w) => (w.pr === a.pr ? { ...w, head: head!, patch: saved, at: deps.now().toISOString() } : w)) };
           await writeClaim(deps.paths, { ...claim, last_activity_at: deps.now().toISOString() });
         }
         await deps.gh.comment(a.pr, neutraliseMarkers(a.comment));
@@ -3712,14 +3730,10 @@ export async function applyActions(deps: DriverDeps, claim: Claim, actions: Acti
       case "delete_branch": {
         // AC-4, AC-21: back on issue-<n> from origin/main, then the spec branch goes locally and on GitHub.
         // Spec 005: unpushed or unmerged work on the branch is saved first; a branch whose changes are on main is not.
-        const leftovers = await uncommittedPatch(claim.worktree).catch(() => "");
-        if (!patchIsEmpty(leftovers)) {
-          await savePatch(deps.paths, claim.issue, leftovers, deps.now(), "uncommitted");
-          await discardUncommitted(claim.worktree);
-        }
+        if (await saveRecoveryPatch(deps, claim, "uncommitted")) await discardUncommitted(claim.worktree);
         const local = `refs/heads/${a.branch}`;
         if ((await refExists(claim.worktree, local)) && !(await changesOnMain(claim.worktree, local))) {
-          const saved = await savePatch(deps.paths, claim.issue, await commitsPatch(claim.worktree, "origin/main", local), deps.now(), "deleted-branch");
+          const saved = await saveRecoveryPatch(deps, claim, "deleted-branch", local);
           deps.log({ kind: "branch-saved", issue: claim.issue, branch: a.branch, patch: saved });
         }
         // Spec 011 AC-6: work held on the issue branch is where the resumed chain continues; no reset.
@@ -3865,13 +3879,13 @@ const STEP_BOUNDS = (deps: DriverDeps) => ({ designRevisions: deps.cfg.bounds.de
  * Spec 482 AC-2: why the claim's stack is broken, or null. The claim ahead and the claim's own hold are read from disk; the
  * pull request ahead is read from GitHub only when no claim ahead settles it, and a failed read throws (nothing is undone).
  */
-export async function stackBrokenReason(deps: DriverDeps, claim: Claim): Promise<StackUndoReason | null> {
+export async function stackBrokenReason(deps: DriverDeps, claim: Claim, opts: { localOnly?: boolean } = {}): Promise<StackUndoReason | null> {
   const st = claim.state;
   if (!isStacked(st) || !stackCheckStage(st)) return null;
   const s = st.stack!;
   const ahead = await readClaim(deps.paths, s.base_issue).catch((e: NodeJS.ErrnoException) => { if (e.code === "ENOENT") return null; throw e; });
   const local = stackCheckLocal(claim, ahead, deps.now(), downtimeOf(deps));
-  if (!local.aheadSettled) {
+  if (!local.aheadSettled && !opts.localOnly) {
     const info = await deps.gh.pullRequest(s.base_pr);
     if (!info.merged || info.head_sha !== s.base) return "ahead";
   }

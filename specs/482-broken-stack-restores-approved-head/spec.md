@@ -132,9 +132,15 @@ kind are as given.
     postponement to pass);
   - while a run of the claim is in flight, at least once every
     `PENDING_WAIT_S` seconds (AC-6).
-  A claim in a transient outage (spec 015) is checked all the same, since
-  its stack holds the chains behind it. Given a train of three in which
-  the first stacked claim is undone, then the claim stacked on it is
+  A claim in a transient outage (spec 015) still gets the full check
+  unless it carries a pending event. When a pending event has an outage
+  or has reached the failure threshold in spec 006 AC-7, the tick checks
+  local stack state but defers remote reads and any undo until the
+  driver runs the pending retry. An auxiliary check
+  cannot reset the pending failure count or postpone that retry. When
+  the retry is due, the driver checks the stack before applying the
+  pending event. Given a train of three in which the first stacked claim
+  is undone, then the claim stacked on it is
   broken by `ahead` and is undone at its own next check, with no rule of
   its own.
 

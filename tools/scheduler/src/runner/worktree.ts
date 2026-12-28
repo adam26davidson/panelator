@@ -1,8 +1,10 @@
-import { execFile } from "node:child_process";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, readFile, realpath, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { pipeline } from "node:stream/promises";
 
 const exec = promisify(execFile);
 
@@ -305,19 +307,49 @@ export async function diffFilesAgainstBase(worktree: string, base = "origin/main
   return [...new Set([...committed, ...dirty])].sort();
 }
 
-/** Spec 005: the commits reachable from `head` and not from `base`, as a mailbox applied with `git am --keep-cr` (plain `git am` drops the CR of CRLF lines), as the bytes git wrote; empty when there are none. */
-export async function commitsPatch(worktree: string, base: string, head = "HEAD"): Promise<Buffer> {
-  return gitBytes(worktree, "format-patch", "--stdout", `${base}..${head}`);
-}
+type PatchSource = "uncommitted" | { base: string; head?: string };
 
-export async function uncommittedPatch(worktree: string): Promise<Buffer> {
+async function withPatch<T>(worktree: string, source: PatchSource, run: (args: string[]) => Promise<T>): Promise<T> {
+  if (source !== "uncommitted") return run(["format-patch", "--stdout", `${source.base}..${source.head ?? "HEAD"}`]);
   const untracked = nulRecords((await git(worktree, "ls-files", "-z", "--others", "--exclude-standard")).stdout);
   if (untracked.length) await git(worktree, "add", "--intent-to-add", "--", ...untracked);
   try {
-    return await gitBytes(worktree, "-c", "core.quotePath=false", "diff", "--binary", "HEAD");
+    return await run(["-c", "core.quotePath=false", "diff", "--binary", "HEAD"]);
   } finally {
     if (untracked.length) await git(worktree, "reset", "-q", "--", ...untracked);
   }
+}
+
+/** Spec 005: the commits reachable from `head` and not from `base`, as a mailbox applied with `git am --keep-cr` (plain `git am` drops the CR of CRLF lines), as the bytes git wrote; empty when there are none. */
+export async function commitsPatch(worktree: string, base: string, head = "HEAD"): Promise<Buffer> {
+  return withPatch(worktree, { base, head }, args => gitBytes(worktree, ...args));
+}
+
+export async function uncommittedPatch(worktree: string): Promise<Buffer> {
+  return withPatch(worktree, "uncommitted", args => gitBytes(worktree, ...args));
+}
+
+/** Recovery needs the entire patch on disk, even when it exceeds the 64 MiB limit on in-memory diffs. */
+export async function writeRecoveryPatch(worktree: string, source: PatchSource, file: FileHandle): Promise<void> {
+  await withPatch(worktree, source, async args => {
+    const child = spawn("git", args, { cwd: worktree, stdio: ["ignore", "pipe", "pipe"] });
+    // Install the lifecycle listener before copying: an error must still reap the child, and a failed
+    // write must retain its errno instead of becoming git's generic "unable to write" exit.
+    const closed = once(child, "close");
+    let diagnostic = "";
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+      diagnostic = (diagnostic + chunk).slice(-4096);
+    });
+    const copied = pipeline(child.stdout!, async chunks => { await file.writeFile(chunks); }).catch((e) => {
+      child.kill();
+      throw e;
+    });
+    const [output, exit] = await Promise.allSettled([copied, closed]);
+    if (exit.status === "rejected") throw exit.reason;
+    if (output.status === "rejected") throw output.reason;
+    const [code, signal] = exit.value;
+    if (code !== 0) throw new Error(`git ${source === "uncommitted" ? "diff" : "format-patch"} exited with ${signal ?? code}: ${diagnostic.trim()}`);
+  });
 }
 
 /** Drops every uncommitted change (staged, unstaged and untracked); HEAD is untouched. Save a patch first. */
