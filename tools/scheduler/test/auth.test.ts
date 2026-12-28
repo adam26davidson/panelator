@@ -17,13 +17,27 @@ function tempState() {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("createAppClient", () => {
-  it("mints an installation token with a JWT and reports the bot login", async () => {
+  it("mints an unscoped scheduler-client token with a JWT and reports the bot login", async () => {
     const gh = mockGitHub([tokenRoute, appRoute]);
     const c = createAppClient(app, testKey, gh.fetch);
     const t = await c.installationToken();
     expect(t).toEqual({ token: "ghs_mock", expires_at: "2099-01-01T00:00:00Z" });
-    expect(gh.calls[0]).toMatchObject({ method: "POST", url: "/app/installations/456/access_tokens" });
+    expect(gh.calls).toEqual([{ method: "POST", url: `/app/installations/${app.installation_id}/access_tokens`, body: null }]);
     expect(await c.botLogin()).toBe("panelator-pipeline[bot]");
+  });
+
+  it("spec 580 AC-3: public and private stage tokens request exactly their respective repository names", async () => {
+    const gh = mockGitHub([tokenRoute]);
+    const c = createAppClient(app, testKey, gh.fetch);
+    const publicToken = await c.installationToken("o/panelator");
+    const privateToken = await c.installationToken("o/panelator-security");
+    expect(gh.calls).toEqual([
+      { method: "POST", url: `/app/installations/${app.installation_id}/access_tokens`, body: { repositories: ["panelator"] } },
+      { method: "POST", url: `/app/installations/${app.installation_id}/access_tokens`, body: { repositories: ["panelator-security"] } },
+    ]);
+    expect(publicToken).toEqual({ token: "ghs_mock-panelator", expires_at: "2099-01-01T00:00:00Z" });
+    expect(privateToken).toEqual({ token: "ghs_mock-panelator-security", expires_at: "2099-01-01T00:00:00Z" });
+    expect(gh.unmatched).toEqual([]);
   });
 
   it("spec 550 AC-4: token.json is minted for the public repository alone", async () => {
