@@ -369,18 +369,18 @@ describe("spec 439 the update takes the hold", () => {
     expect(aTurn.claim.state).toMatchObject({ stage: "verify", mergeHold: { pr: 9 } });
   }, 120_000);
 
-  it("AC-5, AC-8: a pushed rebase ends the hold at once and records it as left", async () => {
-    const w = await world({}.constructor === Object ? "a.txt" : "a.txt");
+  it.each([
+    ["a hold past the bound ends as bound", 125, "bound"],
+    ["a hold within the bound ends as left", 5, "left"],
+  ])("AC-5, AC-8: a pushed rebase ends the hold at once; %s", async (_title, age, endedBy) => {
+    const w = await world("a.txt");
     w.moveMain({ "other.txt": "main moved\n" });
-    const c: Claim = { ...w.claim, state: { ...w.claim.state, stage: "verify", mergeHold: { pr: 9, head: w.sha, since: minutesAgo(125) } } };
+    const c: Claim = { ...w.claim, state: { ...w.claim.state, stage: "verify", mergeHold: { pr: 9, head: w.sha, since: minutesAgo(age) } } };
+    const since = c.state.mergeHold!.since;
     await applyActions(w.deps, c, [{ type: "rebase_push" }]);
     expect(c.state.pr!.head_sha).not.toBe(w.sha);
     expect(c.state.mergeHold ?? null).toBeNull();
-    expect(eventsOf(w, "merge.hold")).toEqual([expect.objectContaining({ issue: 7, pr: 9, head: w.sha, ended_by: "bound" })]);
-    const d: Claim = { ...w.claim, state: { ...w.claim.state, stage: "verify", mergeHold: { pr: 9, head: w.sha, since: minutesAgo(5) } } };
-    w.moveMain({ "other2.txt": "again\n" });
-    await applyActions(w.deps, d, [{ type: "rebase_push" }]);
-    expect(d.state.mergeHold ?? null).toBeNull();
+    expect(eventsOf(w, "merge.hold")).toEqual([expect.objectContaining({ issue: 7, pr: 9, head: w.sha, since, ended_by: endedBy })]);
   }, 60_000);
 
   it("AC-3: a fresh head with a later mergeQueued merges at once", async () => {
