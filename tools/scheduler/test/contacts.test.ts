@@ -1,9 +1,9 @@
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { agentsDir, loadConfig } from "../src/config.ts";
 import { approveParty } from "../src/contacts/approve.ts";
 import { contactsCommand } from "../src/contacts/commands.ts";
@@ -12,11 +12,13 @@ import { readContactLog } from "../src/contacts/log.ts";
 import { checkInstallationScope, expectedRepos } from "../src/contacts/scope.ts";
 import { createAppClient } from "../src/github/auth.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
-import { generateKeyPairSync } from "node:crypto";
+import { testApp, testKey } from "./helpers/github-app.ts";
+import { mockGitHub, tokenRoute } from "./helpers/mock-github.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const mk = async () => {
   const root = mkdtempSync(join(tmpdir(), "contacts-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const paths = statePaths(join(root, "state"));
   await ensureStateDirs(paths);
   return { root, paths };
@@ -83,22 +85,20 @@ describe("installation scope (spec 099 AC-11)", () => {
     expect((r as { reason: string }).reason).toContain("o/r-private");
   });
   it("calls GET /app/installations and GET /installation/repositories and never GET /app", async () => {
-    const k = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
-    const seen: string[] = [];
-    const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
-      const u = new URL(typeof url === "string" ? url : url instanceof URL ? url.href : url.url);
-      seen.push(`${init?.method ?? "GET"} ${u.pathname}`);
-      const json = (b: unknown) => { const r = new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } }); Object.defineProperty(r, "url", { value: u.href }); return r; };
-      if (u.pathname === "/app/installations") return json([{ id: 7, repository_selection: "selected" }]);
-      if (u.pathname === "/app/installations/7/access_tokens") return new Response(JSON.stringify({ token: "t", expires_at: "2030-01-01T00:00:00Z" }), { status: 201, headers: { "content-type": "application/json" } });
-      if (u.pathname === "/installation/repositories") return json({ total_count: 1, repositories: [{ full_name: "o/r" }] });
-      return new Response("{}", { status: 404 });
-    }) as typeof fetch;
-    const client = createAppClient({ id: 1, installation_id: 7, private_key_path: "", bot_login: "" }, k.privateKey, fetchFn, { retry: false });
-    expect(await checkInstallationScope({ app: client, installationId: 7, repo: "o/r" })).toEqual({ status: "ok" });
+    const cfg = { repo: "o/r", app: testApp };
+    const gh = mockGitHub([
+      tokenRoute,
+      { method: "GET", path: /^\/app\/installations$/, reply: () => ({ body: [{ id: cfg.app.installation_id, repository_selection: "selected" }] }) },
+      { method: "GET", path: /^\/installation\/repositories$/, reply: () => ({ body: { total_count: 1, repositories: [{ full_name: cfg.repo }] } }) },
+    ]);
+    const client = createAppClient(cfg.app, testKey, gh.fetch, { retry: false });
+    expect(await checkInstallationScope({ app: client, installationId: cfg.app.installation_id, repo: cfg.repo, expected: expectedRepos(cfg) })).toEqual({ status: "ok" });
+    const seen = gh.calls.map((c) => `${c.method} ${new URL(c.url, "https://api.github.com").pathname}`);
     expect(seen).toContain("GET /app/installations");
+    expect(seen).toContain(`POST /app/installations/${cfg.app.installation_id}/access_tokens`);
     expect(seen).toContain("GET /installation/repositories");
     expect(seen).not.toContain("GET /app");
+    expect(gh.unmatched).toEqual([]);
   });
   it("the github-app-key entry names exactly the repositories of the committed configuration (spec 550 AC-5)", () => {
     const cfg = loadConfig(join(agentsDir, "scheduler.yaml"));

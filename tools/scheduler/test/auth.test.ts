@@ -1,15 +1,19 @@
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createAppClient } from "../src/github/auth.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { readToken } from "../src/state/token.ts";
 import { appRoute, mockGitHub, tokenRoute, type Route } from "./helpers/mock-github.ts";
 
-export const testKey = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs1", format: "pem" }, publicKeyEncoding: { type: "pkcs1", format: "pem" } }).privateKey;
-const app = { id: 123, installation_id: 456, private_key_path: "/x", bot_login: "panelator-pipeline[bot]" };
+import { testApp as app, testKey } from "./helpers/github-app.ts";
+
+function tempState() {
+  const root = mkdtempSync(join(tmpdir(), "auth-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return statePaths(root);
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("createAppClient", () => {
@@ -25,7 +29,7 @@ describe("createAppClient", () => {
   it("spec 550 AC-4: token.json is minted for the public repository alone", async () => {
     const gh = mockGitHub([tokenRoute, appRoute]);
     const c = createAppClient(app, testKey, gh.fetch);
-    const p = statePaths(mkdtempSync(join(tmpdir(), "auth-")));
+    const p = tempState();
     await ensureStateDirs(p);
     await c.refreshTokenFile(p, "o/panelator");
     expect(gh.calls.filter((x) => x.url.endsWith("/access_tokens")).map((x) => x.body)).toEqual([{ repositories: ["panelator"] }]);
@@ -37,13 +41,14 @@ describe("createAppClient", () => {
   it("writes token.json, refreshes on the interval, and stop() ends the refresh (review focus 5)", async () => {
     const gh = mockGitHub([tokenRoute, appRoute]);
     const c = createAppClient(app, testKey, gh.fetch);
-    const p = statePaths(mkdtempSync(join(tmpdir(), "auth-")));
+    const p = tempState();
     await ensureStateDirs(p);
     await c.refreshTokenFile(p, "o/panelator");
     expect((await readToken(p))?.token).toBe("ghs_mock-panelator");
     const count = () => gh.calls.filter((x) => x.url.endsWith("/access_tokens")).length;
     const before = count();
     const stop = c.startTokenRefresh(p, "o/panelator", 30, 10);
+    onTestFinished(stop);
     await vi.waitFor(() => expect(count() - before).toBeGreaterThanOrEqual(2), { timeout: 5000 });
     stop();
     await sleep(100); // let a tick that fired just before stop() reach the mock
@@ -65,7 +70,7 @@ describe("createAppClient", () => {
     };
     const gh = mockGitHub([flakyTokenRoute, appRoute]);
     const c = createAppClient(app, testKey, gh.fetch);
-    const p = statePaths(mkdtempSync(join(tmpdir(), "auth-")));
+    const p = tempState();
     await ensureStateDirs(p);
     await c.refreshTokenFile(p, "o/panelator");
     const count = () => gh.calls.filter((x) => x.url.endsWith("/access_tokens")).length;
@@ -77,6 +82,7 @@ describe("createAppClient", () => {
       // First tick at 2 s fails; its retry 10 ms later succeeds. The 3.5 s wait ends before the 4 s tick,
       // so only the retry (not the next interval tick) can produce the second mint.
       const stop = c.startTokenRefresh(p, "o/panelator", 2000, 10);
+      onTestFinished(stop);
       await vi.waitFor(() => expect(count() - before).toBe(2), { timeout: 3500 });
       stop();
       await vi.waitFor(async () => expect((await readToken(p))?.token).toBe("ghs_mock-panelator"));

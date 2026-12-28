@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { stageEnv } from "../src/runner/credentials.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
 import { writeTokenTo } from "../src/lanes/token-file.ts";
@@ -11,13 +11,19 @@ import { fakeAdapter } from "../src/adapters/fake.ts";
 import { createAppClient } from "../src/github/auth.ts";
 import { runStage, type RunnerContext, type StageRequest } from "../src/runner/run.ts";
 import type { StageDefinition } from "../src/types.ts";
-import { testKey } from "./auth.test.ts";
+import { testApp, testKey } from "./helpers/github-app.ts";
 import { appRoute, mockGitHub, tokenRoute } from "./helpers/mock-github.ts";
 
 const binDir = join(import.meta.dirname, "..", "bin");
 
+function tempRoot(prefix: string) {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
 async function stateWithToken() {
-  const p = statePaths(mkdtempSync(join(tmpdir(), "tok-")));
+  const p = statePaths(tempRoot("tok-"));
   await ensureStateDirs(p);
   await writeToken(p, { token: "ghs_secret", expires_at: "2099-01-01T00:00:00Z" });
   return p;
@@ -51,7 +57,7 @@ describe("gh shim", () => {
     expect(out.trim()).toBe("token=ghs_secret args=pr list");
   });
   it("fails closed without token.json: exits non-zero and never runs the real gh", async () => {
-    const p = statePaths(mkdtempSync(join(tmpdir(), "tok-")));
+    const p = statePaths(tempRoot("tok-"));
     await ensureStateDirs(p);
     const fakeBin = fakeGh(p.root);
     const env = { ...process.env, ...stageEnv(binDir, p.root), PATH: `${binDir}:${fakeBin}:/usr/bin:/bin`, GH_TOKEN: "ambient", GITHUB_TOKEN: "ambient" };
@@ -98,7 +104,7 @@ describe("git credential helper", () => {
     expect(e.GIT_AUTHOR_NAME).toBeUndefined();
   });
   it("stageEnv pins the bot identity on stage commits when given one", () => {
-    const repo = mkdtempSync(join(tmpdir(), "ident-"));
+    const repo = tempRoot("ident-");
     execFileSync("git", ["init", "-q", repo]);
     writeFileSync(join(repo, "f.txt"), "f\n");
     execFileSync("git", ["add", "f.txt"], { cwd: repo });
@@ -132,8 +138,8 @@ describe("spec 550 AC-4: one token file per lane", () => {
   });
   it("one stage of each lane through the runner reads only the token minted for its own repository", async () => {
     const gh = mockGitHub([tokenRoute, appRoute]);
-    const app = createAppClient({ id: 1, installation_id: 2, private_key_path: "/x", bot_login: "b[bot]" }, testKey, gh.fetch);
-    const root = mkdtempSync(join(tmpdir(), "lane-run-"));
+    const app = createAppClient(testApp, testKey, gh.fetch);
+    const root = tempRoot("lane-run-");
     const p = statePaths(root);
     await ensureStateDirs(p);
     await app.refreshTokenFile(p, "o/panelator");
