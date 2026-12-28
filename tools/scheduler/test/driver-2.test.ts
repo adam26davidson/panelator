@@ -1864,9 +1864,14 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     const r = await step(ok.deps, ok.specClaim);
     expect(r.claim.state.history.some((h) => h.includes("is missing"))).toBe(false);
     expect(issuePatched(ok.gh)).toBe(true);
-    const split = await env({ spec: [specText("# Split\n", "specs/011-thing/README.md")] });
+    const split = await env({ spec: [(run: StageRun) => ({
+      verdict: "revised", spec_path: "specs/011-thing/spec.md", pr_number: 12,
+      head_sha: commitIn(run.worktree, { "specs/011-thing/README.md": "# Split\n" }),
+    })] });
     const r2 = await step(split.deps, split.specClaim);
-    expect(r2.claim.state.history.some((h) => h.includes("is missing"))).toBe(false);
+    expect(r2.claim.state.history.some((h) => h.startsWith("spec attempt 1 failed:"))).toBe(false);
+    expect(r2.claim.state.stage).toBe("fix");
+    expect(r2.claim.state.scopeFixOwed).toContain("specs/011-thing/README.md: a split whose diff has no design under docs/designs/ that gains two children");
   }, 60_000);
 
   it("lists several missing items in the parser's order (spec 575 AC-1)", async () => {
