@@ -439,6 +439,22 @@ class SceneValidation(unittest.TestCase):
             scene["placements"][1]["store"] = store
             self.refused(scene, "placements[1].store: unknown field")
 
+    def test_structure_precedes_sizes_and_downstream_config_and_module_checks(self):
+        scene = self.scene()
+        scene["panel"]["width"] = 0
+        scene["placements"][0]["module"] = "no-such-module"
+        scene["placements"][0]["config"] = {"fraction": 0.5}
+        del scene["placements"][1]["seed"]
+        self.refused(scene, "placements[1].seed: missing field")
+        # Required-key order, then sorted unknown-key order, makes multiple faults deterministic.
+        scene = bounds_scene()
+        del scene["abi"]
+        scene["unexpected"] = None
+        self.refused(scene, "abi: missing field")
+        scene = bounds_scene()
+        scene.update({"z-unknown": 1, "a-unknown": 2})
+        self.refused(scene, "a-unknown: unknown field")
+
     scalar_fields = [
         ("placements[0].x", -(2**31), 2**31 - 1, 3),
         ("placements[0].y", -(2**31), 2**31 - 1, 4),
