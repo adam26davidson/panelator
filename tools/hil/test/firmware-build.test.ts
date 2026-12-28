@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   statSync,
   symlinkSync,
@@ -33,6 +34,10 @@ const CACHED = [
   "firmware/managed_components/component/source.c",
   "target/widgets/unrelated.wasm",
   "wamrc-cache/unrelated",
+];
+const DECLARATION_MODULES = [
+  "decl-abi-random-u32", "decl-abi-draw-pixel", "decl-hz-random-u32", "decl-hz-draw-pixel",
+  "decl-width-random-u32", "decl-width-draw-pixel", "decl-height-random-u32", "decl-height-draw-pixel", "decl-healthy",
 ];
 const MODES = ["interp", "aot"] as const;
 type Mode = (typeof MODES)[number];
@@ -108,7 +113,7 @@ beforeEach(() => {
     `${log}\nmkdir -p "${checkout}/target/widgets"
 for w in spike-clock spike-scroll spike-image clock image; do : >"${checkout}/target/widgets/$w.wasm"; done`,
   );
-  stub("bin/cargo", `${log}\nmkdir -p "\${@: -1}"\n: >"\${@: -1}/overrun.wasm"`);
+  stub("bin/cargo", `${log}\nmkdir -p "\${@: -1}"\nfor m in overrun ${DECLARATION_MODULES.join(" ")} decl-width-config-read; do : >"\${@: -1}/$m.wasm"; done`);
   stub("firmware/scripts/build-wamrc.sh", log);
   stub("firmware/scripts/wasm/compile-aot.sh", log);
 
@@ -207,6 +212,25 @@ function expectFresh(seen: Boundary, mode: Mode, wanted: string | null): void {
   expect(seen.args).toContain(`PANELATOR_WASM_MODE=${mode}`);
   expect(seen.args.slice(-3)).toEqual(["idf.py", "reconfigure", "build"]);
 }
+
+describe("bounded declaration-check embedding (spec 579)", () => {
+  for (const mode of MODES) {
+    it(`${mode}: copies only the eight rejection modules and healthy control, AOT compiling them with the ordinary modules`, () => {
+      build(mode);
+      const modules = ["clock", "image", "overrun", "spike-clock", "spike-image", "spike-scroll", ...DECLARATION_MODULES].sort();
+      expect(readdirSync(at("target/firmware/modules")).sort()).toEqual(modules.map((m) => `${m}.wasm`));
+      const cmake = readFileSync(join(repo, "firmware/main/CMakeLists.txt"), "utf8");
+      for (const name of DECLARATION_MODULES) expect(cmake).toContain(name);
+      expect(cmake).not.toContain("decl-width-config-read");
+      const host = readFileSync(at("host.log"), "utf8");
+      if (mode === "aot") {
+        const line = host.split("\n").find((l) => l.startsWith("compile-aot.sh "))!;
+        for (const name of modules) expect(line).toContain(`/modules/${name}.wasm`);
+        expect(line).not.toContain("decl-width-config-read");
+      } else expect(host).not.toContain("compile-aot.sh");
+    });
+  }
+});
 
 describe("every configure starts without generated configuration (spec 326)", () => {
   for (const mode of MODES) {

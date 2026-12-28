@@ -35,7 +35,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
   endif()
   set(module_args "")
   set(module_files "")
-  foreach(m spike-clock spike-scroll spike-image clock image overrun)
+  foreach(m spike-clock spike-scroll spike-image clock image overrun
+            decl-abi-random-u32 decl-abi-draw-pixel decl-hz-random-u32 decl-hz-draw-pixel
+            decl-width-random-u32 decl-width-draw-pixel decl-height-random-u32 decl-height-draw-pixel decl-healthy)
     if(NOT EXISTS "${modules}/${m}.${ext}")
       message(FATAL_ERROR "${modules}/${m}.${ext} is missing: build with firmware/scripts/build.sh")
     endif()
