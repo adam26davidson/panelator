@@ -295,6 +295,111 @@ describe("spec 431 AC-10: matching, top-level and secret datasets", () => {
   });
 });
 
+describe("spec 582 AC-1 to AC-3: structural rule ancestors", () => {
+  const fileOnly = loaded(fixtureCatalog([dataset("work", [["alpha", "hardware/reminders.json"]])]));
+  const zero = { entries: 0, topLevel: 0, files: 0, bytes: 0, allocated: 0 };
+
+  it("counts a two-segment rule's file, not its parent, with only the file's timestamp", () => {
+    const root = tempDir();
+    build(root, { "hardware/reminders.json": "123" });
+    const fs: FsPair = { lstat: (p) => Object.assign(realFs.lstat(p), { mtimeMs: p.endsWith(".json") ? 1000 : 9000 }), opendir: realFs.opendir };
+    const r = alpha(root, fs, L, fileOnly);
+    expect(r).toMatchObject({ status: "scanned", entries: 2, unclassified: zero });
+    expect([...r.datasets.keys()]).toEqual(["work"]);
+    expect(r.datasets.get("work")).toEqual({ files: 1, directories: 0, links: 0, other: 0, bytes: 3,
+      allocated: realFs.lstat(join(root, "hardware/reminders.json")).blocks * 512,
+      newest: 1000, oldest: 1000, unreadable: 0, linkAtRule: false, reasons: new Set() });
+  });
+  it("exempts ancestors at every depth shared by two datasets without assigning them to either", () => {
+    const c = loaded(fixtureCatalog([
+      dataset("one", [["alpha", "hardware/deep/one.json"]]),
+      dataset("two", [["alpha", "hardware/deep/two.json"]]),
+    ]));
+    const root = tempDir();
+    build(root, { "hardware/deep/one.json": "1", "hardware/deep/two.json": "22" });
+    const r = alpha(root, realFs, L, c);
+    expect(r).toMatchObject({ entries: 4, unclassified: zero });
+    expect(r.datasets.get("one")).toMatchObject({ files: 1, directories: 0, bytes: 1 });
+    expect(r.datasets.get("two")).toMatchObject({ files: 1, directories: 0, bytes: 2 });
+  });
+  it("does not manufacture a dataset tally or timestamps from an empty ancestor", () => {
+    const root = tempDir();
+    build(root, { hardware: null });
+    const r = alpha(root, realFs, L, fileOnly);
+    expect(r).toMatchObject({ status: "scanned", entries: 1, unclassified: zero });
+    expect(r.datasets.size).toBe(0);
+  });
+  it("keeps later siblings, links and wholly unmatched subtrees unclassified with exact counts", () => {
+    const root = tempDir();
+    build(root, { "hardware/reminders.json": "1", "hardware/later.json": "22", "hardware/stray/sub/f": "333", "hardware/link": { link: "reminders.json" } });
+    const r = alpha(root, realFs, L, fileOnly);
+    const allocated = ["hardware/later.json", "hardware/stray/sub/f"].reduce((n, p) => n + realFs.lstat(join(root, p)).blocks * 512, 0);
+    expect(r).toMatchObject({ entries: 7, links: 1 });
+    expect(r.unclassified).toEqual({ entries: 5, topLevel: 0, files: 2, bytes: 5, allocated });
+    expect(r.datasets.get("work")).toMatchObject({ files: 1, directories: 0, bytes: 1 });
+  });
+  it("checks path segments and only rules for the scanned kind", () => {
+    const root = tempDir();
+    build(root, { "hardwarex/f": "1", hardware: null });
+    const c = loaded(fixtureCatalog([dataset("work", [["beta", "hardware/reminders.json"]]), dataset("other", [["alpha", "hardwarex-other/f"]])]));
+    const r = alpha(root, realFs, L, c);
+    expect(r.unclassified).toMatchObject({ entries: 3, topLevel: 2, files: 1, bytes: 1 });
+    expect(r.datasets.size).toBe(0);
+    const segment = alpha(root, realFs, L, fileOnly);
+    expect(segment.unclassified).toMatchObject({ entries: 2, topLevel: 1, files: 1, bytes: 1 });
+  });
+  for (const kind of ["file", "link", "other", "unreadable"] as const) {
+    it(`does not exempt an ancestor path observed as ${kind}`, () => {
+      const root = tempDir();
+      build(root, { hardware: kind === "link" ? { link: "elsewhere" } : "123" });
+      const opened: string[] = [];
+      const fs: FsPair = {
+        lstat: (p) => {
+          if (p.endsWith("/hardware") && kind === "unreadable") throw Object.assign(new Error("x"), { code: "EIO" });
+          const st = realFs.lstat(p);
+          return p.endsWith("/hardware") && kind === "other" ? Object.assign(st, { isFile: () => false, isDirectory: () => false, isSymbolicLink: () => false }) : st;
+        },
+        opendir: (p) => { opened.push(p); return realFs.opendir(p); },
+      };
+      const r = alpha(root, fs, L, fileOnly);
+      expect(r).toMatchObject({ entries: 1, unreadableEntries: kind === "unreadable" ? 1 : 0, links: kind === "link" ? 1 : 0 });
+      expect(r.unclassified).toEqual({ entries: 1, topLevel: 1, files: kind === "file" ? 1 : 0, bytes: kind === "file" ? 3 : 0,
+        allocated: kind === "file" ? realFs.lstat(join(root, "hardware")).blocks * 512 : 0 });
+      expect(r.unreadableDatasets).toEqual(new Set(kind === "unreadable" ? [null] : []));
+      expect(r.datasets.size).toBe(0);
+      expect(opened).toEqual([root]);
+    });
+  }
+  it("applies ordinary equal, ancestor, longest and dot matches before structural exemption", () => {
+    const c = loaded(fixtureCatalog([
+      dataset("outer", [["alpha", "hardware"]]), dataset("inner", [["alpha", "hardware/sub"]]),
+      dataset("file", [["alpha", "hardware/sub/reminders.json"]]), dataset("whole", [["alpha", "."]]),
+    ]));
+    const root = tempDir();
+    build(root, { "hardware/other/f": "1", "hardware/sub/reminders.json": "22", "elsewhere/f": "333" });
+    const r = alpha(root, realFs, L, c);
+    expect(r.unclassified).toEqual(zero);
+    expect(r.datasets.get("outer")).toMatchObject({ directories: 2, files: 1, bytes: 1 });
+    expect(r.datasets.get("inner")).toMatchObject({ directories: 1, files: 0 });
+    expect(r.datasets.get("file")).toMatchObject({ directories: 0, files: 1, bytes: 2 });
+    expect(r.datasets.get("whole")).toMatchObject({ directories: 1, files: 1, bytes: 3 });
+  });
+  it("reaches secret and top-level rules through structural ancestors without expanding measurement", () => {
+    const c = loaded(fixtureCatalog([
+      excluded("secret", [["alpha", "hardware/keys"]], { privacy: "secret", exclusion: "secret-reissue" }),
+      excluded("tops", [["alpha", "hardware/trees"]], { measure: "top-level" }),
+    ]));
+    const root = tempDir();
+    build(root, { "hardware/keys/k": "secret", "hardware/trees/direct": "1", "hardware/trees/deeper/f": "22" });
+    const opened: string[] = [];
+    const r = alpha(root, { lstat: realFs.lstat, opendir: (p) => { opened.push(p.slice(root.length)); return realFs.opendir(p); } }, L, c);
+    expect(r.unclassified).toEqual(zero);
+    expect(r.datasets.get("secret")).toMatchObject({ directories: 1, files: 0 });
+    expect(r.datasets.get("tops")).toMatchObject({ directories: 2, files: 1, bytes: 1 });
+    expect(opened).toEqual(["", "/hardware", "/hardware/trees"]);
+  });
+});
+
 describe("spec 431 AC-9: the root itself", () => {
   it("examines a missing root, a file, a link and a closed directory", () => {
     const base = tempDir();
