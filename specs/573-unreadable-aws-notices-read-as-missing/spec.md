@@ -24,7 +24,10 @@ forecast alarm, whose sent notices `aws/notices.json` remembers);
 by its normal writer);
 [435-unreadable-state-file-notifies-the-maintainer](../435-unreadable-state-file-notifies-the-maintainer/spec.md)
 (the files whose repair is by hand, and its out-of-scope line on
-`aws/notices.json`).
+`aws/notices.json`);
+[543-aws-negative-month-and-failed-record-write](../543-aws-negative-month-and-failed-record-write/spec.md)
+AC-2 (a failure inside a due pull, a failed read of the ledger among them,
+is a counted failed pull, which AC-5 keeps).
 
 ## 1. Goal
 
@@ -211,8 +214,40 @@ forecast_notified_at: null, pull_failures: null, funds: {} }`.
 - AC-5. **Nothing else changes.** `readNotices`, `readCost` and
   `readLedger` reject on an unreadable file as spec 132 AC-2 has them (its
   test in `tools/scheduler/test/aws.test.ts` passes unchanged). An
-  unreadable `aws/ledger.json` or `aws/cost.json` still makes `awsTick` and
-  `reserveSpend` reject, and is notified as spec 435 AC-2 has it.
+  unreadable `aws/ledger.json` or `aws/cost.json` keeps, on each path, the
+  outcome it has on `main`, and is notified as spec 435 AC-2 has it.
+  *(agent's call: the plan stage found that the earlier wording, "still
+  makes `awsTick` and `reserveSpend` reject", was false for a due pull,
+  whose failed read of the ledger spec 543 AC-2 counts as a failed pull
+  rather than rejecting; this spec changes no ledger or cost handling, so
+  the criterion names the outcomes on `main` path by path.)* With a readable
+  notices file:
+  - an unreadable `aws/cost.json` makes `reserveSpend` reject, and makes
+    `awsTick` reject on every tick that reads the cost record (every tick
+    whose context has a configuration and a CLI);
+  - an unreadable `aws/ledger.json` makes `reserveSpend` reject, and makes
+    `awsTick` reject when no pull is due and the cost record is of the
+    current month, since the recompute of spec 022 AC-11 (`refresh`) reads
+    the ledger;
+  - an unreadable `aws/ledger.json` when a pull is due is the pull's failure
+    of spec 543 AC-2: `pull` returns `{ ok: false, reason }`, keeps
+    `aws/cost.json` as it was, counts the failure in the notices'
+    `pull_failures`, logs one `aws-pull-failed` record and records no
+    `aws.cost` event, and `awsTick` resolves with the figures of the cost
+    record it read (the case "counts a failed read of the ledger inside the
+    pull (AC-2)" in `tools/scheduler/test/aws.test.ts` passes unchanged);
+  - a tick with a cap of 0, or with no pull due and no cost record of the
+    current month, reads no ledger and resolves as it does on `main`.
+
+  Given an unreadable `aws/notices.json`, an unreadable `aws/ledger.json`, a
+  cost record of the month and a pull due, when `awsTick` runs, then it
+  resolves with that cost record's figures, `aws/cost.json` is unchanged,
+  one `aws-pull-failed` record is logged with `failures_today` 1, no
+  `aws.cost` event is recorded, `logs` holds exactly one
+  `state-file-unreadable` record whose `file` is `aws/notices.json`'s path,
+  and `aws/notices.json` then parses as notices of the current month whose
+  `pull_failures` has `count` 1: the failed-pull accounting writes the
+  notices anew, as any other write does.
   `buildInfraHealthInput` returns the same input for the same state, so
   `unreadable_files` never lists `aws/notices.json`.
   `tools/scheduler/src/service/loop.ts`, `tools/scheduler/src/standing/`,
@@ -232,7 +267,7 @@ forecast_notified_at: null, pull_failures: null, funds: {} }`.
   reader and adds the line of AC-4.
 - Tests:
   - `tools/scheduler/test/aws-notices-unreadable.test.ts` (new): AC-1 to
-    AC-4, over the AWS world of the helper, with the unreadable file written
+    AC-4 and the case of AC-5 with both files unreadable, over the AWS world of the helper, with the unreadable file written
     as 64 NUL bytes, as an empty file and as a cut document.
   - The searches for the tests that pin the change found no test to change.
     They searched the test files of the whole repository for the numbers of
@@ -275,8 +310,10 @@ already carries for other files.
   only calls of `readNotices(` are in `tools/scheduler/src/aws/book.ts`
   (inside `readNoticesTolerant`), and that no added code unlinks, truncates
   or empties `aws/notices.json`.
-- AC-5: the readers' test of spec 132 AC-2 and the tests of spec 435 pass
-  unchanged. The review checks on the list of changed files it is handed
+- AC-5: the readers' test of spec 132 AC-2, the case "counts a failed read
+  of the ledger inside the pull (AC-2)" of spec 543 and the tests of spec
+  435 pass unchanged; the case of AC-5 with both files unreadable is in
+  `aws-notices-unreadable.test.ts`. The review checks on the list of changed files it is handed
   that no file under tools/scheduler/src/service/, tools/scheduler/src/standing/,
   agents/, schemas/ or tools/recovery/ is in it.
 
