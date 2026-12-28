@@ -130,7 +130,24 @@ describe("AC-12 readiness gates", () => {
       const s = summarizeV5(i) as any;
       expect((s as any)[section].status, section).toBe("unavailable");
       for (const g of expected) expect(s.acceptance.readiness[g], `${section}: ${g}`).toBe("open");
+      expect(gates(s), section).toEqual(expected);
     }
+  });
+  it("an unavailable units section beside a current attempt compares nothing", () => {
+    const { reg, opts } = mk();
+    reg.units.push(unit("f", "bare"));
+    const rec = opts.record as any;
+    const rg = ok(reg);
+    const acceptance = projectAcceptance(rg, rec, NOW);
+    const base = { now: NOW, record: rec, reconciliation: ok(reconciliationValue()) as any, acceptance };
+    const readable = summarizeV5({ ...base, register: projectRegister(rg, rec, NOW) }) as any;
+    expect(readable.conflicts).toContain("acceptance-units-exceed-counts");
+    const s = summarizeV5({ ...base, register: { ok: false, reason: "source-unreadable" } }) as any;
+    expect(s.units).toEqual({ status: "unavailable", reason: "source-unreadable" });
+    expect(s.acceptance.status).toBe("available");
+    expect(s.acceptance.current).not.toBeNull();
+    for (const c of ["acceptance-units-exceed-counts", "acceptance-units-without-receipt", "units-installed-exceed-received"]) expect(s.conflicts).not.toContain(c);
+    expect(gates(s)).toEqual(["receipt_counted", "units_identified", "unit_records_consistent", "no_open_action"]);
   });
   it("an open or truncated action and unmet earlier gates open their gates", () => {
     const { reg, opts } = mk();
