@@ -28,7 +28,8 @@ export const declarationImports: HilTest = {
     let summary = false;
     let from = budgetAt + 1;
     for (;;) {
-      // Read through the first line after the summary too: duplicate/extra evidence must not hide behind an early pass.
+      // Validate the entire evidence window, even after a passing summary:
+      // unrelated output is not an end marker for duplicate or failing evidence.
       const at = await lineIndex(board, /./, from, deadline);
       if (at < 0) {
         return summary ? { status: "pass", message: evidence.join("\n") } : fail("missing declaration evidence or summary within the runtime timeout after budget");
@@ -36,12 +37,7 @@ export const declarationImports: HilTest = {
       from = at + 1;
       const line = board.lines()[at]!;
       if (parseBanner(line)) return fail("boot changed during declaration check");
-      if (!CHECK.test(line)) {
-        if (!summary) continue;
-        // A prior test may already have buffered extra evidence after the end marker.
-        if (board.lines().slice(from).some((extra) => CHECK.test(extra))) return fail("extra declaration evidence after summary");
-        return { status: "pass", message: evidence.join("\n") };
-      }
+      if (!CHECK.test(line)) continue;
       if (board.arrivedAt(at) > deadline) return fail(`late declaration evidence: ${line}`);
       if (summary) return fail(`duplicate or out-of-order declaration evidence: ${line}`);
       if (line === SUMMARY) {

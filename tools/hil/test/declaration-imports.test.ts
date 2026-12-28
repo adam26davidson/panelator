@@ -50,6 +50,14 @@ for (const mode of ["interp", "aot"] as const) {
     ])("fails on %s", async (_name, evidence) => {
       expect(await check(evidence)).toMatchObject({ status: "fail" });
     });
+    for (const buffered of [false, true]) {
+      it.each([
+        ["duplicate summary", lines[8]!],
+        ["failing case", lines[0]!.replace("result=pass", "result=fail")],
+      ])(`fails on %s after unrelated output (${buffered ? "buffered" : "streaming"})`, async (_name, extra) => {
+        expect(await check([...lines, "unrelated console output", extra], { buffered })).toMatchObject({ status: "fail" });
+      });
+    }
     it("fails on buffered evidence that arrived after the deadline", async () => {
       expect(await check([gap(config.timeouts_s.runtime * 1000 + 1), ...lines], { buffered: true })).toMatchObject({ status: "fail" });
     });

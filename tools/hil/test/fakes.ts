@@ -81,7 +81,9 @@ export const lengthened = (lines: string[], n: number): string[] => {
 export const bootLines = (sha: string, mode = "interp") => [
   "ESP-ROM:esp32s3-20210327", banner(sha), `panelator identity state=created key=${KEY}`, status(sha), panelLine(), storageLine, ...runtimeLines(mode),
   widgetStatus(sha, 5), widgetStatus(sha, 10), widgetStatus(sha, 15),
-  ...networkLines(sha),
+  // Declaration evidence is observed for the full runtime window before the
+  // network tests start their stubs; do not emit their scripted replies yet.
+  gap(config.timeouts_s.runtime * 1000), ...networkLines(sha),
 ];
 
 // The rig's network of the tests: none of the three values may reach anything the harness publishes.
