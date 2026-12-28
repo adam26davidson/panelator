@@ -191,6 +191,19 @@ static void run_conformance(void) {
   if (fixture != NULL) {
     wh_budget_check(fixture->data, fixture->len, CONFIG_PANELATOR_WIDGET_BUDGET_US, print_line, NULL);
   }
+  static const char* const names[] = {"decl-abi-random-u32",    "decl-abi-draw-pixel",    "decl-hz-random-u32",
+                                      "decl-hz-draw-pixel",     "decl-width-random-u32",  "decl-width-draw-pixel",
+                                      "decl-height-random-u32", "decl-height-draw-pixel", "decl-healthy"};
+  wh_check_module_t modules[9] = {0};
+  for (size_t n = 0; n < 9U; n++) {
+    for (size_t i = 0; i < pn_module_count; i++) {
+      if (strcmp(pn_modules[i].name, names[n]) == 0) {
+        modules[n] = (wh_check_module_t){.data = pn_modules[i].data, .len = pn_modules[i].len};
+      }
+    }
+  }
+  /* Missing fixtures deliberately reach the helper and produce a failing summary. */
+  wh_declaration_check(modules, modules[8], print_line, NULL);
 }
 #endif
 

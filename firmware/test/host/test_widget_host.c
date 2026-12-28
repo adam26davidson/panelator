@@ -296,33 +296,80 @@ static void a_fresh_instance_gets_the_four_declarations_before_its_pn_init(void)
   wh_scene_destroy(scene);
 }
 
-static void a_fresh_instance_whose_declaration_fails_or_changes_ends_the_placement(void) {
-  static const struct {
-    uint32_t before;
-    const char* token;
-  } rows[] = {{1, "declaration"}, {2, "trap"}, {3, "budget"}};
-  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
-    const char* token = rows[i].token;
-    const wh_placement_def_t placement = placement_of("redeclare");
-    host_random_calls = 0;
-    host_time_calls = 0;
-    wh_scene_t* scene = scene_of(&placement, 1);
-    TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", wh_error_token(wh_scene_state(scene, 0).error), token);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(60, wh_scene_state(scene, 0).hz, token);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, host_time_calls, token);
-    wh_scene_step(scene, 0);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, wh_scene_state(scene, 0).overruns, token);
-    TEST_ASSERT_EQUAL_STRING_MESSAGE("ok", wh_error_token(wh_scene_state(scene, 0).error), token);
-    host_random_calls = rows[i].before;
-    wh_scene_step(scene, 1);
-    TEST_ASSERT_EQUAL_STRING_MESSAGE(token, wh_error_token(wh_scene_state(scene, 0).error), token);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(60, wh_scene_state(scene, 0).hz, token);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, wh_scene_state(scene, 0).overruns, token);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, host_time_calls, token);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, s_errors, token);
-    TEST_ASSERT_EQUAL_UINT64_MESSAGE(1, s_error_tick, token);
-    wh_scene_destroy(scene);
+/* At load and after attempted ticks, a rejected declaration never reaches normal calls or changes committed pixels. */
+static void rejected_observations(wh_scene_t* scene, const char* token, uint32_t random_before) {
+  TEST_ASSERT_EQUAL_STRING(token, wh_error_token(wh_scene_state(scene, 0).error));
+  TEST_ASSERT_EQUAL_UINT32(0, wh_scene_state(scene, 0).overruns);
+  TEST_ASSERT_EQUAL_UINT32(random_before, host_random_calls);
+  TEST_ASSERT_EQUAL_UINT32(0, host_time_calls);
+  const uint8_t black[4 * 4 * 4] = {0};
+  TEST_ASSERT_EQUAL_MEMORY(black, wh_scene_layer(scene, 0), sizeof black);
+  uint8_t pixels[4 * 4 * 3];
+  pc_fb_t fb = {.width = 4, .height = 4, .pixels = pixels};
+  wh_scene_compose(scene, &fb);
+  TEST_ASSERT_TRUE(all_black(&fb));
+}
+
+static void reject_fixture(wh_error_t error, const char* name, uint32_t random_before) {
+  const char* token = wh_error_token(error);
+  const wh_placement_def_t placement = placement_of(name);
+  host_random_calls = random_before;
+  host_time_calls = 0;
+  wh_scene_t* scene = scene_of(&placement, 1);
+  rejected_observations(scene, token, random_before);
+  for (uint64_t tick = 0; tick < 2U; tick++) {
+    wh_scene_step(scene, tick);
+    rejected_observations(scene, token, random_before);
   }
+  wh_scene_destroy(scene);
+}
+
+static void the_host_dependent_redeclaration_fixture_is_rejected_at_load(void) {
+  /* Spec 579 AC-3 replaces the invalid fresh-instance witness without changing its bytes. */
+  for (uint32_t before = 0; before < 4U; before++) {
+    reject_fixture(WH_ERR_TRAP, "redeclare", before);
+  }
+}
+
+static void every_import_is_refused_during_declarations(void) {
+  static const char* const names[] = {
+      "decl-width-layer-width",  "decl-width-layer-height",  "decl-width-draw-fill",         "decl-width-draw-pixel",
+      "decl-width-draw-line",    "decl-width-draw-rect",     "decl-width-draw-circle",       "decl-width-draw-text",
+      "decl-width-text-width",   "decl-width-font-height",   "decl-width-draw-image",        "decl-width-config-len",
+      "decl-width-config-read",  "decl-width-time-unix-ms",  "decl-width-time-utc-offset-s", "decl-width-random-u32",
+      "decl-abi-random-u32",     "decl-abi-draw-pixel",      "decl-hz-random-u32",           "decl-hz-draw-pixel",
+      "decl-height-random-u32",  "decl-height-draw-pixel",   "decl-invalid-draw-text",       "decl-invalid-text-width",
+      "decl-invalid-draw-image", "decl-invalid-config-read", "decl-negative-config-read",    "decl-trap"};
+  for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+    printf("declaration fixture: %s\n", names[i]);
+    reject_fixture(WH_ERR_TRAP, names[i], 17);
+  }
+  reject_fixture(WH_ERR_BUDGET, "decl-budget", 17);
+}
+
+static void a_rejection_does_not_gate_other_placements_or_scenes(void) {
+  const wh_placement_def_t placements[] = {placement_of("decl-width-draw-pixel"), placement_of("decl-healthy")};
+  host_random_calls = 0;
+  wh_scene_t* scene = scene_of(placements, 2);
+  TEST_ASSERT_EQUAL_INT(WH_ERR_TRAP, wh_scene_state(scene, 0).error);
+  TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 1).error);
+  TEST_ASSERT_EQUAL_UINT32(1, host_random_calls);
+  const uint8_t init[] = {0x12, 0x34, 0x56, 0xff};
+  const uint8_t update[] = {0xab, 0xcd, 0xef, 0xff};
+  TEST_ASSERT_EQUAL_MEMORY(init, wh_scene_layer(scene, 1), sizeof init);
+  wh_scene_step(scene, 0);
+  wh_scene_step(scene, 1);
+  TEST_ASSERT_EQUAL_MEMORY(update, wh_scene_layer(scene, 1), sizeof update);
+  TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 1).error);
+  TEST_ASSERT_EQUAL_UINT32(3, host_random_calls);
+  wh_scene_destroy(scene);
+  scene = scene_of(&placements[1], 1);
+  TEST_ASSERT_EQUAL_MEMORY(init, wh_scene_layer(scene, 0), sizeof init);
+  wh_scene_step(scene, 0);
+  TEST_ASSERT_EQUAL_MEMORY(update, wh_scene_layer(scene, 0), sizeof update);
+  TEST_ASSERT_EQUAL_INT(WH_OK, wh_scene_state(scene, 0).error);
+  TEST_ASSERT_EQUAL_UINT32(5, host_random_calls);
+  wh_scene_destroy(scene);
 }
 
 static void a_pn_init_over_its_budget_ends_the_placement(void) {
@@ -330,6 +377,45 @@ static void a_pn_init_over_its_budget_ends_the_placement(void) {
   wh_scene_t* scene = scene_of(&placement, 1);
   TEST_ASSERT_EQUAL_STRING("budget", wh_error_token(wh_scene_state(scene, 0).error));
   wh_scene_destroy(scene);
+}
+
+static void the_declaration_check_lines(void) {
+  static const char* const names[] = {"decl-abi-random-u32",   "decl-abi-draw-pixel",   "decl-hz-random-u32",     "decl-hz-draw-pixel",
+                                      "decl-width-random-u32", "decl-width-draw-pixel", "decl-height-random-u32", "decl-height-draw-pixel"};
+  static const char* const exports[] = {"pn_abi_version", "pn_update_hz", "pn_width", "pn_height"};
+  wh_check_module_t rejected[8];
+  for (size_t i = 0; i < 8U; i++) {
+    const pn_blob_t* blob = module_named(names[i]);
+    rejected[i] = (wh_check_module_t){.data = blob->data, .len = blob->len};
+  }
+  const pn_blob_t* blob = module_named("decl-healthy");
+  const wh_check_module_t healthy = {.data = blob->data, .len = blob->len};
+  s_count = 0;
+  wh_declaration_check(rejected, healthy, collect, NULL);
+  TEST_ASSERT_EQUAL_UINT(9, s_count);
+  for (size_t i = 0; i < 8U; i++) {
+    char expected[256];
+    (void)snprintf(expected, sizeof expected, "panelator declaration-check export=%s import=%s token=trap result=pass", exports[i / 2U],
+                   i % 2U == 0U ? "random_u32" : "draw_pixel");
+    TEST_ASSERT_EQUAL_STRING(expected, s_lines[i]);
+    printf("%s\n", s_lines[i]);
+  }
+  TEST_ASSERT_EQUAL_STRING("panelator declaration-check cases=8 result=pass", s_lines[8]);
+  printf("%s\n", s_lines[8]);
+  for (size_t missing = 0; missing < 9U; missing++) {
+    wh_check_module_t modules[8];
+    memcpy(modules, rejected, sizeof modules);
+    if (missing < 8U) {
+      modules[missing] = (wh_check_module_t){0};
+    }
+    s_count = 0;
+    wh_declaration_check(modules, missing == 8U ? (wh_check_module_t){0} : healthy, collect, NULL);
+    TEST_ASSERT_EQUAL_UINT(9, s_count);
+    TEST_ASSERT_EQUAL_STRING("panelator declaration-check cases=8 result=fail", s_lines[8]);
+    if (missing < 8U) {
+      TEST_ASSERT_NOT_NULL(strstr(s_lines[missing], "result=fail"));
+    }
+  }
 }
 
 static void the_budget_check_line(void) {
@@ -523,9 +609,12 @@ int main(void) {
   RUN_TEST(a_call_over_its_budget_has_that_frame_skipped);
   RUN_TEST(calls_are_counted_per_placement);
   RUN_TEST(a_fresh_instance_gets_the_four_declarations_before_its_pn_init);
-  RUN_TEST(a_fresh_instance_whose_declaration_fails_or_changes_ends_the_placement);
+  RUN_TEST(the_host_dependent_redeclaration_fixture_is_rejected_at_load);
+  RUN_TEST(every_import_is_refused_during_declarations);
+  RUN_TEST(a_rejection_does_not_gate_other_placements_or_scenes);
   RUN_TEST(a_pn_init_over_its_budget_ends_the_placement);
   RUN_TEST(the_budget_check_line);
+  RUN_TEST(the_declaration_check_lines);
   RUN_TEST(the_line_texts);
   const int failed = UNITY_END();
   wh_stop();

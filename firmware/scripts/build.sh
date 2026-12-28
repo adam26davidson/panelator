@@ -112,6 +112,10 @@ embed="$root/target/firmware"
 (cd "$root" && cargo run -q -p panelator-assemble-fixtures -- firmware/test/host/fixtures "$embed/fixtures")
 mkdir -p "$embed/modules"
 cp "$root"/target/widgets/spike-{clock,scroll,image}.wasm "$root/target/widgets/clock.wasm" "$root/target/widgets/image.wasm" "$embed/fixtures/overrun.wasm" "$embed/modules/"
+# Only the bounded board-check subset, not the exhaustive host-only fixture matrix.
+for fixture in decl-{abi,hz,width,height}-{random-u32,draw-pixel} decl-healthy; do
+  cp "$embed/fixtures/$fixture.wasm" "$embed/modules/"
+done
 if [ "$mode" = aot ]; then
   "$here/scripts/build-wamrc.sh"
   commit="$(tr -d '[:space:]' <"$here/wamr-commit.txt")"

@@ -5,7 +5,7 @@ import type { Mode } from "../src/config.ts";
 import { parseBudget, parsePlacement, parseRuntime, parseStatus } from "../src/lines.ts";
 import { suite, type TestOutcome } from "../src/suite/index.ts";
 import {
-  banner, budgetLine, config, conformanceLine, FakeClock, FakeSerial, frameLines, panelLine, placementLine, runtimeLine, SHA,
+  banner, budgetLine, config, conformanceLine, declarationLines, FakeClock, FakeSerial, frameLines, panelLine, placementLine, runtimeLine, SHA,
   status, widgetStatus,
 } from "./fakes.ts";
 
@@ -28,7 +28,7 @@ const loop = (second: Parameters<typeof widgetStatus>[2] = {}, third: Parameters
 ];
 const boot = (o: { runtime?: string; placed?: string[]; frames?: string[]; conformance?: string; budget?: string; status?: string[] } = {}) => [
   ...head, o.runtime ?? runtimeLine(), ...(o.placed ?? placements), ...(o.frames ?? frameLines()), o.conformance ?? conformanceLine(),
-  o.budget ?? budgetLine(), ...(o.status ?? loop()),
+  o.budget ?? budgetLine(), ...declarationLines(), ...(o.status ?? loop()),
 ];
 const failing = (message: RegExp | string) => ({
   status: "fail",
@@ -59,7 +59,7 @@ describe("what the suite expects of the runtime (AC-15)", () => {
   it("passes every test on a healthy board", async () => {
     const outcomes = await run(boot());
     // The five network tests, spike-load and the five screen tests, the four asset tests, the six provisioning tests the three time tests , portal-screen, portal-join , provision-claim-push and internal-ram are skipped without a relay rig (network.test.ts runs them).
-    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(7).fill("pass"), ...Array<string>(28).fill("skip")]);
+    expect(Object.values(outcomes).map((o) => o.status)).toEqual([...Array<string>(8).fill("pass"), ...Array<string>(28).fill("skip")]);
   });
 });
 
@@ -94,7 +94,7 @@ describe("runtime-boot (AC-16)", () => {
   it("fails without a runtime line, and what starts from it is skipped", async () => {
     const outcomes = await run([...head, status(SHA, 5), status(SHA, 10), status(SHA, 15)]);
     expect(outcomes["runtime-boot"]).toMatchObject(failing(/no runtime line within 15 s/));
-    for (const name of ["golden-frames", "call-budget", "runtime-steady"]) expect(outcomes[name]).toMatchObject({ status: "skip" });
+    for (const name of ["golden-frames", "call-budget", "declaration-imports", "runtime-steady"]) expect(outcomes[name]).toMatchObject({ status: "skip" });
     expect(outcomes["frame-rate"]).toEqual({ status: "pass" });
   });
 

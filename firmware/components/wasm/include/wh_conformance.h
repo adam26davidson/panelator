@@ -33,6 +33,16 @@ void wh_conformance_run(const wh_scene_table_t* scenes, size_t count, wh_print_t
 /* Calls a module whose pn_update never returns once under budget_us and prints the budget line. */
 void wh_budget_check(const uint8_t* module, size_t module_len, uint32_t budget_us, wh_print_t print, void* ctx);
 
+/* Conformance-only module bytes, Wasm or AOT according to the host's mode. */
+typedef struct {
+  const uint8_t* data;
+  size_t len;
+} wh_check_module_t;
+
+/* Off-screen spec 579 check. Rejections are random_u32 then draw_pixel for each declaration, in ABI declaration
+ * order. Missing modules (NULL/zero length) fail, never skip. Prints eight cases and exactly one summary. */
+void wh_declaration_check(const wh_check_module_t rejected[8], wh_check_module_t healthy, wh_print_t print, void* ctx);
+
 /* Prints the placement line of one placement of a scene; tick -1 leaves the field out. */
 void wh_print_placement(const wh_scene_table_t* table, const wh_scene_t* scene, size_t index, int64_t tick, wh_print_t print, void* ctx);
 

@@ -1,5 +1,5 @@
-/* The sixteen imports of widget ABI 0.1. Every pointer and length from a module goes through memory_at before
- * anything else the import does; WAMR's own pointer checks, whose rules differ, are not used. */
+/* The sixteen imports of widget ABI 0.1. Declaration refusal precedes all work. Otherwise every pointer and length
+ * goes through memory_at before the import's work; WAMR's own pointer checks, whose rules differ, are not used. */
 #include <string.h>
 
 #include "pc_text.h"
@@ -8,6 +8,16 @@
 
 static wh_call_state_t* state_of(wasm_exec_env_t env) {
   return (wh_call_state_t*)wasm_runtime_get_user_data(env);
+}
+
+/* First at every native entry, before ranges, early returns, layer access, providers or profiling. The return value
+ * is only an unwind placeholder: WAMR propagates the exception instead of a successful import result. */
+static bool refuse_declaration(wasm_exec_env_t env) {
+  if (!state_of(env)->declaration) {
+    return false;
+  }
+  wasm_runtime_set_exception(wasm_runtime_get_module_inst(env), "import called during declaration");
+  return true;
 }
 
 /* The host's address of the module's n bytes at ptr; NULL, with the trap set, when they are not inside its memory.
@@ -107,14 +117,23 @@ void wh_finish_layer(wh_call_state_t* state) {
 }
 
 static int32_t pn_layer_width(wasm_exec_env_t env) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   return (int32_t)state_of(env)->layer.width;
 }
 
 static int32_t pn_layer_height(wasm_exec_env_t env) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   return (int32_t)state_of(env)->layer.height;
 }
 
 static void pn_draw_fill(wasm_exec_env_t env, int32_t color) {
+  if (refuse_declaration(env)) {
+    return;
+  }
   pc_layer_t* layer = layer_for(env, true);
   const uint64_t started = timed_start();
   pc_layer_fill(layer, (uint32_t)color);
@@ -122,6 +141,9 @@ static void pn_draw_fill(wasm_exec_env_t env, int32_t color) {
 }
 
 static void pn_draw_pixel(wasm_exec_env_t env, int32_t x, int32_t y, int32_t color) {
+  if (refuse_declaration(env)) {
+    return;
+  }
   pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
   pc_layer_pixel(layer, x, y, (uint32_t)color);
@@ -129,6 +151,9 @@ static void pn_draw_pixel(wasm_exec_env_t env, int32_t x, int32_t y, int32_t col
 }
 
 static void pn_draw_line(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t color) {
+  if (refuse_declaration(env)) {
+    return;
+  }
   pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
   pc_layer_line(layer, x0, y0, x1, y1, (uint32_t)color);
@@ -136,6 +161,9 @@ static void pn_draw_line(wasm_exec_env_t env, int32_t x0, int32_t y0, int32_t x1
 }
 
 static void pn_draw_rect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, int32_t color, int32_t filled) {
+  if (refuse_declaration(env)) {
+    return;
+  }
   pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
   pc_layer_rect(layer, x, y, w, h, (uint32_t)color, filled != 0);
@@ -143,6 +171,9 @@ static void pn_draw_rect(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, i
 }
 
 static void pn_draw_circle(wasm_exec_env_t env, int32_t cx, int32_t cy, int32_t r, int32_t color, int32_t filled) {
+  if (refuse_declaration(env)) {
+    return;
+  }
   pc_layer_t* layer = layer_for(env, false);
   const uint64_t started = timed_start();
   pc_layer_circle(layer, cx, cy, r, (uint32_t)color, filled != 0);
@@ -151,6 +182,9 @@ static void pn_draw_circle(wasm_exec_env_t env, int32_t cx, int32_t cy, int32_t 
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
 static int32_t pn_draw_text(wasm_exec_env_t env, int32_t font, int32_t x, int32_t y, int32_t ptr, int32_t len, int32_t color) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   const uint8_t* text = memory_at(env, ptr, len);
   if (text == NULL) {
     return 0;
@@ -164,6 +198,9 @@ static int32_t pn_draw_text(wasm_exec_env_t env, int32_t font, int32_t x, int32_
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
 static int32_t pn_text_width(wasm_exec_env_t env, int32_t font, int32_t ptr, int32_t len) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   const uint8_t* text = memory_at(env, ptr, len);
   if (text == NULL) {
     return 0;
@@ -175,12 +212,17 @@ static int32_t pn_text_width(wasm_exec_env_t env, int32_t font, int32_t ptr, int
 }
 
 static int32_t pn_font_height(wasm_exec_env_t env, int32_t font) {
-  (void)env;
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   return pc_font_height(font);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): the import's signature
 static int32_t pn_draw_image(wasm_exec_env_t env, int32_t name_ptr, int32_t name_len, int32_t frame, int32_t x, int32_t y) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   const uint8_t* name = memory_at(env, name_ptr, name_len);
   if (name == NULL) {
     return 0;
@@ -208,10 +250,16 @@ static int32_t pn_draw_image(wasm_exec_env_t env, int32_t name_ptr, int32_t name
 }
 
 static int32_t pn_config_len(wasm_exec_env_t env) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   return (int32_t)state_of(env)->config_len;
 }
 
 static int32_t pn_config_read(wasm_exec_env_t env, int32_t ptr, int32_t cap) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   if (cap < 0) {
     return 0; /* names no buffer */
   }
@@ -228,16 +276,25 @@ static int32_t pn_config_read(wasm_exec_env_t env, int32_t ptr, int32_t cap) {
 }
 
 static int64_t pn_time_unix_ms(wasm_exec_env_t env) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   const wh_call_state_t* state = state_of(env);
   return state->conformance ? state->unix_ms : wh_platform()->unix_ms(wh_platform()->ctx);
 }
 
 static int32_t pn_time_utc_offset_s(wasm_exec_env_t env) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   const wh_call_state_t* state = state_of(env);
   return state->conformance ? state->utc_offset_s : wh_platform()->utc_offset_s(wh_platform()->ctx);
 }
 
 static int32_t pn_random_u32(wasm_exec_env_t env) {
+  if (refuse_declaration(env)) {
+    return 0;
+  }
   wh_call_state_t* state = state_of(env);
   if (!state->conformance) {
     return (int32_t)wh_platform()->random_u32(wh_platform()->ctx);
