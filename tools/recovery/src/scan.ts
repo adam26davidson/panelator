@@ -181,7 +181,8 @@ export function scanRoot(catalog: Catalog, kind: string, path: string, limits: L
         touch(t, st.mtimeMs);
       }
       if (isLink && rule.segments.length === segs.length) { t.linkAtRule = true; t.reasons.add("link-not-followed"); }
-    } else {
+    } else if (!(isDir && ruleBelowOrAt(segs, true))) {
+      // An unmatched directory leading to an explicit rule is structural, not dataset coverage (spec 582).
       const u = out.unclassified;
       u.entries++;
       if (depth === 1) u.topLevel++;
