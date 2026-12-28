@@ -1,4 +1,4 @@
-# 0053. Firmware imports refuse while a widget declaration runs
+# 0059. Firmware imports refuse while a widget declaration runs
 
 Status: accepted
 Date: 2026-12-28
@@ -86,4 +86,10 @@ there is no ABI version bump. The host tests lose the invalid module's
 claimed fresh-instance failure coverage and explicitly describe the new
 coverage boundary. The import-table regression tests and review check
 that every registered import participates; future registered imports
-must follow the same rule.
+must follow the same rule. Following the parent design's board-testing
+rule, a bounded subset also runs off-screen on the board through the
+existing HIL workflow: drawing and non-drawing rejection in all four
+declarations, with healthy init/update controls. Interpreter and AOT HIL
+evidence complements exhaustive Linux coverage; it needs no panel or
+optical observation and does not change the stated fresh-path coverage
+boundary.

@@ -1,7 +1,7 @@
 # 579. Firmware refuses every import called by a declaration
 
 Status: written 2026-12-28 for issue #1816; derived from the parent design, with the
-technical decision recorded in ADR 0053. Not a correction: this adds a
+technical decision recorded in ADR 0059. Not a correction: this adds a
 load-time refusal that no landed firmware criterion requires.
 Marks [spec 128](../128-firmware-wasm-runtime/spec.md) AC-4 and AC-5
 (amended), and [spec 445](../445-firmware-declarations-on-the-fresh-instance/spec.md)
@@ -15,7 +15,7 @@ Derives from: [v0 build design](../../docs/designs/product-v0-build.md)
 section 4, **One ABI, three hosts**;
 [product spec](../../docs/product-spec.md) section 13 (ABI conformance);
 [ADR 0017](../../docs/decisions/0017-widget-abi-v0-shape.md) decision 1;
-[ADR 0053](../../docs/decisions/0053-firmware-declaration-import-gate.md);
+[ADR 0059](../../docs/decisions/0059-firmware-declaration-import-gate.md);
 [spec 271](../271-engine-declarations-on-each-placement-instance/spec.md)
 AC-2 (the browser refuses imports during declarations);
 [spec 445](../445-firmware-declarations-on-the-fresh-instance/spec.md)
@@ -45,11 +45,13 @@ reports rule `declarations`, while the firmware reports token `trap`.
   The firmware must enforce the rule itself regardless of any upstream
   validation. This spec does not claim that all three hosts already enforce it.
 - Changing declaration order, answer comparison, budgets, alarm precedence,
-  overrun recovery, layer transactions, diagnostic formats or public host APIs.
+  overrun recovery, layer transactions, existing production diagnostic
+  formats or public widget-host APIs. AC-6 adds conformance test equipment.
 - Detecting writes to a module's own memory or globals during declarations.
   They remain allowed, including the valid declaration-order witnesses.
-- New HIL tests, flashing, serial access or optical checks. The change is
-  checked with the portable host and by reading the shared board code.
+- Optical checks or manual flashing and serial access. AC-6's non-optical
+  board checks run through the existing HIL workflow, which owns flashing,
+  reset and serial access; they require no panel.
 - Persistent delivery-system data stores or changes to the sensitive-path
   list and review enforcement.
 
@@ -137,9 +139,9 @@ host's registered `panelator` import table, including non-drawing imports.
   - call each registered import from `pn_width` in a separate otherwise
     conforming module, with well-formed ordinary arguments, and require
     initial-load `trap` for every row;
-  - call `random_u32` from each of the other three declaration exports
-    in separate modules and require the same refusal, also through a guest
-    helper function in at least one case;
+  - call `random_u32` and `draw_pixel` from each of the other three
+    declaration exports in separate modules and require the same refusal,
+    also through a guest helper function in at least one case;
   - cover invalid buffer ranges for `draw_text`, `text_width`, `draw_image`
     and `config_read`, and negative `config_read` capacity. All fail with
     `trap`, including paths that would otherwise return without accessing
@@ -163,7 +165,9 @@ host's registered `panelator` import table, including non-drawing imports.
   under its sanitizers. The existing conformance/golden-frame tests still
   pass. The registration table keeps its existing names, signatures and
   order, so its static ABI-table test passes unchanged. The new fixtures
-  remain host-test-only and are not embedded into the board image.
+  remain host-test-only except for the eight rejection fixtures and healthy
+  control selected for AC-6; only that bounded subset is embedded for the
+  board checks.
 
 - AC-5. **Document the firmware outcome without changing the contract.**
   Given firmware/README.md's description of the widget host and recovery,
@@ -173,7 +177,58 @@ host's registered `panelator` import table, including non-drawing imports.
   It distinguishes firmware token `trap` from browser rule `declarations`;
   it does not claim matching error strings or enforcement in the reference
   host. The ABI document and version are unchanged, as are conforming
-  frames, diagnostics' syntax, the public error-token set and public APIs.
+  frames, existing production diagnostics' syntax, the public error-token
+  set and public widget-host APIs.
+
+- AC-6. **The HIL suite exercises rejection on the board.** Given a
+  conformance-enabled firmware image built from the implementation commit,
+  when the existing HIL workflow boots it, then an off-screen declaration
+  check runs after the ordinary conformance and budget checks. It uses
+  eight of AC-4's otherwise conforming fixtures: one attempting
+  `random_u32` and one attempting `draw_pixel` from each of the four
+  declarations. The fixture for the indirect call is included. Each has
+  normal call bodies that would draw if reached. A healthy control has
+  import-free declarations and draws known, different colors through
+  imports in `pn_init` and `pn_update`.
+
+  For each fixture the board creates a two-placement scene with the
+  rejected placement first and the healthy control second, using distinct
+  non-overlapping pixels. After load and steps at ticks 0 and 1, the
+  rejected placement has token `trap` and zero overruns; its composed pixel
+  is black. The healthy placement stays error-free, its post-load pixel
+  matches its init color and its post-step pixel matches its update color.
+  The check also creates a healthy scene after the rejected scenes and
+  verifies its init/update imports succeed. These assertions are made on
+  software state and off-screen framebuffer bytes, not panel output. They
+  supplement, not replace, AC-4's exhaustive import and committed-layer
+  checks. They do not claim to force a fresh-instance declaration failure;
+  AC-3's coverage boundary still applies.
+
+  Each case prints one test-equipment line
+  `panelator declaration-check export=<export> import=<import> token=<token> result=<pass|fail>`,
+  followed by exactly one summary
+  `panelator declaration-check cases=8 result=<pass|fail>`. A failed scene
+  allocation, missing module, unexpected token or pixel, nonzero overrun,
+  or failed healthy control makes the summary fail. A pass is emitted only
+  after every assertion succeeds. These lines are additive conformance
+  test equipment; existing production diagnostic formats are unchanged.
+  The HIL suite registers a `declaration-imports` test which requires all
+  eight distinct export/import pairs with token `trap` and result `pass`,
+  and the passing summary within the configured runtime timeout after the
+  budget line. Missing, malformed, duplicate or failing evidence fails
+  this test after a successful runtime start; it must not silently skip a
+  missing check. With no successful runtime start it may skip, leaving
+  the existing runtime-boot test to fail.
+
+  The build embeds only these fixtures and the healthy control, compiles
+  them with the same interpreter/AOT selection as other embedded modules,
+  and runs the same check in both modes. They are separate from the live
+  scene and ordinary golden-frame conformance list, whose frame counts,
+  expected errors and hashes stay unchanged. HIL harness tests cover a
+  passing transcript, each missing pair, wrong token, duplicate pair,
+  failed or malformed case/summary, missing summary, timeout and failed
+  healthy-control summary, in both modes. The PR's normal interpreter HIL
+  check and an AOT HIL run on the same implementation commit must pass.
 
 ## 4. Interfaces and files
 
@@ -192,12 +247,31 @@ Implementation may change or add:
 - `firmware/test/host/fixtures/`: add AC-4's WAT fixtures, with `memory`
   initial 1 and maximum 4 pages and otherwise valid exports/declarations.
   Existing redeclare and redeclare-order fixtures remain unchanged.
-- `firmware/README.md`: AC-5's description.
+- `firmware/README.md`: AC-5's description and AC-6's non-optical HIL check.
+- `firmware/components/wasm/wh_conformance.c` and
+  `firmware/components/wasm/include/wh_conformance.h`: the off-screen board
+  check and its test-equipment helper declaration (AC-6), not a change to
+  the public widget-host API in firmware/components/wasm/include/wh_host.h.
+- `firmware/main/wasm/pn_runtime.c`: invoke AC-6's helper after the budget
+  check under the existing conformance configuration, supplying the
+  selected embedded modules; missing fixtures must produce failure.
+- `firmware/scripts/build.sh` and `firmware/main/CMakeLists.txt`: copy,
+  AOT-compile and embed AC-6's bounded fixture subset alongside existing
+  modules. The existing generator accepts additional named modules; do
+  not add rejection scenes to its ordinary golden-frame list.
+- `tools/hil/src/suite/declaration-imports.ts` and
+  `tools/hil/src/suite/index.ts`: add and register AC-6's serial-evidence
+  check after the budget test.
+- `tools/hil/test/`: add declaration-imports.test.ts for AC-6's
+  fake-transcript tests; update shared fakes, healthy boot transcripts,
+  suite expectations and embedded-module build assertions affected by the
+  new check, keeping the existing runtime, ABI and golden-frame checks.
 
-The three files under firmware/components/wasm/ above are sensitive paths.
-The implementation changes no build script, CMake file, CI workflow or
-public header: new WAT fixtures are already assembled and globbed into host
-test tables by the existing build.
+All listed files under firmware/components/wasm/, firmware/main/wasm/
+and tools/hil/ are sensitive paths. Host WAT fixtures are already assembled
+and globbed into host test tables; only the selected board subset needs the
+explicit build additions above. No CI workflow or public widget-host header
+changes are required; the existing HIL path filters cover the additions.
 
 Tests found by searches for spec 128, spec 445, their criterion numbers,
 the changed file names and the redeclare fixture names: the assertion that
@@ -207,7 +281,7 @@ assertions and needs no change; its WAMR pin/build checks likewise stay
 true. No test found asserts the README prose or private call-state layout.
 
 This spec PR, not the implementation PR, writes the marks named in the
-status line, adds ADR 0053 and lists this spec in the parent's Children.
+status line, adds ADR 0059 and lists this spec in the parent's Children.
 The earlier marked specs are built, so these marks take effect with this
 spec's implementation and need no unbuilt-spec qualifier.
 
@@ -219,6 +293,15 @@ spec's implementation and need no unbuilt-spec qualifier.
   `test` check includes this job on a non-documentation-only PR. The
   existing firmware builds compile the same guarded host for the board;
   no board/optical result is claimed by the Linux tests.
+- Board verification (implementation, not this spec PR): the normal PR
+  `hil` check exercises AC-6 in interpreter mode. After pushing all work,
+  request an AOT board run on that same head with mode `aot`, scene `spike`
+  and the default budget through the scheduler's `board_runs` result;
+  do not dispatch or wait for it in the stage. Record both check conclusions
+  and the eight case lines plus summary in the implementation PR evidence.
+  HIL owns flashing, reset and serial access. Read hardware/status.yaml
+  before interpreting the result; neither run establishes optical output
+  or changed wiring, and no panel or physical action is required.
 - Implement stage: run `pnpm test:affected` (which selects the whole suite
   for firmware changes) and firmware/scripts/check-host.sh, retaining the
   outputs in the implementation PR description. These reports are claims;
@@ -235,7 +318,10 @@ spec's implementation and need no unbuilt-spec qualifier.
   replaced, not weakened into acceptance, and the valid replacement/order
   witnesses and answer-comparison defenses remain. Check the supplied
   changed-file list and diff for AC-5's unchanged contract and public API,
-  host-only fixture scope and the implementation file scope above.
+  AC-6's bounded board fixture subset and the implementation file scope
+  above. Read the board helper's assertions, runtime invocation, build
+  inputs and HIL evidence checks together: a passing Linux test or shared
+  source alone is not AC-6's board-execution evidence.
 
 ## 6. Open decisions
 
