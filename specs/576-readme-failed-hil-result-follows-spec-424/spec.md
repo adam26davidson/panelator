@@ -149,7 +149,7 @@ that read `tools/README.md` (tools/scheduler/test/credentials.test.ts,
 tools/recovery/test/absence.test.ts,
 tools/recovery/test/runbook-inactive.test.ts,
 tools/hardware-check/test/unit-acceptance.test.ts) assert other parts of the
-file, and a search of the `*.test.*` files for `fix stage once`, `before any
+file, and a search of the *.test.* files for `fix stage once`, `before any
 fix` and `patch unchanged` finds only comments and test titles about the
 scheduler's behaviour, not the README's text. So no test file changes.
 
