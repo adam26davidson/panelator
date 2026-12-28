@@ -1,4 +1,4 @@
 name: spec
-tools: [Read, Glob, Grep, Bash, Edit, Write]
+tools: [Read, Glob, Grep, Bash, Edit, Write, WebFetch, WebSearch]
 credentials: []
 review_criteria: review-criteria.md
