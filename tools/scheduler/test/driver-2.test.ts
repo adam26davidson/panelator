@@ -1753,12 +1753,16 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
   const specAt = (n: string, extra: Record<string, string> = {}) => (run: StageRun) =>
     ({ verdict: "revised", spec_path: `specs/${n}-thing/spec.md`, pr_number: 12, head_sha: commitIn(run.worktree, { [`specs/${n}-thing/spec.md`]: spec, ...extra }) });
 
-  async function env(results: Record<string, Scripted[]>, over: RouteOver = {}) {
+  const configuredAuthors = { app: "reservation-app[bot]", maintainer: "reservation-maintainer" };
+  const outsideAuthors = ["stranger", "adam26davidson", "panelator-pipeline[bot]", "Reservation-app[bot]", "Reservation-maintainer", "reservation-app[bot]-extra", "reservation-maintainer-extra", ""];
+
+  async function env(results: Record<string, Scripted[]>, over: RouteOver = {}, authors?: typeof configuredAuthors) {
     let wt = "";
     const adrs = Object.fromEntries([1, 2, 3, 4].map((n) => [`docs/decisions/000${n}-old.md`, "x\n"]));
     const files = withTopDesign({ "a.txt": "a\n", "specs/010-thing/spec.md": spec, ...adrs, "docs/decisions/0005-x.md": "x\n" }, "specs/010-thing/spec.md");
     const prs = { 9: { headRef: "issue-7", head: () => head(wt) }, 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } };
     const t = await setup(() => results, (sha) => ghRoutes(sha, { issueBody: "Do the thing.", prs, ...over }), (_p, w) => { wt = w; }, files);
+    if (authors) t.deps.cfg = { ...t.deps.cfg, app: { ...t.deps.cfg.app, bot_login: authors.app }, maintainer: authors.maintainer };
     const logs: Record<string, unknown>[] = [];
     t.deps.log = (rec) => { logs.push(rec); };
     const reserved = (rec: Record<string, unknown>) => logs.filter((l) => l.kind === "number-reserved" && Object.keys(rec).every((k) => l[k] === rec[k]));
@@ -1938,6 +1942,77 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
       expect(inputOf(t.paths, "7-spec-1-").spec_number, author).toBe("012");
     }
   }, 120_000);
+
+  it.each([
+    [configuredAuthors.app, false], [configuredAuthors.app, true],
+    [configuredAuthors.maintainer, false], [configuredAuthors.maintainer, true],
+  ] as const)("counts both kinds for configured author %s (fork: %s), without reading outside PR files (spec 297 AC-1, AC-3)", async (author, fork) => {
+    const otherAuthor = author === configuredAuthors.app ? configuredAuthors.maintainer : configuredAuthors.app;
+    const openPrs = [
+      { number: 30, author, fork, added: ["specs/014-hand/spec.md", "docs/decisions/0006-hand.md"] },
+      { number: 31, author: otherAuthor, added: ["specs/011-hand/spec.md", "docs/decisions/0008-hand.md"] },
+      ...outsideAuthors.map((author, i) => ({ number: 40 + i, author, added: ["specs/999-outside/spec.md", "docs/decisions/0007-outside.md"] })),
+    ];
+    const t = await env({ spec: [undefined] }, { openPrs }, configuredAuthors);
+    await step(t.deps, t.specClaim);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "015", adr_number: "0007" });
+    const filesRead = t.gh.calls.filter((c) => c.method === "GET").map((c) => c.url.split("?")[0]).filter((url) => /\/pulls\/\d+\/files$/.test(url));
+    expect([...new Set(filesRead)].sort()).toEqual(["/repos/o/r/pulls/30/files", "/repos/o/r/pulls/31/files"]);
+  }, 60_000);
+
+  it.each([configuredAuthors.app, configuredAuthors.maintainer])("replaces both reservations with the correct configured PR holders, including %s from a fork (spec 297 AC-3)", async (author) => {
+    const otherAuthor = author === configuredAuthors.app ? configuredAuthors.maintainer : configuredAuthors.app;
+    const t = await env({ spec: [specAt("012", { "docs/decisions/0007-mine.md": "adr\n" })] }, { openPrs: [
+      { number: 30, author, fork: true, added: ["specs/011-hand/spec.md"] },
+      { number: 31, author: otherAuthor, fork: true, added: ["docs/decisions/0006-hand.md"] },
+    ] }, configuredAuthors);
+    const c = at(t.specClaim, { reserved: { spec: 11, adr: 6 } });
+    await writeClaim(t.paths, c);
+    const r = await step(t.deps, c);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "012", adr_number: "0007" });
+    expect(t.reserved({})).toEqual([{
+      kind: "number-reserved", issue: 7, spec: "012", adr: "0007",
+      replaced_spec: "011", spec_held_by: "PR #30", replaced_adr: "0006", adr_held_by: "PR #31",
+    }]);
+    expect(r.claim.state.history.join("\n")).not.toContain("failed");
+    expect(r.claim.state.reserved).toEqual({ spec: null, adr: null });
+    expect(issuePatched(t.gh)).toBe(true);
+  }, 60_000);
+
+  it("keeps both reservations and accepts both result numbers when only unconfigured or near-match authors overlap (spec 297 AC-3)", async () => {
+    const t = await env({ spec: [specAt("011", { "docs/decisions/0006-mine.md": "adr\n" })] }, { openPrs:
+      outsideAuthors.map((author, i) => ({ number: 40 + i, author, added: ["specs/011-outside/spec.md", "docs/decisions/0006-outside.md"] })),
+    }, configuredAuthors);
+    const c = at(t.specClaim, { reserved: { spec: 11, adr: 6 } });
+    await writeClaim(t.paths, c);
+    const r = await step(t.deps, c);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+    expect(t.reserved({})).toEqual([]);
+    expect(t.logs.filter((l) => l.kind === "number-replaced")).toEqual([]);
+    expect(t.gh.calls.filter((c) => /\/pulls\/\d+\/files(?:\?|$)/.test(c.url))).toEqual([]);
+    expect(r.claim.state.history.join("\n")).not.toContain("failed");
+    expect(r.claim.state.reserved).toEqual({ spec: null, adr: null });
+    expect(t.gh.calls.find((c) => c.method === "PATCH" && c.url === "/repos/o/r/issues/7")?.body).toEqual({ body: "Do the thing.\n\nSpec: specs/011-thing/spec.md" });
+  }, 60_000);
+
+  it.each([
+    ["spec", configuredAuthors.app], ["spec", configuredAuthors.maintainer],
+    ["adr", configuredAuthors.app], ["adr", configuredAuthors.maintainer],
+  ] as const)("names the trusted fork PR holding the result's %s for %s after allocation (spec 297 AC-3)", async (kind, author) => {
+    // The competing PR opens during the stage, after 011 and 0006 were allocated.
+    const openPrs: NonNullable<RouteOver["openPrs"]> = [];
+    const t = await env({ spec: [(run: StageRun) => {
+      openPrs.push({ number: 30, author, fork: true, added: [kind === "spec" ? "specs/011-hand/spec.md" : "docs/decisions/0006-hand.md"] });
+      return specAt("011", { "docs/decisions/0006-mine.md": "adr\n" })(run);
+    }] }, { openPrs }, configuredAuthors);
+    const r = await step(t.deps, t.specClaim);
+    expect(inputOf(t.paths, "7-spec-1-")).toMatchObject({ spec_number: "011", adr_number: "0006" });
+    const diagnostic = kind === "spec" ? "spec number 011" : "ADR 0006";
+    expect(r.claim.state.history).toContain(`spec attempt 1 failed: result: ${diagnostic} is held by PR #30`);
+    expect(r.claim.state.history.join("\n")).not.toContain("is not the reserved");
+    expect(issuePatched(t.gh)).toBe(false);
+    expect(t.gh.calls.some((c) => c.url.split("?")[0] === "/repos/o/r/pulls/30/files")).toBe(true);
+  }, 60_000);
 
   it("names the holder of a spec or ADR number the branch adds: another PR, main or another claim's reservation (AC-3)", async () => {
     const cases: [string, Record<string, string>, string, { number: number; added: string[] }[]][] = [
