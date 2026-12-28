@@ -290,7 +290,7 @@ file, a link loop, a directory given another device number through the injected
 `lstat`, each limit at its boundary (one less, equal), and a directory of mode
 000.
 
-AC-10. **Matching.** Given an entry at a relative path under a root of kind
+AC-10. Amended by [582-recovery-rule-ancestor-directories](../582-recovery-rule-ancestor-directories/spec.md) AC-1: an unmatched directory that is a strict ancestor of a rule for the scanned root kind is not counted as unclassified. **Matching.** Given an entry at a relative path under a root of kind
 `k`, when the scanner resolves it, then it belongs to the dataset whose rule
 for `k` has the longest path that equals the entry's path or is an ancestor of
 it (`.` being the ancestor of every path), and to no dataset when no rule
