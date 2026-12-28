@@ -15,7 +15,7 @@ import { OUT_OF_SCOPE, UNCHANGED_WITH_FINDING, MERGE_MAIN_FIX, chainWorld, NETWO
 import { git } from "./helpers/repo-pair.ts";
 import { recordDowntime } from "../src/service/host.ts";
 import { AGED_PATHS_PARAGRAPH } from "../src/chain/driver.ts";
-import { PARENT, specOf, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, ESCALATE, SEND, agents, expectSettled, runsOf, patchesOf, kinds, serviceRecords, recordWorlds } from "./helpers/e2e-chain.ts";
+import { PARENT, specOf, addNote, repoFiles, FAIL, PLAN, APPROVE, CHANGES, ask, ESCALATE, SEND, agents, expectSettled, runsOf, patchesOf, kinds, serviceRecords, recordWorlds } from "./helpers/e2e-chain.ts";
 
 // Leaves this file's worlds for e2e-event-kinds.test.ts (spec 026 AC-2).
 recordWorlds("e2e-7");
@@ -381,7 +381,7 @@ describe("end to end: a check failing outside the PR's scope waits for main (spe
   it("spec 126 AC-7: with the block bound spent, a check also red on main is re-run once and then fixed, not blocked", async () => {
     let w!: ChainWorld;
     const a = agents(() => w);
-    w = await chainWorld({ files: repoFiles({ spec: null }), results: { spec: [a.spec(12, specFiles)], fix: [a.fix({ "specs/010-thing/spec.md": `${specOf()}\nFixed.\n` })] } });
+    w = await chainWorld({ files: repoFiles({ spec: null }), results: { spec: [a.spec(12, specFiles)], fix: [a.fix({ "specs/010-thing/spec.md": addNote(specOf(), "Fixed.") })] } });
     await writeLedger(w.paths, 7, { ...ledgerOf(initialChainState(7)), blocks: MAX_BLOCKS });
     w.setChecks(() => FAILED);
     const noBlock = async () => {

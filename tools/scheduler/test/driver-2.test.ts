@@ -1841,6 +1841,67 @@ describe("driver: spec and ADR numbers are reserved by the scheduler (spec 065)"
     expect(r.claim.state.reserved).toEqual({ spec: null, adr: null });
   }, 60_000);
 
+  const firmware = spec.replace("Domain: backend.", "Domain: firmware.");
+  const withUi = (text: string) => `${text.slice(0, text.lastIndexOf("\n## "))}\n## 5. UI design\n\nNot applicable\n${text.slice(text.lastIndexOf("\n## "))}`;
+  const refusal = (path: string) => `result: ${path} is missing: UI design section present for a non-UI domain`;
+  const specText = (text: string, path = "specs/011-thing/spec.md") => (run: StageRun) =>
+    ({ verdict: "revised", spec_path: path, pr_number: 12, head_sha: commitIn(run.worktree, { [path]: text }) });
+
+  it("fails a revised spec the parser refuses, writes no Spec: line and keeps the number (spec 575 AC-1, AC-3)", async () => {
+    const t = await env({ spec: [specText(withUi(firmware)), specText(firmware)] });
+    const r = await step(t.deps, t.specClaim);
+    expect(r.claim.state.history).toContain(`spec attempt 1 failed: ${refusal("specs/011-thing/spec.md")}`);
+    expect(issuePatched(t.gh)).toBe(false);
+    expect(r.claim.state.reserved.spec).toBe(11);
+    const r2 = await step(t.deps, r.claim);
+    expect(inputOf(t.paths, "7-spec-2-").spec_number).toBe("011");
+    expect(r2.claim.state.history.some((h) => h.startsWith("spec attempt 2 failed: result: ") && h.includes("is missing"))).toBe(false);
+    expect(issuePatched(t.gh)).toBe(true);
+  }, 60_000);
+
+  it("passes a revised spec the parser accepts, and does not judge a README-only split (spec 575 AC-1)", async () => {
+    const ok = await env({ spec: [specText(firmware)] });
+    const r = await step(ok.deps, ok.specClaim);
+    expect(r.claim.state.history.some((h) => h.includes("is missing"))).toBe(false);
+    expect(issuePatched(ok.gh)).toBe(true);
+    const split = await env({ spec: [(run: StageRun) => ({
+      verdict: "revised", spec_path: "specs/011-thing/spec.md", pr_number: 12,
+      head_sha: commitIn(run.worktree, { "specs/011-thing/README.md": "# Split\n" }),
+    })] });
+    const r2 = await step(split.deps, split.specClaim);
+    expect(r2.claim.state.history.some((h) => h.startsWith("spec attempt 1 failed:"))).toBe(false);
+    expect(r2.claim.state.stage).toBe("fix");
+    expect(r2.claim.state.scopeFixOwed).toContain("specs/011-thing/README.md: a split whose diff has no design under docs/designs/ that gains two children");
+  }, 60_000);
+
+  it("lists several missing items in the parser's order (spec 575 AC-1)", async () => {
+    const t = await env({ spec: [specText(withUi(firmware).replace(/\n## 4\.[^\n]*/, "\n## 4. Gone"))] });
+    const r = await step(t.deps, t.specClaim);
+    const h = r.claim.state.history.find((x) => x.startsWith("spec attempt 1 failed: result: specs/011-thing/spec.md is missing: "))!;
+    expect(h).toContain("; ");
+    expect(h.endsWith("UI design section present for a non-UI domain")).toBe(true);
+  }, 60_000);
+
+  async function fixRun(track: "spec" | "issue", text: string) {
+    let wt = "";
+    const t = await setup(() => ({ fix: [(run: StageRun) => ({ head_sha: commitIn(run.worktree, { "specs/010-thing/spec.md": text }, "fix"), addressed: [] })] }),
+      (sha) => ghRoutes(sha, { prs: { 12: { headRef: track === "spec" ? "spec-7" : "issue-7", head: () => head(wt), body: "Refs #7" } } }), (_p, w) => {
+        wt = w;
+        if (track === "spec") git(w, "checkout", "-q", "-b", "spec-7");
+        commitIn(w, { "specs/010-thing/notes.md": "n\n" }, "base");
+        git(w, "push", "-q", "-u", "origin", track === "spec" ? "spec-7" : "issue-7");
+      });
+    const c = at(t.claim, { stage: "fix", track, pr: { number: 12, head_sha: t.sha }, pendingFixInput: "Fix it." });
+    await writeClaim(t.paths, c);
+    return step(t.deps, c);
+  }
+  it("fails a fix on a spec PR whose spec the parser refuses; a fix on the issue track is not judged by it (spec 575 AC-2)", async () => {
+    const r = await fixRun("spec", withUi(firmware));
+    expect(r.claim.state.history).toContain(`fix attempt 1 failed: ${refusal("specs/010-thing/spec.md")}`);
+    const issue = await fixRun("issue", withUi(firmware));
+    expect(issue.claim.state.history.some((h) => h.includes("is missing"))).toBe(false);
+  }, 60_000);
+
   it("fails a spec result with another number before the Spec: line is written, and the retry is given the reserved one (AC-3)", async () => {
     const t = await env({ spec: [specAt("012"), undefined] });
     const r = await step(t.deps, t.specClaim);

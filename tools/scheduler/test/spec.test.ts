@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SPEC_PATH_PATTERN, specPathFromIssueBody, withSpecPath } from "../src/spec/link.ts";
@@ -206,5 +206,23 @@ describe("spec 148 AC-3: the schema's spec_path pattern is the line parser's", (
       expect(validate("spec-path", p).ok).toBe(parsed);
       expect(parsed).toBe(i < 3);
     });
+  });
+});
+
+describe("every spec in the tree parses (spec 575 AC-4)", () => {
+  it("has an empty missing list, but for the one exempt spec", () => {
+    const root = join(import.meta.dirname, "..", "..", "..");
+    const exempt: Record<string, string[]> = {
+      "specs/104-pending-restart-is-downtime/spec.md": ["Verification section", "Open decisions section"],
+    };
+    const refused: Record<string, string[]> = {};
+    for (const d of readdirSync(join(root, "specs"), { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      const path = `specs/${d.name}/spec.md`;
+      if (!existsSync(join(root, path))) continue;
+      const { missing } = parseSpec(readFileSync(join(root, path), "utf8"));
+      if (missing.length > 0) refused[path] = missing;
+    }
+    expect(refused).toEqual(exempt);
   });
 });

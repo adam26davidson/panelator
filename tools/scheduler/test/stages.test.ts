@@ -1231,3 +1231,26 @@ describe("spec 426 rig evidence in prompts", () => {
     }
   });
 });
+
+describe("the UI design rule in the writing and review texts (spec 575 AC-5)", () => {
+  const read = (p: string) => readFileSync(join(import.meta.dirname, "..", "..", "..", p), "utf8").replace(/\s+/g, " ");
+  const phrase = "and in no other domain";
+  it("is in the spec prompt's field-set paragraph", () => {
+    const text = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents/stages/spec.md"), "utf8");
+    const from = text.indexOf("**The spec's field set.**");
+    expect(from).toBeGreaterThanOrEqual(0);
+    const rest = text.slice(from + 5);
+    const next = rest.search(/\n\n\*\*/);
+    expect(rest.slice(0, next).replace(/\s+/g, " ")).toContain(phrase);
+  });
+  it("is in review criterion 3", () => {
+    const lines = readFileSync(join(import.meta.dirname, "..", "..", "..", "agents/profiles/spec/review-criteria.md"), "utf8").split("\n");
+    const a = lines.findIndex((l) => l.startsWith("3. "));
+    const b = lines.findIndex((l) => l.startsWith("4. "));
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(lines.slice(a, b).join(" ").replace(/\s+/g, " ")).toContain(phrase);
+  });
+  it("is in specs/README.md", () => {
+    expect(read("specs/README.md")).toContain(phrase);
+  });
+});

@@ -432,8 +432,10 @@ searches find no test to change, the section says so in one sentence.
 **The spec's field set.** A status line; `Class:` and `Domain:`; a `Parent:` line naming the
 parent design file; derives-from links to the design-tree or ADR entries it comes from; then
 the sections goal, out of scope, numbered Given/When/Then acceptance criteria, interfaces and
-files, verification, UI design where the domain is `web-ui` or `widget`, and open decisions,
-which must be empty or `None.` (see `specs/README.md`). The parent's `## Children` section
+files, verification, UI design where the domain is `web-ui` or `widget`, and in no other domain, and open decisions,
+which must be empty or `None.` (see `specs/README.md`). A spec of any other domain has no UI
+design section, also not one that says it does not apply, because the spec parser refuses it.
+The parent's `## Children` section
 lists the spec's path.
 The `Domain:` line says where the work lies, as the plan stage's `domain` does (`web-ui` for
 `web/`, `widget` for `widgets/` and `sdk/`), also when the spec changes no screen; never write a
