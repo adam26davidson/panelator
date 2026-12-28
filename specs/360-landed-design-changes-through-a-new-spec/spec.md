@@ -109,7 +109,7 @@ given in a block quote is word for word; its line breaks may differ.
 - AC-3. **The widget review criteria.** Given
   `agents/profiles/widget/review-criteria.md`, then criterion 8 has the text
   of AC-1's criterion 8, and nothing else in the file changes.
-- AC-4. **The design stage.** Given `agents/profiles/design/instructions.md`,
+- AC-4. Amended by [577-revising-design-tailwind-source](../577-revising-design-tailwind-source/spec.md) AC-1: a Tailwind revision also loads its own stylesheet importing the landed stylesheet and declaring its own directory as a source. **The design stage.** Given `agents/profiles/design/instructions.md`,
   then its list has this item directly after the item that starts
   "Artifacts:", and nothing else in the file changes:
 
