@@ -378,6 +378,45 @@ static void a_pn_init_over_its_budget_ends_the_placement(void) {
   wh_scene_destroy(scene);
 }
 
+static void the_declaration_check_lines(void) {
+  static const char* const names[] = {"decl-abi-random-u32",   "decl-abi-draw-pixel",   "decl-hz-random-u32",     "decl-hz-draw-pixel",
+                                      "decl-width-random-u32", "decl-width-draw-pixel", "decl-height-random-u32", "decl-height-draw-pixel"};
+  static const char* const exports[] = {"pn_abi_version", "pn_update_hz", "pn_width", "pn_height"};
+  wh_check_module_t rejected[8];
+  for (size_t i = 0; i < 8U; i++) {
+    const pn_blob_t* blob = module_named(names[i]);
+    rejected[i] = (wh_check_module_t){.data = blob->data, .len = blob->len};
+  }
+  const pn_blob_t* blob = module_named("decl-healthy");
+  const wh_check_module_t healthy = {.data = blob->data, .len = blob->len};
+  s_count = 0;
+  wh_declaration_check(rejected, healthy, collect, NULL);
+  TEST_ASSERT_EQUAL_UINT(9, s_count);
+  for (size_t i = 0; i < 8U; i++) {
+    char expected[256];
+    (void)snprintf(expected, sizeof expected, "panelator declaration-check export=%s import=%s token=trap result=pass", exports[i / 2U],
+                   i % 2U == 0U ? "random_u32" : "draw_pixel");
+    TEST_ASSERT_EQUAL_STRING(expected, s_lines[i]);
+    printf("%s\n", s_lines[i]);
+  }
+  TEST_ASSERT_EQUAL_STRING("panelator declaration-check cases=8 result=pass", s_lines[8]);
+  printf("%s\n", s_lines[8]);
+  for (size_t missing = 0; missing < 9U; missing++) {
+    wh_check_module_t modules[8];
+    memcpy(modules, rejected, sizeof modules);
+    if (missing < 8U) {
+      modules[missing] = (wh_check_module_t){0};
+    }
+    s_count = 0;
+    wh_declaration_check(modules, missing == 8U ? (wh_check_module_t){0} : healthy, collect, NULL);
+    TEST_ASSERT_EQUAL_UINT(9, s_count);
+    TEST_ASSERT_EQUAL_STRING("panelator declaration-check cases=8 result=fail", s_lines[8]);
+    if (missing < 8U) {
+      TEST_ASSERT_NOT_NULL(strstr(s_lines[missing], "result=fail"));
+    }
+  }
+}
+
 static void the_budget_check_line(void) {
   s_count = 0;
   const pn_blob_t* blob = module_named("overrun");
@@ -574,6 +613,7 @@ int main(void) {
   RUN_TEST(a_rejection_does_not_gate_other_placements_or_scenes);
   RUN_TEST(a_pn_init_over_its_budget_ends_the_placement);
   RUN_TEST(the_budget_check_line);
+  RUN_TEST(the_declaration_check_lines);
   RUN_TEST(the_line_texts);
   const int failed = UNITY_END();
   wh_stop();

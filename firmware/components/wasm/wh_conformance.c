@@ -1,5 +1,6 @@
 #include "wh_conformance.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "pc_lines.h"
@@ -115,6 +116,75 @@ void wh_conformance_run(const wh_scene_table_t* scenes, size_t count, wh_print_t
   if (pc_format_conformance(line, sizeof line, &fields) > 0) {
     print(ctx, line);
   }
+}
+
+/* Known different colors in decl-healthy's normal calls; these are framebuffer bytes, not optical evidence. */
+static bool declaration_pixels(wh_scene_t* scene, bool paired, bool updated) {
+  uint8_t pixels[2 * PC_FB_BYTES_PER_LED];
+  pc_fb_t fb = {.width = paired ? 2U : 1U, .height = 1, .pixels = pixels};
+  wh_scene_compose(scene, &fb);
+  static const uint8_t black[] = {0, 0, 0};
+  static const uint8_t init[] = {0x12, 0x34, 0x56};
+  static const uint8_t update[] = {0xab, 0xcd, 0xef};
+  const size_t healthy = paired ? 1U : 0U;
+  const wh_placement_state_t state = wh_scene_state(scene, healthy);
+  return state.error == WH_OK && state.overruns == 0U &&
+         (!paired || (wh_scene_state(scene, 0).error == WH_ERR_TRAP && wh_scene_state(scene, 0).overruns == 0U &&
+                      memcmp(pixels, black, sizeof black) == 0)) &&
+         memcmp(pixels + healthy * PC_FB_BYTES_PER_LED, updated ? update : init, sizeof init) == 0;
+}
+
+static wh_placement_def_t check_placement(wh_check_module_t module) {
+  return (wh_placement_def_t){.module_name = "declaration-check",
+                              .module = module.data,
+                              .module_len = module.len,
+                              .width = 1,
+                              .height = 1,
+                              .opacity = 255,
+                              .config = "{}",
+                              .config_len = 2,
+                              .seed = 1};
+}
+
+static bool declaration_scene(const wh_check_module_t* rejected, wh_check_module_t healthy, const char** token) {
+  const bool paired = rejected != NULL;
+  wh_placement_def_t placements[2] = {check_placement(paired ? *rejected : healthy), check_placement(healthy)};
+  placements[1].x = 1;
+  const wh_scene_def_t def = {.placements = placements, .count = paired ? 2U : 1U};
+  const wh_scene_options_t options = {.conformance = true};
+  wh_scene_t* scene = wh_scene_create(&def, &options);
+  if (scene == NULL) {
+    *token = "load";
+    return false;
+  }
+  *token = wh_error_token(wh_scene_state(scene, 0).error);
+  bool pass = declaration_pixels(scene, paired, false);
+  for (uint64_t tick = 0; tick < 2U; tick++) {
+    wh_scene_step(scene, tick);
+    /* Do not short circuit the assertions on later checkpoints after a failure. */
+    const bool matches = declaration_pixels(scene, paired, true);
+    pass = matches && pass;
+  }
+  wh_scene_destroy(scene);
+  return pass;
+}
+
+void wh_declaration_check(const wh_check_module_t rejected[8], wh_check_module_t healthy, wh_print_t print, void* ctx) {
+  static const char* const exports[] = {"pn_abi_version", "pn_update_hz", "pn_width", "pn_height"};
+  bool pass = true;
+  char line[LINE_BYTES];
+  for (size_t i = 0; i < 8U; i++) {
+    const char* token = "load";
+    const bool matched = declaration_scene(&rejected[i], healthy, &token);
+    pass = matched && pass;
+    (void)snprintf(line, sizeof line, "panelator declaration-check export=%s import=%s token=%s result=%s", exports[i / 2U],
+                   i % 2U == 0U ? "random_u32" : "draw_pixel", token, matched ? "pass" : "fail");
+    print(ctx, line);
+  }
+  const char* token = "load";
+  const bool control = declaration_scene(NULL, healthy, &token);
+  (void)snprintf(line, sizeof line, "panelator declaration-check cases=8 result=%s", pass && control ? "pass" : "fail");
+  print(ctx, line);
 }
 
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a length and a time, named at the one caller
