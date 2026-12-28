@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,8 @@ import { readContactLog } from "../src/contacts/log.ts";
 import { checkInstallationScope, expectedRepos } from "../src/contacts/scope.ts";
 import { createAppClient } from "../src/github/auth.ts";
 import { ensureStateDirs, statePaths } from "../src/state/paths.ts";
+import { stageEnv } from "../src/runner/credentials.ts";
+import { fakeGh } from "./helpers/fake-gh.ts";
 import { testApp, testKey } from "./helpers/github-app.ts";
 import { mockGitHub, tokenRoute } from "./helpers/mock-github.ts";
 
@@ -109,17 +111,39 @@ describe("installation scope (spec 099 AC-11)", () => {
   });
 });
 
-describe("the gh shim is unchanged (spec 099 AC-10)", () => {
-  it("passes -R other/repo through with the token and refuses nothing", async () => {
-    const { root, paths } = await mk();
-    writeFileSync(paths.root + "/token.json", JSON.stringify({ token: "TOK123", expires_at: "2030-01-01T00:00:00Z" }));
-    const down = join(root, "down");
-    mkdirSync(down);
-    writeFileSync(join(down, "gh"), '#!/bin/sh\necho "TOKEN=$GH_TOKEN"\necho "ARGV=$*"\n', { mode: 0o755 });
-    const r = spawnSync(join(here, "..", "bin", "gh"), ["issue", "create", "-R", "other/repo", "--title", "t"], { env: { ...process.env, PANELATOR_STATE_DIR: paths.root, PANELATOR_TOKEN_FILE: "", PATH: `${join(here, "..", "bin")}:${down}:${process.env.PATH}` }, encoding: "utf8" });
-    expect(r.stdout).toContain("TOKEN=TOK123");
-    expect(r.stdout).toContain("ARGV=issue create -R other/repo --title t");
+describe("gh shim authentication and opaque forwarding (spec 580 AC-1)", () => {
+  // These are forwarding examples, not a classification of approved contacts. The fake is not GitHub authorization.
+  const examples = [
+    { name: "issue create with a separate repository selector", argv: ["issue", "create", "-R", "other/repo", "--title", "a title with spaces", "--body", ""] },
+    { name: "an attached repository selector", argv: ["issue", "view", "12", "--repo=other/repo", "--json", "title,body"] },
+    { name: "an API repository path", argv: ["api", "repos/other/repo/issues", "--method", "POST", "-f", "title=two words"] },
+    { name: "GraphQL query, variables and free text", argv: ["api", "graphql", "-f", "query=query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name } }", "-F", "owner=other", "-F", "name=repo", "-f", "body=Discuss other/repo with two words and --repo=not/a-selector"] },
+  ];
+  it.each(examples)("authenticates from the selected file and forwards $name unchanged", async ({ argv }) => {
+    const { paths } = await mk();
+    writeFileSync(paths.token, JSON.stringify({ token: "TOK123", expires_at: "2030-01-01T00:00:00Z" }));
+    const down = fakeGh();
+    const bin = join(here, "..", "bin");
+    const env = { ...process.env, ...stageEnv(bin, paths.root), PATH: `${bin}:${down.bin}:/usr/bin:/bin`, GH_TOKEN: "ambient-gh", GITHUB_TOKEN: "ambient-github" };
+    const r = spawnSync(join(bin, "gh"), argv, { env, input: "", encoding: "utf8", timeout: 5000 });
+    expect(r.error).toBeUndefined();
     expect(r.status).toBe(0);
+    expect(down.record()).toEqual({ argv, ghToken: "TOK123", githubTokenPresent: false, stdin: "" });
+  });
+  it("forwards stdin, stdout, stderr and the downstream nonzero status", async () => {
+    const { paths } = await mk();
+    writeFileSync(paths.token, JSON.stringify({ token: "TOK123" }));
+    const down = fakeGh({ stdout: "downstream output\n", stderr: "downstream diagnostic\n", status: 23 });
+    const bin = join(here, "..", "bin");
+    const env = { ...process.env, ...stageEnv(bin, paths.root), PATH: `${bin}:${down.bin}:/usr/bin:/bin`, GH_TOKEN: "ambient-gh", GITHUB_TOKEN: "ambient-github" };
+    const argv = ["api", "repos/other/repo/issues", "--input", "-"];
+    const input = '{"title":"stdin with spaces and other/repo"}\n';
+    const r = spawnSync(join(bin, "gh"), argv, { env, input, encoding: "utf8", timeout: 5000 });
+    expect(r.error).toBeUndefined();
+    expect(r.status).toBe(23);
+    expect(r.stdout).toBe("downstream output\n");
+    expect(r.stderr).toBe("downstream diagnostic\n");
+    expect(down.record()).toEqual({ argv, ghToken: "TOK123", githubTokenPresent: false, stdin: input });
   });
 });
 
