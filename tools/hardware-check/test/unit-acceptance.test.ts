@@ -426,6 +426,17 @@ describe("AC-14 sensitive input and the bound", () => {
     expect(e).not.toHaveBeenCalled();
     vi.restoreAllMocks();
   });
+  it("carries no day but current.observed_on in the projection, and none in the section or the report", () => {
+    const { reg, opts } = allMet();
+    const p = project(reg, NOW, opts.record);
+    const days = JSON.stringify(p).match(/\d{4}-\d{2}-\d{2}/g);
+    expect(days).toEqual([p.current.observed_on]);
+    const s = sum5(reg, opts);
+    expect(JSON.stringify(s.acceptance)).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(renderReadinessReport(s).join("\n")).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    const none = project({ ...reg, acceptances: [], unit_log: [], units: [] }, NOW, opts.record);
+    expect(JSON.stringify(none).match(/\d{4}-\d{2}-\d{2}/g)).toBeNull();
+  });
   it("carries no canary from an accepted commit, a canary attempt id or a canary key name at any level", () => {
     // The current attempt's id is a canary, as is the id of the attempt it replaces; every entry holds canary key names.
     const [OLD, CUR, FW] = [CAN[0]!, CAN[10]!, CAN[9]!];
