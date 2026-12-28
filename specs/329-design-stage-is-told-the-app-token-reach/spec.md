@@ -58,7 +58,7 @@ contact policy. No product or large technical decision is needed.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The design stage receives the current rule.** Given
+- AC-1. Amended by [580-github-shim-scope-regressions](../580-github-shim-scope-regressions/spec.md) AC-5: design shares the shell stages' lane-aware token and installation explanation and the shim's authentication, fail-closed and forwarding responsibilities. **The design stage receives the current rule.** Given
   `agents/stages/design.md` and the existing paragraph in
   `agents/stages/spec.md`, when the implementation is read, then design
   contains exactly one paragraph headed `**Reach of the App's token.**`,
@@ -76,7 +76,7 @@ contact policy. No product or large technical decision is needed.
   a credential request but no first-contact request for an own-repository
   write; and a first-contact request for another owner's repository plus a
   credential request for a write. The shim itself refuses nothing.
-- AC-2. Amended by [489-no-shell-stages-route-other-repository-reads](../489-no-shell-stages-route-other-repository-reads/spec.md) AC-3: the second loop and its paragraph equality cover implement, fix, spec and design, the first loop asserts the `404` string for those four only, and plan and review have a test of their own paragraphs. **The existing pins cover all six asking stages.** Given
+- AC-2. Amended by [580-github-shim-scope-regressions](../580-github-shim-scope-regressions/spec.md) AC-5: content assertions pin lane-scoped tokens and the separation of shim and installation responsibilities while retaining stage-specific routing and paragraph equality. Amended by [489-no-shell-stages-route-other-repository-reads](../489-no-shell-stages-route-other-repository-reads/spec.md) AC-3: the second loop and its paragraph equality cover implement, fix, spec and design, the first loop asserts the `404` string for those four only, and plan and review have a test of their own paragraphs. **The existing pins cover all six asking stages.** Given
   `tools/scheduler/test/contacts.test.ts`, when the root test suite runs,
   then both loops in `stage prompts (spec 099 AC-14)` cover
   `["plan", "implement", "fix", "review", "spec", "design"]`, and their
