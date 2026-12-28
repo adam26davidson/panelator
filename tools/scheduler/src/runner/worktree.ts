@@ -333,7 +333,7 @@ export async function writeRecoveryPatch(worktree: string, source: PatchSource, 
   await withPatch(worktree, source, async args => {
     const child = spawn("git", args, { cwd: worktree, stdio: ["ignore", fd, "pipe"] });
     let diagnostic = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
       diagnostic = (diagnostic + chunk).slice(-4096);
     });
     const [code, signal] = await once(child, "close");
