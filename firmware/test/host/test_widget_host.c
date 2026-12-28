@@ -310,7 +310,8 @@ static void rejected_observations(wh_scene_t* scene, const char* token, uint32_t
   TEST_ASSERT_TRUE(all_black(&fb));
 }
 
-static void reject_fixture(const char* name, const char* token, uint32_t random_before) {
+static void reject_fixture(wh_error_t error, const char* name, uint32_t random_before) {
+  const char* token = wh_error_token(error);
   const wh_placement_def_t placement = placement_of(name);
   host_random_calls = random_before;
   host_time_calls = 0;
@@ -323,10 +324,10 @@ static void reject_fixture(const char* name, const char* token, uint32_t random_
   wh_scene_destroy(scene);
 }
 
-static void a_fresh_instance_whose_declaration_fails_or_changes_ends_the_placement(void) {
+static void the_host_dependent_redeclaration_fixture_is_rejected_at_load(void) {
   /* Spec 579 AC-3 replaces the invalid fresh-instance witness without changing its bytes. */
   for (uint32_t before = 0; before < 4U; before++) {
-    reject_fixture("redeclare", "trap", before);
+    reject_fixture(WH_ERR_TRAP, "redeclare", before);
   }
 }
 
@@ -341,9 +342,9 @@ static void every_import_is_refused_during_declarations(void) {
       "decl-invalid-draw-image", "decl-invalid-config-read", "decl-negative-config-read",    "decl-trap"};
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
     printf("declaration fixture: %s\n", names[i]);
-    reject_fixture(names[i], "trap", 17);
+    reject_fixture(WH_ERR_TRAP, names[i], 17);
   }
-  reject_fixture("decl-budget", "budget", 17);
+  reject_fixture(WH_ERR_BUDGET, "decl-budget", 17);
 }
 
 static void a_rejection_does_not_gate_other_placements_or_scenes(void) {
@@ -608,7 +609,7 @@ int main(void) {
   RUN_TEST(a_call_over_its_budget_has_that_frame_skipped);
   RUN_TEST(calls_are_counted_per_placement);
   RUN_TEST(a_fresh_instance_gets_the_four_declarations_before_its_pn_init);
-  RUN_TEST(a_fresh_instance_whose_declaration_fails_or_changes_ends_the_placement);
+  RUN_TEST(the_host_dependent_redeclaration_fixture_is_rejected_at_load);
   RUN_TEST(every_import_is_refused_during_declarations);
   RUN_TEST(a_rejection_does_not_gate_other_placements_or_scenes);
   RUN_TEST(a_pn_init_over_its_budget_ends_the_placement);

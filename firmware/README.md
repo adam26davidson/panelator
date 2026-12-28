@@ -163,6 +163,8 @@ The live scene is what the board draws when it holds no screen (below): mileston
 
 Each live `pn_update` has `PANELATOR_WIDGET_BUDGET_US` (5500, the published budget *B* of spec 191 AC-12, [`sdk/widget-budget.md`](../sdk/widget-budget.md)) and each `pn_init` `PANELATOR_WIDGET_INIT_BUDGET_US` (100000, a draft the runtime spike did not measure). The default execution mode is `interp`, the mode the runtime spike chose ([ADR 0019](../docs/decisions/0019-wasm-execution-mode.md)); `aot` still builds and can be dispatched. A call draws into a copy of its layer. When it overruns, the host terminates it, discards the copy (the layer keeps what it showed), counts the overrun and destroys the instance; a fresh one has the four declarations (`pn_abi_version`, `pn_update_hz`, `pn_width`, `pn_height`) called on it and then runs `pn_init` before the next due update. A fresh instance whose declaration fails, or answers otherwise than the first instance did, leaves the placement in error (`trap`, `budget` or `declaration`). A `pn_init` that overruns leaves the placement in error `budget`.
 
+Every import attempted by any of the four declarations fails with firmware token `trap` before doing its work, both at initial load and on a replacement instance (spec 579). The check is placement-local and runs before guest range checks, drawing, config/assets, environment providers and profiling. Imports work normally in `pn_init` and `pn_update`. A successful declaration with an invalid value or a changed replacement answer still uses the existing value/error handling (`version` or `declaration`); a declaration over its budget still reports `budget`. The browser refuses declaration imports with rule `declarations`, not the firmware's token `trap`: the refusal behavior agrees, not the error strings. This makes no claim about enforcement in the reference host.
+
 WAMR's code notices a termination request at branches and calls (read in its sources for both modes).
 
 ### The stack
@@ -171,7 +173,16 @@ A module that recurses too deep traps, and its placement is in error `trap`. In 
 
 ### Conformance at boot
 
-With `PANELATOR_CONFORMANCE` (default on; to turn it off, set `CONFIG_PANELATOR_CONFORMANCE=n` in `sdkconfig.defaults`) the board runs the ten scenes of the suite (the spike's four, the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`, and the image widget's two, `image-default` and `image-minimum`) off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. It delays the first live frame by the `ms=` it reports.
+With `PANELATOR_CONFORMANCE` (default on; to turn it off, set `CONFIG_PANELATOR_CONFORMANCE=n` in `sdkconfig.defaults`) the board runs the ten scenes of the suite (the spike's four, the clock's four, `clock-default`, `clock-formats`, `clock-minimum` and `clock-zones`, and the image widget's two, `image-default` and `image-minimum`) off-screen before the content loop, with a 1 s guard on each call, prints the SHA-256 of every captured frame, then calls a module whose `pn_update` never returns and prints how soon it was ended. The reported `ms=` measures the ordinary conformance scenes, not the following budget and declaration checks; all run before the first live frame.
+
+After the budget check, an off-screen declaration-import check runs in both interpreter and AOT modes. It embeds only eight rejection fixtures (one `random_u32` and one `draw_pixel` attempt from each declaration, including an indirect guest call) and a healthy control; the exhaustive import matrix stays host-test-only. Each two-placement scene puts the rejected placement first at pixel 0 and the healthy one at pixel 1. At load and after ticks 0 and 1 it requires `trap`, zero overruns and black composition for the rejected placement, while the healthy placement stays error-free and draws distinct init/update colors. A subsequent standalone healthy scene must work too. Missing modules, allocation failures or failed assertions fail the check. It prints eight case lines and one summary:
+
+```text
+panelator declaration-check export=<export> import=<import> token=<token> result=<pass|fail>
+panelator declaration-check cases=8 result=<pass|fail>
+```
+
+These are additive test-equipment lines; ordinary conformance frame counts, hashes and production diagnostic formats are unchanged. HIL's `declaration-imports` test requires all eight distinct passing `trap` pairs followed by the passing summary within its runtime timeout after the budget line. It fails missing, malformed, duplicate or failing evidence after successful runtime startup, rather than silently skipping. This is software-state and framebuffer evidence, not panel output or proof of wiring; no panel or physical action is required. It does not force a fresh-instance declaration failure: accepted modules start from the same guest state without declaration imports. The valid replacement-order witness and shared guarded wrapper cover the fresh path, with the defensive comparison/error branches retained.
 
 ## Networking (spec 182)
 
