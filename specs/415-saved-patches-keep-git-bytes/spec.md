@@ -126,7 +126,8 @@ still accepts a string, which it writes as UTF-8 as today, so a caller that
 has no patch can still pass `""`.
 
 **AC-4. Every patch the driver and the loop save holds git's bytes.**
-Given a step of the scheduler that saves a patch through `savePatch` (in
+Given a step of the scheduler that saves a patch through `savePatch` or
+`savePatchOutput` (in
 tools/scheduler/src/chain/driver.ts the kinds `uncommitted`, `commits`,
 `stale-branch`, `stray-pr`, `held`, `held-diverged`, `dropped`, `release`,
 `closed-pr`, `deleted-branch`, `abandoned-uncommitted` and
@@ -134,8 +135,14 @@ tools/scheduler/src/chain/driver.ts the kinds `uncommitted`, `commits`,
 stale claim),
 when the work it saves touches a file that git writes as a text diff,
 then the saved file holds exactly the bytes git printed for that work: the
-value of `commitsPatch` or `uncommittedPatch` is passed to `savePatch` without
-being turned into a string on the way. Where the driver tests today whether
+driver passes the bytes directly to `savePatch` or directs git's output to
+a temporary file in the patch directory. For worktree recovery, release
+and branch deletion, a patch larger than 64 MiB must survive intact.
+Publish a nonempty file only after git succeeds. A failed save must leave
+the source work available for retry. The temporary and published files
+belong to the internal, protected `scheduler-saved-patches` dataset. Restore
+only completed patches.
+Where the driver tests today whether
 there is anything to save (a `.trim()` on the text), it tests the bytes to the
 same effect: a patch is saved in exactly the cases it is saved today.
 The tests: in a driver test that drives a real step over a repository pair, a
@@ -206,13 +213,18 @@ test passes on the completed tree. It creates no file.
 Given the completed implementation,
 when its diff is read,
 then git calls that are not listed in AC-1, AC-2, AC-5 and AC-6 still decode
-their output as UTF-8; the 64 MiB output limit of the changed calls is as it
-was; and no patch file name, log record or stage prompt changes.
+their output as UTF-8. Calls that return patches in memory retain the
+64 MiB limit. Direct file output under AC-4 has no child process buffer
+limit. Published patch names, log records and stage prompts stay the same.
 
 ## 4. Interfaces and files
 
 The implementation changes or adds:
 
+- `tools/recovery/catalog.yaml` and `tools/recovery/stores.yaml` classify
+  temporary patch output alongside saved patches (AC-4).
+- `tools/scheduler/test/driver-large-patch.test.ts` exercises large patch
+  recovery and failed publication (AC-4).
 - `tools/scheduler/src/runner/worktree.ts`: `commitsPatch` and
   `uncommittedPatch` return a `Buffer` (AC-1, AC-2). The file's text helper
   for every other git call stays.

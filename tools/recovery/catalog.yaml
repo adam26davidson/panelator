@@ -355,7 +355,7 @@ datasets:
     retention: modelled-default
     priority: critical
     validation: Read each file back and compare its size and, for a JSONL file, that every line parses.
-    restore: Copy the patch files back; each one is work saved from a removed worktree.
+    restore: Restore completed patch files. Ignore hidden .tmp files left by interrupted git output because they may be incomplete.
   - id: scheduler-notification-state
     owner: scheduler
     source_of_truth: local
