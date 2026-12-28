@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { link, open, unlink, writeFile } from "node:fs/promises";
+import { link, open, unlink, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import type { StatePaths } from "./paths.ts";
 
@@ -21,12 +21,12 @@ export async function savePatch(p: StatePaths, issue: number, diffText: string |
 }
 
 /** Git can write a recovery patch larger than a child process buffer. Publish only a complete, nonempty file. */
-export async function savePatchOutput(p: StatePaths, issue: number, now: Date, kind: string, produce: (fd: number) => Promise<void>): Promise<string | null> {
+export async function savePatchOutput(p: StatePaths, issue: number, now: Date, kind: string | undefined, produce: (file: FileHandle) => Promise<void>): Promise<string | null> {
   const tmp = join(p.patches, `.${randomUUID()}.tmp`);
   const file = await open(tmp, "wx", 0o600);
   try {
     try {
-      await produce(file.fd);
+      await produce(file);
       if ((await file.stat()).size === 0) return null;
     } finally {
       await file.close();

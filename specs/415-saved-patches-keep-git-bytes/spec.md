@@ -134,12 +134,15 @@ tools/scheduler/src/chain/driver.ts the kinds `uncommitted`, `commits`,
 `abandoned-commits`; in tools/scheduler/src/service/loop.ts the patch of a
 stale claim),
 when the work it saves touches a file that git writes as a text diff,
-then the saved file holds exactly the bytes git printed for that work: the
-driver passes the bytes directly to `savePatch` or directs git's output to
-a temporary file in the patch directory. For worktree recovery, release
-and branch deletion, a patch larger than 64 MiB must survive intact.
-Publish a nonempty file only after git succeeds. A failed save must leave
-the source work available for retry. The temporary and published files
+then the saved file holds exactly the bytes git printed for that work.
+Worktree recovery, release, branch deletion, PR closure and stale claim
+cleanup must preserve patches larger than 64 MiB. Stream the bytes to a
+temporary file in the patch directory. Publish a nonempty file only after
+both git and the file write succeed. Preserve write errors such as
+`ENOSPC` so the scheduler can identify a full disk (spec 059).
+If capture fails, keep the source branch or worktree available for retry.
+A stale claim whose patch could not be saved stays on disk and cannot run
+in that tick. The temporary and published files
 belong to the internal, protected `scheduler-saved-patches` dataset. Restore
 only completed patches.
 Where the driver tests today whether
@@ -235,8 +238,8 @@ The implementation changes or adds:
   (AC-5), and the conversation turn's comparison and restore (AC-6).
 - `tools/scheduler/src/actions/sweep-volume.ts`: the sweep's saved file
   (AC-7).
-- `tools/scheduler/src/service/loop.ts`: the stale claim's patch, when the new
-  types need a change there (AC-4).
+- `tools/scheduler/src/service/loop.ts`: save the stale claim's patch before
+  removing the claim (AC-4).
 - `tools/scheduler/test/worktree.test.ts`: the tests of AC-1 and AC-2. Its
   spec 005 tests of `commitsPatch` assert `toBe("")`, `startsWith("From ")`
   and `toContain` on the returned value as a string, and its tests of

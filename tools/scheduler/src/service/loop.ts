@@ -13,7 +13,7 @@ import { livenessReleases } from "../events/liveness.ts";
 import { livenessGate, VALIDATED_LABEL } from "../gates/index.ts";
 import { laneTick, refreshLaneIfReady } from "../lanes/private.ts";
 import type { LaneCtx } from "../lanes/private.ts";
-import { ensureWorktree, uncommittedPatch } from "../runner/worktree.ts";
+import { ensureWorktree, writeRecoveryPatch } from "../runner/worktree.ts";
 import { buildSelectContext } from "../shortlist/fetch.ts";
 import { boardHeld, readBoard } from "../firmware/board.ts";
 import { readMainHil } from "../firmware/main-hil.ts";
@@ -50,7 +50,7 @@ import { listPaused, pausedDecision, removePaused, writePaused, type PausedRecor
 import { answeredEntry, appendQuestionLog } from "../state/questions.ts";
 import { recentMerges } from "../state/merges.ts";
 import { throttleSkipReports } from "../state/jsonl.ts";
-import { savePatch } from "../state/patches.ts";
+import { savePatchOutput } from "../state/patches.ts";
 import { pruneUsage } from "../state/runs.ts";
 import { checkPlainFiles } from "../credentials/plain-files.ts";
 import { hardwareConsoleEvidence, HARDWARE_EVIDENCE_INTERVAL_MS } from "../hardware/console-evidence.ts";
@@ -592,6 +592,17 @@ export class Scheduler {
       if (l.pendingActions?.length || !isStacked(l.state) || !stackCheckStage(l.state) || stepped.has(l.issue) || this.#active.has(l.issue)) continue;
       const claim = await readClaim(d.paths, l.issue);
       if (!claim || this.#active.has(claim.issue) || !isStacked(claim.state) || !stackCheckStage(claim.state)) continue;
+      if (carriesPending(claim) && ((claim.state.chainFailures?.count ?? 0) >= MAX_CHAIN_FAILURES || claim.outage)) {
+        // The driver owns the pending retry and its network/undo work. Continue observing the local stack
+        // while it waits, without a failing check moving the retry anchor or repeating a failed remote read.
+        try {
+          const reason = await stackBrokenReason(d, claim, { localOnly: true });
+          d.log({ kind: "stack-check-deferred", issue: claim.issue, reason });
+        } catch (e) {
+          d.log({ kind: "warn", issue: claim.issue, msg: `local stack check: ${(e as Error).message}` });
+        }
+        continue;
+      }
       // Checking the stack makes no progress on a pending event. Keep its failure count and retry time.
       await this.#settle(claim, (async () => {
         const reason = await stackBrokenReason(d, claim);
@@ -833,7 +844,7 @@ export class Scheduler {
     if (labels === null || this.#restart.restricted) return false;
     if (!labels.includes(CLAIM_LABEL)) {
       d.log({ kind: "stale-claim", issue: claim.issue });
-      await savePatch(d.paths, claim.issue, await uncommittedPatch(claim.worktree).catch(() => ""));
+      if (existsSync(claim.worktree)) await savePatchOutput(d.paths, claim.issue, d.now(), undefined, file => writeRecoveryPatch(claim.worktree, "uncommitted", file));
       await removeClaim(d.paths, claim.issue);
       // Spec 096: the drop is a release only when its `issue.claimed` was recorded; a failed lookup counts as open.
       let open = true;
@@ -1552,7 +1563,13 @@ export class Scheduler {
       for (const claim of await listClaims(d.paths)) {
         if (this.#restart.restricted) break;
         if (this.#active.has(claim.issue) || pausedIssues.has(claim.issue) || carriesPending(claim)) continue;
-        if (await this.#liveness(claim, info.errors)) info.released.push(claim.issue);
+        try {
+          if (await this.#liveness(claim, info.errors)) info.released.push(claim.issue);
+        } catch (e) {
+          // Retained work must not be dispatched through another path in this tick. Other claims can proceed.
+          pausedIssues.add(claim.issue);
+          info.errors.push(`liveness ${claim.issue}: ${(e as Error).message}`);
+        }
       }
       // The full drain stops resuming and claiming, like a stop, so the restart is not held up by new chains; active
       // chains stop at their next stage boundary (spec 170, spec 345 AC-5).
@@ -1588,7 +1605,7 @@ export class Scheduler {
       // Spec 346: the verify and merge claims take their step here, before any running slot is granted.
       const { startable: startable0, removed, stepped: steppedClaims } = await this.#stepSlotFree(listedClaims);
       let startable = startable0;
-      await this.#checkStacks(await listClaims(d.paths), steppedClaims);
+      await this.#checkStacks((await listClaims(d.paths)).filter((c) => !pausedIssues.has(c.issue)), steppedClaims);
       // An undone claim is in another stage now; the ones still waiting for a slot are read again.
       if (startable.some((c) => isStacked(c.state))) startable = (await Promise.all(startable.map((c) => readClaim(d.paths, c.issue)))).filter((c): c is Claim => !!c && !removed.has(c.issue));
       // A stop or a host pause that came during a step grants nothing more.

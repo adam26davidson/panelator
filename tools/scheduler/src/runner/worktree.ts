@@ -1,9 +1,10 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { pipeline } from "node:stream/promises";
 
 const exec = promisify(execFile);
 
@@ -329,14 +330,24 @@ export async function uncommittedPatch(worktree: string): Promise<Buffer> {
 }
 
 /** Recovery needs the entire patch on disk, even when it exceeds the 64 MiB limit on in-memory diffs. */
-export async function writeRecoveryPatch(worktree: string, source: PatchSource, fd: number): Promise<void> {
+export async function writeRecoveryPatch(worktree: string, source: PatchSource, file: FileHandle): Promise<void> {
   await withPatch(worktree, source, async args => {
-    const child = spawn("git", args, { cwd: worktree, stdio: ["ignore", fd, "pipe"] });
+    const child = spawn("git", args, { cwd: worktree, stdio: ["ignore", "pipe", "pipe"] });
+    // Install the lifecycle listener before copying: an error must still reap the child, and a failed
+    // write must retain its errno instead of becoming git's generic "unable to write" exit.
+    const closed = once(child, "close");
     let diagnostic = "";
     child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
       diagnostic = (diagnostic + chunk).slice(-4096);
     });
-    const [code, signal] = await once(child, "close");
+    const copied = pipeline(child.stdout!, async chunks => { await file.writeFile(chunks); }).catch((e) => {
+      child.kill();
+      throw e;
+    });
+    const [output, exit] = await Promise.allSettled([copied, closed]);
+    if (exit.status === "rejected") throw exit.reason;
+    if (output.status === "rejected") throw output.reason;
+    const [code, signal] = exit.value;
     if (code !== 0) throw new Error(`git ${source === "uncommitted" ? "diff" : "format-patch"} exited with ${signal ?? code}: ${diagnostic.trim()}`);
   });
 }

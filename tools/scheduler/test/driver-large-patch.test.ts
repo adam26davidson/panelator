@@ -1,4 +1,5 @@
 import { appendFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { applyActions } from "../src/chain/driver.ts";
@@ -44,4 +45,28 @@ it("publishes no empty or failed output and preserves an earlier patch at the sa
   const first = await save("origin/main");
   expect(first).toMatch(/-commits\.patch$/);
   expect(await save("origin/main")).toBe(first!.replace(".patch", "-1.patch"));
+});
+
+it.runIf(process.platform === "linux").each(["uncommitted", "commits"])("keeps ENOSPC from a failed streaming %s write and finishes the git child", async (kind) => {
+  const { claim } = await setup(() => ({}));
+  writeFileSync(join(claim.worktree, "draft.txt"), "draft\n".repeat(100_000));
+  if (kind === "commits") {
+    git(claim.worktree, "add", "draft.txt");
+    git(claim.worktree, "commit", "-qm", "draft");
+  }
+  const file = await open("/dev/full", "w");
+  try {
+    const source = kind === "commits" ? { base: "origin/main" } : "uncommitted";
+    await expect(writeRecoveryPatch(claim.worktree, source, file)).rejects.toMatchObject({ code: "ENOSPC" });
+    // The intent-to-add used by the diff is reset even when the pipe fails.
+    expect(git(claim.worktree, "status", "--porcelain").trim()).toBe(kind === "commits" ? "" : "?? draft.txt");
+  } finally {
+    await file.close();
+  }
+});
+
+it("rejects a git spawn error without publishing a patch or leaving a child promise pending", async () => {
+  const { claim, deps, paths } = await setup(() => ({}));
+  await expect(savePatchOutput(paths, 7, deps.now(), "commits", fd => writeRecoveryPatch(join(claim.worktree, "missing"), { base: "HEAD" }, fd))).rejects.toMatchObject({ code: "ENOENT" });
+  expect(readdirSync(paths.patches)).toEqual([]);
 });
