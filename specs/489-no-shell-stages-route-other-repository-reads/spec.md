@@ -140,7 +140,7 @@ next review read them.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The plan and review prompts carry their own paragraph.** Given
+- AC-1. Amended by [580-github-shim-scope-regressions](../580-github-shim-scope-regressions/spec.md) AC-5: the shared opening describes each stage's lane-scoped token rather than a public-only App installation while the no-shell restrictions and read routing stay unchanged. **The plan and review prompts carry their own paragraph.** Given
   `agents/stages/plan.md` and `agents/stages/review.md`, when each is read
   after the change, then it holds exactly one paragraph opening
   `**Reach of the App's token.**`, where the earlier one stood, directly
@@ -213,7 +213,7 @@ next review read them.
   then it changes none of them: the four still carry the paragraph of spec 261
   AC-1, equal in all four, with its `git fetch origin ref/<repository>` and
   `git show FETCH_HEAD:<path>`.
-- AC-3. **The tests pin both paragraphs.** Given
+- AC-3. Amended by [580-github-shim-scope-regressions](../580-github-shim-scope-regressions/spec.md) AC-5: replace obsolete public-only installation assertions with lane-token and responsibility assertions while preserving the no-shell, routing, placement and equality pins. **The tests pin both paragraphs.** Given
   `tools/scheduler/test/contacts.test.ts`, when `pnpm test` runs, then in
   `stage prompts (spec 099 AC-14)`:
   - the first test still asserts, for each of the six files, the strings

@@ -76,7 +76,7 @@ instruction keeps both reasons.
 
 ## 3. Acceptance criteria
 
-- AC-1. **The four prompts give the current frequency.** Given
+- AC-1. Amended by [580-github-shim-scope-regressions](../580-github-shim-scope-regressions/spec.md) AC-5: the scope sentence describes the configured expected repository set and the paragraph explains lane tokens and shim forwarding while the once-per-distinct-scope rule and both ADR references stay. **The four prompts give the current frequency.** Given
   `agents/stages/spec.md`, `agents/stages/design.md`,
   `agents/stages/fix.md` and `agents/stages/implement.md`, when each is read
   after the change, then in its paragraph opening
