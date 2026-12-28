@@ -19,7 +19,15 @@ package; the design package's renderer is the only way a PNG is made.
   unit to a named measurement token; a media-query threshold equals a
   named breakpoint token.
 - Revising a design already on `main` (the spec's UI design section names it; ADR 0037): read
-  that design first, import its kit and use its tokens. When the change is to something the kit
+  that design first, import its kit and use its tokens. Importing the kit alone does not add
+  your revising directory to the landed stylesheet's Tailwind sources. When using Tailwind
+  through that stylesheet, add `design.css` in your own spec's `design/`, import the landed
+  stylesheet using its correct relative path, and declare `@source "./";` in that local
+  stylesheet, even when no token is added or changed. Every story must load `./design.css`,
+  directly or through your own shared kit. A successful render does not prove that every
+  utility generated CSS; inspect the generated styles if a utility has no visible effect.
+  A class can be a custom selector, grouping marker or test hook rather than a Tailwind
+  utility, so a missing rule is not a blanket render failure. When the change is to something the kit
   itself draws, copy the kit file into your `design/` and change the copy. `tokens.html` lists
   only the tokens you add or change, and is left out when there are none. `flow.md` names the
   design you revise and says what you replace and what you add. Never edit a file of the landed
