@@ -88,7 +88,7 @@ export interface QuotaParams {
   probeIntervalMs: number;
   openaiUsageIntervalMs?: number;
 }
-export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-5", planWindows: true, sessionWindowMs: 5 * 3_600_000, probeIntervalMs: 30 * 60_000, openaiUsageIntervalMs: 5 * 60_000 };
+export const DEFAULT_QUOTA_PARAMS: QuotaParams = { modelFallback: true, modelFallbackModel: "claude-opus-5-6", planWindows: true, sessionWindowMs: 5 * 3_600_000, probeIntervalMs: 30 * 60_000, openaiUsageIntervalMs: 5 * 60_000 };
 
 /** The quota parameters from the store; a store without them (older state, tests) gives the defaults. */
 export async function quotaParams(store?: ParameterStore): Promise<QuotaParams> {

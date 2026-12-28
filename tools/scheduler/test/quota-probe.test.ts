@@ -168,7 +168,7 @@ describe("what a result does to the book (spec 383 AC-4)", () => {
   it("forms a pair with the earlier report and adds no since entry", async () => {
     const paths = world(); const b = writeBook(paths);
     b.claude_usage.report = { ...report(T("03:00"), T("04:00")), five_hour: { utilization: 0.5, resets_at: T("04:00") } };
-    b.claude_usage.since = [{ run_id: "s", model: "claude-opus-5-5", cost_usd: 2, ended_at: T("03:10") }];
+    b.claude_usage.since = [{ run_id: "s", model: "claude-opus-5-6", cost_usd: 2, ended_at: T("03:10") }];
     writeBook(paths, { claude_usage: b.claude_usage });
     await runProbe(paths, fakeSpawn(refusedStream(rate), 1), "03:39", "03:40");
     const cu = readRaw(paths).claude_usage;

@@ -52,7 +52,7 @@ describe("parseStageDefinition", () => {
     expect(d.prompt.trim()).toBe("Review {{issue}} and write {{result_path}}.");
   });
   it("rejects a fallback on a strong-tier stage (AC-25)", () => {
-    expect(() => parseStageDefinition(minimal.replace("tier: strong", "tier: strong\nfallback: claude-opus-5-5"))).toThrow(/fallback/);
+    expect(() => parseStageDefinition(minimal.replace("tier: strong", "tier: strong\nfallback: claude-opus-5-6"))).toThrow(/fallback/);
   });
   it("accepts the two approved OpenAI peers as the fallback of a strong-tier stage, and no other (spec 491 AC-3)", () => {
     for (const peer of ["openai/gpt-6.3-astra", "openai/gpt-6.1-sol"]) {

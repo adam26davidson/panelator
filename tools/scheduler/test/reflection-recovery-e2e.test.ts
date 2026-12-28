@@ -100,7 +100,7 @@ describe("recorded reflection agents (spec 028)", () => {
       limits: { "claude:fable": { key: "claude:fable", scope: "model", resets_at: "2026-11-05T00:00:00.000Z", source: "stated", reason: "limit", hit_at: "2026-10-31T00:00:00.000Z", run_id: "r" } } }));
     w.setNow(new Date("2026-11-01T00:00:00Z"));
     await tick(w);
-    expect(adapter.runs.map((r) => r.model)).toEqual(["claude-opus-5-5"]);
+    expect(adapter.runs.map((r) => r.model)).toEqual(["claude-opus-5-6"]);
     expect(seen[0]!.dir).toMatch(/-fallback$/);
     expect(seen[0]!.overview.canonical_input_path).toBe(join(seen[0]!.dir, "input.json"));
     expect(seen[0]!.overview.manifest.every((m: any) => (m.path ?? m.directory).startsWith(join(seen[0]!.dir, "evidence")))).toBe(true);

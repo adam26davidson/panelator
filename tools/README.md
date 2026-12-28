@@ -28,7 +28,7 @@ Security findings go to the fix loop and nothing waits for a human to clear a la
 
 A strong-tier Claude stage that is not independent runs as follows (specs 013, 289 and 306). Its approved OpenAI peer is the `fallback` its definition names, `openai/gpt-6.1-sol` or `openai/gpt-6.3-astra`.
 
-- A model-scope limit: a stage whose peer is Astra takes Astra first. When Astra is limited, and for any other stage, it takes the Claude fallback model (`quota.model_limit_fallback_model`). When that model is the stage's own or is itself limited, as for a review (`claude-opus-5-5`) under an Opus limit, the stage takes its approved OpenAI peer (`openai/gpt-6.1-sol` for a stage whose peer is Astra). With `quota.model_limit_fallback` off, the stage waits.
+- A model-scope limit: a stage whose peer is Astra takes Astra first. When Astra is limited, and for any other stage, it takes the Claude fallback model (`quota.model_limit_fallback_model`). When that model is the stage's own or is itself limited, as for a review (`claude-opus-5-6`) under an Opus limit, the stage takes its approved OpenAI peer (`openai/gpt-6.1-sol` for a stage whose peer is Astra). With `quota.model_limit_fallback` off, the stage waits.
 - A session or weekly limit on Claude: the stage's approved OpenAI peer; a stage whose peer is Astra takes `openai/gpt-6.1-sol` when Astra is limited.
 - A session window the plan finds full (`quota.plan_windows`): the same peer.
 - A week the plan forecasts full: the same peer, as a weekly limit routes a stage (spec 380).

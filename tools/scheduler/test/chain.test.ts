@@ -1226,7 +1226,7 @@ describe("chain: answers (AC-18)", () => {
     expect(spFix.state).toMatchObject({ answerQuestionId: 5, answerKind: "product" });
   });
   it("a postponed run of an answered stage sends no failure line, keeps the answer, and the run after the wait still replies (issue #663)", () => {
-    const resumeSession = { harness: "claude" as const, model: "claude-opus-5-5", session_id: "s", worktree: "/w" };
+    const resumeSession = { harness: "claude" as const, model: "claude-opus-5-6", session_id: "s", worktree: "/w" };
     const answeredSpec = at("spec", { track: "spec", specMode: "answer", answer: "Question #5: use lru", answerQuestionId: 5, answerQuestionIds: [5], answerKind: "product", resumeSession });
     let s = answeredSpec;
     // Every postponement, however many, is silent.

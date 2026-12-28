@@ -41,7 +41,7 @@ describe("driveChain", () => {
     const { deps, claim, gh, adapter, paths, sha } = await setup((sha) => ({ plan: [plan], implement: [impl(sha)], review: [approve] }));
     const final = await driveChain(deps, claim, () => false);
     expect(final.state.stage).toBe("done");
-    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
+    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-6", "review:claude-opus-5-6"]);
     expect(gh.calls.find((c) => c.method === "PUT")?.body).toEqual({ merge_method: "squash", sha });
     expect(gh.calls.filter((c) => c.method === "DELETE").map((c) => c.url)).toContain("/repos/o/r/issues/7/labels/in-progress");
     expect(await listClaims(paths)).toEqual([]);
@@ -139,7 +139,7 @@ describe("driveChain", () => {
     c = (await step(deps, c)).claim;
     expect(c.state).toMatchObject({ stage: "implement", rescues: 1, rescueRun: true, pr: null });
     expect(c.state.history).toContain("implement attempt 2 failed: result: pr mismatch");
-    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "implement:claude-sonnet-5-5"]);
+    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-6", "implement:claude-sonnet-5-6"]);
     expect(notifications).toEqual([]);
     expect(gh.calls.find((call) => call.method === "PUT")).toBeUndefined();
   }, 60_000);
@@ -202,7 +202,7 @@ describe("driveChain", () => {
     expect(r.claim.state.stage).toBe("fix");
     expect(r.claim.state.conflictPending).toBe(true);
     r = await step(deps, r.claim);
-    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5"]);
+    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-6"]);
     expect(r.claim.state.stage).toBe("verify");
     expect(r.claim.state.conflictPending).toBe(false);
     expect(r.claim.state.fixes).toBe(0);
@@ -213,7 +213,7 @@ describe("driveChain", () => {
     expect(r.claim.state.pr?.head_sha).toBe(fixed);
     expect((await steps(deps, r.claim, 2)).state.stage).toBe("merge");
     expect(head(claim.worktree)).toBe(fixed);
-    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-5", "review:claude-opus-5-5"]);
+    expect(adapter.ran).toEqual(["fix:claude-sonnet-5-6", "review:claude-opus-5-6"]);
     const fixRun = readdirSync(paths.runs).find((d) => d.startsWith("7-fix-"))!;
     const input = JSON.parse(readFileSync(join(paths.runs, fixRun, "input.json"), "utf8"));
     expect(input.fix_input).toMatch(/^Bring this branch up to date with origin\/main and resolve the conflicts before addressing the items below\.\norigin\/main conflicts with this branch:/);
@@ -501,7 +501,7 @@ describe("driver: escalation (spec 006 AC-1 to AC-5, AC-7)", () => {
   it("runs a rescued implement on the rescue model, not the stage's own (AC-1)", async () => {
     const { deps, claim, adapter } = await setup(() => ({ plan: [plan], implement: [] }));
     await steps(deps, claim, 5);
-    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "implement:claude-sonnet-5-5", "implement:claude-fable-5-2"]);
+    expect(adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-6", "implement:claude-sonnet-5-6", "implement:claude-fable-5-2"]);
   }, 60_000);
 
   it("re-plans with PR 9 open: comments on it, closes it and deletes issue-7 from the action, saving its branch as a patch (AC-2, review focus 6, C10)", async () => {
@@ -937,7 +937,7 @@ describe("driver: the chain keeps its work (spec 015)", () => {
     const kept = (await readClaim(paths, 7))!;
     expect(kept.stageRun).toMatchObject({ stage: "implement", attempt: 1, result: impl(pushed) });
     const r = await step(deps, kept);
-    expect(adapter.ran).toEqual(["implement:claude-sonnet-5-5"]);
+    expect(adapter.ran).toEqual(["implement:claude-sonnet-5-6"]);
     expect(logs).toContainEqual(expect.objectContaining({ kind: "stage-result-kept", issue: 7, stage: "implement" }));
     expect(logs.find((l) => l.kind === "stale-branch-dropped" || l.kind === "recovered-commits")).toBeUndefined();
     expect(r.claim.state.pr).toEqual({ number: 9, head_sha: pushed });
@@ -1003,7 +1003,7 @@ describe("driver: the chain keeps its work (spec 015)", () => {
     expect(kept.state.stage).toBe("review");
     expect(kept.stageRun?.stage).toBe("review");
     const r = await step(deps, kept);
-    expect(adapter.ran).toEqual(["review:claude-opus-5-5"]);
+    expect(adapter.ran).toEqual(["review:claude-opus-5-6"]);
     expect(logs).toContainEqual(expect.objectContaining({ kind: "stage-result-kept", stage: "review" }));
     expect(logs).toContainEqual(expect.objectContaining({ kind: "pr-closed", pr: 9 }));
     expect(r.claim.state).toMatchObject({ stage: "plan", replans: 1, pr: null });
@@ -2727,7 +2727,7 @@ describe("driveChain: a next invocation held on priority inside a drive (spec 37
     holding = false;
     const final = await driveChain(t.deps, (await readClaim(t.paths, 7))!, () => false);
     expect(final.state.stage).toBe("done");
-    expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-5", "review:claude-opus-5-5"]);
+    expect(t.adapter.ran).toEqual(["plan:claude-fable-5-2", "implement:claude-sonnet-5-6", "review:claude-opus-5-6"]);
     expect(budget(final.state)).toEqual(budget(controlFinal.state));
     expect(final.priority_hold).toBeUndefined();
     expect(await readLedger(t.paths, 7)).toEqual(await readLedger(control.paths, 7));

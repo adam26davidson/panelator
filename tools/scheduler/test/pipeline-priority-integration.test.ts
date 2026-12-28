@@ -866,7 +866,7 @@ describe("reserved headroom is released by a completed stopper stage before the 
     // capacity 40; spent 10; the stopper's plan in flight (8, its own), the candidate 8, the stopper's later work 12 + 2 + 2 = 16
     writeFileSync(h.paths.quota, JSON.stringify({
       capacity: [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, in_flight: {},
-      costs: { [`plan|${FM}`]: [8], [`implement|claude-sonnet-5-5`]: [12], [`review|claude-opus-5-5`]: [2] },
+      costs: { [`plan|${FM}`]: [8], [`implement|claude-sonnet-5-6`]: [12], [`review|claude-opus-5-6`]: [2] },
       window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: 10, model_spend_usd: { [FM]: 10 } },
     }));
     const rel = join(h.paths.root, "release-8");

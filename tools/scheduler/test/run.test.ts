@@ -867,7 +867,7 @@ describe("the fresh run after a failed resume on reserved headroom (spec 370 AC-
     const hit = { kind: "hit", window_start: "2026-10-24T00:00:00Z", window_end: "2026-10-24T05:00:00Z", observed_at: "2026-10-24T04:00:00Z", spent_usd: 40, model_spend_usd: { [FM]: 40 }, run_id: "h0" };
     writeFileSync(t.paths.quota, JSON.stringify({
       capacity: [hit], capacity_rule: 3, seeded: true, limits: {}, backoff: {}, in_flight: {},
-      costs: { [`plan|${FM}`]: [8], "implement|claude-sonnet-5-5": [12], "review|claude-opus-5-5": [4] },
+      costs: { [`plan|${FM}`]: [8], "implement|claude-sonnet-5-6": [12], "review|claude-opus-5-6": [4] },
       window: { start: "2026-10-29T02:00:00.000Z", end: "2026-10-29T07:00:00.000Z", sampled: false, spent_usd: 12, model_spend_usd: { [FM]: 12 } },
     }));
     const stopperAt = (stage: string) => writeClaim(t.paths, { issue: 884, state: { ...initialChainState(884), stage: stage as never, track: "issue", sensitive: true }, worktree: "/w", started_at: "2026-10-29T01:00:00Z", last_activity_at: "2026-10-29T01:00:00Z", run_id: null });
