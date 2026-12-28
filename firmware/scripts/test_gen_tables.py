@@ -506,6 +506,50 @@ class SceneValidation(unittest.TestCase):
         scene["ticks"] = [0, True]
         self.refused(scene, refusal("ticks[1]", True, 0, 2**64 - 1).removeprefix("scene bounds: "))
 
+    def test_whole_scene_validation_precedes_asset_io(self):
+        cases = [("missing", "placements[1].seed: missing field"),
+                 ("unknown", "placements[1].unexpected: unknown field"),
+                 ("opacity", refusal("placements[1].opacity", 256, 0, 255).removeprefix("scene bounds: ")),
+                 ("seed", refusal("placements[1].seed", 0, 1, 2**32 - 1).removeprefix("scene bounds: ")),
+                 ("tick", refusal("ticks[0]", -1, 0, 2**64 - 1).removeprefix("scene bounds: "))]
+        for fault, message in cases:
+            with self.subTest(fault=fault):
+                scene = bounds_scene(assets=[(1, 1, 1, "does-not-exist.rgb")], placements=[(1, 1), (1, 1)])
+                p = scene["placements"][1]
+                if fault == "missing":
+                    del p["seed"]
+                elif fault == "unknown":
+                    p["unexpected"] = None
+                elif fault == "tick":
+                    scene["ticks"] = [-1]
+                else:
+                    p[fault] = 256 if fault == "opacity" else 0
+                self.refused(scene, message)
+        scene = bounds_scene(placements=[(1, 1)])
+        scene["panel"]["width"] = 0
+        scene["placements"][0]["seed"] = 0
+        self.refused(scene, refusal("panel.width", 0, 1, 16384).removeprefix("scene bounds: "))
+        scene["panel"]["width"] = 8
+        scene["placements"][0].update(module="no-such-module", config={"fraction": 0.5})
+        self.refused(scene, refusal("placements[0].seed", 0, 1, 2**32 - 1).removeprefix("scene bounds: "))
+
+    def test_complete_valid_table(self):
+        scene = bounds_scene(placements=[(1, 1)])
+        scene.update(start_unix_ms=-10, utc_offset_s=-11, ticks=[1, 3])
+        scene["placements"][0].update(x=-7, y=-8, z=-9, opacity=0, seed=4294967295,
+                                        config={"z": 0, "store": 1, "unexpected": 2, "a": 3})
+        out, table = self.generate(scene)
+        config = '{"a":3,"store":1,"unexpected":2,"z":0}'
+        c_config = r'"{\042a\042:3,\042store\042:1,\042unexpected\042:2,\042z\042:0}"'
+        self.assertEqual(out, [
+            "static const pc_asset_t k_bounds_assets[] = {", "    {0},", "};",
+            "static const wh_placement_def_t k_bounds_placements[] = {",
+            f'    {{"spike-clock", k_module_0, 1U, -7, -8, 1U, 1U, -9, 0, {c_config}, {len(config)}U, 4294967295U, false}},',
+            "};", "static const uint64_t k_bounds_ticks[] = {1U, 3U};",
+        ])
+        self.assertEqual(table, '{"bounds", 8U, 8U, INT64_C(-10), -11, k_bounds_ticks, 2U, '
+                                '{k_bounds_placements, 1U, k_bounds_assets, 0U}}')
+
     def test_arbitrary_config_and_suite_only_reader(self):
         scene = bounds_scene(placements=[(1, 1)])
         scene["placements"][0]["config"] = {"store": {"unexpected": [None, True, {"x": "y"}]}, "unexpected": 1}
