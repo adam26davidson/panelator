@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadCatalog, resolve } from "../src/catalog.ts";
 import { statePaths } from "../../scheduler/src/state/paths.ts";
-import { ds, mainCatalog, mutated } from "./helpers.ts";
+import { dataset, ds, fixtureCatalog, loaded, mainCatalog, mutated } from "./helpers.ts";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const problemsOf = (text: string): string[] => {
@@ -61,6 +61,12 @@ describe("spec 431 AC-3, AC-4: the catalog format", () => {
 
 describe("spec 431 AC-10: resolve", () => {
   const c = mainCatalog();
+  it("does not assign a file rule's ancestors or later siblings (spec 582 AC-3)", () => {
+    const fileOnly = loaded(fixtureCatalog([dataset("work", [["alpha", "hardware/reminders.json"]])]));
+    expect(resolve(fileOnly, "alpha", "hardware")).toBeNull();
+    expect(resolve(fileOnly, "alpha", "hardware/reminders.json")).toBe("work");
+    expect(resolve(fileOnly, "alpha", "hardware/later.json")).toBeNull();
+  });
   it("takes the longest rule that equals or is an ancestor of the path", () => {
     expect(resolve(c, "scheduler-state", "events")).toBe("scheduler-events");
     expect(resolve(c, "scheduler-state", "events/2026/a.jsonl")).toBe("scheduler-events");

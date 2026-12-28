@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { main, type Io } from "../src/inventory.ts";
-import { GAP_CODES } from "../src/report.ts";
+import { GAP_CODES, type Gap } from "../src/report.ts";
 import { realFs, type FsPair, type StatLike } from "../src/scan.ts";
 import { build, cleanTemp, dataset, excluded, fixtureCatalog, isRoot, tempDir, mutated } from "./helpers.ts";
 
@@ -146,6 +146,120 @@ describe("spec 567: an unreadable directory marks its dataset incomplete", () =>
     const res2 = run(["--root", `alpha=${r}`, "--catalog", cat()], { fs: { lstat: realFs.lstat, opendir: (p) => { const d = realFs.opendir(p); return { readSync: () => { throw err("EIO"); }, closeSync: () => { d.closeSync(); throw err("EIO"); } }; } } });
     expect(res2.out + res2.err).not.toContain("CANARY");
   });
+});
+
+describe("spec 582 AC-1 and AC-5: structural ancestors in inventory", () => {
+  it("reports classified-only ancestors as healthy and a later sibling as exactly one gap", () => {
+    const root = join(tempDir(), "CANARY-root");
+    const ancestor = "CANARY-structural";
+    build(root, { [`${ancestor}/reminders.json`]: "123" });
+    const cf = catalogFile([excluded("work", [["alpha", `${ancestor}/reminders.json`]])]);
+    const argv = ["--root", `alpha=${root}`, "--catalog", cf];
+    const clean = run(argv);
+    expect(clean.code).toBe(0);
+    const doc = json(clean.out);
+    expect(doc).toMatchObject({ healthy: true, gaps: [] });
+    expect(doc.roots[0]).toMatchObject({ status: "scanned", entries: 2,
+      unclassified: { entries: 0, top_level_entries: 0, files: 0, bytes: 0, allocated_bytes: 0 } });
+    expect(doc.roots[0].datasets).toEqual([expect.objectContaining({ id: "work", state: "excluded", complete: true, files: 1, directories: 0, bytes: 3 })]);
+    build(root, { [`${ancestor}/later.json`]: "22" });
+    const mixed = run(argv);
+    expect(mixed.code).toBe(1);
+    const stray = json(mixed.out);
+    expect(stray).toMatchObject({ healthy: false, gaps: [{ code: "unclassified-entries", root: 0, dataset: null }] });
+    expect(stray.roots[0]).toMatchObject({ entries: 3, unclassified: { entries: 1, top_level_entries: 0, files: 1, bytes: 2 } });
+    expect(stray.roots[0].datasets).toEqual(doc.roots[0].datasets);
+    for (const result of [clean, mixed]) {
+      expect(result.err).toBe("");
+      expect(result.out + result.err).not.toContain("CANARY");
+      expect(result.out + result.err).not.toContain(root);
+    }
+  });
+  it("keeps an unseen dataset not-present beneath an empty ancestor, without presence or timestamps", () => {
+    const root = tempDir();
+    build(root, { "hardware/deeper": null });
+    const res = run(["--root", `alpha=${root}`, "--catalog", catalogFile([dataset("work", [["alpha", "hardware/deeper/reminders.json"]])])]);
+    expect(res.code).toBe(0);
+    const doc = json(res.out);
+    expect(doc).toMatchObject({ healthy: true, gaps: [] });
+    expect(doc.roots[0]).toMatchObject({ status: "scanned", entries: 2, unclassified: { entries: 0, top_level_entries: 0, files: 0, bytes: 0, allocated_bytes: 0 } });
+    expect(doc.roots[0].datasets[0]).toMatchObject({ id: "work", state: "not-present", complete: true,
+      files: 0, directories: 0, links: 0, other: 0, bytes: 0, allocated_bytes: 0, newest_mtime: null, oldest_mtime: null });
+  });
+  it("classifies both repository hardware file rules without enrolling the parent", () => {
+    const root = tempDir();
+    build(root, { "hardware/reminders.json": "{}", "hardware/console-evidence.json": "{}" });
+    const res = run(["--root", `scheduler-state=${root}`]);
+    expect(res.code).toBe(1);
+    const doc = json(res.out);
+    expect(doc.healthy).toBe(false);
+    expect(doc.roots[0]).toMatchObject({ entries: 3, status: "scanned", unclassified: { entries: 0, top_level_entries: 0, files: 0, bytes: 0, allocated_bytes: 0 } });
+    const byId = (id: string) => doc.roots[0].datasets.find((d: any) => d.id === id);
+    expect(byId("scheduler-work-state")).toMatchObject({ files: 1, directories: 0, bytes: 2, state: "local-copy-only" });
+    expect(byId("scheduler-hardware-console-evidence")).toMatchObject({ files: 1, directories: 0, bytes: 2, state: "excluded" });
+    expect(doc.gaps).not.toContainEqual({ code: "unclassified-entries", root: 0, dataset: null });
+    expect(doc.gaps).toContainEqual({ code: "local-copy-only", root: 0, dataset: "scheduler-work-state" });
+    expect(doc.gaps.some((g: any) => g.root === null)).toBe(true);
+    expect(res.err).toBe("");
+  });
+});
+
+describe("spec 582 AC-4: interrupted structural ancestors in reports", () => {
+  for (const mode of ["entries", "depth", "mount", "denied", "open", "read", "close"] as const) {
+    it(`keeps ${mode} gaps and descendant completeness without an unclassified directory`, () => {
+      const root = tempDir();
+      build(root, { "hardware/reminders.json": "1", "hardware/console.json": "22" });
+      const cf = catalogFile([dataset("unseen", [["alpha", "hardware/reminders.json"]]), dataset("seen", [["alpha", "hardware/console.json"]])]);
+      const partial = mode === "read" || mode === "close";
+      const unreadable = partial || mode === "open";
+      const touched: string[] = [];
+      const fs: FsPair = {
+        lstat: (p) => {
+          touched.push(p.slice(root.length));
+          const st = realFs.lstat(p);
+          return mode === "mount" && p.endsWith("/hardware") ? Object.assign(st, { dev: st.dev + 1 }) : st;
+        },
+        opendir: (p) => {
+          if (!p.endsWith("/hardware")) return realFs.opendir(p);
+          if (mode === "denied") throw err("EPERM");
+          if (mode === "open") throw err("ENOENT");
+          if (partial) {
+            let i = 0;
+            return {
+              readSync: () => { if (i++ === 0) return { name: "console.json" }; if (mode === "read") throw err("EIO"); return null; },
+              closeSync: () => { if (mode === "close") throw err("EIO"); },
+            };
+          }
+          return realFs.opendir(p);
+        },
+      };
+      const argv = ["--root", `alpha=${root}`, "--catalog", cf];
+      if (mode === "entries") argv.push("--max-entries", "1");
+      if (mode === "depth") argv.push("--max-depth", "1");
+      const res = run(argv, { fs });
+      const doc = json(res.out);
+      expect(res.code).toBe(1);
+      expect(doc.healthy).toBe(false);
+      expect(doc.roots[0]).toMatchObject({ status: mode === "entries" ? "truncated" : "scanned", entries: partial ? 2 : 1,
+        unclassified: { entries: 0, top_level_entries: 0, files: 0, bytes: 0, allocated_bytes: 0 },
+        unreadable_entries: unreadable ? 1 : 0, denied_directories: mode === "denied" ? 1 : 0, mount_boundaries: mode === "mount" ? 1 : 0 });
+      const byId = (id: string) => doc.roots[0].datasets.find((d: any) => d.id === id);
+      expect(byId("unseen")).toMatchObject({ state: mode === "denied" ? "denied" : "unknown", complete: false, directories: 0, files: 0, newest_mtime: null, oldest_mtime: null });
+      expect(byId("seen")).toMatchObject({ state: partial ? "local-copy-only" : mode === "denied" ? "denied" : "unknown", complete: false, directories: 0, files: partial ? 1 : 0 });
+      const gap = mode === "entries" ? "entry-limit" : mode === "depth" ? "depth-limit" : mode === "mount" ? "mount-not-crossed" : mode === "denied" ? "directory-denied" : "entry-unreadable";
+      const expected: Gap[] = [{ code: gap, root: 0, dataset: null }];
+      if (unreadable) for (const id of ["seen", "unseen"]) {
+        expected.push({ code: gap, root: 0, dataset: id });
+        expect(byId(id).reasons).toEqual(["entry-unreadable"]);
+      }
+      if (partial) expected.push({ code: "local-copy-only", root: 0, dataset: "seen" });
+      expect(doc.gaps).toHaveLength(expected.length);
+      expect(doc.gaps).toEqual(expect.arrayContaining(expected));
+      expect(touched).toEqual(partial ? ["", "/hardware", "/hardware/console.json"] : ["", "/hardware"]);
+      expect(res.err).toBe("");
+      expect(res.out + res.err).not.toContain("CANARY");
+    });
+  }
 });
 
 describe("spec 431 AC-11: the report", () => {
