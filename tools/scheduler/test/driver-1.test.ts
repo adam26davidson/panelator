@@ -25,7 +25,7 @@ import { observeRun, readBook } from "../src/quota/book.ts";
 import { piAdapter } from "../src/adapters/pi.ts";
 import { validate } from "../src/schema/validate.ts";
 import { git, repoPair, withTopDesign } from "./helpers/repo-pair.ts";
-import { script, events, spec, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved, strayBranch, deletingRoutes, strayComment, watchMerges } from "./helpers/driver-harness.ts";
+import { script, events, spec, addNote, type Scripted, type RouteOver, ghRoutes, setup, plan, settled, outside, approve, conflicting, steps, Q, at, writes, inputOf, commitIn, head, branchIn, ledgerFile, logEvents, onSpec7, prBehindMain, mergeMainResolved, strayBranch, deletingRoutes, strayComment, watchMerges } from "./helpers/driver-harness.ts";
 
 describe('Telegram pause and conversation protection',()=>{
  const q:Question={kind:'product',question:'Which layout?',options:[{label:'second',cost:'none'}],recommendation:'second'};
@@ -57,7 +57,7 @@ describe("driver: final review cycle 2", () => {
   it("a spec-PR fix recording answer #556 fails when only #555's mark, from an earlier commit, is on the PR; its own #556 mark passes (TI1)", async () => {
     for (const [mark, ok] of [[555, false], [556, true]] as const) {
       let wt = "";
-      const t = await setup(() => ({ fix: [(run: StageRun) => ({ head_sha: commitIn(run.worktree, { "specs/010-thing/spec.md": `${spec}\nUse lru (maintainer answer, question #${mark}).\n` }, "fix"), addressed: [] })] }),
+      const t = await setup(() => ({ fix: [(run: StageRun) => ({ head_sha: commitIn(run.worktree, { "specs/010-thing/spec.md": addNote(spec, `Use lru (maintainer answer, question #${mark}).`) }, "fix"), addressed: [] })] }),
         (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: () => head(wt) } } }), (_p, w) => {
           wt = w;
           git(w, "checkout", "-q", "-b", "spec-7");
@@ -82,7 +82,7 @@ describe("driver: final review cycle 2", () => {
   it("a spec stage with two answers to record must mark both (TI1)", async () => {
     for (const [text, ok] of [["Use a (maintainer answer, question #555).", false], ["Use a (maintainer answer, question #555); local (maintainer answer, question #556).", true]] as const) {
       let wt = "";
-      const t = await setup(() => ({ spec: [(run: StageRun) => ({ verdict: "revised", spec_path: "specs/010-thing/spec.md", pr_number: 12, head_sha: commitIn(run.worktree, { "specs/010-thing/spec.md": `${spec}\n${text}\n` }) })] }),
+      const t = await setup(() => ({ spec: [(run: StageRun) => ({ verdict: "revised", spec_path: "specs/010-thing/spec.md", pr_number: 12, head_sha: commitIn(run.worktree, { "specs/010-thing/spec.md": addNote(spec, text) }) })] }),
         (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } } }), (_p, w) => { wt = w; });
       const c = at(t.claim, { stage: "spec", track: "spec", specMode: "write", answer: "Question #555: a\n\nQuestion #556: local", answerQuestionId: 556, answerQuestionIds: [555, 556], answerKind: "product", recordIds: [555, 556], recordKind: "product" });
       await writeClaim(t.paths, c);
@@ -3032,7 +3032,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
     const parented = spec.replace(/^Parent:.*$/m, `Parent: ${top}`);
     const files = { "a.txt": "a\n", "specs/010-thing/spec.md": parented, [top]: topText("E is expected to become a sub-design.") };
     const edit = (run: StageRun) => revised(commitIn(run.worktree, {
-      "specs/010-thing/spec.md": `${parented}\nRecorded.\n`,
+      "specs/010-thing/spec.md": addNote(parented, "Recorded."),
       [top]: topText("Agents break E down (maintainer answer, question #5)."),
     }));
     const env = await setup(() => ({ spec: [edit], fix: [] }), (sha) => ghRoutes(sha, { prs: { 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } } }), (_p, w) => { wt = w; }, files);
@@ -3076,7 +3076,7 @@ describe("driver: spec track (spec 006 AC-4, AC-19, AC-21, AC-22)", () => {
   it("fails a spec PR recording a technical answer without its mark, and accepts it with the mark (AC-18)", async () => {
     let wt = "";
     const routes = { prs: { 12: { headRef: "spec-7", head: () => head(wt), body: "Refs #7" } } };
-    const unmarked = await setup(() => ({ spec: [(run: StageRun) => revised(commitIn(run.worktree, { "specs/010-thing/spec.md": spec + "\nUse a.\n" })), (run: StageRun) => revised(commitIn(run.worktree, { "specs/010-thing/spec.md": spec + "\nUse a. (maintainer answer, question #555)\n" }))] }), (sha) => ghRoutes(sha, routes), (_p, w) => { wt = w; });
+    const unmarked = await setup(() => ({ spec: [(run: StageRun) => revised(commitIn(run.worktree, { "specs/010-thing/spec.md": addNote(spec, "Use a.") })), (run: StageRun) => revised(commitIn(run.worktree, { "specs/010-thing/spec.md": addNote(spec, "Use a. (maintainer answer, question #555)") }))] }), (sha) => ghRoutes(sha, routes), (_p, w) => { wt = w; });
     const c = at(unmarked.claim, { stage: "spec", track: "spec", specMode: "write", answer: "use a", answerQuestionId: 555, answerQuestionIds: [555], answerKind: "technical", recordIds: [555], recordKind: "technical" });
     await writeClaim(unmarked.paths, c);
     const r = await step(unmarked.deps, c);

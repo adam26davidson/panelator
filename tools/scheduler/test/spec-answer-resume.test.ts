@@ -5,7 +5,7 @@ import type { StageRun } from "../src/adapters/types.ts";
 import { listClaims } from "../src/state/claims.ts";
 import { writePaused } from "../src/state/paused.ts";
 import { chainWorld, replayClaude, type ChainWorld } from "./helpers/e2e-routes.ts";
-import { PARENT, specOf, repoFiles, ask, SEND, runsOf, pausedRecord, connectTelegram, holdAtVerify, specDestination } from "./helpers/e2e-chain.ts";
+import { PARENT, specOf, addNote, repoFiles, ask, SEND, runsOf, pausedRecord, connectTelegram, holdAtVerify, specDestination } from "./helpers/e2e-chain.ts";
 
 const question = { verdict: "question", question: ask("product", "Who should the spec serve?") };
 const files = () => ({ ...repoFiles({ spec: null }), "specs/064-prev/spec.md": "# Previous\n" });
@@ -15,7 +15,7 @@ function revised(w: ChainWorld, run: StageRun, extra: Record<string, string> = {
   const path = specDestination(run);
   const mark = `(maintainer answer, question #${w.questions()[0]!.id})`;
   const sha = w.push(run, {
-    [path]: `${specOf()}\nFor the maintainers. ${mark}\nInvocation ${invocation}.\n`,
+    [path]: addNote(specOf(), `For the maintainers. ${mark}\nInvocation ${invocation}.`),
     [PARENT]: parentWith(path), ...extra,
   }, `spec invocation ${invocation}`);
   w.openPr(run, 12, sha, body);

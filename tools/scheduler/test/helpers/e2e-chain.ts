@@ -26,6 +26,11 @@ export const BOT = { login: "panelator-pipeline[bot]", type: "Bot" };
 
 export const PARENT = "docs/product-spec.md";
 export const CHARTER = "# Charter\n\nThe root of the design tree.\n";
+/** Spec 575: text a scripted spec run adds, placed before the final section (Open decisions), which the parser needs empty. */
+export const addNote = (text: string, note: string): string => {
+  const at = text.lastIndexOf("\n## ");
+  return `${text.slice(0, at + 1)}${note}\n\n${text.slice(at + 1)}`;
+};
 export const specOf = (extraPaths: string[] = []) =>
   spec.replace("Parent: docs/top.md", `Parent: ${PARENT}`).replace("- `schemas/thing.json`", ["- `schemas/thing.json`", ...extraPaths.map((p) => `- \`${p}\``)].join("\n"));
 /** The repository on main: a charter, a top design listing the spec, and the spec (omitted with `spec: null`). */
