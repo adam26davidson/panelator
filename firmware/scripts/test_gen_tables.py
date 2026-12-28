@@ -533,6 +533,50 @@ class SceneValidation(unittest.TestCase):
         scene["placements"][0].update(module="no-such-module", config={"fraction": 0.5})
         self.refused(scene, refusal("placements[0].seed", 0, 1, 2**32 - 1).removeprefix("scene bounds: "))
 
+    def test_cli_refusal_preserves_both_outputs(self):
+        cases = [("missing", "placements[0].seed: missing field"),
+                 ("abi", 'abi: unsupported ABI "0.3"; firmware supports 0.1'),
+                 ("store", "placements[0].store: unknown field"),
+                 ("opacity", refusal("placements[0].opacity", 256, 0, 255).removeprefix("scene bounds: ")),
+                 ("seed", refusal("placements[0].seed", 0, 1, 2**32 - 1).removeprefix("scene bounds: ")),
+                 ("ticks", "ticks: expected a non-empty strictly increasing list")]
+        for index, (fault, message) in enumerate(cases + [cases[0]]):
+            # The final repetition begins with existing files, after all ten suite scenes have compiled.
+            sentinel = index == len(cases)
+            with self.subTest(fault=fault, sentinel=sentinel), tempfile.TemporaryDirectory() as tmp:
+                scene = bounds_scene(placements=[(1, 1)])
+                if fault == "missing":
+                    del scene["placements"][0]["seed"]
+                elif fault == "abi":
+                    scene["abi"] = "0.3"
+                elif fault == "ticks":
+                    scene["ticks"] = [0, 0]
+                else:
+                    scene["placements"][0][fault] = {"key": 1} if fault == "store" else 256 if fault == "opacity" else 0
+                with open(os.path.join(tmp, "bounds.json"), "w", encoding="utf-8") as handle:
+                    json.dump(scene, handle)
+                wasm = os.path.join(tmp, "m.wasm")
+                with open(wasm, "wb") as handle:
+                    handle.write(b"x")
+                paths = [os.path.join(tmp, "tables.c"), os.path.join(tmp, "golden.c")]
+                sentinels = [b"tables sentinel\x00\xff", b"golden sentinel\n"]
+                if sentinel:
+                    for path, data in zip(paths, sentinels):
+                        with open(path, "wb") as handle:
+                            handle.write(data)
+                args = [sys.executable, "-B", os.path.join(HERE, "gen_tables.py"), "--conformance", SUITE,
+                        "--scenes", tmp, "--live", "bounds", "--out", paths[0], "--golden", paths[1]]
+                args += [a for n in MODULES for a in ("--module", f"{n}={wasm}")]
+                run = subprocess.run(args, capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stderr.strip(), "scene bounds: " + message)
+                for path, data in zip(paths, sentinels):
+                    if sentinel:
+                        with open(path, "rb") as handle:
+                            self.assertEqual(handle.read(), data)
+                    else:
+                        self.assertFalse(os.path.exists(path))
+
     def test_complete_valid_table(self):
         scene = bounds_scene(placements=[(1, 1)])
         scene.update(start_unix_ms=-10, utc_offset_s=-11, ticks=[1, 3])
