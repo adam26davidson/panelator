@@ -64,9 +64,27 @@ Scaling, brightness, gamma, looping, startup rotation and display duration after
 
 Treat these three roles as local to the mark. A future design system can map them to tokens such as `brand.logo.primary`, `brand.logo.secondary` and `brand.logo.background`. This lets the logo keep its identity when the application's button or surface colors change.
 
+## Recoloring the static SVG
+
+[`logo.svg`](./logo.svg) is the vector version of [`logo.json`](./logo.json). Its 36 × 17 viewBox uses one unit per logical pixel. The default mark uses the original green and orange on a transparent background.
+
+For live theming, inline the SVG and set these CSS custom properties on the SVG or a parent. Each instance can use a different palette.
+
+```css
+.dark-surface {
+  --panelator-primary: #409F89;
+  --panelator-secondary: #FF8F5E;
+  --panelator-background: #0C1618;
+}
+```
+
+Set `--panelator-background` to `none` for transparency. Each omitted property falls back to the corresponding group’s `fill` unless inherited from an ancestor. Use `currentColor` for both foreground properties to make a one-color mark that follows the text color.
+
+An external SVG loaded with `<img>` or as a CSS background does not inherit the page's custom properties. For a permanent recolor, edit the `fill` attribute on the groups marked `data-role="primary"`, `data-role="secondary"` and `data-role="background"` in the SVG file. The default fills also work in vector tools without CSS variable support.
+
 ## Catalog
 
-All paths in `manifest.json` are relative to that file. Its `logo` field names the still. Each entry in `entrances` contains a stable `id`, a display `name` and a relative `file`. The order below is the suggested rotation order. No playback state is stored in the assets.
+All paths in `manifest.json` are relative to that file. Its `logo` field names the JSON still and `logoSvg` names its vector equivalent. Each entry in `entrances` contains a stable `id`, a display `name` and a relative `file`. The order below is the suggested rotation order. No playback state is stored in the assets.
 
 | File | Frames | Duration |
 | --- | ---: | ---: |
@@ -80,6 +98,6 @@ All paths in `manifest.json` are relative to that file. Its `logo` field names t
 
 ## Validation and future export
 
-Validate artwork against `pixel-asset.schema.json` and palette collections against `palettes.schema.json` using JSON Schema Draft 2020-12. Also check the row and column counts against the asset dimensions. For this family, check that every entrance has the same dimensions, role order and final frame as `logo.json`.
+Validate JSON artwork against `pixel-asset.schema.json` and palette collections against `palettes.schema.json` using JSON Schema Draft 2020-12. Also check the row and column counts against the asset dimensions. For this family, check that every entrance has the same dimensions, role order and final frame as `logo.json`.
 
 JSON is the editable source. A later firmware build can pack four palette indices per byte at two bits per cell. Each 36 × 17 frame then takes 153 bytes. All 617 animation frames together take 94,401 bytes before metadata or compression. Colors can still be resolved at draw time.

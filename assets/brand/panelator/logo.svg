@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="170" viewBox="0 0 36 17"
+     role="img" aria-label="Panelator" shape-rendering="crispEdges">
+  <title>Panelator</title>
+  <g data-role="background" fill="none">
+    <rect width="36" height="17" style="fill:var(--panelator-background, inherit)"/>
+  </g>
+  <g data-role="primary" fill="#1C4F45" fill-rule="evenodd">
+    <g style="fill:var(--panelator-primary, inherit)">
+      <path d="M0 17V2H1V1H18V6H17V7H4V17Z M4 3V5H14V3Z"/>
+      <path d="M5 17V9H6V8H10V9H11V17H9V14H7V17Z M7 10V13H9V10Z"/>
+      <path d="M12 17V8H14V10H15V12H16V8H18V17H16V15H15V13H14V17Z"/>
+      <path d="M19 1H23V15H35V17H19Z"/>
+      <path d="M25 1H29V2H30V7H29V8H30V13H29V14H25V13H24V8H25V7H24V2H25Z M26 3V7H28V3Z M26 8V12H28V8Z"/>
+    </g>
+  </g>
+  <g data-role="secondary" fill="#FF8F5E">
+    <g style="fill:var(--panelator-secondary, inherit)">
+      <rect x="31" width="2" height="14"/>
+      <rect x="34" width="2" height="14"/>
+    </g>
+  </g>
+</svg>

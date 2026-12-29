@@ -1,6 +1,7 @@
 {
   "version": 1,
   "logo": "logo.json",
+  "logoSvg": "logo.svg",
   "entrances": [
     {
       "id": "printhead",
