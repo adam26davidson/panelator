@@ -1,0 +1,17 @@
+{
+  "original": {
+    "background": null,
+    "primary": "#1C4F45",
+    "secondary": "#FF8F5E"
+  },
+  "panel": {
+    "background": "#000000",
+    "primary": "#1C4F45",
+    "secondary": "#FF8F5E"
+  },
+  "dark": {
+    "background": "#0C1618",
+    "primary": "#409F89",
+    "secondary": "#FF8F5E"
+  }
+}

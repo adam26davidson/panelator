@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Panelator pixel asset, version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "width",
+    "height",
+    "roles",
+    "frameDurationMs",
+    "frames"
+  ],
+  "properties": {
+    "format": {
+      "const": "panelator-pixels"
+    },
+    "version": {
+      "const": 1
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "roles": {
+      "const": [
+        "background",
+        "primary",
+        "secondary"
+      ]
+    },
+    "frameDurationMs": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frames": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "enum": [
+              0,
+              1,
+              2
+            ]
+          }
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "frameDurationMs": {
+        "type": "null"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "frames": {
+        "maxItems": 1
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "frames": {
+        "minItems": 2
+      }
+    }
+  },
+  "$comment": "Compare the row and column counts to height and width after schema validation."
+}

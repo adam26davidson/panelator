@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "logo": "logo.json",
+  "logoSvg": "logo.svg",
+  "entrances": [
+    {
+      "id": "printhead",
+      "name": "Printhead",
+      "file": "printhead.json"
+    },
+    {
+      "id": "decode",
+      "name": "Decode",
+      "file": "decode.json"
+    },
+    {
+      "id": "circuit-trace",
+      "name": "Circuit trace",
+      "file": "circuit-trace.json"
+    },
+    {
+      "id": "next-minute",
+      "name": "Next minute",
+      "file": "next-minute.json"
+    },
+    {
+      "id": "drag-and-drop",
+      "name": "Drag and drop",
+      "file": "drag-and-drop.json"
+    },
+    {
+      "id": "pixel-rain",
+      "name": "Pixel rain",
+      "file": "pixel-rain.json"
+    }
+  ]
+}
