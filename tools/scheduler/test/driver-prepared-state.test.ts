@@ -125,14 +125,14 @@ describe("spec 477: the prepared stage uses the current claim state", () => {
     };
     w.deps.adapterFor = () => adapter;
     w.deps.stages.implement = {
-      ...w.deps.stages.implement, harness: "claude", model: "claude-sonnet-5-5", fallback: undefined,
+      ...w.deps.stages.implement, harness: "claude", model: "claude-sonnet-5-6", fallback: undefined,
     };
     await writeClaim(w.paths, w.claim);
     expect((await readClaim(w.paths, 7))!.state.resumeSession).toBeNull();
     const outcome = await step(w.deps, w.claim);
     const disk = (await readClaim(w.paths, 7))!;
     expect(outcome.status).toBe("waiting");
-    expect(w.adapter.ran).toEqual(["implement:claude-sonnet-5-5"]);
+    expect(w.adapter.ran).toEqual(["implement:claude-sonnet-5-6"]);
     expect(w.launches).toHaveLength(1);
     const { run } = w.launches[0];
     expect(run.resume).toBeUndefined();

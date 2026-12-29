@@ -33,7 +33,7 @@ describe("parseLimit (spec 013 AC-1 to AC-3)", () => {
   });
   it("reads model limits, with or without a reset", () => {
     expect(parseLimit(FABLE, "claude", "claude-fable-5-2", at("2026-10-29T07:15:00Z"))).toEqual({ key: "claude:fable", scope: "model", resetsAt: null });
-    expect(parseLimit("You've hit your Opus limit · resets 9pm (UTC)", "claude", "claude-opus-5-5", at("2026-10-29T07:15:00Z"))).toEqual({ key: "claude:opus", scope: "model", resetsAt: at("2026-10-29T21:00:00Z") });
+    expect(parseLimit("You've hit your Opus limit · resets 9pm (UTC)", "claude", "claude-opus-5-6", at("2026-10-29T07:15:00Z"))).toEqual({ key: "claude:opus", scope: "model", resetsAt: at("2026-10-29T21:00:00Z") });
   });
   it("keys an unrecognised message, zone or time by harness and model with no reset", () => {
     expect(parseLimit("rate limited (429)", "pi", "openai/gpt-6.1-sol", at("2026-10-29T07:15:00Z"))).toEqual({ key: "pi:openai/gpt-6.1-sol", scope: "unknown", resetsAt: null });
@@ -61,10 +61,10 @@ describe("parseLimit (spec 013 AC-1 to AC-3)", () => {
     expect(parseLimit("You've reached your extra usage limit", "claude", "claude-fable-5-2", now)).toEqual({ key: "claude:claude-fable-5-2", scope: "unknown", resetsAt: null });
   });
   it("matches keys against models", () => {
-    expect(keyCovers("claude", "claude", "claude-opus-5-5")).toBe(true);
+    expect(keyCovers("claude", "claude", "claude-opus-5-6")).toBe(true);
     expect(keyCovers("claude", "pi", "openai/gpt-6.1-sol")).toBe(false);
     expect(keyCovers("claude:fable", "claude", "claude-fable-5-2")).toBe(true);
-    expect(keyCovers("claude:fable", "claude", "claude-opus-5-5")).toBe(false);
+    expect(keyCovers("claude:fable", "claude", "claude-opus-5-6")).toBe(false);
     expect(keyCovers("pi:openai/gpt-6.1-sol", "pi", "openai/gpt-6.1-sol")).toBe(true);
   });
 });
@@ -147,15 +147,15 @@ describe("the quota book", () => {
     const l = await observeRun(paths, usage({ outcome: "failed", started_at: now.toISOString() }), limited(SESSION), now);
     expect(l).toMatchObject({ key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", source: "stated" });
     const book = await readBook(paths);
-    expect(blocking(book, "claude", "claude-opus-5-5", now)?.key).toBe("claude");
+    expect(blocking(book, "claude", "claude-opus-5-6", now)?.key).toBe("claude");
     expect(blocking(book, "pi", "openai/gpt-6.1-sol", now)).toBeNull();
-    expect(blocking(book, "claude", "claude-opus-5-5", at("2026-10-29T07:10:00Z"))).toBeNull();
+    expect(blocking(book, "claude", "claude-opus-5-6", at("2026-10-29T07:10:00Z"))).toBeNull();
     const d = await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, now);
     expect(d).toMatchObject({ kind: "wait", until: "2026-10-29T07:10:00.000Z", key: "claude" });
     // AC-9: a session limit is never routed to another Claude model.
     expect(await planLaunch(paths, { ...strong, what: "x" }, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "wait" });
     // A standard stage goes straight to its own fallback.
-    expect(await planLaunch(paths, { what: "issue:2", stage: "implement", tier: "standard", harness: "claude", model: "claude-sonnet-5-5", fallback: "openai/gpt-6.1-sol" }, DEFAULT_QUOTA_PARAMS, now))
+    expect(await planLaunch(paths, { what: "issue:2", stage: "implement", tier: "standard", harness: "claude", model: "claude-sonnet-5-6", fallback: "openai/gpt-6.1-sol" }, DEFAULT_QUOTA_PARAMS, now))
       .toMatchObject({ kind: "run", model: "openai/gpt-6.1-sol", harness: "pi" });
     expect(await quotaSummary(paths, now)).toEqual({ limits: [{ key: "claude", scope: "session", resets_at: "2026-10-29T07:10:00.000Z", source: "stated" }], waiting: [] });
     expect(await quotaSummary(paths, at("2026-10-29T07:10:00Z"))).toBeNull();
@@ -193,12 +193,12 @@ describe("the quota book", () => {
     const paths = setup(); await ensureStateDirs(paths);
     const now = at("2026-10-29T07:15:00Z");
     await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: now.toISOString() }), limited(FABLE), now);
-    expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, now)).toEqual({ kind: "run", model: "claude-opus-5-5", harness: "claude", note: { kind: "quota-fallback", from: "claude-fable-5-2", key: "claude:fable" } });
+    expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, now)).toEqual({ kind: "run", model: "claude-opus-5-6", harness: "claude", note: { kind: "quota-fallback", from: "claude-fable-5-2", key: "claude:fable" } });
     expect(await planLaunch(paths, strong, { ...DEFAULT_QUOTA_PARAMS, modelFallback: false }, now)).toMatchObject({ kind: "wait", key: "claude:fable", until: "2026-10-29T07:30:00.000Z" });
     // An Opus stage is not covered by the Fable limit.
-    expect(await planLaunch(paths, { ...strong, model: "claude-opus-5-5" }, DEFAULT_QUOTA_PARAMS, now)).toEqual({ kind: "run", model: "claude-opus-5-5", harness: "claude" });
+    expect(await planLaunch(paths, { ...strong, model: "claude-opus-5-6" }, DEFAULT_QUOTA_PARAMS, now)).toEqual({ kind: "run", model: "claude-opus-5-6", harness: "claude" });
     // Fallback model limited too: wait.
-    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, model: "claude-opus-5-5" }), limited("You've hit your Opus limit · resets 9pm (UTC)"), now);
+    await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, model: "claude-opus-5-6" }), limited("You've hit your Opus limit · resets 9pm (UTC)"), now);
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, now)).toMatchObject({ kind: "wait", key: "claude:fable" });
   });
 
@@ -216,15 +216,15 @@ describe("the quota book", () => {
     expect(book.window).toMatchObject({ start: "2026-10-29T02:10:00.000Z", end: "2026-10-29T07:10:00.000Z" });
     // A new window after the reset: $34 spent, review estimate $4, capacity $40: runs; at $37 spent: defers.
     const w = "2026-10-29T07:10:30Z";
-    for (let i = 0; i < 17; i++) await observeRun(paths, usage({ stage: "implement", model: "claude-sonnet-5-5", cost_usd: 2, started_at: w }), ok, at(w));
+    for (let i = 0; i < 17; i++) await observeRun(paths, usage({ stage: "implement", model: "claude-sonnet-5-6", cost_usd: 2, started_at: w }), ok, at(w));
     book = await readBook(paths);
     expect(book.window).toMatchObject({ start: "2026-10-29T07:10:30.000Z", end: "2026-10-29T12:10:30.000Z", spent_usd: 34 });
     const later = at("2026-10-29T09:00:00Z");
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, later)).toEqual({ kind: "run", model: "claude-fable-5-2", harness: "claude" });
-    await observeRun(paths, usage({ stage: "implement", model: "claude-sonnet-5-5", cost_usd: 3, started_at: "2026-10-29T09:00:00Z" }), ok, later);
+    await observeRun(paths, usage({ stage: "implement", model: "claude-sonnet-5-6", cost_usd: 3, started_at: "2026-10-29T09:00:00Z" }), ok, later);
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, later)).toMatchObject({ kind: "wait", until: "2026-10-29T12:10:30.000Z", defer: { estimate: 4, spent: 37, capacity: 40 } });
     // Standard tier is not deferred; planning off is not deferred.
-    expect(await planLaunch(paths, { ...strong, tier: "standard", stage: "implement", model: "claude-sonnet-5-5" }, DEFAULT_QUOTA_PARAMS, later)).toMatchObject({ kind: "run" });
+    expect(await planLaunch(paths, { ...strong, tier: "standard", stage: "implement", model: "claude-sonnet-5-6" }, DEFAULT_QUOTA_PARAMS, later)).toMatchObject({ kind: "run" });
     expect(await planLaunch(paths, strong, { ...DEFAULT_QUOTA_PARAMS, planWindows: false }, later)).toMatchObject({ kind: "run" });
   });
 
@@ -281,7 +281,7 @@ describe("the quota book", () => {
     const paths = setup(); await ensureStateDirs(paths);
     // Two windows hit the limit after $3 each (the maintainer's own use took the rest).
     for (const [start, reset] of [["2026-10-28T12:00:00Z", "6pm"], ["2026-10-28T18:00:00Z", "12am"]]) {
-      await observeRun(paths, usage({ stage: "fix", model: "claude-sonnet-5-5", cost_usd: 3, started_at: start }), ok, at(start));
+      await observeRun(paths, usage({ stage: "fix", model: "claude-sonnet-5-6", cost_usd: 3, started_at: start }), ok, at(start));
       await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: start }), limited(`You've hit your session limit · resets ${reset} (UTC)`), at(start));
     }
     expect((await readBook(paths)).capacity.map((o) => [o.kind, o.spent_usd])).toEqual([["hit", 3], ["hit", 3]]);
@@ -316,11 +316,11 @@ describe("the quota book", () => {
     const paths = setup(); await ensureStateDirs(paths);
     for (const [start, reset] of [["2026-10-28T06:00:00Z", "11am"], ["2026-10-28T12:00:00Z", "5pm"]]) {
       // Spec 289: the spend-building runs are another stage, so the review history stays the three $2.90 runs.
-      await observeRun(paths, usage({ stage: "fix", model: "claude-sonnet-5-5", cost_usd: 45, started_at: start }), ok, at(start));
+      await observeRun(paths, usage({ stage: "fix", model: "claude-sonnet-5-6", cost_usd: 45, started_at: start }), ok, at(start));
       await observeRun(paths, usage({ outcome: "failed", cost_usd: 0, started_at: start }), SESS(reset), at(start));
     }
     for (let i = 0; i < 3; i++) await observeRun(paths, usage({ cost_usd: 2.9, started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
-    await observeRun(paths, usage({ stage: "implement", model: "claude-sonnet-5-5", cost_usd: 32.18, started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
+    await observeRun(paths, usage({ stage: "implement", model: "claude-sonnet-5-6", cost_usd: 32.18, started_at: "2026-10-29T06:00:00Z" }), ok, at("2026-10-29T06:00:00Z"));
     return paths;
   }
 
@@ -342,7 +342,7 @@ describe("the quota book", () => {
   it("counts a standard-tier Claude entry in flight (spec 260 AC-2)", async () => {
     const paths = await plannedBook();
     const t = at("2026-10-29T06:14:39Z");
-    await noteRunStarted(paths, { what: "issue:432", stage: "implement", model: "claude-sonnet-5-5", started_at: t.toISOString() });
+    await noteRunStarted(paths, { what: "issue:432", stage: "implement", model: "claude-sonnet-5-6", started_at: t.toISOString() });
     // implement|sonnet highest is 32.18 in flight: far over.
     expect(await planLaunch(paths, strong, DEFAULT_QUOTA_PARAMS, t)).toMatchObject({ kind: "wait", defer: { in_flight: 32.18 } });
   });
@@ -351,8 +351,8 @@ describe("the quota book", () => {
     const paths = await plannedBook();
     const t = at("2026-10-29T06:14:39Z");
     await planLaunch(paths, { ...strong, what: "issue:430" }, DEFAULT_QUOTA_PARAMS, t);
-    await noteRunStarted(paths, { what: "issue:430", stage: "review", model: "claude-opus-5-5", started_at: "2026-10-29T06:14:45.000Z" });
-    expect((await readBook(paths)).in_flight["issue:430|review"]).toEqual({ model: "claude-opus-5-5", started_at: "2026-10-29T06:14:45.000Z", confirmed: true });
+    await noteRunStarted(paths, { what: "issue:430", stage: "review", model: "claude-opus-5-6", started_at: "2026-10-29T06:14:45.000Z" });
+    expect((await readBook(paths)).in_flight["issue:430|review"]).toEqual({ model: "claude-opus-5-6", started_at: "2026-10-29T06:14:45.000Z", confirmed: true });
     // The caller's exit keeps a confirmed entry.
     await releaseInFlight(paths, { what: "issue:430", stage: "review" });
     expect((await readBook(paths)).in_flight["issue:430|review"]).toBeDefined();
@@ -380,11 +380,11 @@ describe("the quota book", () => {
     await observeRun(paths, usage({ cost_usd: 40, started_at: start }), ok, at(start));
     await observeRun(paths, usage({ run_id: "first", outcome: "failed", cost_usd: 0, started_at: start }), SESS("5am"), at(start));
     const first = (await readBook(paths)).capacity[0];
-    await observeRun(paths, usage({ run_id: "later", model: "claude-opus-5-5", outcome: "failed", cost_usd: 4, started_at: start }), SESS("5am"), at("2026-10-29T01:00:00Z"));
+    await observeRun(paths, usage({ run_id: "later", model: "claude-opus-5-6", outcome: "failed", cost_usd: 4, started_at: start }), SESS("5am"), at("2026-10-29T01:00:00Z"));
     expect((await readBook(paths)).capacity).toEqual([{
       kind: "hit", window_start: "2026-10-29T00:00:00.000Z", window_end: "2026-10-29T05:00:00.000Z",
       observed_at: "2026-10-29T01:00:00.000Z", spent_usd: 44, run_id: "later",
-      model_spend_usd: { "claude-fable-5-2": 40, "claude-opus-5-5": 4 },
+      model_spend_usd: { "claude-fable-5-2": 40, "claude-opus-5-6": 4 },
     }]);
     expect(first.spent_usd).toBe(40);
     expect(first.model_spend_usd).toEqual({ "claude-fable-5-2": 40 });
@@ -398,14 +398,14 @@ describe("the quota book", () => {
   it("keeps six-decimal totals, exact model dollars and completion-order attribution, including failed and late work (spec 363 AC-1)", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     await observeRun(paths, usage({ started_at: "2026-10-29T00:00:00Z", cost_usd: 0.1234564 }), ok, at("2026-10-29T00:30:00Z"));
-    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z", model: "claude-opus-5-5", cost_usd: 1 }), ok, at("2026-10-29T06:30:00Z"));
+    await observeRun(paths, usage({ started_at: "2026-10-29T06:00:00Z", model: "claude-opus-5-6", cost_usd: 1 }), ok, at("2026-10-29T06:30:00Z"));
     // Finishing after the rollover, work begun in the previous window belongs to the live one as before.
     await observeRun(paths, usage({ started_at: "2026-10-29T04:00:00Z", outcome: "failed", cost_usd: 2 }), { ...ok, outcome: "failed" }, at("2026-10-29T07:00:00Z"));
     await observeRun(paths, usage({ run_id: "late-hit", started_at: "2026-10-29T03:00:00Z", outcome: "failed", cost_usd: 0 }), SESS("8am"), at("2026-10-29T07:30:00Z"));
     const b = await readBook(paths);
     expect(b.capacity).toMatchObject([
       { kind: "closed", spent_usd: 0.123456, window_start: "2026-10-29T00:00:00.000Z", observed_at: "2026-10-29T05:00:00.000Z", model_spend_usd: { "claude-fable-5-2": 0.1234564 } },
-      { kind: "hit", spent_usd: 3, window_start: "2026-10-29T06:00:00.000Z", window_end: "2026-10-29T08:00:00.000Z", observed_at: "2026-10-29T07:30:00.000Z", model_spend_usd: { "claude-opus-5-5": 1, "claude-fable-5-2": 2 }, run_id: "late-hit" },
+      { kind: "hit", spent_usd: 3, window_start: "2026-10-29T06:00:00.000Z", window_end: "2026-10-29T08:00:00.000Z", observed_at: "2026-10-29T07:30:00.000Z", model_spend_usd: { "claude-opus-5-6": 1, "claude-fable-5-2": 2 }, run_id: "late-hit" },
     ]);
     expect(b.costs["review|claude-fable-5-2"]).toEqual([0.1234564]);
     for (const hour of [9, 15]) await observeRun(paths, usage({ started_at: `2026-10-29T${String(hour).padStart(2, "0")}:00:00Z`, cost_usd: 0 }), ok, at(`2026-10-29T${String(hour).padStart(2, "0")}:30:00Z`));
@@ -485,7 +485,7 @@ describe("the window plan (spec 289)", () => {
   const plan = (paths: ReturnType<typeof setup>, req: Partial<typeof strong> & { what?: string } = {}, params = DEFAULT_QUOTA_PARAMS) => planLaunch(paths, { ...strong, ...req }, params, T);
 
   it("uses the decided model and standard-tier flight mix, reversibly, without price conversion (spec 363 AC-2/3)", async () => {
-    const opus = "claude-opus-5-5";
+    const opus = "claude-opus-5-6";
     const evidence: CapacityObservation[] = [
       { ...hits([45])[0], model_spend_usd: { [FM]: 45 } }, // raw hit protects even across the model change
       ...[58, 51].map((spent_usd, i): CapacityObservation => ({ kind: "closed", spent_usd,
@@ -547,10 +547,10 @@ describe("the window plan (spec 289)", () => {
     await observeRun(paths, usage({ cost_usd: 4, started_at: s }), ok, at(s));
     // A failed run and another model add nothing to this list.
     await observeRun(paths, usage({ outcome: "failed", cost_usd: 90, started_at: s }), { ...ok, outcome: "failed" as const }, at(s));
-    await observeRun(paths, usage({ model: "claude-opus-5-5", cost_usd: 70, started_at: s }), ok, at(s));
+    await observeRun(paths, usage({ model: "claude-opus-5-6", cost_usd: 70, started_at: s }), ok, at(s));
     const b = await readBook(paths);
     expect(b.costs[`review|${FM}`]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 4]);
-    expect(b.costs["review|claude-opus-5-5"]).toEqual([70]);
+    expect(b.costs["review|claude-opus-5-6"]).toEqual([70]);
     await observeRun(paths, usage({ cost_usd: 1, started_at: s }), ok, at(s));
     expect((await readBook(paths)).costs[`review|${FM}`]).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 4, 1]);
     for (let i = 0; i < 9; i++) await observeRun(paths, usage({ cost_usd: 1, started_at: s }), ok, at(s));
@@ -563,8 +563,8 @@ describe("the window plan (spec 289)", () => {
   });
 
   it("counts an in-flight entry at its highest, none without history, never its own key (AC-2)", async () => {
-    const costs = { [`review|${FM}`]: [1, 1, 1, 1, 1, 1, 1, 1, 1, 5], "plan|claude-opus-5-5": [1, 1, 1, 1, 1, 1, 1, 1, 1, 4] };
-    const inflight = { "issue:9|plan": { model: "claude-opus-5-5" }, "issue:8|fix": { model: "claude-opus-5-5" }, "issue:1|review": { model: FM } };
+    const costs = { [`review|${FM}`]: [1, 1, 1, 1, 1, 1, 1, 1, 1, 5], "plan|claude-opus-5-6": [1, 1, 1, 1, 1, 1, 1, 1, 1, 4] };
+    const inflight = { "issue:9|plan": { model: "claude-opus-5-6" }, "issue:8|fix": { model: "claude-opus-5-6" }, "issue:1|review": { model: FM } };
     const paths = await book({ capacity: [40.61], spent: 32, costs, in_flight: inflight });
     expect(await plan(paths)).toMatchObject({ kind: "wait", defer: { in_flight: 4, estimate: 5, capacity: 40.61 } });
   });
@@ -665,7 +665,7 @@ describe("the window plan (spec 289)", () => {
 
   // Spec 306: a deferred launch runs on the model a known session limit would have moved it to.
   describe("a deferred launch with a session route (spec 306)", () => {
-    const SOL = "openai/gpt-6.1-sol", ASTRA = "openai/gpt-6.3-astra", OPUS = "claude-opus-5-5";
+    const SOL = "openai/gpt-6.1-sol", ASTRA = "openai/gpt-6.3-astra", OPUS = "claude-opus-5-6";
     type Req = Partial<Parameters<typeof planLaunch>[1]>;
     const limit = (key: string, resets_at: string, scope = "model") => ({ key, scope, resets_at, source: "stated", reason: "r", hit_at: T.toISOString(), run_id: "r" });
     const WEEK = "2026-11-03T00:00:00.000Z";
@@ -828,12 +828,12 @@ describe("spec 363 historical migration", () => {
   it("excludes the already-persisted current completion and applies its spend only once", async () => {
     const paths = setup(); await ensureStateDirs(paths);
     writeFileSync(paths.quota, JSON.stringify(legacy()));
-    const current = ended("current", "2026-11-02T05:30:00Z", now.toISOString(), 3, "claude-opus-5-5");
+    const current = ended("current", "2026-11-02T05:30:00Z", now.toISOString(), 3, "claude-opus-5-6");
     history(paths, [...records(), current]);
     await observeRun(paths, current.payload, ok, now);
     const b = await readBook(paths);
-    expect(b.window).toMatchObject({ spent_usd: 40, model_spend_usd: { [FM]: 37, "claude-opus-5-5": 3 } });
-    expect(b.costs["review|claude-opus-5-5"]).toEqual([3]);
+    expect(b.window).toMatchObject({ spent_usd: 40, model_spend_usd: { [FM]: 37, "claude-opus-5-6": 3 } });
+    expect(b.costs["review|claude-opus-5-6"]).toEqual([3]);
     expect(b.capacity).toHaveLength(2);
   });
 
@@ -1250,11 +1250,11 @@ describe("the reported utilisation (spec 373 AC-3 to AC-5)", () => {
       expect(w.spent_usd).toBe(11 + 5 + 3);
     });
     it("scales the mix and keeps a null mix, and a second correction records no second event", async () => {
-      const paths = await book({ spent: 40, extra: { over_reports: 1 }, mix: { [FM]: 30, "claude-opus-5-5": 10 } });
+      const paths = await book({ spent: 40, extra: { over_reports: 1 }, mix: { [FM]: 30, "claude-opus-5-6": 10 } });
       await obs(paths, run("c", 3, "16:50", "17:05", rl(0.22, T("18:00"), T("17:01"))));
       const w = (await readBook(paths)).window!;
       expect(w.spent_usd).toBe(11 + 3);
-      expect(w.model_spend_usd![FM] + w.model_spend_usd!["claude-opus-5-5"]).toBeCloseTo(w.spent_usd + 0, 5);
+      expect(w.model_spend_usd![FM] + w.model_spend_usd!["claude-opus-5-6"]).toBeCloseTo(w.spent_usd + 0, 5);
       await obs(paths, run("d", 1, "17:10", "17:20", rl(0, T("18:00"), T("17:15"))));
       expect((await readBook(paths)).window!.spent_usd).toBe(1);
       expect(events(paths).filter((e) => e.kind === "quota.drift")).toHaveLength(1);
@@ -1367,7 +1367,7 @@ describe("peekDecision (spec 386 AC-2)", () => {
   const snapshot = (paths: ReturnType<typeof setup>) => (existsSync(paths.quota) ? readFileSync(paths.quota, "utf8") : "");
   it("returns what planLaunch decides and leaves the book file and the object alone", async () => {
     const now = at("2026-10-29T02:58:53Z");
-    const req = { ...strong, model: "claude-opus-5-5", fallback: "openai/gpt-6.1-sol" };
+    const req = { ...strong, model: "claude-opus-5-6", fallback: "openai/gpt-6.1-sol" };
     // blocked: a claude limit and a pi:openai limit.
     const a = setup(); await ensureStateDirs(a);
     const b = setup(); await ensureStateDirs(b);
@@ -1555,7 +1555,7 @@ import { modelLimitFallback, type Book, type Limit } from "../src/quota/book.ts"
 describe("modelLimitFallback (spec 491 AC-1)", () => {
   const now = at("2026-12-26T10:00:00Z");
   const FABLE_ID = "claude-fable-5-2";
-  const OPUS = "claude-opus-5-5";
+  const OPUS = "claude-opus-5-6";
   const ASTRA = "openai/gpt-6.3-astra";
   const SOL = "openai/gpt-6.1-sol";
   type Lim = "model" | "session" | "weekly";

@@ -81,7 +81,7 @@ describe("the seed set (AC-5, AC-6)", () => {
       record(p, "chain.transition", at("10", minute), { from, to, event, attempt: 1, fixes: 0, track: "issue", rescue }, { issue: 401 });
     const review = (minute: number, verdict: string) => record(p, "review.result", at("10", minute), { pr: 501, head_sha: "a".repeat(40), verdict, findings: 1, criteria_failed: [], independent: true, reviewer_model: "claude-fable-5-2", security: false }, { issue: 401 });
     const ended = (day: string, id: string, stage: string, outcome: string, cost: number | null) =>
-      record(p, "run.ended", at(day, 30), { run_id: id, issue: 401, stage, attempt: 1, outcome, harness: "claude", model: "claude-opus-5-5", cost_usd: cost, input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 1, wall_seconds: 1, started_at: at(day, 29), ended_at: at(day, 30), events_path: "runs/x/events.jsonl" }, { issue: 401, run_id: id });
+      record(p, "run.ended", at(day, 30), { run_id: id, issue: 401, stage, attempt: 1, outcome, harness: "claude", model: "claude-opus-5-6", cost_usd: cost, input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 1, wall_seconds: 1, started_at: at(day, 29), ended_at: at(day, 30), events_path: "runs/x/events.jsonl" }, { issue: 401, run_id: id });
     const correct = (day: string, id: string, cost: number) => record(p, "run.cost_corrected", at(day, 40), { run_id: id, recorded_cost_usd: 0.5, cost_usd: cost }, { issue: 401, run_id: id });
 
     await review(1, "changes_requested"); await tr(2, "review", "fix", "stage_ok");

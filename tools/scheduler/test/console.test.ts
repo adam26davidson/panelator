@@ -961,7 +961,7 @@ import { writeUsageRecord } from "../src/state/runs.ts";
 
 describe("current claims and agent cost (spec 051 AC-2)", () => {
   const usage = (run_id: string, issue: number, stage: string, started_at: string, cost: number) => ({
-    run_id, issue, stage, attempt: 1, outcome: "ok" as const, harness: "claude" as const, model: "claude-opus-5-5", cost_usd: cost, input_tokens: 1, output_tokens: 1,
+    run_id, issue, stage, attempt: 1, outcome: "ok" as const, harness: "claude" as const, model: "claude-opus-5-6", cost_usd: cost, input_tokens: 1, output_tokens: 1,
     cache_read_tokens: 0, cache_write_tokens: 0, turns: 1, tool_calls: 1, wall_seconds: 5, started_at, ended_at: started_at, events_path: "x",
   });
   it("sums the cost of a claim's runs, names its stages and its model, and counts a standing agent's 30 days", async () => {
@@ -975,7 +975,7 @@ describe("current claims and agent cost (spec 051 AC-2)", () => {
     const s = await buildConsoleState({ ...base, registry: { audit: {} as never }, issues: () => new Map([[7, { title: "Seven", class: "tooling" }]]), upNext: () => [7] });
     expect(validate("console-state", s)).toEqual({ ok: true });
     expect(s.current).toHaveLength(1);
-    expect(s.current[0]).toMatchObject({ issue: 7, title: "Seven", stage: "implement", model: "claude-opus-5-5", cost_usd: 3.25, pr: 21, elapsed_s: 3600 });
+    expect(s.current[0]).toMatchObject({ issue: 7, title: "Seven", stage: "implement", model: "claude-opus-5-6", cost_usd: 3.25, pr: 21, elapsed_s: 3600 });
     expect(s.current[0].stages.map((x) => [x.name, x.status])).toEqual([["plan", "done"], ["implement", "running"], ["verify", "pending"], ["review", "pending"], ["fix", "pending"], ["merge", "pending"]]);
     expect(s.next_tick_at).toBeNull();
     expect(s.up_next).toEqual([{ issue: 7, title: "Seven", class: "tooling" }]);

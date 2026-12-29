@@ -110,7 +110,7 @@ const refusal = (model = "claude-fable-5-2", name = "Fable") => replayClaude([
     type: "result", subtype: "success", is_error: true, num_turns: 1, api_error_status: 429,
     total_cost_usd: 13.37,
     usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-    modelUsage: { "claude-opus-5-5": { costUSD: 13.37, outputTokens: 10000 } },
+    modelUsage: { "claude-opus-5-6": { costUSD: 13.37, outputTokens: 10000 } },
     model_usage_since_last_result: {},
     result: `You've hit your ${name} limit · resets Dec 30, 11am (UTC).`,
   },
@@ -121,7 +121,7 @@ async function quotaWorld(results: Record<string, unknown[]>) {
   // No forecast or provider reading from the test host decides this world's route.
   await w.deps.parameters!.setParameter("quota.plan_windows", false, "test");
   await w.deps.parameters!.setParameter("quota.model_limit_fallback", true, "test");
-  await w.deps.parameters!.setParameter("quota.model_limit_fallback_model", "claude-opus-5-5", "test");
+  await w.deps.parameters!.setParameter("quota.model_limit_fallback_model", "claude-opus-5-6", "test");
   delete w.deps.stages.spec.fallback; // No third provider masks an unavailable model-limit fallback.
   let now = new Date("2026-12-23T12:00:00Z");
   w.deps.now = () => now;
@@ -140,14 +140,14 @@ describe("answered spec quota handling (spec 400 AC-5)", () => {
     try {
       await w.tick();
       const paused = pausedRecord(w);
-      expect(paused.session).toMatchObject({ model: "claude-opus-5-5" });
+      expect(paused.session).toMatchObject({ model: "claude-opus-5-6" });
       const asked = runsOf(w, "spec").at(-1)!;
-      expect(asked.model).toBe("claude-opus-5-5");
+      expect(asked.model).toBe("claude-opus-5-6");
       w.nextMinute();
       w.reply("For the maintainers.");
       await w.tick();
       const runs = runsOf(w, "spec");
-      expect(runs.map((r) => r.model)).toEqual(["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-5"]);
+      expect(runs.map((r) => r.model)).toEqual(["claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-6"]);
       expect(runs[2]!.resume?.sessionId).toBe(asked.sessionId);
       expect(runs[2]!.prompt).toContain("Question #100: For the maintainers.");
       expect(runs[2]!.prompt).toContain("specs/065-<slug>/spec.md");
@@ -158,7 +158,7 @@ describe("answered spec quota handling (spec 400 AC-5)", () => {
 
   it.each([false, true])("a zero-work resumed Fable refusal routes fresh to the fallback; fallback unavailable=%s", async (unavailable) => {
     let w!: Awaited<ReturnType<typeof quotaWorld>>;
-    w = await quotaWorld({ spec: [question, refusal(), unavailable ? refusal("claude-opus-5-5", "Opus") : (run: StageRun) => revised(w, run)], "question-check": [SEND] });
+    w = await quotaWorld({ spec: [question, refusal(), unavailable ? refusal("claude-opus-5-6", "Opus") : (run: StageRun) => revised(w, run)], "question-check": [SEND] });
     const telegram = await connectTelegram(w);
     try {
       await w.tick();
@@ -179,14 +179,14 @@ describe("answered spec quota handling (spec 400 AC-5)", () => {
       const ended = eventsOf(w).find((e) => e.kind === "run.ended" && e.run_id === refused.runId);
       expect(ended).toBeDefined();
       expect(ended!.payload).toMatchObject({ cost_usd: 0 });
-      expect(fallback.model).toBe("claude-opus-5-5");
+      expect(fallback.model).toBe("claude-opus-5-6");
       expect(fallback.resume).toBeUndefined();
       expect(fallback.sessionId).not.toBe(runs[0]!.sessionId);
       expect(fallback.prompt).toContain("Question #100: For the maintainers.");
       expect(fallback.prompt).toContain("specs/065-<slug>/spec.md");
       expect(fallback.prompt).toContain("docs/decisions/0001-<slug>.md");
       expect(fallback.prompt).toContain("This run is not a conversation turn");
-      expect(w.logs.filter((r) => r.kind === "quota-fallback")).toContainEqual(expect.objectContaining({ issue: 7, stage: "spec", from: "claude-fable-5-2", to: "claude-opus-5-5" }));
+      expect(w.logs.filter((r) => r.kind === "quota-fallback")).toContainEqual(expect.objectContaining({ issue: 7, stage: "spec", from: "claude-fable-5-2", to: "claude-opus-5-6" }));
       const [claim] = await listClaims(w.paths);
       expect(claim!.state).toMatchObject({ attempt: 1, specRescues: 0, rescues: 0 });
       if (unavailable) {

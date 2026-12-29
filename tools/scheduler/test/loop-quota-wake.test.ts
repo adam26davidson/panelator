@@ -196,7 +196,7 @@ describe("a rescue's limit wait (spec 386 AC-4)", () => {
 });
 
 describe("the model a woken stage runs on (spec 386 AC-4, review stage, real driver)", () => {
-  const OPUS = "claude-opus-5-5";
+  const OPUS = "claude-opus-5-6";
   const SOL = "openai/gpt-6.1-sol";
   const CHATGPT_LIMIT = "The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
   const noRead = async () => ({ ok: false as const, reason: "spawn" as const });

@@ -3,7 +3,7 @@ name: credential-check
 kind: standing
 trigger: {schedule: 1d, events: [credential_expiry]}
 harness: claude
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tier: standard
 bounds: {timeout_min: 20, max_turns: 40, max_cost_usd: 3}
 permission: no-prompt

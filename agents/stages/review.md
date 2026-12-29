@@ -2,7 +2,7 @@
 name: review
 kind: agent
 harness: claude
-model: claude-opus-5-5
+model: claude-opus-5-6
 fallback: openai/gpt-6.1-sol
 tier: strong
 effort: high

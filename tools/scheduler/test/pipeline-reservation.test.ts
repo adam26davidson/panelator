@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { initialChainState } from "../src/chain/machine.ts";
 import { effectiveState, remainingInvocations, reservationFor, type Route } from "../src/quota/pipeline-reservation.ts";
 
-const def = (name: string, model = "claude-opus-5-5", extra = {}) => ({ name, kind: "agent", harness: "claude", model, tier: "strong", ...extra }) as never;
+const def = (name: string, model = "claude-opus-5-6", extra = {}) => ({ name, kind: "agent", harness: "claude", model, tier: "strong", ...extra }) as never;
 const stages = Object.fromEntries(["spec", "design", "plan", "implement", "review", "fix", "question-check", "no-change-check"].map((n) => [n, def(n)])) as never;
 const same: Route = (r) => ({ model: r.model, harness: r.harness });
 const st = (patch: Record<string, unknown> = {}, specProblem: string | null = null, designProblem: string | null = null) => ({ ...initialChainState(884, specProblem, null, designProblem), ...patch }) as never;
@@ -41,17 +41,17 @@ describe("remainingInvocations (spec 370 AC-4)", () => {
   });
   it("includes a fix or rescue only when already owed, on the rescue model", () => {
     const inv = remainingInvocations({ state: st({ stage: "fix", track: "issue", rescueRun: true, pr: { number: 5, head_sha: "h" }, sensitive: false }), running: false, stages, rescueModel: "claude-fable-5-2", route: same });
-    expect(inv.map((i) => [i.stage, i.model])).toEqual([["fix", "claude-fable-5-2"], ["review", "claude-opus-5-5"], ["review", "claude-opus-5-5"]]);
+    expect(inv.map((i) => [i.stage, i.model])).toEqual([["fix", "claude-fable-5-2"], ["review", "claude-opus-5-6"], ["review", "claude-opus-5-6"]]);
     expect(list(st({ stage: "implement" }))).not.toContain("fix");
   });
   it("uses the resumable session's model for an owed resumed run, and a waiting chain's resume stage", () => {
-    const inv = remainingInvocations({ state: st({ stage: "waiting", resumeStage: "implement", resumeSession: { harness: "claude", model: "claude-sonnet-5-5", session_id: "s", worktree: "/w" } }), running: false, stages, rescueModel: "r", route: same });
-    expect(inv[0]).toMatchObject({ stage: "implement", model: "claude-sonnet-5-5" });
+    const inv = remainingInvocations({ state: st({ stage: "waiting", resumeStage: "implement", resumeSession: { harness: "claude", model: "claude-sonnet-5-6", session_id: "s", worktree: "/w" } }), running: false, stages, rescueModel: "r", route: same });
+    expect(inv[0]).toMatchObject({ stage: "implement", model: "claude-sonnet-5-6" });
   });
   it("applies the routing of a limited model, so a non-Claude route contributes no Claude dollars", () => {
     const route: Route = (r) => (r.stage === "review" ? { model: "openai/gpt", harness: "pi" } : { model: r.model, harness: r.harness });
     const inv = remainingInvocations({ state: st({ stage: "plan" }), running: false, stages, rescueModel: "r", route });
-    const r = reservationFor(inv, { "plan|claude-opus-5-5": [1, 2], "implement|claude-opus-5-5": [3], "review|claude-opus-5-5": [9] });
+    const r = reservationFor(inv, { "plan|claude-opus-5-6": [1, 2], "implement|claude-opus-5-6": [3], "review|claude-opus-5-6": [9] });
     expect(r.total).toBe(5);
   });
 });
@@ -89,14 +89,14 @@ describe("remainingInvocations: machine paths and routing (spec 370 AC-4)", () =
 
 describe("reservationFor (spec 370 AC-4, AC-5)", () => {
   const inv = (state: never, running = false) => remainingInvocations({ state, running, stages, rescueModel: "r", route: same });
-  const costs = { "review|claude-opus-5-5": [2, 4, 3], "implement|claude-opus-5-5": [6] };
+  const costs = { "review|claude-opus-5-6": [2, 4, 3], "implement|claude-opus-5-6": [6] };
   it("prices the highest of the kept costs, counts both review passes, groups by model, and names unknown components", () => {
     const r = reservationFor(inv(st({ stage: "implement" })), costs);
     expect(r.total).toBe(6 + 4 + 4);
-    expect(r.byModel).toEqual({ "claude-opus-5-5": 14 });
+    expect(r.byModel).toEqual({ "claude-opus-5-6": 14 });
     expect(r.unknown).toEqual([]);
     const partial = reservationFor(inv(st({ stage: "plan" })), costs);
-    expect(partial.unknown).toEqual(["plan|claude-opus-5-5"]);
+    expect(partial.unknown).toEqual(["plan|claude-opus-5-6"]);
     expect(partial.total).toBe(14);
   });
   it("removes exactly the current invocation when its flight is in the book, not a later review sharing the key", () => {
@@ -125,8 +125,8 @@ describe("reservationFor (spec 370 AC-4, AC-5)", () => {
   });
   it("lets a matching persisted continuation decide a rescued stage's model", () => {
     const s = st({ stage: "implement", attempt: 1, rescueRun: true });
-    const first = remainingInvocations({ state: s, running: false, stages, rescueModel: "claude-fable-5-2", route: same, pending: { stage: "implement", attempt: 1, model: "claude-opus-5-5", harness: "claude" } })[0];
-    expect(first?.model).toBe("claude-opus-5-5");
+    const first = remainingInvocations({ state: s, running: false, stages, rescueModel: "claude-fable-5-2", route: same, pending: { stage: "implement", attempt: 1, model: "claude-opus-5-6", harness: "claude" } })[0];
+    expect(first?.model).toBe("claude-opus-5-6");
   });
   it("inventories a current question check, and applies a persisted answered or unblocked event", () => {
     expect(list(st({ stage: "question-check" }))).toEqual(["question-check"]);

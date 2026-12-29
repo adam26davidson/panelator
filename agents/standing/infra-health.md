@@ -3,7 +3,7 @@ name: infra-health
 kind: standing
 trigger: {schedule: 6h, events: [infra_alarm, ci_failure_main]}
 harness: claude
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 tier: standard
 bounds: {timeout_min: 20, max_turns: 50, max_cost_usd: 4}
 permission: no-prompt

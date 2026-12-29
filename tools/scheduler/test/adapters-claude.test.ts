@@ -58,10 +58,10 @@ describe("claudeAdapter.buildCommand (AC-18)", () => {
     expect("BASH_DEFAULT_TIMEOUT_MS" in env).toBe(false);
   });
   it("passes the profile tool allowlist and a fallback model when given (AC-26, AC-25)", () => {
-    const { argv } = claudeAdapter.buildCommand({ ...run, stage: "implement", profile: { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Bash"] }, fallbackModel: "claude-opus-5-5" } as StageRun & { fallbackModel: string });
+    const { argv } = claudeAdapter.buildCommand({ ...run, stage: "implement", profile: { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Bash"] }, fallbackModel: "claude-opus-5-6" } as StageRun & { fallbackModel: string });
     expect(argv.slice(argv.indexOf("--allowedTools"), argv.indexOf("--allowedTools") + 2)).toEqual(["--allowedTools", "Read,Bash,Edit(//tmp/r.json)"]);
     expect(argv.slice(argv.indexOf("--add-dir"), argv.indexOf("--add-dir") + 2)).toEqual(["--add-dir", "/tmp"]);
-    expect(argv.slice(argv.indexOf("--fallback-model"), argv.indexOf("--fallback-model") + 2)).toEqual(["--fallback-model", "claude-opus-5-5"]);
+    expect(argv.slice(argv.indexOf("--fallback-model"), argv.indexOf("--fallback-model") + 2)).toEqual(["--fallback-model", "claude-opus-5-6"]);
   });
   it("gives plan and review read-only tools whatever the profile allows (I5)", () => {
     const backend = { name: "backend", dir: "/a", skillsDir: "/a/skills", instructions: "", tools: ["Read", "Edit", "Write", "Bash", "Glob", "Grep"] };
@@ -218,7 +218,7 @@ describe("claudeAdapter.usage (AC-24)", () => {
     // The result line of run 970-spec-1-20261212T165534 (trimmed): a 429 before any turn of a session that had spent 1.01819 on Opus.
     const limited = {
       type: "result", subtype: "success", is_error: true, num_turns: 1, api_error_status: 429, session_id: "27cf9d20", total_cost_usd: 1.01819, usage: zero,
-      modelUsage: { "claude-opus-5-5": { inputTokens: 36, outputTokens: 16686, cacheReadInputTokens: 1002830, cacheCreationInputTokens: 60470, costUSD: 1.01819 } },
+      modelUsage: { "claude-opus-5-6": { inputTokens: 36, outputTokens: 16686, cacheReadInputTokens: 1002830, cacheCreationInputTokens: 60470, costUSD: 1.01819 } },
       model_usage_since_last_result: {},
       result: "You've hit your Fable limit · resets Dec 17, 11am (Europe/Berlin).",
     };
@@ -233,7 +233,7 @@ describe("claudeAdapter.usage (AC-24)", () => {
       const worked = {
         type: "result", subtype: "success", is_error: false, num_turns: 30, total_cost_usd: 3.3470869,
         usage: { input_tokens: 40, output_tokens: 5983, cache_read_input_tokens: 900000, cache_creation_input_tokens: 40000 },
-        modelUsage: { "claude-sonnet-5-5": { costUSD: 3.3470869 } }, model_usage_since_last_result: { "claude-sonnet-5-5": { costUSD: 0.9464855 } },
+        modelUsage: { "claude-sonnet-5-6": { costUSD: 3.3470869 } }, model_usage_since_last_result: { "claude-sonnet-5-6": { costUSD: 0.9464855 } },
       };
       expect(claudeAdapter.usage([init, worked])).toMatchObject({ cost_usd: 0.9464855, output_tokens: 5983 });
     });
@@ -309,7 +309,7 @@ describe("a login that failed (spec 118 AC-1)", () => {
 });
 
 describe("spec 245: timeoutDiagnosis and the estimated cost", () => {
-  const asst = (id: string, ts: string, content: unknown[], extra: Record<string, unknown> = {}) => ({ type: "assistant", timestamp: ts, message: { id, model: "claude-sonnet-5-5", content, ...extra } });
+  const asst = (id: string, ts: string, content: unknown[], extra: Record<string, unknown> = {}) => ({ type: "assistant", timestamp: ts, message: { id, model: "claude-sonnet-5-6", content, ...extra } });
   const stream = (notifyBeforeM2: boolean) => [
     asst("m1", "2026-12-09T14:59:56Z", [{ type: "text", text: "a background watcher will wake me" }]),
     asst("m0", "2026-12-09T14:59:57Z", [{ type: "tool_use", id: "bg", name: "Bash", input: { run_in_background: true } }]),
@@ -329,7 +329,7 @@ describe("spec 245: timeoutDiagnosis and the estimated cost", () => {
   const u = { input_tokens: 2, output_tokens: 10, cache_read_input_tokens: 100000, cache_creation_input_tokens: 5000 };
   const two = (model: string) => ["a", "b"].flatMap((id) => [asst(id, "t", [{ type: "text", text: "x" }], { usage: u, model }), asst(id, "t", [{ type: "tool_use", id: "i" + id, name: "Read", input: {} }], { usage: u, model })]);
   it("estimates the cost once per message when there is no result", () => {
-    const r = claudeAdapter.usage(two("claude-sonnet-5-5"));
+    const r = claudeAdapter.usage(two("claude-sonnet-5-6"));
     expect(r).toMatchObject({ input_tokens: 4, output_tokens: 20, cache_read_tokens: 200000, cache_write_tokens: 10000, turns: 2, cost_estimated: true });
     expect(r.cost_usd).toBeCloseTo(0.060208, 9);
     const unknown = claudeAdapter.usage(two("claude-unknown-1"));
