@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, type Ref, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { TimezoneZone } from "@/shared/api";
-import { Button, SignedOutMessage } from "@/shared/ui";
+import { PixelButton, SignedOutMessage } from "@/shared/ui";
 import { formatOffset, localTime, type ZoneOption, zoneOptions } from "../model";
 
 const ANNOUNCE_MS = 250;
@@ -238,61 +238,58 @@ export function ZonePicker({
       </p>
       <div className="flex flex-col gap-3 tablet:flex-row tablet:items-start tablet:gap-4">
         <div className="relative min-w-[0px] flex-1">
-          <input
-            id={inputId}
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={open}
-            aria-controls={listId}
-            aria-activedescendant={open && options.length > 0 ? optionId(active) : undefined}
-            aria-describedby={described}
-            aria-invalid={failure ? true : undefined}
-            // biome-ignore lint/a11y/noAutofocus: a story shows the focused ring
-            autoFocus={initial?.focused}
-            value={text}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => {
-              setText(e.target.value);
-              setQuery(e.target.value);
-              setOpen(true);
-              setActive(0);
-            }}
-            onKeyDown={keyDown}
-            onBlur={leave}
-            className={`min-h-tap w-full rounded-sm bg-bg pr-12 pl-3 text-base text-text ${
-              failure ? "border-(length:--line-focus) border-danger" : "border-(length:--line) border-border-strong"
-            }`}
-          />
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Show every zone"
-            aria-expanded={open}
-            aria-controls={listId}
-            // The press must not take focus from the input, or leaving it would close the list first.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              if (open) setOpen(false);
-              else {
-                setQuery(null);
+          <div className="px-field-frame">
+            <input
+              id={inputId}
+              ref={inputRef}
+              type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={open}
+              aria-controls={listId}
+              aria-activedescendant={open && options.length > 0 ? optionId(active) : undefined}
+              aria-describedby={described}
+              aria-invalid={failure ? true : undefined}
+              // biome-ignore lint/a11y/noAutofocus: a story shows the focused ring
+              autoFocus={initial?.focused}
+              value={text}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => {
+                setText(e.target.value);
+                setQuery(e.target.value);
                 setOpen(true);
                 setActive(0);
-                document.getElementById(inputId)?.focus();
-              }
-            }}
-            className="absolute top-[0px] right-[0px] inline-flex size-tap cursor-pointer items-center justify-center bg-transparent text-muted hover:text-text"
-          >
-            <svg
-              viewBox="0 0 12 12"
-              aria-hidden="true"
-              className={`size-3 fill-none stroke-current stroke-2 ${open ? "rotate-180" : ""}`}
+              }}
+              onKeyDown={keyDown}
+              onBlur={leave}
+              className="px-field-input"
+              style={{ paddingInlineEnd: "var(--px-control)" }}
+            />
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Show every zone"
+              aria-expanded={open}
+              aria-controls={listId}
+              // The press must not take focus from the input, or leaving it would close the list first.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                if (open) setOpen(false);
+                else {
+                  setQuery(null);
+                  setOpen(true);
+                  setActive(0);
+                  document.getElementById(inputId)?.focus();
+                }
+              }}
+              className="absolute top-(length:--px-vp) right-(length:--px-vp) inline-flex size-tap cursor-pointer items-center justify-center bg-transparent text-muted hover:text-text"
             >
-              <path d="M2 4l4 4 4-4" />
-            </svg>
-          </button>
+              <svg viewBox="0 0 12 12" aria-hidden="true" className={`size-6 fill-current ${open ? "rotate-180" : ""}`}>
+                <path d="M2 4h2v1h1v1h2V5h1V4h2v2H9v1H8v1H7v1H5V8H4V7H3V6H2z" />
+              </svg>
+            </button>
+          </div>
           {/* The listbox is always in the document, so `aria-controls` names an element; it is hidden when closed. */}
           <div
             id={listId}
@@ -335,9 +332,9 @@ export function ZonePicker({
           )}
           {failure.onReload && (
             <div className="flex flex-col tablet:flex-none">
-              <Button variant="secondary" onClick={failure.onReload}>
+              <PixelButton variant="secondary" onClick={failure.onReload}>
                 Load again
-              </Button>
+              </PixelButton>
             </div>
           )}
         </div>

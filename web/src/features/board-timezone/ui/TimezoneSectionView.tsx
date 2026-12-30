@@ -1,7 +1,7 @@
 import type { Ref } from "react";
 import type { Problem, TimezoneZone } from "@/shared/api";
 import { ApiFailure } from "@/shared/lib";
-import { Button, Fact, FactList, Message, SectionHeading } from "@/shared/ui";
+import { Fact, FactList, Message, PixelButton, PixelCard } from "@/shared/ui";
 import { formatOffset, localTime } from "../model";
 import { TimezoneHint } from "./TimezoneHint";
 import { type PickerFailure, ZonePicker } from "./ZonePicker";
@@ -83,14 +83,29 @@ function Facts({ name, zone, now }: { name: string; zone: TimezoneZone | undefin
   );
 }
 
+function TimezoneHeading() {
+  return (
+    <h2 id="timezone-heading" className="flex items-center gap-3">
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 12 12" fill="currentColor">
+        <path
+          fillRule="evenodd"
+          d="M3 0h6v1h2v2h1v6h-1v2H9v1H3v-1H1V9H0V3h1V1h2zm0 1v1H2v1H1v6h1v1h1v1h6v-1h1V9h1V3h-1V2H9V1z"
+        />
+        <path d="M5 3h1v3h3v1H5z" />
+      </svg>
+      Timezone
+    </h2>
+  );
+}
+
 /** The `Timezone` section of a board's settings in its states (spec 248 AC-1 to AC-6, section 7). */
 export function TimezoneSectionView(props: TimezoneViewProps) {
   const { board, reads, now, browser, chosen, saving, failure, notice } = props;
   if (reads.state === "loading")
     return (
-      <section aria-labelledby="timezone-heading" aria-busy="true" className="flex flex-col gap-4">
+      <PixelCard aria-labelledby="timezone-heading" aria-busy="true" className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
-          <SectionHeading id="timezone-heading">Timezone</SectionHeading>
+          <TimezoneHeading />
           <div className="flex flex-col gap-3 border-y-(length:--line) border-border py-3">
             <span className="h-6 w-[240px] max-w-full rounded-sm bg-raised" />
             <span className="h-6 w-[200px] max-w-full rounded-sm bg-raised" />
@@ -101,12 +116,12 @@ export function TimezoneSectionView(props: TimezoneViewProps) {
           <span className="h-tap w-full rounded-sm bg-raised" />
         </div>
         <span className="h-tap w-full rounded-sm bg-raised tablet:w-[168px]" />
-      </section>
+      </PixelCard>
     );
   if (reads.state === "failed")
     return (
-      <section aria-labelledby="timezone-heading" className="flex flex-col gap-4">
-        <SectionHeading id="timezone-heading">Timezone</SectionHeading>
+      <PixelCard aria-labelledby="timezone-heading" className="flex flex-col gap-4">
+        <TimezoneHeading />
         <Message
           tone="danger"
           role="alert"
@@ -124,12 +139,12 @@ export function TimezoneSectionView(props: TimezoneViewProps) {
             </p>
           </div>
           <div className="flex flex-col pt-1 tablet:flex-row">
-            <Button variant="primary" onClick={reads.onReload}>
+            <PixelButton variant="primary" onClick={reads.onReload}>
               Load again
-            </Button>
+            </PixelButton>
           </div>
         </Message>
-      </section>
+      </PixelCard>
     );
 
   const { timezone, zones } = reads;
@@ -138,9 +153,9 @@ export function TimezoneSectionView(props: TimezoneViewProps) {
   const differs = chosenZone !== undefined && chosenZone.name !== timezone;
   const showHint = timezone === "UTC" && browser !== undefined && browser.name !== "UTC";
   return (
-    <section aria-labelledby="timezone-heading" className="flex flex-col gap-4">
+    <PixelCard aria-labelledby="timezone-heading" className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
-        <SectionHeading id="timezone-heading">Timezone</SectionHeading>
+        <TimezoneHeading />
         <Facts name={timezone} zone={current} now={now} />
         {current === undefined && (
           <p className="text-muted">
@@ -166,14 +181,14 @@ export function TimezoneSectionView(props: TimezoneViewProps) {
         {...(props.inputRef ? { inputRef: props.inputRef } : {})}
       />
 
-      <div className="flex flex-col gap-3 tablet:flex-row">
-        <Button variant="primary" disabled={!differs || saving} onClick={props.onSave}>
+      <div className="flex flex-col gap-3 tablet:flex-row tablet:justify-end">
+        <PixelButton variant="primary" busy={saving} disabled={!differs} onClick={props.onSave}>
           {saving ? "Saving…" : "Save timezone"}
-        </Button>
+        </PixelButton>
         {differs && (
-          <Button variant="secondary" disabled={saving} onClick={props.onCancel}>
+          <PixelButton variant="secondary" disabled={saving} onClick={props.onCancel}>
             Cancel
-          </Button>
+          </PixelButton>
         )}
       </div>
 
@@ -194,6 +209,6 @@ export function TimezoneSectionView(props: TimezoneViewProps) {
           )}
         </div>
       )}
-    </section>
+    </PixelCard>
   );
 }

@@ -1,9 +1,12 @@
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../button";
 import { Message } from "../message";
+import { PixelButton } from "../pixel/controls";
 
 type Props = {
   open: boolean;
+  /** Opt in only within the themed Board Settings frame. */
+  pixel?: boolean;
   /** Called by `Cancel`, Escape and a click on the backdrop; they send nothing. */
   onClose: () => void;
   title: string;
@@ -27,13 +30,20 @@ type Props = {
 
 function Body({ id, ...props }: Props & { id: string }) {
   const [typed, setTyped] = useState(props.initialTyped ?? "");
+  const Action = props.pixel ? PixelButton : Button;
   const typedField = props.matches !== undefined;
   const ready = props.matches ? props.matches(typed) : true;
   const field = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => (typedField ? field.current : cancel.current)?.focus(), [typedField]);
   return (
-    <div className="flex flex-col gap-4 rounded-b-md border-b-(length:--line) border-border-strong bg-surface p-4 tablet:rounded-md tablet:border-(length:--line) tablet:p-6">
+    <div
+      className={
+        props.pixel
+          ? "px-card flex flex-col gap-4"
+          : "flex flex-col gap-4 rounded-b-md border-b-(length:--line) border-border-strong bg-surface p-4 tablet:rounded-md tablet:border-(length:--line) tablet:p-6"
+      }
+    >
       <h2 id={`${id}-title`} className="text-lg font-bold leading-tight">
         {props.title}
       </h2>
@@ -45,17 +55,23 @@ function Body({ id, ...props }: Props & { id: string }) {
           <label htmlFor={`${id}-text`} className="font-semibold leading-tight">
             {props.label}
           </label>
-          <input
-            ref={field}
-            id={`${id}-text`}
-            type="text"
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby={`${id}-state`}
-            className="min-h-tap w-full rounded-sm border-(length:--line) border-border-strong bg-bg px-3 font-mono text-base text-text focus:border-(length:--line-focus) focus:border-focus"
-          />
+          <div className={props.pixel ? "px-field-frame" : undefined}>
+            <input
+              ref={field}
+              id={`${id}-text`}
+              type="text"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby={`${id}-state`}
+              className={
+                props.pixel
+                  ? "px-field-input"
+                  : "min-h-tap w-full rounded-sm border-(length:--line) border-border-strong bg-bg px-3 font-mono text-base text-text focus:border-(length:--line-focus) focus:border-focus"
+              }
+            />
+          </div>
           <p id={`${id}-state`} aria-live="polite" className="text-sm text-muted">
             {ready ? "Matches. The button below is ready." : `Type ${props.expected} exactly to turn on the button.`}
           </p>
@@ -67,12 +83,12 @@ function Body({ id, ...props }: Props & { id: string }) {
         </Message>
       )}
       <div className="flex flex-col-reverse gap-3 tablet:flex-row tablet:justify-end">
-        <Button ref={cancel} variant="secondary" onClick={props.onClose}>
+        <Action ref={cancel} variant="secondary" onClick={props.onClose}>
           Cancel
-        </Button>
-        <Button variant="danger" disabled={!ready || props.busy} onClick={props.onConfirm}>
+        </Action>
+        <Action variant="danger" disabled={!ready || props.busy} onClick={props.onConfirm}>
           {props.busy ? props.busyLabel : props.confirmLabel}
-        </Button>
+        </Action>
       </div>
     </div>
   );
@@ -119,7 +135,11 @@ export function ConfirmDialog(props: Props) {
       onKeyDown={(e) => {
         if (e.key === "Escape") onClose();
       }}
-      className="fixed top-[0px] left-[0px] max-h-full w-full max-w-none overflow-y-auto bg-transparent p-[0px] text-text backdrop:bg-backdrop tablet:inset-[0px] tablet:m-auto tablet:h-fit tablet:max-w-dialog"
+      className={
+        props.pixel
+          ? "fixed inset-[0px] m-auto h-fit max-h-full w-full max-w-(length:--px-dialog-max) overflow-y-auto bg-transparent p-[0px] text-text backdrop:bg-(--px-backdrop)"
+          : "fixed top-[0px] left-[0px] max-h-full w-full max-w-none overflow-y-auto bg-transparent p-[0px] text-text backdrop:bg-backdrop tablet:inset-[0px] tablet:m-auto tablet:h-fit tablet:max-w-dialog"
+      }
     >
       {open && <Body {...props} id={id} />}
     </dialog>

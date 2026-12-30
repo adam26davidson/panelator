@@ -1,0 +1,92 @@
+/* Bridge the remaining shared pieces (account navigation, messages and loading states) only inside this frame. */
+.pixel-frame {
+  --color-bg: var(--px-paper);
+  --color-surface: var(--px-surface);
+  --color-raised: var(--px-soft);
+  --color-text: var(--px-ink);
+  --color-muted: var(--px-muted);
+  --color-accent: var(--px-primary);
+  --color-accent-hover: var(--px-ink);
+  --color-accent-soft: var(--px-tint);
+  --color-danger: var(--px-danger);
+  --color-ok: var(--px-connected);
+  --color-warn: var(--px-warning);
+  --color-border: var(--px-rule);
+  --color-border-strong: var(--px-edge);
+  --color-focus: var(--px-focus);
+  --line: var(--px-vp);
+  --font-mono: var(--px-body);
+  --font-weight-bold: 400;
+  --font-weight-semibold: 400;
+  --text-sm: var(--px-body-size);
+  --text-lg: var(--px-label-size);
+  --radius-sm: 0;
+  --radius-md: 0;
+  min-height: 100vh;
+  overflow-wrap: anywhere;
+}
+
+.pixel-frame :is(.font-semibold, .font-bold, dt) {
+  font-family: var(--px-label);
+}
+
+.pixel-frame :is(h1, h2) {
+  font: var(--px-heading-size) / var(--px-heading-line) var(--px-label);
+}
+
+.pixel-frame h1 {
+  line-height: var(--px-title-line);
+}
+
+.pixel-banner {
+  position: relative;
+  background: var(--px-surface);
+  border-bottom: var(--px-vp) solid var(--px-rule);
+}
+
+.pixel-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+  padding: var(--space-3) var(--space-6);
+  max-width: var(--px-editor-max);
+  margin-inline: auto;
+  font-family: var(--px-label);
+}
+
+.pixel-home {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--size-tap);
+  margin-inline-end: auto;
+}
+
+.pixel-bar nav {
+  margin-inline-start: 0;
+}
+
+.pixel-bar nav span[aria-hidden] {
+  border-radius: 0;
+}
+
+.pixel-bar #account-menu {
+  top: 100%;
+  box-shadow: none;
+  border-color: var(--px-frame);
+}
+
+@media (max-width: 719px) {
+  .pixel-bar {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .pixel-bar nav button {
+    padding-inline: var(--space-2);
+  }
+
+  .pixel-bar nav button :is(span[aria-hidden], svg) {
+    display: none;
+  }
+}

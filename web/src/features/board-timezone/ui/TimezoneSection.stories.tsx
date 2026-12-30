@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { ApiFailure } from "@/shared/lib";
-import { ReadingColumn } from "@/shared/ui";
+import { Frame, type PixelTheme, ReadingColumn } from "@/shared/ui";
 import { TimezoneSectionView, type TimezoneViewProps } from "./TimezoneSectionView";
 
 // The states of spec 248 section 7 (the design's `board-timezone` stories), at the browser's clock 2026-12-13 13:05 UTC.
@@ -41,11 +42,16 @@ const meta = {
   component: TimezoneSectionView,
   args: base,
   decorators: [
-    (Story) => (
-      <ReadingColumn>
-        <Story />
-      </ReadingColumn>
-    ),
+    function ThemedStory(Story, context) {
+      const pixel = useState<PixelTheme>(context.parameters.theme ?? "wave");
+      return (
+        <Frame pixel={pixel}>
+          <ReadingColumn>
+            <Story />
+          </ReadingColumn>
+        </Frame>
+      );
+    },
   ],
 } satisfies Meta<typeof TimezoneSectionView>;
 export default meta;
@@ -102,3 +108,5 @@ export const LoadFailed: Story = {
 };
 export const NotInList: Story = { args: { reads: { state: "ready", timezone: "America/Godthab", zones: ZONES } } };
 export const Offline: Story = { args: { board: HALLWAY } };
+
+export const Loop: StoryObj<typeof meta> = { parameters: { theme: "loop" } };

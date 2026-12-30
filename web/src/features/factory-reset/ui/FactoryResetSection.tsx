@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useFactoryReset } from "@/entities/board";
 import type { Board } from "@/shared/api";
 import { ApiFailure } from "@/shared/lib";
-import { Button, ConfirmDialog, SectionHeading, SignedOutMessage } from "@/shared/ui";
+import { ConfirmDialog, PixelButton, PixelCard, SignedOutMessage } from "@/shared/ui";
 
 type ResetOutcome = "sent" | "offline" | "gone";
 
@@ -37,27 +37,38 @@ export function FactoryResetSection({
   };
   const signedOut = failure instanceof ApiFailure && failure.code === "unauthenticated";
   return (
-    <section
+    <PixelCard
       aria-labelledby="reset-heading"
-      className="flex flex-col gap-4 rounded-md border-(length:--line) border-danger p-4 tablet:p-6"
+      className="flex flex-col gap-4 tablet:flex-row tablet:items-center tablet:gap-6"
     >
-      <SectionHeading id="reset-heading" tone="danger">
-        Factory reset
-      </SectionHeading>
-      <p>
-        Deletes this board's screens and removes it from this account. The board wipes its key, its WiFi and its stored
-        screen and starts again as new: at once while it is connected, otherwise when it next connects. To use it again,
-        set it up and claim it again.
-      </p>
-      {!board.connected && (
-        <p className="text-muted">This board is offline now, so it will wipe itself when it next connects.</p>
-      )}
-      <div className="flex flex-col tablet:flex-row">
-        <Button variant="danger" onClick={() => setOpen(true)}>
-          Factory reset…
-        </Button>
+      <div className="flex flex-col gap-3">
+        <h2 id="reset-heading" className="text-danger">
+          <svg
+            aria-hidden="true"
+            width="24"
+            height="24"
+            viewBox="0 0 12 12"
+            fill="currentColor"
+            style={{ color: "inherit" }}
+          >
+            <path d="M5 0h4v1h2v2h1v6h-1v2H9v1H3v-1H1V9h2v1h6V9h1V3H9V2H5v1h2v2H1V0h2v2h1V1h1z" />
+          </svg>
+          Factory reset
+        </h2>
+        <p>
+          Deletes this board's screens and removes it from this account. The board wipes its key, its WiFi and its
+          stored screen and starts again as new: at once while it is connected, otherwise when it next connects. To use
+          it again, set it up and claim it again.
+        </p>
+        {!board.connected && (
+          <p className="text-muted">This board is offline now, so it will wipe itself when it next connects.</p>
+        )}
       </div>
+      <PixelButton variant="danger" className="flex-none" onClick={() => setOpen(true)}>
+        Factory reset…
+      </PixelButton>
       <ConfirmDialog
+        pixel
         open={open}
         onClose={() => {
           setOpen(false);
@@ -83,6 +94,6 @@ export function FactoryResetSection({
           The board wipes itself and starts again as new. This cannot be undone.
         </p>
       </ConfirmDialog>
-    </section>
+    </PixelCard>
   );
 }

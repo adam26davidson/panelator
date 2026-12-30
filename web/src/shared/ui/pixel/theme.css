@@ -1,0 +1,14 @@
+@import "./fonts/fonts.css";
+@import "./tokens.css";
+
+[data-pixel-theme] {
+  --px-body: "GNU Unifont", monospace;
+  --px-label: "Spleen", var(--px-body);
+  color: var(--px-ink);
+  background-color: var(--px-paper);
+  font: var(--px-body-size) / var(--px-body-line) var(--px-body);
+  font-kerning: none;
+  font-variant-ligatures: none;
+  font-synthesis: none;
+  letter-spacing: 0;
+}

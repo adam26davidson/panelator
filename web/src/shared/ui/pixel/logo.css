@@ -1,0 +1,16 @@
+.px-logo {
+  --panelator-primary: var(--px-primary);
+  --panelator-secondary: var(--px-accent);
+  --panelator-background: transparent;
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+  width: calc(36 * var(--px-vp));
+  height: calc(17 * var(--px-vp));
+}
+
+.px-logo > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}

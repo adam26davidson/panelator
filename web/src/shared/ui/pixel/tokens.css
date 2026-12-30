@@ -1,0 +1,102 @@
+/* Generated from DESIGN.md with node web/pixel-tokens.ts */
+
+[data-pixel-theme] {
+  --px-vp: 2px;
+  --px-focus-band: 2px;
+  --px-focus-gap: 2px;
+  --px-group-gap: 20px;
+  --px-row-gap: 8px;
+  --px-inspector-width: 384px;
+  --px-layers-width: 280px;
+  --px-editor-max: 1376px;
+  --px-dialog-max: 520px;
+  --px-editor-tablet: 720px;
+  --px-editor-desktop: 1200px;
+  --px-settings-compact: 740px;
+  --px-settings-stack: 1000px;
+  --px-settings-narrow: 1090px;
+  --px-overlay-keyline: 1px;
+  --px-cut: 4px;
+  --px-card-depth: 4px;
+  --px-selection-inset: 2px;
+  --px-switch-inset: 4px;
+  --px-switch-thumb: 24px;
+  --px-switch-width: 56px;
+  --px-switch-height: 32px;
+  --px-icon: 24px;
+  --px-control: 48px;
+  --px-target: 44px;
+  --px-xs: 4px;
+  --px-sm: 8px;
+  --px-md: 12px;
+  --px-lg: 16px;
+  --px-xl: 20px;
+  --px-gutter: 24px;
+  --px-card: 28px;
+  --px-compact-card: 18px;
+  --px-content-max: 1224px;
+  --px-title-size: 32px;
+  --px-title-line: 1.22;
+  --px-heading-size: 32px;
+  --px-heading-line: 1.3;
+  --px-label-size: 16px;
+  --px-label-line: 22px;
+  --px-navigation-size: 16px;
+  --px-navigation-line: 24px;
+  --px-body-size: 16px;
+  --px-body-line: 24px;
+  --px-value-size: 16px;
+  --px-value-line: 22px;
+}
+
+[data-pixel-theme="wave"] {
+  --px-primary: #b4e5ce;
+  --px-accent: #c0a2e3;
+  --px-on-accent: #26162d;
+  --px-paper: #261e32;
+  --px-surface: #352842;
+  --px-soft: #453854;
+  --px-ink: #f7f1ff;
+  --px-muted: #c8bbd3;
+  --px-frame: #9385ab;
+  --px-edge: #a995bd;
+  --px-rule: #5d506f;
+  --px-focus: #ffe19b;
+  --px-connected: #9fe2b8;
+  --px-danger: #ffa39b;
+  --px-tint: #53406b;
+  --px-bezel: #1b1323;
+  --px-action-hover: #ceb3ef;
+  --px-warning: #f5c26b;
+  --px-backdrop: #000000b8;
+  --px-panel-off: #000000;
+  --px-select: #ffd166;
+  --px-placement: #e9edf2;
+  --px-hatch: #606a7a;
+}
+
+[data-pixel-theme="loop"] {
+  --px-primary: #1c4f45;
+  --px-accent: #ff8f5e;
+  --px-on-accent: #29231e;
+  --px-paper: #f6f1e6;
+  --px-surface: #fffcf5;
+  --px-soft: #e4e9d9;
+  --px-ink: #163e37;
+  --px-muted: #516a61;
+  --px-frame: #658579;
+  --px-edge: #698478;
+  --px-rule: #c5cbb9;
+  --px-focus: #3b53bd;
+  --px-connected: #1b6c51;
+  --px-danger: #aa3829;
+  --px-tint: #ffe1c9;
+  --px-bezel: #132b26;
+  --px-action-hover: #f27f50;
+  --px-warning: #824900;
+  --px-backdrop: #000000b8;
+  --px-panel-off: #000000;
+  --px-select: #ffd166;
+  --px-placement: #e9edf2;
+  --px-hatch: #606a7a;
+}

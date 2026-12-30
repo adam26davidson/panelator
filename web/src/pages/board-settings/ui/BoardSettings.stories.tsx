@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { TimezoneSectionView } from "@/features/board-timezone";
 import { FactoryResetSection } from "@/features/factory-reset";
 import type { Board } from "@/shared/api";
-import { Frame } from "@/shared/ui";
+import { Frame, type PixelTheme } from "@/shared/ui";
 import { BoardSettingsView } from "./BoardSettingsView";
 
 const KITCHEN: Board = {
@@ -65,11 +66,14 @@ const meta = {
   component: BoardSettingsView,
   args: { onReload: () => undefined, view: ready(KITCHEN) },
   decorators: [
-    (Story) => (
-      <Frame>
-        <Story />
-      </Frame>
-    ),
+    function ThemedStory(Story, context) {
+      const pixel = useState<PixelTheme>(context.parameters.theme ?? "wave");
+      return (
+        <Frame pixel={pixel}>
+          <Story />
+        </Frame>
+      );
+    },
   ],
 } satisfies Meta<typeof BoardSettingsView>;
 export default meta;
@@ -85,3 +89,5 @@ export const Loading: StoryObj<typeof meta> = { args: { view: { state: "loading"
 export const Failed: StoryObj<typeof meta> = {
   args: { view: { state: "failed", message: "unreachable: 502 Bad Gateway" } },
 };
+
+export const Loop: StoryObj<typeof meta> = { parameters: { theme: "loop" } };

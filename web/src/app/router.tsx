@@ -24,7 +24,7 @@ import { LoginPage } from "@/pages/login";
 import { LoginEmailPage } from "@/pages/login-email";
 import { NotFoundPage } from "@/pages/not-found";
 import { SimulatorPage } from "@/pages/simulator";
-import { Frame } from "@/shared/ui";
+import { Frame, usePixelTheme } from "@/shared/ui";
 import { AccountControl } from "@/widgets/account-control";
 
 // Routers that have shown a screen after their first load: only then does focus move to the new screen's heading.
@@ -35,7 +35,20 @@ function focusHeading() {
   window.scrollTo(0, 0);
 }
 
+// Only opt in after the route matches. Other pages retain their frame and do not read the theme preference.
+function SettingsShell() {
+  const pixel = usePixelTheme();
+  return (
+    <Frame accountControl={<AccountControl />} pixel={pixel}>
+      <Outlet />
+    </Frame>
+  );
+}
+
 function Shell() {
+  const settings = useRouterState({
+    select: (state) => state.matches.some((match) => match.routeId === "/boards/$board/settings"),
+  });
   const router = useRouter();
   const key = useRouterState({ select: (s) => s.resolvedLocation?.state.__TSR_key });
   const first = useRef(true);
@@ -49,6 +62,7 @@ function Shell() {
     navigated.add(router);
     focusHeading();
   }, [key, router]);
+  if (settings) return <SettingsShell />;
   return (
     <Frame accountControl={<AccountControl />}>
       <Outlet />
