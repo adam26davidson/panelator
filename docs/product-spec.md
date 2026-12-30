@@ -386,6 +386,7 @@ The predecessor repo `char-matrix-dashboard` is frozen with a pointer here.
 
 ## Children
 
+- `docs/designs/panelator-web-pilot.md` (section 7, companion app design system and Board Settings pilot)
 - `docs/designs/product-v0-build.md` (issue #422; sections 3 to 14 as ordered work: milestones 1 to 8 as spec-sized children; the children of milestones 4 to 8 were added for issue #447)
 - `specs/119-hardware-carrier-pcb/spec.md` (issue #427; product spec sections 2 and 14: the carrier design moves into `hardware/` under CERN-OHL-S v2 with its README and pin mapping, and the root README states both licences)
 - `specs/142-predecessor-freeze/spec.md` (issue #560; product spec section 14, last sentence: the maintainer froze `char-matrix-dashboard` with the spec 119 pointer and archived it, and the root README records the freeze, held in place by the test of `tools/hardware-check/`)
